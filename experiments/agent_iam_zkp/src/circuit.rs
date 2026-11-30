@@ -1,7 +1,10 @@
-//! Minimal R1CS circuit for P2.1.
+//! Minimal R1CS circuit for P2.1 / P2.1.1.
 //!
 //! Implemented constraints:
 //!   - hidden attribute policy: clearance in {3,4,5}, proved over committed bits;
+//!   - attribute opening: clearance is opened from a blinded attribute commitment;
+//!   - approval binding: approval_commit covers authorized_op, authorized_target,
+//!     nonce, policy_version, holder_commit, attribute_commit and request_ref;
 //!   - scope coverage: op and target equal approval-committed authorized values;
 //!   - operation digest binding over (op, target, nonce, request_ref);
 //!   - nullifier binding over (nonce, holder_secret) with holder commitment anchored
@@ -102,6 +105,9 @@ impl ConstraintSynthesizer<Scalar> for AuthorizationCircuit {
         let bit0 = FpVar::from(bit0_bool);
         let bit1 = FpVar::from(bit1_bool);
         let bit2 = FpVar::from(bit2_bool);
+        let attribute_blinding = FpVar::new_witness(cs.clone(), || {
+            Ok(witness_or_zero(&self.witness, |w| w.attribute_blinding))
+        })?;
 
         let authorized_op = FpVar::new_witness(cs.clone(), || {
             Ok(witness_or_zero(&self.witness, |w| w.authorized_op))
@@ -125,7 +131,7 @@ impl ConstraintSynthesizer<Scalar> for AuthorizationCircuit {
         let target = FpVar::new_witness(cs.clone(), || {
             Ok(witness_or_zero(&self.witness, |w| w.target))
         })?;
-        debug_assert_eq!(WITNESS_FIELD_NAMES.len(), 12);
+        debug_assert_eq!(WITNESS_FIELD_NAMES.len(), 13);
 
         // ---------------- policy: clearance in {3,4,5} ----------------
         // bit decomposition of the private attribute
@@ -154,6 +160,16 @@ impl ConstraintSynthesizer<Scalar> for AuthorizationCircuit {
         target.enforce_equal(&authorized_target)?;
 
         // ---------------- approval commitment opening ----------------
+        // P2.1.1: clearance is not merely checked against a policy; it is
+        // opened from a blinded commitment that the approval authority folded
+        // into approval_commit. A prover cannot self-select a different
+        // clearance without producing a different attribute_commit.
+        let attribute_commit = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[clearance.clone(), attribute_blinding],
+        )?;
+
         // holder_commit = Poseidon(holder_secret, holder_blinding)
         let holder_commit = poseidon_hash_var(
             cs.clone(),
@@ -162,7 +178,9 @@ impl ConstraintSynthesizer<Scalar> for AuthorizationCircuit {
         )?;
 
         // approval_commit = Poseidon(authorized_op, authorized_target, nonce,
-        //                            policy_version, holder_commit)
+        //     policy_version, holder_commit, attribute_commit, request_ref)
+        // `request_ref` is now bound to the approval instance as well, so an
+        // unapproved request reference cannot be substituted by the prover.
         let approval_commit_calc = poseidon_hash_var(
             cs.clone(),
             &params,
@@ -172,6 +190,8 @@ impl ConstraintSynthesizer<Scalar> for AuthorizationCircuit {
                 nonce.clone(),
                 policy_version,
                 holder_commit,
+                attribute_commit,
+                request_ref.clone(),
             ],
         )?;
         approval_commit_calc.enforce_equal(&approval_commit_pub)?;

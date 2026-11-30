@@ -31,7 +31,15 @@ fn public_private_boundary_is_fixed() {
 
     let rig = new_rig();
     assert_eq!(rig.public.as_vec().len(), 5);
-    for hidden in ["holder_secret", "nonce", "op", "target", "request_ref"] {
+    for hidden in [
+        "holder_secret",
+        "nonce",
+        "op",
+        "target",
+        "request_ref",
+        "clearance",
+        "attribute_blinding",
+    ] {
         assert!(WITNESS_FIELD_NAMES.contains(&hidden));
         assert!(!PUBLIC_INPUT_NAMES.contains(&hidden));
     }
