@@ -1,0 +1,229 @@
+=== P2.3.1 measurement: privacy_eval.py ===
+{
+  "json": "D:\\Research\\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.json",
+  "csv": "D:\\Research\\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.csv",
+  "field_rows": 92,
+  "private_witness": "PASS"
+}
+MEASUREMENT_EXIT=0
+=== P2.3.1 unittest: test_privacy_eval.py ===
+test_01_real_verifier_view_capture (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_01_real_verifier_view_capture) ... ok
+test_02_raw_field_disclosure_measured (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_02_raw_field_disclosure_measured) ... ok
+test_03_private_witness_not_exposed (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_03_private_witness_not_exposed) ... ok
+test_04_repeat_issuance_stability_and_randomization (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_04_repeat_issuance_stability_and_randomization) ... ok
+test_05_cross_request_direct_vs_pseudonymous (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_05_cross_request_direct_vs_pseudonymous) ... ok
+test_06_evidence_files_store_no_raw_values (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_06_evidence_files_store_no_raw_values) ... ok
+test_07_serialized_size_consistency (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_07_serialized_size_consistency) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 3.800s
+
+OK
+UNITTEST_EXIT=0
+=== P2.3.1 Rust regression: cargo test --release -- --test-threads=1 ===
+    Finished `release` profile [optimized] target(s) in 0.51s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-480b0f141a022d0f.exe)
+
+running 3 tests
+test canonical::tests::anchor_vector_matches_v2_profile ... ok
+test canonical::tests::credential_vector_matches_v2_profile ... ok
+test canonical::tests::null_float_and_non_ascii_are_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-976aaa9db1da68b3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-1b962ef633eeb4de.exe)
+
+running 4 tests
+test approval_request_mismatch_is_rejected ... ok
+test group_outside_controlled_registry_is_rejected ... ok
+test unsupported_operation_is_rejected ... ok
+test unsupported_policy_version_is_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-3771f4f3058df9c4.exe)
+
+running 3 tests
+test approval_digest_change_alters_approval_id ... ok
+test holder_secret_change_preserves_public_binding_but_changes_nullifier ... ok
+test request_ref_change_alters_op_digest ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-2f66000077c4efad.exe)
+
+running 3 tests
+test concurrent_same_operation_recovery_all_allowed ... ok
+test same_instance_recovery_is_allowed ... ok
+test same_nullifier_different_binding_is_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-6a41b371a865315d.exe)
+
+running 3 tests
+test concurrent_two_operations_cannot_both_consume_one_nullifier ... ok
+test same_nullifier_different_operation_is_rejected ... ok
+test same_request_retry_vs_different_request_race_is_serialized ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-9c5e8d39e37d82bd.exe)
+
+running 26 tests
+test t1_1_a01_fixed_config_accepts_valid_credential_and_proof ... ok
+test t1_1_a02_injected_trust_config_path_is_ignored ... ok
+test t1_1_a03_injected_vk_path_is_ignored ... ok
+test t1_1_a04_attacker_aa_key_cannot_be_used ... ok
+test t1_1_a05_attacker_groth16_vk_cannot_be_used ... ok
+test t1_1_a06_missing_verifier_config_rejected ... ok
+test t1_1_a07_unknown_issuer_key_id_rejected ... ok
+test t1_1_a08_modified_verifier_config_detected ... ok
+test t1_1_b01_split_flow_generates_real_proof ... ok
+test t1_1_b02_prover_ignores_injected_aa_secret_path ... ok
+test t1_1_b03_credential_proves_after_aa_secret_deleted ... ok
+test t1_1_b04_modified_credential_rejected ... ok
+test t1_1_b05_modified_holder_witness_rejected ... ok
+test t1_1_b06_aa_secret_not_in_prover_output ... ok
+test t1_1_c01_tenant1_member1_lookup_ok ... ok
+test t1_1_c02_tenant2_member1_lookup_ok ... ok
+test t1_1_c03_absent_tenant1_member2_rejected ... ok
+test t1_1_c04_tenant3_member1_rejected ... ok
+test t1_1_c05_duplicate_joint_key_rejected ... ok
+test t1_1_c06_modified_credential_tenant_rejected ... ok
+test t1_1_c07_tenant1_credential_rejected_for_tenant2_request ... ok
+test t1_1_d01_current_blinding_not_derived_from_nonce ... ok
+test t1_1_d02_finite_candidate_search_with_legacy_blinding_fails ... ok
+test t1_1_d03_repeated_issuance_uses_independent_blindings ... ok
+test t1_1_d04_legacy_generator_absent_from_production_source ... ok
+test t1_1_d05_sequence_of_distinct_contexts_keeps_independent_blindings ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.58s
+
+     Running tests\t2_1_runtime_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_1_runtime_boundary-b2039ad60fda0369.exe)
+
+running 22 tests
+test t2_1_a01_approval_expiry_bounds_anchor ... ok
+test t2_1_a02_credential_expiry_bounds_anchor ... ok
+test t2_1_a03_future_issued_at_rejected ... ok
+test t2_1_a04_expired_anchor_range_rejected ... ok
+test t2_1_a05_inverted_validity_rejected ... ok
+test t2_1_a06_issued_before_validity_start_rejected ... ok
+test t2_1_a07_keypair_mismatch_rejected ... ok
+test t2_1_a08_expired_anchor_cannot_verify_with_trusted_clock ... ok
+test t2_1_c01_anchor_issue_requires_startup_trust_args ... ok
+test t2_1_c02_request_anchor_config_path_is_ignored ... ok
+test t2_1_c03_keypair_mismatch_startup_rejected ... ok
+test t2_1_c04_attacker_approval_key_with_self_consistent_config_rejected ... ok
+test t2_1_c05_request_aa_trust_path_is_ignored ... ok
+test t2_1_c06_trusted_aa_credential_for_attacker_approval_rejected ... ok
+test t2_1_c07_backdated_stdin_now_cannot_revive_expired_approval ... ok
+test t2_1_c08_backdated_stdin_now_cannot_revive_expired_credential ... ok
+test t2_1_c09_backdated_stdin_now_cannot_revive_expired_anchor ... ok
+test t2_1_c10_gate_requires_startup_nullifier_db ... ok
+test t2_1_c11_request_skip_consume_cannot_bypass_execution_gate ... ok
+test t2_1_c12_request_db_path_is_ignored ... ok
+test t2_1_c13_verify_only_never_consumes_and_is_not_accept_first ... ok
+test t2_1_c14_competing_operations_still_consume_at_most_once ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.71s
+
+     Running tests\t2_anchor_issuer.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_anchor_issuer-acc40da4e5530537.exe)
+
+running 39 tests
+test t2_a01_valid_approval_verifies ... ok
+test t2_a02_invalid_approval_signature_rejected ... ok
+test t2_a03_unknown_approval_issuer_rejected ... ok
+test t2_a04_tampered_request_ref_rejected ... ok
+test t2_a05_tampered_operation_rejected ... ok
+test t2_a06_tampered_member_rejected ... ok
+test t2_a07_tampered_tenant_rejected ... ok
+test t2_a08_extra_approval_field_rejected ... ok
+test t2_a09_expired_approval_rejected ... ok
+test t2_a10_non_active_approval_rejected ... ok
+test t2_a11_payload_only_digest_is_not_object_digest ... ok
+test t2_a12_non_ascii_approval_value_rejected_by_canonical_profile ... ok
+test t2_b01_valid_credential_signature_and_context ... ok
+test t2_b02_forged_credential_signature_rejected ... ok
+test t2_b03_unknown_aa_key_id_rejected ... ok
+test t2_b04_expired_credential_rejected ... ok
+test t2_b05_credential_context_mismatch_rejected ... ok
+test t2_b06_resigned_attribute_commit_rejected ... ok
+test t2_b07_resigned_holder_commit_rejected ... ok
+test t2_b08_resigned_nullifier_rejected ... ok
+test t2_b09_resigned_subject_binding_rejected ... ok
+test t2_c01_valid_anchor_verifies ... ok
+test t2_c02_anchor_signature_forged_rejected ... ok
+test t2_c03_unknown_anchor_issuer_rejected ... ok
+test t2_c04_expired_anchor_rejected ... ok
+test t2_c05_modified_anchor_field_rejected ... ok
+test t2_c06_anchor_for_other_approval_rejected ... ok
+test t2_c07_anchor_for_other_credential_rejected ... ok
+test t2_c08_anchor_public_input_mismatch_rejected ... ok
+test t2_c09_duplicate_anchor_issuance_is_idempotent ... ok
+test t2_c10_duplicate_json_key_rejected ... ok
+test t2_c11_anchor_contains_no_private_fields ... ok
+test t2_c12_anchor_binds_all_five_public_inputs ... ok
+test t2_d01_real_groth16_valid_anchor_gate_accepts ... ok
+test t2_d02_invalid_proof_rejected_before_nullifier ... ok
+test t2_d03_nullifier_replay_rejected ... ok
+test t2_d04_two_operations_compete_for_one_nullifier ... ok
+test t2_d05_injected_trust_config_path_is_ignored ... ok
+test t2_d06_anchor_missing_is_rejected ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.04s
+
+     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-2c834341a74a85a2.exe)
+
+running 25 tests
+test t1_01_aa_issues_for_known_member ... ok
+test t1_02_unknown_member_rejected ... ok
+test t1_03_cross_tenant_subject_rejected ... ok
+test t1_04_tampered_attribute_commit_rejected ... ok
+test t1_05_tampered_aa_signature_rejected ... ok
+test t1_06_unknown_key_id_rejected ... ok
+test t1_07_expired_credential_rejected ... ok
+test t1_08_modified_approval_digest_rejected ... ok
+test t1_09_public_credential_has_no_clearance ... ok
+test t1_10_public_credential_has_no_attribute_blinding ... ok
+test t1_11_public_credential_has_no_holder_secret ... ok
+test t1_12_public_credential_has_no_holder_blinding ... ok
+test t1_13_cli_stdout_stderr_no_secrets ... ok
+test t1_14_evidence_files_no_secrets ... ok
+test t1_15_enumeration_cannot_recover_clearance ... ok
+test t1_16_distinct_credentials_have_distinct_blindings ... ok
+test t1_17_holder_secret_not_derived_from_public_nonce ... ok
+test t1_18_repeated_context_has_independent_blinding ... ok
+test t1_19_tampered_private_witness_rejected ... ok
+test t1_20_holder_commit_and_nullifier_binding_rejected ... ok
+test t1_21_valid_credential_generates_real_proof ... ok
+test t1_22_frozen_verifier_accepts_proof ... ok
+test t1_23_modified_public_input_is_rejected ... ok
+test t1_24_independent_random_proofs_both_verify ... ok
+test t1_25_attribute_handle_redacts_debug ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.77s
+
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-84f3603acb3d24b6.exe)
+
+running 4 tests
+test member_id_change_alters_op_digest ... ok
+test operation_change_alters_op_code_and_digest ... ok
+test request_digest_change_alters_op_digest ... ok
+test valid_mapping_builds_witness_and_public ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests agent_iam_zkp_iam_integration
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+RUST_EXIT=0

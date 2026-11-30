@@ -1,0 +1,1313 @@
+{
+  "schema": "p2-3-1-verifier-view-privacy-v1",
+  "generated_at": "2026-11-30T15:13:50.887942+00:00",
+  "baseline_commit": "9cad20bf40877010e88518a6ead7f31ef8aeb976",
+  "experiment_a": {
+    "verifier_received_top_level_fields": [
+      "anchor",
+      "binding_digest",
+      "context",
+      "created_at",
+      "credential",
+      "operation_id",
+      "proof_hex",
+      "submitted_public"
+    ],
+    "credential_field_count": 23,
+    "anchor_field_count": 29,
+    "context_field_count": 13,
+    "submitted_public_field_count": 5,
+    "field_rows": [
+      {
+        "observer": "anchor",
+        "field_path": "anchor_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 143,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "anchor_issuer_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 26,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "anchor_key_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 12,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "approval_digest",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "approval_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "approval_issuer",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 17,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "approval_key_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 9,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "approval_nonce",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 20,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "attribute_commit",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "credential_digest",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 64,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "credential_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 80,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "domain",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 25,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "expires_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "holder_commit",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "issued_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "nullifier",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "operation",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 9,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "public_inputs.approval_commit",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "public_inputs.approval_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "public_inputs.nullifier",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "public_inputs.op_digest",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "public_inputs.policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "request_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "request_ref",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "schema_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "signature",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 128,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "subject_binding",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "anchor",
+        "field_path": "tenant_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "approval_digest",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "approval_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "approval_nonce",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 20,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "attribute_commit",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "credential_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 80,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "expires_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "holder_commit",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "issued_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "issuer_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "key_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "nullifier",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "public_inputs.approval_commit",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "public_inputs.approval_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "public_inputs.nullifier",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "public_inputs.op_digest",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "public_inputs.policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "request_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "request_ref",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "schema_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "signature",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 128,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "subject_binding",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "credential",
+        "field_path": "tenant_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "approval_digest",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "approval_nonce",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 20,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "group_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "member_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "operation",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 9,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "request_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval",
+        "field_path": "request_ref",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "client_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 12,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "endpoint_scope",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "group_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "if_match",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 4,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "member_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "operation",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 9,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "provider_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "request_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "request_ref",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_request",
+        "field_path": "tenant_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "submitted_public",
+        "field_path": "approval_commit",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "submitted_public",
+        "field_path": "approval_id",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "submitted_public",
+        "field_path": "nullifier",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 76,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "submitted_public",
+        "field_path": "op_digest",
+        "classification": "other",
+        "present": true,
+        "nonempty": true,
+        "value_length": 77,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "submitted_public",
+        "field_path": "policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "approval_digest",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "approval_nonce",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 20,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "client_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 12,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "endpoint_scope",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "group_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "if_match",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 4,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "member_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "operation",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 9,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "policy_version",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 1,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "provider_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "request_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "request_ref",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_context",
+        "field_path": "tenant_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_request_top",
+        "field_path": "binding_digest",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_request_top",
+        "field_path": "created_at",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_request_top",
+        "field_path": "operation_id",
+        "classification": "request_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 71,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "verifier_request_top",
+        "field_path": "proof_hex",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 384,
+        "raw_value_stored": false
+      }
+    ]
+  },
+  "experiment_b1": {
+    "same_context": true,
+    "compare": {
+      "credential.subject_binding": {
+        "stable": true,
+        "changed": false,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "credential.approval_digest": {
+        "stable": true,
+        "changed": false,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "credential.approval_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 76,
+        "second_value_length": 76
+      },
+      "credential.credential_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 80,
+        "second_value_length": 80
+      },
+      "credential.request_ref": {
+        "stable": true,
+        "changed": false,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 18,
+        "second_value_length": 18
+      },
+      "credential.request_digest": {
+        "stable": true,
+        "changed": false,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "credential.approval_nonce": {
+        "stable": true,
+        "changed": false,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 20,
+        "second_value_length": 20
+      },
+      "credential.attribute_commit": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "AA attribute_blinding",
+        "first_value_length": 77,
+        "second_value_length": 76
+      },
+      "credential.holder_commit": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding",
+        "first_value_length": 77,
+        "second_value_length": 74
+      },
+      "credential.nullifier": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
+        "first_value_length": 76,
+        "second_value_length": 77
+      },
+      "credential.public_inputs.approval_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "crypto_public_input",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 76,
+        "second_value_length": 76
+      },
+      "credential.public_inputs.approval_commit": {
+        "stable": false,
+        "changed": true,
+        "classification": "crypto_public_input",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "derived from randomized commitments",
+        "first_value_length": 77,
+        "second_value_length": 76
+      },
+      "credential.public_inputs.op_digest": {
+        "stable": true,
+        "changed": false,
+        "classification": "crypto_public_input",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "credential.public_inputs.nullifier": {
+        "stable": false,
+        "changed": true,
+        "classification": "crypto_public_input",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
+        "first_value_length": 76,
+        "second_value_length": 77
+      },
+      "anchor.approval_digest": {
+        "stable": true,
+        "changed": false,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "anchor.subject_binding": {
+        "stable": true,
+        "changed": false,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "anchor.nullifier": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
+        "first_value_length": 76,
+        "second_value_length": 77
+      },
+      "anchor.public_inputs.op_digest": {
+        "stable": true,
+        "changed": false,
+        "classification": "crypto_public_input",
+        "direct_linkable": false,
+        "pseudonymous_linkable": true,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 77,
+        "second_value_length": 77
+      }
+    }
+  },
+  "experiment_b2": {
+    "same_member_different_request": true,
+    "compare": {
+      "context.member_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "direct_identity",
+        "direct_linkable": true,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 8,
+        "second_value_length": 8
+      },
+      "context.group_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "direct_identity",
+        "direct_linkable": true,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 10,
+        "second_value_length": 10
+      },
+      "context.tenant_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "direct_identity",
+        "direct_linkable": true,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 8,
+        "second_value_length": 8
+      },
+      "context.provider_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "direct_identity",
+        "direct_linkable": true,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 15,
+        "second_value_length": 15
+      },
+      "context.client_id": {
+        "stable": true,
+        "changed": false,
+        "classification": "direct_identity",
+        "direct_linkable": true,
+        "pseudonymous_linkable": false,
+        "randomization_source": "not randomized: approval/context derived",
+        "first_value_length": 12,
+        "second_value_length": 12
+      },
+      "context.request_ref": {
+        "stable": false,
+        "changed": true,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 19,
+        "second_value_length": 19
+      },
+      "context.request_digest": {
+        "stable": false,
+        "changed": true,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "context.approval_nonce": {
+        "stable": false,
+        "changed": true,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 21,
+        "second_value_length": 21
+      },
+      "credential.subject_binding": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "credential.approval_digest": {
+        "stable": false,
+        "changed": true,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "credential.credential_id": {
+        "stable": false,
+        "changed": true,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 80,
+        "second_value_length": 80
+      },
+      "credential.request_ref": {
+        "stable": false,
+        "changed": true,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 19,
+        "second_value_length": 19
+      },
+      "credential.request_digest": {
+        "stable": false,
+        "changed": true,
+        "classification": "request_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "credential.approval_nonce": {
+        "stable": false,
+        "changed": true,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 21,
+        "second_value_length": 21
+      },
+      "credential.attribute_commit": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "AA attribute_blinding",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "credential.holder_commit": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "credential.nullifier": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "anchor.approval_digest": {
+        "stable": false,
+        "changed": true,
+        "classification": "approval_metadata",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 71,
+        "second_value_length": 71
+      },
+      "anchor.subject_binding": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "other",
+        "first_value_length": 77,
+        "second_value_length": 77
+      },
+      "anchor.nullifier": {
+        "stable": false,
+        "changed": true,
+        "classification": "commitment_or_pseudonym",
+        "direct_linkable": false,
+        "pseudonymous_linkable": false,
+        "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
+        "first_value_length": 77,
+        "second_value_length": 77
+      }
+    }
+  },
+  "experiment_c": {
+    "checks": {
+      "clearance": {
+        "public_credential": false,
+        "approval_anchor": false,
+        "proof_bundle": false,
+        "verifier_input": false,
+        "verifier_stdout": false,
+        "verifier_stderr": false,
+        "exposed_any": false
+      },
+      "attribute_blinding": {
+        "public_credential": false,
+        "approval_anchor": false,
+        "proof_bundle": false,
+        "verifier_input": false,
+        "verifier_stdout": false,
+        "verifier_stderr": false,
+        "exposed_any": false
+      },
+      "holder_secret": {
+        "public_credential": false,
+        "approval_anchor": false,
+        "proof_bundle": false,
+        "verifier_input": false,
+        "verifier_stdout": false,
+        "verifier_stderr": false,
+        "exposed_any": false
+      },
+      "holder_blinding": {
+        "public_credential": false,
+        "approval_anchor": false,
+        "proof_bundle": false,
+        "verifier_input": false,
+        "verifier_stdout": false,
+        "verifier_stderr": false,
+        "exposed_any": false
+      }
+    },
+    "sizes": {
+      "public_credential_bytes": 1546,
+      "anchor_bytes": 1949,
+      "verifier_request_bytes": 5189,
+      "groth16_proof_binary_bytes": 192,
+      "groth16_proof_reported_bytes": 192,
+      "proof_hex_json_length": 384,
+      "public_input_count": 5,
+      "public_inputs_serialized_bytes": 396,
+      "proof_hex_length_matches_binary": true,
+      "verifier_request_bytes_matches_stdin": true,
+      "public_inputs_bytes_matches_object": true
+    }
+  },
+  "capture_integrity": {
+    "repeat_calls": 2,
+    "cross_calls": 2,
+    "all_commands_are_real_verify_anchor": true,
+    "all_stdin_json_parseable": true,
+    "all_stdin_top_level_fields_match_payload": true,
+    "all_decisions_accepted": true
+  },
+  "status": {
+    "P2_3_1_REAL_VERIFIER_VIEW_CAPTURE": "PASS",
+    "P2_3_1_RAW_FIELD_DISCLOSURE_MEASURED": "PASS",
+    "P2_3_1_REPEAT_ISSUANCE_LINKABILITY": "PASS",
+    "P2_3_1_CROSS_REQUEST_LINKABILITY": "PASS",
+    "P2_3_1_PRIVATE_WITNESS_CHECK": "PASS",
+    "P2_3_1_SERIALIZED_SIZE_MEASURED": "PASS",
+    "P2_3_1_AUTOMATED_TESTS": "PASS",
+    "P2_3_1_EVIDENCE_INTEGRITY": "PASS",
+    "P2_3_1_FROZEN_BASELINES_UNMODIFIED": "PASS"
+  }
+}
