@@ -105,7 +105,9 @@ class ApprovalAuthority:
     def approval_digest(self, approval: SignedApproval) -> str:
         return canonical_digest(APPROVAL_DOMAIN, approval.payload)
 
-    def verify(self, approval: SignedApproval, ctx: ApprovalContext, *, now: int) -> None:
+    def verify_signature_and_context(self, approval: SignedApproval, ctx: ApprovalContext,
+                                     *, now: int) -> None:
+        """Verify everything carried by the signed approval object itself."""
         try:
             verify_signature(self.verify_key, approval.signature_b64, approval.payload)
         except ValueError as exc:
@@ -135,7 +137,11 @@ class ApprovalAuthority:
             raise ApprovalVerificationError("approval not currently valid")
         if p["status"] != "ACTIVE":
             raise ApprovalVerificationError(f"approval status is {p['status']}")
-        stored = self._store.get_approval(self.issuer_id, p["approval_nonce"])
+
+    def verify(self, approval: SignedApproval, ctx: ApprovalContext, *, now: int) -> None:
+        """Full verification for read-only gates; the registry status is checked here."""
+        self.verify_signature_and_context(approval, ctx, now=now)
+        stored = self._store.get_approval(self.issuer_id, approval.approval_nonce)
         if stored is None:
             raise ApprovalVerificationError("approval not registered")
         if stored["status"] != "ACTIVE":
@@ -145,6 +151,14 @@ class ApprovalAuthority:
 
 
 def VerifyApprovalBeforeDispatch(approval: SignedApproval, authority: ApprovalAuthority,
-                                 ctx: ApprovalContext, *, now: int) -> None:
-    """Fail-closed approval gate before any Provider dispatch."""
-    authority.verify(approval, ctx, now=now)
+                                 ctx: ApprovalContext, *, now: int,
+                                 check_registry: bool = True) -> None:
+    """Fail-closed approval gate before any Provider dispatch.
+
+    `check_registry=False` is used only by the command executor, where registry status
+    and nonce consumption are deliberately linearized in one ProviderStore transaction.
+    """
+    if check_registry:
+        authority.verify(approval, ctx, now=now)
+    else:
+        authority.verify_signature_and_context(approval, ctx, now=now)

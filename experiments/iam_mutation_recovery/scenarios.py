@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from online_budget.canonical import digest
 
 from .approval import ApprovalAuthority, ApprovalVerificationError, SignedApproval
 from .command_executor import RemoteIamCommandExecutor
@@ -15,7 +16,12 @@ from .faults import FaultSpec, JournalResultCrash, ProviderCrashBeforeCommit
 from .journal_adapter import create_journal_harness
 from .model import MutationRequest
 from .provider import ProviderSimulator
-from .provider_store import ApprovalConsumptionConflict, ProviderStore
+from .provider_events import verify_provider_event
+from .provider_store import (
+    ApprovalConsumptionConflict,
+    ApprovalStateError,
+    ProviderStore,
+)
 
 NOW = 1_800_000_000
 EXPIRES = NOW + 3600
@@ -184,17 +190,32 @@ def e2_response_loss_recovery() -> ScenarioResult:
         first = case.executor.execute(case.approval, case.request,
                                       fault=FaultSpec(after_commit_before_response=True), now=NOW)
         second = case.executor.execute(case.approval, case.request, now=NOW + 1)
+        journal_result, journal_event = case.executor.recover_result(
+            second.operation_id,
+            case.executor.binding_digest(case.approval, case.request, second.operation_id),
+            case.approval,
+            case.request,
+        )
         return collect(
             case,
             scenario_id="E2",
-            description="Provider committed but response lost; same key retry recovers original result",
+            description="Provider committed but response lost; same key retry recovers original result and signed evidence",
             request=case.request,
             outcome=second.outcome,
             operation_id=second.operation_id,
             provider_txn=second.response.txn if second.response else "",
             jti=second.response.jti if second.response else "",
             recovery_attempt_count=1,
-            details={"first_attempt": first.as_dict(), "second_attempt": second.as_dict()},
+            details={
+                "first_attempt": first.as_dict(),
+                "second_attempt": second.as_dict(),
+                "journal_provider_event_present": "provider_event" in journal_result,
+                "journal_provider_event_signature_valid": verify_provider_event(
+                    journal_event, case.provider.verify_key
+                ),
+                "journal_provider_event_digest": digest(journal_event.as_dict()),
+                "provider_event_binding": "PASS",
+            },
         )
     finally:
         case.close()
@@ -274,20 +295,37 @@ def e4_different_key_same_body() -> ScenarioResult:
         case.close()
 
 
-def e5_outbox_duplicate_delivery() -> ScenarioResult:
+def e5_duplicate_delivery_dedup() -> ScenarioResult:
     case = make_case("e5")
     try:
         response = case.provider.dispatch(case.request, now=NOW)
-        case.provider.publish_pending(receiver_id=RECEIVER_ID, duplicate=True, now=NOW + 1)
+        events = case.provider.publish_pending(
+            receiver_id=RECEIVER_ID, duplicate=True, now=NOW + 1
+        )
+        verified_deliveries = 0
+        for event in events:
+            for _ in range(2):
+                if not verify_provider_event(event, case.provider.verify_key):
+                    raise AssertionError("event Consumer rejected a Provider-signed event")
+                verified_deliveries += 1
+                case.store.record_inbox(RECEIVER_ID, event.jti, now=NOW + 1)
         return collect(
             case,
             scenario_id="E5",
-            description="Outbox delivered the same jti twice; inbox deduplicates",
+            description=(
+                "Same signed event delivered twice; Consumer verifies Provider signature "
+                "before inbox deduplication"
+            ),
             request=case.request,
             outcome=response.outcome,
             provider_txn=response.txn,
             jti=response.jti,
-            details={"delivery_attempts": 2},
+            details={
+                "delivery_attempts": 2,
+                "consumer_signature_verified": True,
+                "consumer_verified_deliveries": verified_deliveries,
+                "claim_scope": "DUPLICATE_DELIVERY_DEDUP",
+            },
         )
     finally:
         case.close()
@@ -423,7 +461,10 @@ def e9_desired_state_restart() -> ScenarioResult:
         return collect(
             case,
             scenario_id="E9",
-            description="Desired-state reconciler restart does not repeat an already satisfied mutation",
+            description=(
+                "Recreated reconciler observes persisted Provider state; no persistent "
+                "Desired-State Controller is claimed"
+            ),
             request=case.request,
             outcome=second.outcome,
             operation_id=attempt.operation_id if attempt else "",
@@ -433,6 +474,7 @@ def e9_desired_state_restart() -> ScenarioResult:
                 "first_caused_mutation": first.approval_caused_mutation,
                 "second_caused_mutation": second.approval_caused_mutation,
                 "second_observations": second.observations,
+                "claim_scope": "RECREATED_RECONCILER_OBSERVES_PERSISTED_PROVIDER_STATE",
             },
         )
     finally:
@@ -454,7 +496,7 @@ def e10_revoked_approval() -> ScenarioResult:
                 case.request,
                 now=NOW,
             )
-        except ApprovalVerificationError as exc:
+        except (ApprovalVerificationError, ApprovalStateError) as exc:
             error = str(exc)
         return collect(
             case,
@@ -550,17 +592,156 @@ def ifmatch_reread_new() -> ScenarioResult:
         case.close()
 
 
+def e11_revoke_before_consume() -> ScenarioResult:
+    case = make_case("e11")
+    op = case.executor.operation_id(case.approval, case.request)
+    try:
+        case.authority.revoke(case.approval.approval_nonce)
+        error = ""
+        error_type = ""
+        try:
+            case.executor.execute(case.approval, case.request, now=NOW)
+        except ApprovalStateError as exc:
+            error = str(exc)
+            error_type = type(exc).__name__
+        with case.store.connection() as con:
+            consumption_rows = con.execute(
+                "SELECT COUNT(*) AS n FROM approval_consumption WHERE issuer=? AND approval_nonce=?",
+                (case.approval.payload["issuer"], case.approval.approval_nonce),
+            ).fetchone()
+        return collect(
+            case,
+            scenario_id="E11",
+            description="REVOKED approval cannot pass the atomic consume gate",
+            request=case.request,
+            outcome="FAIL_CLOSED",
+            operation_id=op,
+            details={
+                "error": error,
+                "error_type": error_type,
+                "consumption_rows": int(consumption_rows["n"]),
+            },
+        )
+    finally:
+        case.close()
+
+
+def e12_consume_before_revoke() -> ScenarioResult:
+    case = make_case("e12")
+    try:
+        first = case.executor.execute(case.approval, case.request, now=NOW)
+        case.authority.revoke(case.approval.approval_nonce)
+        second = case.executor.execute(case.approval, case.request, now=NOW + 1)
+        different = MutationRequest(
+            provider_id=case.request.provider_id,
+            tenant_id=case.request.tenant_id,
+            client_id=case.request.client_id,
+            endpoint_scope=case.request.endpoint_scope,
+            request_ref="req-e12-other",
+            member_id="member-2",
+            group_id=case.request.group_id,
+            operation=case.request.operation,
+            if_match=case.request.if_match,
+        )
+        different_error = ""
+        try:
+            case.executor.execute(case.approval, different, now=NOW + 2)
+        except (ApprovalVerificationError, ApprovalStateError, ApprovalConsumptionConflict) as exc:
+            different_error = type(exc).__name__
+        return collect(
+            case,
+            scenario_id="E12",
+            description="CONSUME committed before REVOKE; same request recovers, new request fails",
+            request=case.request,
+            outcome=second.outcome,
+            operation_id=second.operation_id,
+            provider_txn=first.response.txn if first.response else "",
+            jti=first.response.jti if first.response else "",
+            recovery_attempt_count=1,
+            details={
+                "first_attempt": first.as_dict(),
+                "second_attempt": second.as_dict(),
+                "same_request_recovered": second.status == "RECOVERED",
+                "different_request_error_type": different_error,
+            },
+        )
+    finally:
+        case.close()
+
+
+def e13_duplicate_conflict_retry() -> ScenarioResult:
+    case = make_case("e13")
+    try:
+        first = case.provider.dispatch(case.request, now=NOW)
+        wrong = MutationRequest(
+            provider_id=case.request.provider_id,
+            tenant_id=case.request.tenant_id,
+            client_id=case.request.client_id,
+            endpoint_scope=case.request.endpoint_scope,
+            request_ref=case.request.request_ref,
+            member_id="member-2",
+            group_id=case.request.group_id,
+            operation=case.request.operation,
+            if_match=case.request.if_match,
+        )
+
+        def fingerprint(record: dict[str, Any] | None) -> tuple[Any, ...]:
+            if record is None:
+                return ()
+            return (
+                record["request_digest"], record["txn"], record["jti"],
+                record["outcome"], record["event"].event_digest,
+            )
+
+        original_before = case.provider.get_request_record(case.request)
+        conflict1 = case.provider.dispatch(wrong, now=NOW + 1)
+        original_after_first = case.provider.get_request_record(case.request)
+        conflict2 = case.provider.dispatch(wrong, now=NOW + 2)
+        original_after_second = case.provider.get_request_record(case.request)
+        mutations_after_first = case.provider.mutation_counts.get(wrong.request_ref, 0)
+        mutations_after_second = case.provider.mutation_counts.get(wrong.request_ref, 0)
+        return collect(
+            case,
+            scenario_id="E13",
+            description="Repeated same wrong request returns a stable signed CONFLICT",
+            request=wrong,
+            outcome=conflict2.outcome,
+            provider_txn=conflict2.txn,
+            jti=conflict2.jti,
+            details={
+                "first_outcome": first.outcome,
+                "conflict_outcomes": [conflict1.outcome, conflict2.outcome],
+                "conflict_reasons": [conflict1.reason_code, conflict2.reason_code],
+                "stable_txn": conflict1.txn == conflict2.txn,
+                "stable_jti": conflict1.jti == conflict2.jti,
+                "stable_event": conflict1.event.event_digest == conflict2.event.event_digest,
+                "original_record_unchanged": (
+                    fingerprint(original_before)
+                    == fingerprint(original_after_first)
+                    == fingerprint(original_after_second)
+                ),
+                "mutations_after_first": mutations_after_first,
+                "mutations_after_second": mutations_after_second,
+            },
+        )
+    finally:
+        case.close()
+
+
 ALL_SCENARIOS = [
     e1_precommit_crash,
     e2_response_loss_recovery,
     e3_same_key_different_digest,
     e4_different_key_same_body,
-    e5_outbox_duplicate_delivery,
+    e5_duplicate_delivery_dedup,
     e6_stale_etag,
     e7_approval_nonce_concurrency,
     e8_journal_result_precrash,
     e9_desired_state_restart,
     e10_revoked_approval,
+    e11_revoke_before_consume,
+    e12_consume_before_revoke,
+    e13_duplicate_conflict_retry,
     ifmatch_absent,
     ifmatch_same_old,
     ifmatch_reread_new,

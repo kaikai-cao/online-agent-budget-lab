@@ -20,6 +20,10 @@ class ApprovalConsumptionConflict(ApprovalStateError):
     pass
 
 
+class ApprovalNotActiveError(ApprovalStateError):
+    pass
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -216,9 +220,17 @@ class ProviderStore:
             if cur.rowcount != 1:
                 raise ApprovalStateError("approval not found for revocation")
 
-    def consume_approval(self, *, issuer: str, approval_nonce: str, operation_id: str,
-                         request_ref: str, request_digest: str, created_at: int) -> bool:
-        """Atomically consume a nonce; same request recovery is allowed, different request is rejected."""
+    def consume_approval(self, *, issuer: str, approval_nonce: str, approval_digest: str,
+                         operation_id: str, request_ref: str, request_digest: str,
+                         created_at: int) -> bool:
+        """Linearize approval status validation and nonce consumption in one write transaction.
+
+        Linearization rule:
+        - An existing consumption for the same operation/request is a recovery path and is
+          allowed even if the approval was revoked afterwards.
+        - Otherwise the approval must still be ACTIVE with the exact registered digest.
+        - A different request for the same nonce is always rejected.
+        """
         with self.transaction() as con:
             row = con.execute(
                 "SELECT operation_id, request_ref, request_digest FROM approval_consumption WHERE issuer=? AND approval_nonce=?",
@@ -232,6 +244,19 @@ class ProviderStore:
                         f"approval nonce already consumed by a different request: {existing!r}"
                     )
                 return False
+
+            approval = con.execute(
+                "SELECT status, approval_digest FROM approvals WHERE issuer=? AND approval_nonce=?",
+                (issuer, approval_nonce),
+            ).fetchone()
+            if approval is None:
+                raise ApprovalStateError("approval not registered for consumption")
+            if approval["approval_digest"] != approval_digest:
+                raise ApprovalStateError("approval registry digest mismatch during consumption")
+            if approval["status"] != "ACTIVE":
+                raise ApprovalNotActiveError(
+                    f"approval registry status is {approval['status']} during consumption"
+                )
             try:
                 con.execute(
                     """INSERT INTO approval_consumption
@@ -269,6 +294,16 @@ class ProviderStore:
             "version_after": row["version_after"],
             "created_at": row["created_at"],
         }
+
+    def get_event_by_jti(self, con: sqlite3.Connection, jti: str) -> ProviderEvent | None:
+        row = con.execute(
+            "SELECT payload_json, signature_b64 FROM event_outbox WHERE jti=?", (jti,)
+        ).fetchone()
+        if row is None:
+            return None
+        return ProviderEvent.from_dict(
+            {"payload": json.loads(row["payload_json"]), "signature_b64": row["signature_b64"]}
+        )
 
     def insert_request_record(self, con: sqlite3.Connection, request: MutationRequest,
                               *, txn: str, event: ProviderEvent, result: Mapping[str, Any],

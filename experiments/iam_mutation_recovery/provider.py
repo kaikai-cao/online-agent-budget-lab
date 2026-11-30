@@ -63,6 +63,10 @@ class ProviderSimulator:
         jti = canonical_digest("iam-provider-event-v1", {**basis, "outcome": outcome})
         return txn, jti
 
+    def expected_txn_and_jti(self, request: MutationRequest, outcome: str) -> tuple[str, str]:
+        """Public deterministic expectation used by independent evidence verification."""
+        return self._txn_and_jti(request, outcome)
+
     def _event(self, *, request: MutationRequest, txn: str, jti: str, outcome: str,
                reason_code: str, version_before: str, version_after: str,
                result: Mapping[str, Any], timestamp: int) -> ProviderEvent:
@@ -70,6 +74,9 @@ class ProviderSimulator:
         payload = {
             "event_type": event_type,
             "provider_id": self.provider_id,
+            "tenant_id": request.tenant_id,
+            "client_id": request.client_id,
+            "endpoint_scope": request.endpoint_scope,
             "request_ref": request.request_ref,
             "request_digest": request.request_digest,
             "txn": txn,
@@ -114,6 +121,12 @@ class ProviderSimulator:
             if existing is not None:
                 if existing["request_digest"] != request.request_digest:
                     txn, jti = self._txn_and_jti(request, "CONFLICT")
+                    prior_conflict = self.store.get_event_by_jti(con, jti)
+                    if prior_conflict is not None:
+                        return self._response(
+                            request=request, txn=txn, event=prior_conflict,
+                            result=dict(prior_conflict.payload["result"]),
+                        )
                     result = {
                         "outcome": "CONFLICT",
                         "reason_code": "REQUEST_DIGEST_MISMATCH",
@@ -231,9 +244,8 @@ class ProviderSimulator:
         timestamp = int(time.time()) if now is None else int(now)
         events = self.store.pending_events()
         for event in events:
-            self.store.record_inbox(receiver_id, event.jti, now=timestamp)
-            if duplicate:
-                self.store.record_inbox(receiver_id, event.jti, now=timestamp)
+            # The publisher only marks an event as delivered.  Inbox insertion belongs to
+            # an actual event Consumer that verifies the Provider signature first.
             self.store.mark_published(event.jti)
             self.publish_count += 1
         return events

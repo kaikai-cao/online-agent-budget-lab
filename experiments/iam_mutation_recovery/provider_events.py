@@ -9,7 +9,8 @@ from online_budget.canonical import b64encode, canonical_json_bytes, digest, ver
 
 EVENT_FIELDS = frozenset(
     {
-        "event_type", "provider_id", "request_ref", "request_digest", "txn", "jti",
+        "event_type", "provider_id", "tenant_id", "client_id", "endpoint_scope",
+        "request_ref", "request_digest", "txn", "jti",
         "outcome", "reason_code", "version_before", "version_after", "timestamp",
         "operation", "member_id", "group_id", "result",
     }

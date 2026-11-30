@@ -28,11 +28,13 @@ class ProviderSemanticsTests(unittest.TestCase):
         self.assertEqual(result.final_group_members, ["member-1"])
         self.assertEqual(result.state_mutation_count, 0)
 
-    def test_e5_outbox_duplicate_delivery_is_deduplicated(self) -> None:
-        result = sc.e5_outbox_duplicate_delivery()
+    def test_e5_duplicate_delivery_is_deduplicated(self) -> None:
+        result = sc.e5_duplicate_delivery_dedup()
         self.assertEqual(result.outcome, "APPLIED")
         self.assertEqual(result.outbox_publish_count, 1)
         self.assertEqual(result.inbox_process_count, 1)
+        self.assertTrue(result.details["consumer_signature_verified"])
+        self.assertEqual(result.details["consumer_verified_deliveries"], 2)
 
     def test_e6_stale_etag_conflicts_without_mutation(self) -> None:
         result = sc.e6_stale_etag()
