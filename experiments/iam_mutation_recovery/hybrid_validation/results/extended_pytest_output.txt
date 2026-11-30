@@ -1,0 +1,26 @@
+﻿...................................................... [ 14%]
+...........................s............................................ [ 32%]
+.........sss..............ssss..............................ss...... [ 50%]
+....................sss...........s [ 59%]
+sssssssssssssssssssssssss.......................ssssssssssssssssssssssss [ 78%]
+s........................................... [ 90%]
+......................................                                [100%]
+============================== warnings summary ===============================
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_concurrency.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_registration.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_replay.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_transition.py)
+    class TestProofVerifier:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+319 passed, 64 skipped, 4 warnings, 90 subtests passed in 76.01s (0:01:16)

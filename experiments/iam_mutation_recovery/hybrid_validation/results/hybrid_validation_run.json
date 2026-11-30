@@ -1,0 +1,369 @@
+{
+  "schema_version": "s5-2-e3-hybrid-validation-evidence-v1",
+  "generated_at": "2026-11-30T09:31:21.837441+00:00",
+  "overall": "PASS",
+  "acceptance": {
+    "STATIC_BOUNDARY_PASS": "PASS",
+    "H1_NO_EXECUTION_EVIDENCE": "PASS",
+    "H2_SINGLE_EXECUTOR_PATH": "PASS",
+    "H2_EVIDENCE_BOUND": "PASS",
+    "H3_ORIGINAL_INSTANCE_RECOVERY": "PASS",
+    "H3_NO_SECOND_MUTATION": "PASS",
+    "H4_STALE_REJECTED": "PASS",
+    "H4_FRESH_EXECUTES": "PASS",
+    "CAUSAL_METRICS_SEPARATE": "PASS"
+  },
+  "boundary": {
+    "all_pass": true,
+    "checks": {
+      "RECONCILER_NO_DIRECT_PROVIDER_DISPATCH": true,
+      "RECONCILER_READS_STATE": true,
+      "RECONCILER_CONSTRUCTS_REQUEST": true,
+      "RECONCILER_CALLS_COMMAND_EXECUTOR": true,
+      "EXECUTOR_VERIFIES_APPROVAL": true,
+      "EXECUTOR_CONSUMES_NONCE": true,
+      "EXECUTOR_WRITES_JOURNAL_INTENT": true,
+      "EXECUTOR_DISPATCHES_PROVIDER": true,
+      "EXECUTOR_VERIFIES_PROVIDER_EVIDENCE": true,
+      "EXECUTOR_WRITES_JOURNAL_RESULT": true
+    },
+    "desired_state_source": "D:\\Research\\online-agent-budget-lab-s5-2-e1\\experiments\\iam_mutation_recovery\\desired_state.py",
+    "call_chain": [
+      "DesiredStateReconciler.reconcile",
+      "RemoteIamCommandExecutor.execute",
+      "VerifyApprovalBeforeDispatch",
+      "ProviderStore.consume_approval",
+      "journal.append_intent",
+      "ProviderSimulator.dispatch",
+      "VerifyProviderEvidenceForRequest",
+      "journal.append_result"
+    ],
+    "scope_note": "scenarios.py contains direct Provider dispatch for Provider-level fault experiments; those are not target mutations and are not used by Hybrid target execution."
+  },
+  "external_drift": {
+    "request_ref": "req-e3-h4-external",
+    "operation": "AddMember",
+    "outcome": "APPLIED",
+    "etag_before": "\"v1\"",
+    "etag_after": "\"v2\"",
+    "via_provider_dispatch": true,
+    "direct_db_write": false
+  },
+  "records": [
+    {
+      "scenario": "H1",
+      "phase": "TARGET_SATISFIED",
+      "case_id": "s5e1-e3-h1-egne6_hl",
+      "outcome": "TARGET_ALREADY_SATISFIED",
+      "target_satisfied": true,
+      "approval_caused_mutation": false,
+      "approval_consumed": false,
+      "approval_status": "ACTIVE",
+      "provider_dispatch": 0,
+      "state_mutation": 0,
+      "journal_intent": 0,
+      "journal_result": 0,
+      "provider_evidence": false,
+      "provider_event_digest": "",
+      "provider_txn": "",
+      "provider_jti": "",
+      "executor_calls": [],
+      "dispatch_stacks": [],
+      "all_dispatches_via_executor": true,
+      "etag_before": "\"v2\"",
+      "etag_after": "\"v2\"",
+      "members_before": [
+        "member-1"
+      ],
+      "members_after": [
+        "member-1"
+      ],
+      "error_type": "",
+      "error_message": "",
+      "details": {
+        "reconciler_observations": 1
+      }
+    },
+    {
+      "scenario": "H2",
+      "phase": "TARGET_UNSATISFIED",
+      "case_id": "s5e1-e3-h2-_6jg6tn0",
+      "outcome": "APPLIED",
+      "target_satisfied": true,
+      "approval_caused_mutation": true,
+      "approval_consumed": true,
+      "approval_status": "ACTIVE",
+      "provider_dispatch": 1,
+      "state_mutation": 1,
+      "journal_intent": 1,
+      "journal_result": 1,
+      "provider_evidence": true,
+      "provider_event_digest": "sha256:6acba50138ff11c1f27a7b988272c7dde4fabed2eac9a581c88f2f8b80e8a27c",
+      "provider_txn": "sha256:b2f4d98a3a16c3a5366507d67c9ea9aac96666913c3f12149379545b9e05003f",
+      "provider_jti": "sha256:408e6a98845ceea23c026249296c9130718b15e6070933f37fb0f9b1fdb702af",
+      "executor_calls": [
+        {
+          "approval_nonce": "nonce-e3-h2",
+          "request_ref": "req-e3-h2",
+          "request_digest": "sha256:ab4fad0e71a7b417bd51e8fb6e4573036162504c34cd08701446fbfe88c86a09"
+        }
+      ],
+      "dispatch_stacks": [
+        {
+          "request_ref": "req-e3-h2",
+          "stack_tail": [
+            "execute",
+            "wrapped_execute",
+            "reconcile",
+            "run_h2",
+            "run_all",
+            "write_results",
+            "<module>",
+            "_run_code",
+            "_run_module_as_main"
+          ],
+          "has_execute_frame": true
+        }
+      ],
+      "all_dispatches_via_executor": true,
+      "etag_before": "\"v1\"",
+      "etag_after": "\"v2\"",
+      "members_before": [],
+      "members_after": [
+        "member-1"
+      ],
+      "error_type": "",
+      "error_message": "",
+      "details": {
+        "attempt_status": "SUCCEEDED"
+      }
+    },
+    {
+      "scenario": "H3",
+      "phase": "RESPONSE_LOST_RECOVERY",
+      "case_id": "s5e1-e3-h3-eq6wxnhk",
+      "outcome": "APPLIED",
+      "target_satisfied": true,
+      "approval_caused_mutation": true,
+      "approval_consumed": true,
+      "approval_status": "ACTIVE",
+      "provider_dispatch": 2,
+      "state_mutation": 1,
+      "journal_intent": 1,
+      "journal_result": 1,
+      "provider_evidence": true,
+      "provider_event_digest": "sha256:b3b1695303636efb442c415f75536237fd2654b8dbdf79f483e98f00272a491a",
+      "provider_txn": "sha256:b657f4ce0add8af9810e10c6bc2037c6714616e908ec66e562715eaa2350a778",
+      "provider_jti": "sha256:1e0eb86239a002ba2013b6a6ec7f0510754e4c12e1aa6ef5ea96ce739ad7b040",
+      "executor_calls": [
+        {
+          "approval_nonce": "nonce-e3-h3",
+          "request_ref": "req-e3-h3",
+          "request_digest": "sha256:6b95cc4aa1c624536dd29abd7ae23a91836286b41ec5c3a7515ad6e92d3701e8"
+        },
+        {
+          "approval_nonce": "nonce-e3-h3",
+          "request_ref": "req-e3-h3",
+          "request_digest": "sha256:6b95cc4aa1c624536dd29abd7ae23a91836286b41ec5c3a7515ad6e92d3701e8"
+        }
+      ],
+      "dispatch_stacks": [
+        {
+          "request_ref": "req-e3-h3",
+          "stack_tail": [
+            "execute",
+            "wrapped_execute",
+            "reconcile",
+            "run_h3",
+            "run_all",
+            "write_results",
+            "<module>",
+            "_run_code",
+            "_run_module_as_main"
+          ],
+          "has_execute_frame": true
+        },
+        {
+          "request_ref": "req-e3-h3",
+          "stack_tail": [
+            "execute",
+            "wrapped_execute",
+            "run_h3",
+            "run_all",
+            "write_results",
+            "<module>",
+            "_run_code",
+            "_run_module_as_main"
+          ],
+          "has_execute_frame": true
+        }
+      ],
+      "all_dispatches_via_executor": true,
+      "etag_before": "\"v1\"",
+      "etag_after": "\"v2\"",
+      "members_before": [],
+      "members_after": [
+        "member-1"
+      ],
+      "error_type": "",
+      "error_message": "",
+      "details": {
+        "first_outcome": "UNKNOWN",
+        "retry_status": "SUCCEEDED",
+        "observation_outcome": "TARGET_ALREADY_SATISFIED",
+        "journal_intent_reused_same_operation": true,
+        "second_state_mutation_created": false
+      }
+    },
+    {
+      "scenario": "H4",
+      "phase": "STALE_APPROVAL_REJECTED",
+      "case_id": "s5e1-e3-h4-p7hu311k",
+      "outcome": "FAIL_CLOSED",
+      "target_satisfied": false,
+      "approval_caused_mutation": false,
+      "approval_consumed": false,
+      "approval_status": "ACTIVE",
+      "provider_dispatch": 0,
+      "state_mutation": 0,
+      "journal_intent": 0,
+      "journal_result": 0,
+      "provider_evidence": false,
+      "provider_event_digest": "",
+      "provider_txn": "",
+      "provider_jti": "",
+      "executor_calls": [
+        {
+          "approval_nonce": "nonce-e3-h4",
+          "request_ref": "req-e3-h4-original",
+          "request_digest": "sha256:16992dc02de75b6728bb28d3daf24549ef2b79827edb5dcf2d19113a4d568a44"
+        }
+      ],
+      "dispatch_stacks": [],
+      "all_dispatches_via_executor": true,
+      "etag_before": "\"v2\"",
+      "etag_after": "\"v2\"",
+      "members_before": [
+        "external-actor"
+      ],
+      "members_after": [
+        "external-actor"
+      ],
+      "error_type": "ApprovalVerificationError",
+      "error_message": "approval request_digest mismatch",
+      "details": {
+        "external_ref": "req-e3-h4-external"
+      }
+    },
+    {
+      "scenario": "H4",
+      "phase": "FRESH_APPROVAL_EXECUTED",
+      "case_id": "s5e1-e3-h4-p7hu311k",
+      "outcome": "APPLIED",
+      "target_satisfied": true,
+      "approval_caused_mutation": true,
+      "approval_consumed": true,
+      "approval_status": "ACTIVE",
+      "provider_dispatch": 1,
+      "state_mutation": 1,
+      "journal_intent": 1,
+      "journal_result": 1,
+      "provider_evidence": true,
+      "provider_event_digest": "sha256:23043c60eb271ad179cab2fccf075b96ea6221430f51b13359d2e0c12e04e005",
+      "provider_txn": "sha256:c3b3bfb808439dcc1880239602f3e45ee3de17a787b1aac9c0f32647c7d6055d",
+      "provider_jti": "sha256:02f38a268d288a590783becec85f093aba9c7544e1af00038d342e1c4a70360d",
+      "executor_calls": [
+        {
+          "approval_nonce": "nonce-e3-h4-fresh",
+          "request_ref": "req-e3-h4-fresh",
+          "request_digest": "sha256:1f4a25e5e6e41918c390589c630a14ac10789140ff0ce86a0e4d92b4d3489b27"
+        }
+      ],
+      "dispatch_stacks": [
+        {
+          "request_ref": "req-e3-h4-fresh",
+          "stack_tail": [
+            "execute",
+            "wrapped_execute",
+            "reconcile",
+            "run_h4",
+            "run_all",
+            "write_results",
+            "<module>",
+            "_run_code",
+            "_run_module_as_main"
+          ],
+          "has_execute_frame": true
+        }
+      ],
+      "all_dispatches_via_executor": true,
+      "etag_before": "\"v2\"",
+      "etag_after": "\"v3\"",
+      "members_before": [
+        "external-actor"
+      ],
+      "members_after": [
+        "external-actor",
+        "member-1"
+      ],
+      "error_type": "",
+      "error_message": "",
+      "details": {
+        "fresh_nonce": "nonce-e3-h4-fresh"
+      }
+    }
+  ],
+  "test_commands": [
+    {
+      "name": "hybrid_validation_tests",
+      "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/hybrid_validation/test_hybrid_validation.py -q",
+      "exit_code": 0,
+      "result": "6 passed",
+      "log_file": "hybrid_tests_output.txt"
+    },
+    {
+      "name": "e2_comparison_tests",
+      "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/fair_comparison/tests/test_fair_comparison.py -q",
+      "exit_code": 0,
+      "result": "8 passed",
+      "log_file": "e2_tests_output.txt"
+    },
+    {
+      "name": "e2_1_lifecycle_tests",
+      "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/approval_lifecycle/test_approval_lifecycle.py -q",
+      "exit_code": 0,
+      "result": "5 passed",
+      "log_file": "e2_1_tests_output.txt"
+    },
+    {
+      "name": "iam_mutation_recovery_tests",
+      "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/tests -q",
+      "exit_code": 0,
+      "result": "32 passed",
+      "log_file": "iam_tests_output.txt"
+    },
+    {
+      "name": "core_full_suite",
+      "command": "PYTHONPATH=src python -m unittest discover -s tests -v",
+      "exit_code": 0,
+      "result": "Ran 312 tests; OK (skipped=64)",
+      "log_file": "core_suite_output.txt"
+    },
+    {
+      "name": "extended_pytest_all_experiments",
+      "command": "PYTHONPATH=src python -m pytest -q --ignore=experiments/d11_1_quota_relation",
+      "exit_code": 0,
+      "result": "319 passed, 64 skipped, 4 warnings, 90 subtests passed",
+      "log_file": "extended_pytest_output.txt"
+    }
+  ],
+  "boundaries": [
+    "The source audit is read-only; no production executor or reconciler was rewritten.",
+    "Test-only instrumentation wraps executor.execute and provider.dispatch to record call paths.",
+    "H1 and H4 verify the Hybrid call boundary rather than duplicating E.2.1 assertions.",
+    "H3 keeps the E.1 command recovery protocol and checks its reconciliation boundary; it does not claim a new recovery protocol.",
+    "Target satisfaction, approval consumption, Provider dispatch, state mutation, Journal INTENT/RESULT, provider evidence and approval-caused mutation are separate metrics.",
+    "No ZKP/Halo2/Groth16, new Provider type, multi-tenant extension, performance optimization or new literature review is added.",
+    "The extended pytest command was green in this run; E.2.1 previously recorded Windows SQLite concurrency flakes, which were not reproduced here and were not handled by deleting or skipping tests."
+  ]
+}

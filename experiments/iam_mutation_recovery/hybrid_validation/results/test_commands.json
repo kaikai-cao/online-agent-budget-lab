@@ -1,0 +1,44 @@
+[
+  {
+    "name": "hybrid_validation_tests",
+    "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/hybrid_validation/test_hybrid_validation.py -q",
+    "exit_code": 0,
+    "result": "6 passed",
+    "log_file": "hybrid_tests_output.txt"
+  },
+  {
+    "name": "e2_comparison_tests",
+    "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/fair_comparison/tests/test_fair_comparison.py -q",
+    "exit_code": 0,
+    "result": "8 passed",
+    "log_file": "e2_tests_output.txt"
+  },
+  {
+    "name": "e2_1_lifecycle_tests",
+    "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/approval_lifecycle/test_approval_lifecycle.py -q",
+    "exit_code": 0,
+    "result": "5 passed",
+    "log_file": "e2_1_tests_output.txt"
+  },
+  {
+    "name": "iam_mutation_recovery_tests",
+    "command": "PYTHONPATH=src python -m pytest experiments/iam_mutation_recovery/tests -q",
+    "exit_code": 0,
+    "result": "32 passed",
+    "log_file": "iam_tests_output.txt"
+  },
+  {
+    "name": "core_full_suite",
+    "command": "PYTHONPATH=src python -m unittest discover -s tests -v",
+    "exit_code": 0,
+    "result": "Ran 312 tests; OK (skipped=64)",
+    "log_file": "core_suite_output.txt"
+  },
+  {
+    "name": "extended_pytest_all_experiments",
+    "command": "PYTHONPATH=src python -m pytest -q --ignore=experiments/d11_1_quota_relation",
+    "exit_code": 0,
+    "result": "319 passed, 64 skipped, 4 warnings, 90 subtests passed",
+    "log_file": "extended_pytest_output.txt"
+  }
+]
