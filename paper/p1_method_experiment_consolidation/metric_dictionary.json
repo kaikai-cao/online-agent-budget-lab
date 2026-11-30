@@ -1,0 +1,106 @@
+{
+  "schema_version": "paper-p1-metric-dictionary-v1",
+  "purpose": "Unify metrics across E.1-E.3 without collapsing causal distinctions or treating test repetitions as independent samples.",
+  "sentinel_values": {
+    "NOT_MEASURED": "The source run did not record this quantity; never replace with zero.",
+    "NOT_APPLICABLE": "The scenario does not define this quantity; not an absence of evidence.",
+    "NOT_PRESENT": "The scenario expected no such evidence and none was observed.",
+    "VERIFIED": "A signed Provider event was recovered and re-verified in this run.",
+    "MIXED": "The aggregate row contains multiple observed values; see notes for counts."
+  },
+  "sample_kind_values": {
+    "COMPONENT_SCENARIO": "One component-level fault or evidence scenario; not an independent architecture comparison sample.",
+    "AGGREGATE_REPEATED_TRIALS": "An aggregate of repeated trials inside one test; sample_count is the trial count, but trials are not independent architecture samples.",
+    "INDEPENDENT_PAIRED_SAMPLE": "One independent sample from the E.2 paired comparison.",
+    "LIFECYCLE_STAGE": "One stage in a single lifecycle case from E.2.1.",
+    "HYBRID_SCENARIO": "One scenario in the E.3 Hybrid boundary validation."
+  },
+  "metrics": [
+    {
+      "name": "target_satisfied",
+      "definition": "Whether the desired membership predicate holds for the target member and group at the observation point.",
+      "unit": "boolean",
+      "allowed_values": ["TRUE", "FALSE", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "Target satisfaction only describes the final state predicate. It does not identify which operation caused the state, whether an approval was consumed, or whether evidence was produced."
+    },
+    {
+      "name": "approval_consumed",
+      "definition": "Whether the approval nonce has a row in the approval_consumption ledger.",
+      "unit": "boolean",
+      "allowed_values": ["TRUE", "FALSE", "MIXED", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "The approval registry status may remain ACTIVE after consumption. Consumption is represented by the consumption ledger, not by the registry status field."
+    },
+    {
+      "name": "approval_caused_mutation",
+      "definition": "Whether the concrete mutation observed in the scenario was caused by the approval and request instance under measurement.",
+      "unit": "boolean",
+      "allowed_values": ["TRUE", "FALSE", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "Do not infer this from target_satisfied. A target may be satisfied before execution, by an external actor, or by a previously committed operation."
+    },
+    {
+      "name": "provider_dispatch",
+      "definition": "Number of calls to ProviderSimulator.dispatch for the request instance under measurement.",
+      "unit": "count",
+      "allowed_values": ["nonnegative integer", "MIXED", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "A dispatch may end in APPLIED, NO_CHANGE, CONFLICT, REJECTED, or a recovered response; it is not itself a state mutation."
+    },
+    {
+      "name": "state_mutation",
+      "definition": "Number of committed changes to the Provider group-membership state for the measured request instance.",
+      "unit": "count",
+      "allowed_values": ["nonnegative integer", "MIXED", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "NO_CHANGE and CONFLICT do not mutate state. A recovered dispatch should not increment this count again."
+    },
+    {
+      "name": "journal_intent",
+      "definition": "Number of Journal INTENT entries for the measured operation instance.",
+      "unit": "count",
+      "allowed_values": ["0", "1", "MIXED", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "The journal adapter stores at most one INTENT per operation_id. A command retry reuses the same INTENT rather than creating a second one."
+    },
+    {
+      "name": "journal_result",
+      "definition": "Number of Journal RESULT entries for the measured operation instance.",
+      "unit": "count",
+      "allowed_values": ["0", "1", "MIXED", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "Desired-State observation can satisfy the target without creating a RESULT. Such a result is not evidence that the original approval caused a state change."
+    },
+    {
+      "name": "provider_evidence",
+      "definition": "Whether a Provider-signed event was recovered and re-verified against the request, approval, txn, jti, outcome, version and event type for this instance.",
+      "unit": "categorical",
+      "allowed_values": ["VERIFIED", "NOT_PRESENT", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "A signed but unbound event is not sufficient. Verification requires both signature validity and semantic field binding."
+    },
+    {
+      "name": "recovery_outcome",
+      "definition": "How a faulted operation concluded after retry or observation.",
+      "unit": "categorical",
+      "allowed_values": [
+        "RECOVERED_ORIGINAL_RESULT",
+        "STATE_SATISFIED_WITHOUT_ORIGINAL_JOURNAL_RESULT",
+        "RETRIED_NO_DUPLICATE_MUTATION",
+        "REJECTED_OR_CONFLICT",
+        "NO_COMMIT_NO_RECOVERY",
+        "NOT_APPLICABLE",
+        "NOT_MEASURED"
+      ],
+      "caveat": "A state-observation path that sees the target already satisfied is not equivalent to recovering the original operation result and evidence."
+    },
+    {
+      "name": "duplicate_mutation",
+      "definition": "Whether more than one committed state mutation was observed for the measured instance.",
+      "unit": "boolean",
+      "allowed_values": ["TRUE", "FALSE", "NOT_MEASURED", "NOT_APPLICABLE"],
+      "caveat": "Derived from state_mutation count. Multiple dispatches with one mutation are at-least-once delivery plus idempotent mutation, not duplicate mutation."
+    }
+  ],
+  "normalization_rules": [
+    "Keep the original stage identifier and source file path in every normalized row.",
+    "Do not merge component-level test scenarios with independent paired comparison samples.",
+    "Do not fill missing source fields with zero; use NOT_MEASURED.",
+    "Do not treat unit-test counts, pytest counts, or 20 race rounds as independent architecture samples.",
+    "Preserve command, desired-state, and hybrid rows as distinct architectural evidence classes.",
+    "Target satisfaction, approval consumption, causal mutation, dispatch, mutation, journal, evidence, and recovery are reported separately."
+  ]
+}
