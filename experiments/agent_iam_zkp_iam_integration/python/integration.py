@@ -262,7 +262,7 @@ def issue_proof(case: Case, *, request: MutationRequest | None = None,
 def authorize(case: Case, *, request: MutationRequest | None = None,
               proof: ZkProofRecord | None = None,
               submitted_public: Mapping[str, str] | None = None,
-              skip_consume: bool = False) -> dict[str, Any]:
+              verify_only: bool = False) -> dict[str, Any]:
     req = request or case.request
     prf = proof or ZkProofRecord(
         proof_hex=case.zk_proof_hex, proof_bytes=case.zk_proof_bytes,
@@ -272,7 +272,6 @@ def authorize(case: Case, *, request: MutationRequest | None = None,
     operation_id = case.executor.operation_id(case.approval, req)
     binding_digest = case.executor.binding_digest(case.approval, req, operation_id)
     payload = {
-        "db_path": str(case.nullifier_db),
         "anchor": case.zk_anchor,
         "credential": prf.credential,
         "context": credential_context(case, req),
@@ -281,10 +280,15 @@ def authorize(case: Case, *, request: MutationRequest | None = None,
         "operation_id": operation_id,
         "binding_digest": binding_digest,
         "created_at": NOW,
-        "now": NOW,
-        "skip_consume": skip_consume,
     }
-    return zk_gate.authorize_anchor(payload, case.verifier_config_path)
+    if verify_only:
+        return zk_gate.verify_anchor_gate(payload, case.verifier_config_path, now=NOW)
+    return zk_gate.authorize_anchor(
+        payload,
+        case.verifier_config_path,
+        nullifier_db=case.nullifier_db,
+        now=NOW,
+    )
 
 
 def execute_attempt(case: Case, *, fault: FaultSpec | None = None,

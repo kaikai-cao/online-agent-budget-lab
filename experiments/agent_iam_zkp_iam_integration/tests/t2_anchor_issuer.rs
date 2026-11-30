@@ -529,19 +529,12 @@ fn t2_c01_valid_anchor_verifies() {
 #[test]
 fn t2_c02_anchor_signature_forged_rejected() {
     let mut env = Env::new();
-    let attacker = AnchorIssuer::generate(&mut OsRng);
-    env.anchor = issue_anchor(
-        &attacker,
-        &env.anchor_trust,
-        &env.aa_trust,
-        &env.approval,
-        &env.credential,
-        &env.ctx,
-        NOW,
-        EXPIRES,
-        NOW,
-    )
-    .unwrap();
+    let attacker = SigningKey::generate(&mut OsRng);
+    env.anchor.signature = hex::encode(
+        attacker
+            .sign(&env.anchor.signing_bytes().unwrap())
+            .to_bytes(),
+    );
     assert!(env.verify().is_err());
 }
 
@@ -576,18 +569,9 @@ fn t2_c03_unknown_anchor_issuer_rejected() {
 #[test]
 fn t2_c04_expired_anchor_rejected() {
     let mut env = Env::new();
-    env.anchor = issue_anchor(
-        &env.issuer,
-        &env.anchor_trust,
-        &env.aa_trust,
-        &env.approval,
-        &env.credential,
-        &env.ctx,
-        NOW - 10,
-        NOW,
-        NOW,
-    )
-    .unwrap();
+    env.anchor.expires_at = NOW;
+    let key = SigningKey::from_bytes(&env.issuer.signing_key_bytes());
+    env.anchor.signature = hex::encode(key.sign(&env.anchor.signing_bytes().unwrap()).to_bytes());
     assert!(env.verify().is_err());
 }
 
@@ -834,17 +818,23 @@ impl CliEnv {
         )["credential"]
             .clone();
         let anchor = run(
-            &["anchor-issue"],
+            &[
+                "--anchor-issuer-config",
+                anchor_trust.to_str().unwrap(),
+                "--aa-trust-config",
+                aa_trust.to_str().unwrap(),
+                "--anchor-secret",
+                anchor_secret.to_str().unwrap(),
+                "--now",
+                "1800000000",
+                "anchor-issue",
+            ],
             &json!({
                 "approval": approval,
                 "credential": credential,
                 "context": context,
-                "anchor_secret_path": anchor_secret.to_string_lossy(),
-                "anchor_config_path": anchor_trust.to_string_lossy(),
-                "aa_trust_config_path": aa_trust.to_string_lossy(),
                 "issued_at": NOW,
                 "expires_at": EXPIRES,
-                "now": NOW,
             }),
         )["anchor"]
             .clone();
@@ -874,9 +864,8 @@ impl CliEnv {
         }
     }
 
-    fn gate(&self, extra: &Value) -> Value {
-        let mut payload = json!({
-            "db_path": self.db.to_string_lossy(),
+    fn base_payload(&self) -> Value {
+        json!({
             "anchor": self.anchor,
             "credential": self.credential,
             "context": self.context,
@@ -885,19 +874,48 @@ impl CliEnv {
             "operation_id": "op-t2",
             "binding_digest": "bind-t2",
             "created_at": NOW,
-            "now": NOW,
-            "skip_consume": true,
-        });
+        })
+    }
+
+    fn gate(&self, extra: &Value) -> Value {
+        let mut payload = self.base_payload();
         if let (Some(obj), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
             for (k, v) in extra_obj {
-                obj.insert(k.clone(), v.clone());
+                if k != "db_path" && k != "now" && k != "skip_consume" {
+                    obj.insert(k.clone(), v.clone());
+                }
             }
         }
         run_raw(
             &[
                 "--verifier-config",
                 self.config.to_str().unwrap(),
+                "--nullifier-db",
+                self.db.to_str().unwrap(),
+                "--now",
+                "1800000000",
                 "gate-anchor",
+            ],
+            &payload,
+        )
+    }
+
+    fn verify(&self, extra: &Value) -> Value {
+        let mut payload = self.base_payload();
+        if let (Some(obj), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
+            for (k, v) in extra_obj {
+                if k != "db_path" && k != "now" && k != "skip_consume" {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        run_raw(
+            &[
+                "--verifier-config",
+                self.config.to_str().unwrap(),
+                "--now",
+                "1800000000",
+                "verify-anchor",
             ],
             &payload,
         )
@@ -907,7 +925,7 @@ impl CliEnv {
 #[test]
 fn t2_d01_real_groth16_valid_anchor_gate_accepts() {
     let env = CliEnv::new();
-    let result = env.gate(&json!({}));
+    let result = env.verify(&json!({}));
     assert_eq!(result["ok"], json!(true));
     assert_eq!(result["result"]["decision"], json!("ACCEPT_VERIFY_ONLY"));
 }
@@ -957,30 +975,24 @@ fn t2_d04_two_operations_compete_for_one_nullifier() {
 fn t2_d05_injected_trust_config_path_is_ignored() {
     let env = CliEnv::new();
     let result =
-        env.gate(&json!({"trust_config_path": "attacker.json", "vk_path": "attacker.bin"}));
+        env.verify(&json!({"trust_config_path": "attacker.json", "vk_path": "attacker.bin"}));
     assert_eq!(result["result"]["decision"], json!("ACCEPT_VERIFY_ONLY"));
 }
 
 #[test]
 fn t2_d06_anchor_missing_is_rejected() {
     let env = CliEnv::new();
-    let mut payload = json!({
-        "db_path": env.db.to_string_lossy(),
-        "credential": env.credential,
-        "context": env.context,
-        "submitted_public": env.proof["public_inputs"],
-        "proof_hex": env.proof["proof_hex"],
-        "operation_id": "op-t2",
-        "binding_digest": "bind-t2",
-        "created_at": NOW,
-        "now": NOW,
-        "skip_consume": true,
-    });
+    let payload = env.base_payload();
+    let mut payload = payload;
     payload.as_object_mut().unwrap().remove("anchor");
     let out = run_raw(
         &[
             "--verifier-config",
             env.config.to_str().unwrap(),
+            "--nullifier-db",
+            env.db.to_str().unwrap(),
+            "--now",
+            "1800000000",
             "gate-anchor",
         ],
         &payload,

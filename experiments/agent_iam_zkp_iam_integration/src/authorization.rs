@@ -372,10 +372,11 @@ fn anchor_decision(error: &AnchorError) -> &'static str {
 /// This preserves the T1.1 `gate-credential` path for regression while adding
 /// a strict final path where IAM Approval, AA Credential, Anchor and Groth16
 /// public inputs must all agree.
-pub fn run_gate_with_anchor(
+fn run_gate_with_anchor_inner(
     config: &VerifierConfig,
-    store: &NullifierStore,
+    store: Option<&NullifierStore>,
     input: &AnchorGateInput,
+    allow_verify_only: bool,
 ) -> Result<GateResult, String> {
     let t0 = Instant::now();
     let t_map = Instant::now();
@@ -475,7 +476,7 @@ pub fn run_gate_with_anchor(
         });
     }
 
-    if input.skip_consume {
+    if input.skip_consume && allow_verify_only {
         return Ok(GateResult {
             decision: "ACCEPT_VERIFY_ONLY".to_string(),
             proof_valid: true,
@@ -486,10 +487,11 @@ pub fn run_gate_with_anchor(
             store_ms: 0,
             anchor_ms,
             total_ms: t0.elapsed().as_millis(),
-            detail: "anchor + credential + proof accepted; nullifier persistence skipped"
-                .to_string(),
+            detail: "anchor + credential + proof accepted; verify-only path".to_string(),
         });
     }
+    let store =
+        store.ok_or_else(|| "nullifier store is required for the execution gate".to_string())?;
 
     let t_store = Instant::now();
     let consume = store.consume(&ConsumeRequest {
@@ -521,4 +523,23 @@ pub fn run_gate_with_anchor(
         total_ms: t0.elapsed().as_millis(),
         detail: "anchor, AA credential and proof verified; nullifier consumed".to_string(),
     })
+}
+
+/// Execution gate: verification followed by mandatory nullifier consumption.
+pub fn run_gate_with_anchor(
+    config: &VerifierConfig,
+    store: &NullifierStore,
+    input: &AnchorGateInput,
+) -> Result<GateResult, String> {
+    run_gate_with_anchor_inner(config, Some(store), input, false)
+}
+
+/// Benchmark-only gate: same verification, no nullifier store and no consume.
+pub fn verify_gate_with_anchor(
+    config: &VerifierConfig,
+    input: &AnchorGateInput,
+) -> Result<GateResult, String> {
+    let mut verify_only = input.clone();
+    verify_only.skip_consume = true;
+    run_gate_with_anchor_inner(config, None, &verify_only, true)
 }

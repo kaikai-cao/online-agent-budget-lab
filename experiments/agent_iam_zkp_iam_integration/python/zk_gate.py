@@ -12,7 +12,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 INTEGRATION_ROOT = Path(__file__).resolve().parents[1]
 ZKBIN = INTEGRATION_ROOT / "target" / "release" / "zkcli.exe"
@@ -46,12 +46,14 @@ def _invoke(
     payload: Mapping[str, Any],
     *,
     verifier_config: Path | None = None,
+    startup_args: Sequence[str] = (),
 ) -> dict[str, Any]:
     if not ZKBIN.exists():
         raise ZkCliError(f"zkcli binary not found: {ZKBIN}")
     args = [str(ZKBIN)]
     if verifier_config is not None:
         args.extend(["--verifier-config", str(verifier_config)])
+    args.extend(startup_args)
     args.append(command)
     proc = subprocess.run(
         args,
@@ -182,19 +184,27 @@ def anchor_issue(
     expires_at: int,
     now: int,
 ) -> dict[str, Any]:
+    # T2.1: trust roots, signing key, and clock are startup-pinned. Request
+    # bodies no longer carry those values.
     out = _invoke(
         "anchor-issue",
         {
             "approval": dict(approval),
             "credential": dict(credential),
             "context": dict(context),
-            "anchor_secret_path": str(anchor_secret_path),
-            "anchor_config_path": str(anchor_config_path),
-            "aa_trust_config_path": str(aa_trust_config_path),
             "issued_at": issued_at,
             "expires_at": expires_at,
-            "now": now,
         },
+        startup_args=[
+            "--anchor-issuer-config",
+            str(anchor_config_path),
+            "--aa-trust-config",
+            str(aa_trust_config_path),
+            "--anchor-secret",
+            str(anchor_secret_path),
+            "--now",
+            str(now),
+        ],
     )
     return dict(out["anchor"])
 
@@ -243,11 +253,32 @@ def authorize_credential(
 def authorize_anchor(
     payload: Mapping[str, Any],
     verifier_config_path: Path,
+    *,
+    nullifier_db: Path,
+    now: int,
 ) -> dict[str, Any]:
+    # T2.1: normal gate consumes through a startup-pinned SQLite store and a
+    # trusted clock; request db_path/now/skip_consume are ignored by the CLI.
     return _invoke(
         "gate-anchor",
         dict(payload),
         verifier_config=verifier_config_path,
+        startup_args=["--nullifier-db", str(nullifier_db), "--now", str(now)],
+    )["result"]
+
+
+def verify_anchor_gate(
+    payload: Mapping[str, Any],
+    verifier_config_path: Path,
+    *,
+    now: int,
+) -> dict[str, Any]:
+    """Benchmark-only verification; never consumes a nullifier."""
+    return _invoke(
+        "verify-anchor",
+        dict(payload),
+        verifier_config=verifier_config_path,
+        startup_args=["--now", str(now)],
     )["result"]
 
 

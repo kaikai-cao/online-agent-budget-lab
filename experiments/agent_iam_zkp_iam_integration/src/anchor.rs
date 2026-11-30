@@ -52,6 +52,10 @@ pub enum AnchorError {
     ConfigDomain,
     ConfigSchema,
     ConfigDigest,
+    AnchorKeypairMismatch,
+    AnchorIssueTime,
+    AnchorExpiryRange,
+    AnchorExpiryBound,
     Canonical(CanonicalError),
     PublicKeyHex,
     PublicKeyLength,
@@ -249,6 +253,18 @@ impl AnchorIssuer {
             signing_key: SigningKey::from_bytes(bytes),
         })
     }
+
+    /// Bind the signing key to the startup-pinned issuer identity and public key.
+    pub fn matches_config(&self, config: &AnchorIssuerConfig) -> Result<(), AnchorError> {
+        if self.issuer_id() != config.anchor_issuer_id || self.key_id() != config.anchor_key_id {
+            return Err(AnchorError::AnchorIssuer);
+        }
+        let expected = config.anchor_verifying_key()?;
+        if expected.to_bytes() != self.verifying_key().to_bytes() {
+            return Err(AnchorError::AnchorKeypairMismatch);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -371,12 +387,12 @@ fn validate_approval_shape(approval: &SignedApprovalView) -> Result<(), AnchorEr
     Ok(())
 }
 
-pub fn verify_approval(
+pub fn verify_approval_detailed(
     approval: &SignedApprovalView,
     config: &AnchorIssuerConfig,
     ctx: &CredentialContext,
     now: i64,
-) -> Result<String, AnchorError> {
+) -> Result<(String, i64, i64), AnchorError> {
     validate_approval_shape(approval)?;
     let issuer = payload_str(&approval.payload, "issuer")?;
     if issuer != config.approval_issuer_id {
@@ -426,7 +442,16 @@ pub fn verify_approval(
     if digest != ctx.approval_digest {
         return Err(AnchorError::ApprovalDigestMismatch);
     }
-    Ok(digest)
+    Ok((digest, issued_at, expires_at))
+}
+
+pub fn verify_approval(
+    approval: &SignedApprovalView,
+    config: &AnchorIssuerConfig,
+    ctx: &CredentialContext,
+    now: i64,
+) -> Result<String, AnchorError> {
+    Ok(verify_approval_detailed(approval, config, ctx, now)?.0)
 }
 
 pub fn credential_digest(credential: &PublicAttributeCredential) -> Result<String, AnchorError> {
@@ -457,13 +482,30 @@ pub fn issue_anchor(
     expires_at: i64,
     now: i64,
 ) -> Result<ApprovalAnchor, AnchorError> {
-    let approval_digest = verify_approval(approval, config, ctx, now)?;
+    issuer.matches_config(config)?;
+    let (approval_digest, approval_issued_at, approval_expires_at) =
+        verify_approval_detailed(approval, config, ctx, now)?;
     let aa_vk = aa_trust
         .verifying_key()
         .map_err(|_| AnchorError::CredentialSignature)?;
     verify_signature(credential, &aa_vk, &aa_trust.aa_key_id)
         .map_err(|_| AnchorError::CredentialSignature)?;
     verify_context(credential, ctx, now).map_err(|_| AnchorError::CredentialContext)?;
+
+    if issued_at > now || expires_at <= now {
+        return Err(AnchorError::AnchorIssueTime);
+    }
+    if expires_at <= issued_at {
+        return Err(AnchorError::AnchorExpiryRange);
+    }
+    let valid_from = approval_issued_at.max(credential.issued_at);
+    let valid_until = approval_expires_at.min(credential.expires_at);
+    if issued_at < valid_from || issued_at >= valid_until {
+        return Err(AnchorError::AnchorIssueTime);
+    }
+    if expires_at > valid_until {
+        return Err(AnchorError::AnchorExpiryBound);
+    }
 
     if approval_digest != credential.approval_digest || approval_digest != ctx.approval_digest {
         return Err(AnchorError::ApprovalDigestMismatch);
@@ -554,6 +596,9 @@ pub fn verify_anchor(
         .verify(&signed, &signature)
         .map_err(|_| AnchorError::AnchorSignatureInvalid)?;
     if now < anchor.issued_at || now >= anchor.expires_at {
+        return Err(AnchorError::AnchorTime);
+    }
+    if anchor.issued_at < credential.issued_at || anchor.expires_at > credential.expires_at {
         return Err(AnchorError::AnchorTime);
     }
     if anchor.approval_issuer != trust.approval_issuer_id

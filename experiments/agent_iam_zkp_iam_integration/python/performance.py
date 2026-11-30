@@ -60,7 +60,7 @@ def _measure_path_b_or_c(with_nullifier: bool) -> dict[str, Any]:
         ix.issue_proof(case)
         t_all = time.perf_counter()
         t_gate = time.perf_counter()
-        gate = ix.authorize(case, skip_consume=not with_nullifier)
+        gate = ix.authorize(case, verify_only=not with_nullifier)
         gate_wall_ms = (time.perf_counter() - t_gate) * 1000
         attempt = ix.execute_attempt(case) if gate["decision"] in {"ACCEPT_FIRST", "ACCEPT_VERIFY_ONLY"} else None
         total_ms = (time.perf_counter() - t_all) * 1000
@@ -120,7 +120,7 @@ def crypto_benchmark(repeats: int = 3) -> dict[str, Any]:
         proof = ix.issue_proof(case)
         prove_ms = (time.perf_counter() - t_prove) * 1000
         for i in range(repeats):
-            g = ix.authorize(case, skip_consume=True)
+            g = ix.authorize(case, verify_only=True)
             rows.append({
                 "repeat": i,
                 "setup_ms": round(setup_ms, 3),

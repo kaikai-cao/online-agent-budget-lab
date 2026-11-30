@@ -1,31 +1,41 @@
-# P2.2.1-T2 — Independent Anchor Issuer Integration
+# P2.2.1-T2.1 — Anchor Issuer & Verifier Runtime Trust-Boundary Closure
 
 ## 0. 结论
 
 ```text
-T2_OVERALL             = PASS
-RUST_TESTS             = 110 passed / 0 failed（T1/T1.1 71 + T2-A/B/C/D 39）
+T2_1_OVERALL           = PASS
+RUST_TESTS             = 132 passed / 0 failed（T1/T1.1 基线 71 + T2 39 + T2.1 22）
 SCENARIOS              = 10/10 passed
 VERIFIER_TRUST_ROOT    = PINNED_BY_CLI_CONFIG
-AA_PROVER_BOUNDARY     = SEPARATE_CLI_PROCESSES
-HOLDER_SECRET_BOUNDARY = HOLDER_SIDE_GENERATED
-TENANT_REGISTRY        = JOINT_KEY
+ANCHOR_TRUST_ARGS      = PINNED_BY_CLI_STARTUP
+ANCHOR_KEYPAIR_BINDING = PASS
+TRUSTED_TIME_SOURCE    = CLI_STARTUP_CLOCK
+REQUEST_PATH_INJECTION = IGNORED
+REQUEST_TIME_INJECTION = IGNORED
+ANCHOR_VALIDITY_BOUND  = MIN(APPROVAL_EXPIRY, CREDENTIAL_EXPIRY)
+NULLIFIER_DB           = PINNED_BY_CLI_STARTUP
+EXECUTION_GATE_CONSUME = MANDATORY
+VERIFY_ONLY_PATH       = SEPARATE_BENCHMARK_ONLY
 REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）
 APPROVAL_SIGNATURE     = VERIFIED_BY_AISSUER
 ANCHOR_ISSUER          = INDEPENDENT_ED25519
 TRUSTED_APPROVAL_ANCHOR= ACHIEVED_IN_EXPERIMENT
+P2_2_1_T2_1            = PASS（实验范围）
 PAPER_GO               = NO
 PRODUCTION_GO          = NO
 SECURITY_CLAIM_GO      = NO
 ```
 
-P2.2.1-T2 增加独立 Anchor Issuer：它验证原始 IAM Approval Ed25519 签名与
-AA Attribute Credential 签名，确认二者属于同一审批实例，然后签发绑定五个
-Groth16 public inputs 的最终 Anchor。Verifier 从固定 Trust Config 加载 Anchor
-Issuer 公钥，先验 Anchor，再验 Groth16，最后消费 nullifier。P2.1.1 电路未改。
+P2.2.1-T2.1 只修复 T2 独立审查发现的运行时信任边界：Anchor Issuer 的
+config/trust/secret 不再由普通请求 stdin 决定；Anchor 私钥派生公钥必须与
+启动配置固定公钥一致；当前时间由可信 CLI 启动参数/系统时钟提供，普通请求不能回拨；
+Anchor 有效期被限制在 Approval 与 Credential 有效期内；Verifier 的 nullifier DB
+由启动参数固定，普通 Gate 必须消费，verify-only 仅作为独立 benchmark 路径。
+P2.1.1 电路、IAM 原始 14 字段协议和 T2 冻结提交均未改动。
 
-结论成立有明确前提：Trust Config 是 harness 控制的本地实验配置；
-Anchor Issuer 是独立 CLI 进程和独立密钥，但不是生产 PKI、硬件隔离或形式化安全证明。
+结论成立有明确前提：`config_digest` 仍是本地实验 self-digest，不是独立签名的信任锚；
+CLI 进程拆分不是 OS/容器/硬件隔离；Credential 仍公开 tenant/request 上下文。
+不声称生产 PKI、形式化 soundness / ZK / 匿名性或普遍性能优势。
 
 ## 1. 字段映射（IAM 请求 -> P2.1.1 电路）
 
@@ -50,10 +60,13 @@ Anchor Issuer 是独立 CLI 进程和独立密钥，但不是生产 PKI、硬件
 ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence -> Journal RESULT -> Receipt
 ```
 
-T2 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥、Anchor Issuer 公钥与 Groth16 VK；
-② 验 Anchor 签名/时间/issuer 并逐字段对齐 Credential、Approval digest 与五个公开输入；
-③ 验 AA 凭证签名与上下文；④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；
-⑥ 才调用 `RemoteIamCommandExecutor.execute()`。请求中的 trust_config_path/vk_path 被忽略。
+T2.1 门禁顺序严格为：① 从 CLI 启动参数固定 `--verifier-config`、`--anchor-issuer-config`、
+`--aa-trust-config`、`--anchor-secret`、`--nullifier-db` 与可信 `--now`；
+② 启动即校验 Anchor 私钥派生公钥与配置固定公钥一致；③ 验 Anchor 签名/时间/issuer 并逐字段对齐
+Credential、Approval digest 与五个公开输入；④ 验 AA 凭证签名与上下文；
+⑤ 调用 P2.1.1 Groth16 verify；⑥ 仅在 proof 有效后消费固定 SQLite nullifier；
+⑦ 才调用 `RemoteIamCommandExecutor.execute()`。请求中的 config/trust/secret/db 路径、`now`、
+`skip_consume` 均被忽略；verify-only 只走独立 benchmark 命令，不进入执行 Gate。
 因此门禁拒绝时 Provider 不会收到请求。
 
 Journal RESULT 中保存完整 Provider 签名事件，`recover_result()` 重新验证
@@ -86,19 +99,19 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 
 | 路径 | 指标 | 中位数 | min | max | n |
 |---|---|---:|---:|---:|---:|
-| A 原始 IAM | A_total | 64.76 ms | 63.163 ms | 101.209 ms | 10 |
-| B Groth16 门禁 wall | B_gate_wall | 29.971 ms | 29.146 ms | 30.668 ms | 10 |
-| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 3.0 ms | 3.0 ms | 10 |
-| B Anchor 签发（含 CLI 启动） | B_anchor_issue | 18.53 ms | 18.038 ms | 19.39 ms | 10 |
-| B Anchor 验签 | B_anchor_verify | 2.0 ms | 2.0 ms | 3.0 ms | 10 |
-| C 完整门禁 wall | C_gate_wall | 38.932 ms | 35.367 ms | 60.909 ms | 10 |
-| C 纯 Groth16 verify | C_groth16_verify | 3.5 ms | 3.0 ms | 4.0 ms | 10 |
-| C Anchor 签发（含 CLI 启动） | C_anchor_issue | 18.345 ms | 17.845 ms | 19.191 ms | 10 |
-| C Anchor 验签 | C_anchor_verify | 2.0 ms | 2.0 ms | 3.0 ms | 10 |
-| C nullifier store | C_nullifier_store | 8.5 ms | 5.0 ms | 30.0 ms | 10 |
+| A 原始 IAM | A_total | 89.326 ms | 81.967 ms | 102.94 ms | 10 |
+| B Groth16 门禁 wall | B_gate_wall | 36.96 ms | 35.84 ms | 39.823 ms | 10 |
+| B 纯 Groth16 verify | B_groth16_verify | 4.0 ms | 4.0 ms | 4.0 ms | 10 |
+| B Anchor 签发（含 CLI 启动） | B_anchor_issue | 27.96 ms | 26.929 ms | 29.132 ms | 10 |
+| B Anchor 验签 | B_anchor_verify | 4.0 ms | 3.0 ms | 4.0 ms | 10 |
+| C 完整门禁 wall | C_gate_wall | 46.409 ms | 43.72 ms | 47.799 ms | 10 |
+| C 纯 Groth16 verify | C_groth16_verify | 4.0 ms | 4.0 ms | 4.0 ms | 10 |
+| C Anchor 签发（含 CLI 启动） | C_anchor_issue | 27.761 ms | 27.164 ms | 29.335 ms | 10 |
+| C Anchor 验签 | C_anchor_verify | 3.0 ms | 3.0 ms | 3.0 ms | 10 |
+| C nullifier store | C_nullifier_store | 6.5 ms | 6.0 ms | 7.0 ms | 10 |
 
-密码学原语：setup 135.584 ms，prove 696.589 ms（含 CLI 进程启动），
-verify 3 ms，proof 192 bytes。
+密码学原语：setup 155.263 ms，prove 847.37 ms（含 CLI 进程启动），
+verify 4 ms，proof 192 bytes。
 
 口径声明：B/C 的 gate wall 时间包含 Rust CLI 进程启动开销，这是桥接的真实成本，
 不能等同于纯 Groth16 verify 成本；因此本阶段不声明任何普遍性能优势。
@@ -109,7 +122,11 @@ verify 3 ms，proof 192 bytes。
   电路只证明这些 Fr 值的 Poseidon 关系。桥接编码可复核，但不是 ZK 证明。
 - **受控 registry 限制**：电路 target ∈ {1,2,3}，只支持 3 个 group；operation 只支持 AddMember/RemoveMember。
 - **审批签名在 Anchor Issuer 验证**：使用原始 IAM 14 字段 payload 的规范 JSON 字节和可信公钥验 Ed25519；签名验证未进电路。
-- **信任配置是本地实验配置**：固定路径来自 harness，配置含 self-digest；不是生产 PKI，能改配置与证据的管理员仍可替换信任根。
+- **信任配置是本地实验配置**：固定路径来自 CLI 启动参数，配置含 self-digest；不是独立签名信任锚，也不是生产 PKI。
+- **Anchor Issuer 启动边界**：config/trust/secret 由启动参数固定；私钥派生公钥与配置固定公钥必须一致；请求侧同名路径被忽略。
+- **时间边界**：`now` 来自 CLI 启动参数或系统时钟，普通请求字段不能回拨；Anchor 签发与验证使用可信时间。
+- **有效期包含**：Anchor 签发时间必须在 Approval/Credential 有效期内，过期不晚于二者最早过期；Verifier 用可信时间复核。
+- **Gate 消费边界**：nullifier DB 由启动参数固定；普通 Gate 强制 consume，请求 `skip_consume` 被忽略；verify-only 是独立 benchmark 命令。
 - **AA/Prover 隔离是 CLI 进程级**：AA 私钥只在 aa-issue 进程读取；prove 进程只读取公开 Credential 与两个私有 handle。
 - **联合键修复**：registry 以 (tenant_id, member_id) 精确匹配；跨 tenant 同名 member 不回退，不匹配返回同一 UnknownSubject。
 - **ZKP 不是 Provider 执行证明**：Provider evidence 仍是独立信任来源；本原型不把 VerifyAuth 解释为执行成功。
@@ -126,8 +143,8 @@ verify 3 ms，proof 192 bytes。
    其原像绑定不在电路内证明。
 2. **与审批实例/操作摘要/执行证据正确绑定？** 在实验范围内成立：T1–T8 显示字段替换、proof 挪用均在
    dispatch 前被拒；Journal/Receipt/ProviderEvidence 交叉绑定通过。
-3. **额外开销？** 纯 verify 中位数 3 ms、nullifier store 5–6 ms；含 CLI 进程启动的门禁 wall 32–38 ms；
-   不声明普遍性能优势。
+3. **额外开销？** 纯 verify、nullifier store 与门禁 wall 的中位数见第 4 节原始样本；
+   gate wall 含 CLI 进程启动开销，不声明普遍性能优势。
 4. **故障恢复中保持授权实例一致性？** 成立：T6/T7/C2 证明同一实例可恢复同一操作且不产生第二次 mutation。
 5. **相对原始 IAM 的收益与代价？** 收益：私有属性策略证明、实例级不可挪用（nullifier 绑定 operation_id+binding_digest）、
    可复核字段映射；代价：门禁延迟、受控 registry 限制、SHA-256 编码在电路外、桥接复杂度上升。
@@ -135,7 +152,8 @@ verify 3 ms，proof 192 bytes。
 ## 7. 阶段判断与下一步
 
 ```text
-P2_2_1_T2                = PASS（实验范围；非论文/生产/形式化安全结论）
-TRUSTED_APPROVAL_ANCHOR  = ACHIEVED_IN_EXPERIMENT
+P2_2_1_T2_1             = PASS（实验范围；非论文/生产/形式化安全结论）
+ANCHOR_RUNTIME_BOUNDARY = CLOSED_IN_EXPERIMENT
+TRUSTED_APPROVAL_ANCHOR = ACHIEVED_IN_EXPERIMENT
 NEXT = 等待用户独立审查；未经审查不得进入 T3
 ```

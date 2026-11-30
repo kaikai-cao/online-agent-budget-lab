@@ -1,10 +1,10 @@
 {
   "schema": "p2-2-groth16-iam-execution-link-v1",
-  "generated_at": "2026-11-30T13:42:52.214013+00:00",
+  "generated_at": "2026-11-30T14:29:47.675361+00:00",
   "overall": "PASS",
   "rust_tests": {
     "exit_code": 0,
-    "ok_result_lines": 11,
+    "ok_result_lines": 12,
     "failure_markers": 0,
     "passed": true
   },
@@ -15,7 +15,7 @@
       "gate_decision": "ACCEPT_FIRST",
       "gate_field_binding_ok": true,
       "gate_verify_ms": 3,
-      "gate_store_ms": 14,
+      "gate_store_ms": 6,
       "attempt_status": "SUCCEEDED",
       "outcome": "APPLIED",
       "counts": {
@@ -32,18 +32,18 @@
       "audit": {
         "journal_result_present": true,
         "receipt_verified": true,
-        "provider_event_digest": "sha256:2d099d8bd33934f4e2cb6132950f43764dc94ce1b1f81fb4e069919a75d514dc",
+        "provider_event_digest": "sha256:b6380a535751010f9fbc6c0cd4a8ef6e30fc0fcfb2ea6b8a498bcd32e6621096",
         "provider_event_request_ref": "req-t1",
         "provider_event_request_digest": "sha256:c77c793c9cb3d320b86a947cc181a73a81c2a1378eacde3626a434806410b552",
-        "journal_operation_id": "sha256:52f251180645c04bc86ad674e03884e18937e8e85e372f649745c338a0b8e6c0",
-        "journal_binding_digest": "sha256:b282b0129d79c22141e5a32a9a0784e3c8f28a6857b433bff5af788a5655bf96",
+        "journal_operation_id": "sha256:a9841fef3edb83adb9a41ca62b84bc82cf3ba476459ffa83a024294bd660a20b",
+        "journal_binding_digest": "sha256:4ab726edc590006b2c56bf53a8cce2800d17ebbdf0146ddd56c173729669281a",
         "nullifier_row": {
-          "approval_id": "43996112585271406704380848978620276519883878382797955873729564672254942383028",
-          "binding_digest": "sha256:b282b0129d79c22141e5a32a9a0784e3c8f28a6857b433bff5af788a5655bf96",
+          "approval_id": "16115902097559879056872977296089242994711065154262038457779620759245221836346",
+          "binding_digest": "sha256:4ab726edc590006b2c56bf53a8cce2800d17ebbdf0146ddd56c173729669281a",
           "consume_count": 1,
           "created_at": 1800000000,
-          "nullifier": "15682316752659233586769851589380572731390422071346054118839920504653775081321",
-          "operation_id": "sha256:52f251180645c04bc86ad674e03884e18937e8e85e372f649745c338a0b8e6c0",
+          "nullifier": "35121932436403626182208337587076318547050836660517058556430999246696733306618",
+          "operation_id": "sha256:a9841fef3edb83adb9a41ca62b84bc82cf3ba476459ffa83a024294bd660a20b",
           "status": "CONSUMED"
         },
         "nullifier_count": 1,
@@ -132,7 +132,7 @@
       "expected": "RECOVERY_NO_SECOND_MUTATION",
       "gate_decision": "RECOVERY_ALLOWED",
       "gate_field_binding_ok": true,
-      "gate_verify_ms": 3,
+      "gate_verify_ms": 4,
       "gate_store_ms": 5,
       "attempt_status": "RECOVERED",
       "outcome": "APPLIED",
@@ -157,8 +157,8 @@
       "expected": "RECOVERY_AFTER_RESPONSE_LOST",
       "gate_decision": "RECOVERY_ALLOWED",
       "gate_field_binding_ok": true,
-      "gate_verify_ms": 4,
-      "gate_store_ms": 5,
+      "gate_verify_ms": 3,
+      "gate_store_ms": 6,
       "attempt_status": "SUCCEEDED",
       "outcome": "APPLIED",
       "counts": {
@@ -230,7 +230,7 @@
       "A": [
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 63.871,
+          "total_ms": 82.198,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -242,7 +242,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 66.368,
+          "total_ms": 81.967,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -254,7 +254,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 64.43,
+          "total_ms": 89.823,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -266,7 +266,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 101.209,
+          "total_ms": 83.287,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -278,7 +278,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 66.005,
+          "total_ms": 88.562,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -290,7 +290,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 63.832,
+          "total_ms": 88.83,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -302,7 +302,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 65.427,
+          "total_ms": 92.847,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -314,7 +314,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 65.089,
+          "total_ms": 89.852,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -326,7 +326,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 63.44,
+          "total_ms": 102.94,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -338,7 +338,7 @@
         },
         {
           "path": "A_ORIGINAL_IAM",
-          "total_ms": 63.163,
+          "total_ms": 93.423,
           "groth16_verify_ms": null,
           "anchor_issue_ms": null,
           "anchor_verify_ms": null,
@@ -352,13 +352,13 @@
       "B": [
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 106.218,
-          "groth16_verify_ms": 3,
+          "total_ms": 121.216,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.404,
+          "anchor_issue_ms": 28.668,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 30.096,
+          "gate_wall_ms": 36.847,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -369,13 +369,13 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 107.618,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 19.39,
-          "anchor_verify_ms": 2,
+          "total_ms": 123.93,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 29.132,
+          "anchor_verify_ms": 4,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 30.186,
+          "gate_wall_ms": 36.653,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -386,13 +386,13 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 100.197,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 18.649,
-          "anchor_verify_ms": 2,
+          "total_ms": 122.267,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 26.929,
+          "anchor_verify_ms": 4,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 29.277,
+          "gate_wall_ms": 38.175,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -403,30 +403,13 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 107.326,
-          "groth16_verify_ms": 3,
+          "total_ms": 116.886,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.411,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 0,
-          "gate_wall_ms": 30.075,
-          "gate_decision": "ACCEPT_VERIFY_ONLY",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "B_GROTH16_GATE",
-          "total_ms": 136.308,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 3,
-          "anchor_issue_ms": 18.145,
+          "anchor_issue_ms": 27.994,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 30.079,
+          "gate_wall_ms": 37.074,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -437,13 +420,30 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 121.905,
-          "groth16_verify_ms": 3,
+          "total_ms": 121.643,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 27.034,
+          "anchor_verify_ms": 4,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 37.102,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 124.156,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.595,
+          "anchor_issue_ms": 28.096,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 29.866,
+          "gate_wall_ms": 36.242,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -454,13 +454,30 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 119.499,
-          "groth16_verify_ms": 3,
+          "total_ms": 128.049,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 27.927,
+          "anchor_verify_ms": 4,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 39.823,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 121.691,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.465,
+          "anchor_issue_ms": 27.671,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 29.72,
+          "gate_wall_ms": 37.61,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -471,13 +488,13 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 105.756,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 3,
-          "anchor_issue_ms": 18.72,
-          "anchor_verify_ms": 2,
+          "total_ms": 130.771,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 27.873,
+          "anchor_verify_ms": 4,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 29.146,
+          "gate_wall_ms": 35.84,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -488,30 +505,13 @@
         },
         {
           "path": "B_GROTH16_GATE",
-          "total_ms": 107.621,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 18.763,
-          "anchor_verify_ms": 2,
+          "total_ms": 127.678,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 4,
+          "anchor_issue_ms": 28.147,
+          "anchor_verify_ms": 4,
           "nullifier_store_ms": 0,
-          "gate_wall_ms": 30.668,
-          "gate_decision": "ACCEPT_VERIFY_ONLY",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "B_GROTH16_GATE",
-          "total_ms": 238.003,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 18.038,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 0,
-          "gate_wall_ms": 29.741,
+          "gate_wall_ms": 36.474,
           "gate_decision": "ACCEPT_VERIFY_ONLY",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -524,13 +524,30 @@
       "C": [
         {
           "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 99.565,
-          "groth16_verify_ms": 3,
+          "total_ms": 136.685,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.191,
+          "anchor_issue_ms": 28.612,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 7,
+          "gate_wall_ms": 47.052,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 146.36,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 27.164,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 6,
-          "gate_wall_ms": 35.367,
+          "gate_wall_ms": 46.949,
           "gate_decision": "ACCEPT_FIRST",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -541,30 +558,13 @@
         },
         {
           "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 112.604,
+          "total_ms": 127.754,
           "groth16_verify_ms": 4,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 18.363,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 17,
-          "gate_wall_ms": 46.507,
-          "gate_decision": "ACCEPT_FIRST",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 112.972,
-          "groth16_verify_ms": 3,
           "mapping_ms": 3,
-          "anchor_issue_ms": 17.936,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 14,
-          "gate_wall_ms": 44.735,
+          "anchor_issue_ms": 27.821,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 7,
+          "gate_wall_ms": 44.164,
           "gate_decision": "ACCEPT_FIRST",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -575,30 +575,13 @@
         },
         {
           "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 121.195,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 3,
-          "anchor_issue_ms": 18.092,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 14,
-          "gate_wall_ms": 45.336,
-          "gate_decision": "ACCEPT_FIRST",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 261.932,
+          "total_ms": 148.759,
           "groth16_verify_ms": 4,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 19.191,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 30,
-          "gate_wall_ms": 60.909,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 27.7,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 7,
+          "gate_wall_ms": 47.799,
           "gate_decision": "ACCEPT_FIRST",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -609,13 +592,30 @@
         },
         {
           "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 102.932,
-          "groth16_verify_ms": 3,
+          "total_ms": 132.136,
+          "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 18.848,
+          "anchor_issue_ms": 29.335,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 7,
+          "gate_wall_ms": 45.901,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 125.285,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 27.277,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 6,
-          "gate_wall_ms": 36.632,
+          "gate_wall_ms": 43.72,
           "gate_decision": "ACCEPT_FIRST",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -626,64 +626,64 @@
         },
         {
           "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 100.604,
+          "total_ms": 124.005,
           "groth16_verify_ms": 4,
           "mapping_ms": 3,
-          "anchor_issue_ms": 17.845,
-          "anchor_verify_ms": 3,
-          "nullifier_store_ms": 5,
-          "gate_wall_ms": 35.832,
-          "gate_decision": "ACCEPT_FIRST",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 104.599,
-          "groth16_verify_ms": 3,
-          "mapping_ms": 3,
-          "anchor_issue_ms": 18.503,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 11,
-          "gate_wall_ms": 41.232,
-          "gate_decision": "ACCEPT_FIRST",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 101.585,
-          "groth16_verify_ms": 4,
-          "mapping_ms": 2,
-          "anchor_issue_ms": 18.326,
-          "anchor_verify_ms": 2,
-          "nullifier_store_ms": 5,
-          "gate_wall_ms": 36.237,
-          "gate_decision": "ACCEPT_FIRST",
-          "status": "SUCCEEDED",
-          "provider_dispatch": 1,
-          "state_mutation": 1,
-          "final_members": [
-            "member-1"
-          ]
-        },
-        {
-          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
-          "total_ms": 98.473,
-          "groth16_verify_ms": 4,
-          "mapping_ms": 3,
-          "anchor_issue_ms": 18.767,
+          "anchor_issue_ms": 28.014,
           "anchor_verify_ms": 3,
           "nullifier_store_ms": 6,
-          "gate_wall_ms": 36.369,
+          "gate_wall_ms": 44.126,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 132.913,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 27.309,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 7,
+          "gate_wall_ms": 45.061,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 137.801,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 27.547,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 47.129,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 131.819,
+          "groth16_verify_ms": 4,
+          "mapping_ms": 3,
+          "anchor_issue_ms": 28.417,
+          "anchor_verify_ms": 3,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 46.917,
           "gate_decision": "ACCEPT_FIRST",
           "status": "SUCCEEDED",
           "provider_dispatch": 1,
@@ -697,63 +697,63 @@
     "summary": {
       "A_total": {
         "n": 10,
-        "median_ms": 64.76,
-        "min_ms": 63.163,
-        "max_ms": 101.209
+        "median_ms": 89.326,
+        "min_ms": 81.967,
+        "max_ms": 102.94
       },
       "B_gate_wall": {
         "n": 10,
-        "median_ms": 29.971,
-        "min_ms": 29.146,
-        "max_ms": 30.668
+        "median_ms": 36.96,
+        "min_ms": 35.84,
+        "max_ms": 39.823
       },
       "B_groth16_verify": {
+        "n": 10,
+        "median_ms": 4.0,
+        "min_ms": 4.0,
+        "max_ms": 4.0
+      },
+      "B_anchor_issue": {
+        "n": 10,
+        "median_ms": 27.96,
+        "min_ms": 26.929,
+        "max_ms": 29.132
+      },
+      "B_anchor_verify": {
+        "n": 10,
+        "median_ms": 4.0,
+        "min_ms": 3.0,
+        "max_ms": 4.0
+      },
+      "C_gate_wall": {
+        "n": 10,
+        "median_ms": 46.409,
+        "min_ms": 43.72,
+        "max_ms": 47.799
+      },
+      "C_groth16_verify": {
+        "n": 10,
+        "median_ms": 4.0,
+        "min_ms": 4.0,
+        "max_ms": 4.0
+      },
+      "C_anchor_issue": {
+        "n": 10,
+        "median_ms": 27.761,
+        "min_ms": 27.164,
+        "max_ms": 29.335
+      },
+      "C_anchor_verify": {
         "n": 10,
         "median_ms": 3.0,
         "min_ms": 3.0,
         "max_ms": 3.0
       },
-      "B_anchor_issue": {
-        "n": 10,
-        "median_ms": 18.53,
-        "min_ms": 18.038,
-        "max_ms": 19.39
-      },
-      "B_anchor_verify": {
-        "n": 10,
-        "median_ms": 2.0,
-        "min_ms": 2.0,
-        "max_ms": 3.0
-      },
-      "C_gate_wall": {
-        "n": 10,
-        "median_ms": 38.932,
-        "min_ms": 35.367,
-        "max_ms": 60.909
-      },
-      "C_groth16_verify": {
-        "n": 10,
-        "median_ms": 3.5,
-        "min_ms": 3.0,
-        "max_ms": 4.0
-      },
-      "C_anchor_issue": {
-        "n": 10,
-        "median_ms": 18.345,
-        "min_ms": 17.845,
-        "max_ms": 19.191
-      },
-      "C_anchor_verify": {
-        "n": 10,
-        "median_ms": 2.0,
-        "min_ms": 2.0,
-        "max_ms": 3.0
-      },
       "C_nullifier_store": {
         "n": 10,
-        "median_ms": 8.5,
-        "min_ms": 5.0,
-        "max_ms": 30.0
+        "median_ms": 6.5,
+        "min_ms": 6.0,
+        "max_ms": 7.0
       }
     },
     "notes": [
@@ -770,28 +770,28 @@
     "rows": [
       {
         "repeat": 0,
-        "setup_ms": 135.584,
-        "prove_ms": 696.589,
-        "verify_ms": 3,
-        "mapping_ms": 3,
+        "setup_ms": 155.263,
+        "prove_ms": 847.37,
+        "verify_ms": 4,
+        "mapping_ms": 4,
         "proof_bytes": 192,
         "gate_decision": "ACCEPT_VERIFY_ONLY"
       },
       {
         "repeat": 1,
-        "setup_ms": 135.584,
-        "prove_ms": 696.589,
-        "verify_ms": 3,
+        "setup_ms": 155.263,
+        "prove_ms": 847.37,
+        "verify_ms": 4,
         "mapping_ms": 3,
         "proof_bytes": 192,
         "gate_decision": "ACCEPT_VERIFY_ONLY"
       },
       {
         "repeat": 2,
-        "setup_ms": 135.584,
-        "prove_ms": 696.589,
-        "verify_ms": 3,
-        "mapping_ms": 2,
+        "setup_ms": 155.263,
+        "prove_ms": 847.37,
+        "verify_ms": 4,
+        "mapping_ms": 3,
         "proof_bytes": 192,
         "gate_decision": "ACCEPT_VERIFY_ONLY"
       }

@@ -18,6 +18,10 @@
 //!
 //! T1.1: trust config path and Groth16 VK path are command-line trusted inputs
 //! supplied by the harness, never ordinary request fields.
+//!
+//! T2.1: Anchor Issuer config/trust/secret, Verifier nullifier DB, and the
+//! optional harness clock override are also startup parameters. Ordinary
+//! stdin requests cannot replace them or skip nullifier consumption.
 
 use agent_iam_zkp::prover::{prove, setup};
 use agent_iam_zkp::relation::{approval_id, valid_witness};
@@ -27,8 +31,8 @@ use agent_iam_zkp_iam_integration::anchor::{
 use agent_iam_zkp_iam_integration::attribute_authority::{parse_commitment, AttributeAuthority};
 use agent_iam_zkp_iam_integration::attribute_credential::CredentialContext;
 use agent_iam_zkp_iam_integration::authorization::{
-    load_vk, run_gate, run_gate_with_anchor, run_gate_with_credential, AnchorGateInput,
-    CredentialGateInput, GateInput,
+    load_vk, run_gate, run_gate_with_anchor, run_gate_with_credential, verify_gate_with_anchor,
+    AnchorGateInput, CredentialGateInput, GateInput,
 };
 use agent_iam_zkp_iam_integration::bridge::{
     build_witness_and_public, MappingInput, PublicInputsView,
@@ -49,6 +53,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn read_input() -> Result<Value, String> {
     let mut buf = String::new();
@@ -62,26 +67,68 @@ fn err_value(msg: &str) -> Value {
     json!({"ok": false, "error": msg})
 }
 
-fn main() {
+#[derive(Default)]
+struct Startup {
+    verifier_config: Option<PathBuf>,
+    anchor_issuer_config: Option<PathBuf>,
+    aa_trust_config: Option<PathBuf>,
+    anchor_secret: Option<PathBuf>,
+    nullifier_db: Option<PathBuf>,
+    now: Option<i64>,
+}
+
+fn parse_startup() -> Result<(Startup, Option<String>), String> {
     let mut args = std::env::args().skip(1);
-    let mut verifier_config_path: Option<PathBuf> = None;
-    let mut command: Option<String> = None;
+    let mut startup = Startup::default();
+    let mut command = None;
     while let Some(arg) = args.next() {
-        if arg == "--verifier-config" {
-            match args.next() {
-                Some(path) => verifier_config_path = Some(PathBuf::from(path)),
-                None => {
-                    println!("{}", err_value("--verifier-config needs a path"));
-                    return;
-                }
+        match arg.as_str() {
+            "--verifier-config" => {
+                let raw = args.next().ok_or("--verifier-config needs a path")?;
+                startup.verifier_config = Some(PathBuf::from(raw));
             }
-        } else {
-            command = Some(arg);
-            break;
+            "--anchor-issuer-config" => {
+                let raw = args.next().ok_or("--anchor-issuer-config needs a path")?;
+                startup.anchor_issuer_config = Some(PathBuf::from(raw));
+            }
+            "--aa-trust-config" => {
+                let raw = args.next().ok_or("--aa-trust-config needs a path")?;
+                startup.aa_trust_config = Some(PathBuf::from(raw));
+            }
+            "--anchor-secret" => {
+                let raw = args.next().ok_or("--anchor-secret needs a path")?;
+                startup.anchor_secret = Some(PathBuf::from(raw));
+            }
+            "--nullifier-db" => {
+                let raw = args.next().ok_or("--nullifier-db needs a path")?;
+                startup.nullifier_db = Some(PathBuf::from(raw));
+            }
+            "--now" => {
+                let raw = args.next().ok_or("--now needs an integer")?;
+                startup.now = Some(
+                    raw.parse::<i64>()
+                        .map_err(|e| format!("--now must be an integer: {e}"))?,
+                );
+            }
+            _ => {
+                command = Some(arg);
+                break;
+            }
         }
     }
+    Ok((startup, command))
+}
+
+fn main() {
+    let (startup, command) = match parse_startup() {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            println!("{}", err_value(&e));
+            return;
+        }
+    };
     let result = match command.as_deref() {
-        Some(cmd) => dispatch(cmd, verifier_config_path.as_deref()),
+        Some(cmd) => dispatch(cmd, &startup),
         None => Err("missing command".to_string()),
     };
     match result {
@@ -152,7 +199,25 @@ fn trusted_config_path(path: Option<&Path>) -> Result<&Path, String> {
     path.ok_or_else(|| "verifier config must be supplied via --verifier-config".to_string())
 }
 
-fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value, String> {
+fn required_startup_path<'a>(path: Option<&'a Path>, flag: &str) -> Result<&'a Path, String> {
+    path.ok_or_else(|| format!("{flag} must be supplied as a trusted startup argument"))
+}
+
+fn trusted_now(override_now: Option<i64>) -> Result<i64, String> {
+    match override_now {
+        Some(now) if now > 0 => Ok(now),
+        Some(_) => Err("--now must be positive".to_string()),
+        None => {
+            let secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| format!("system clock: {e}"))?
+                .as_secs();
+            i64::try_from(secs).map_err(|_| "system clock out of range".to_string())
+        }
+    }
+}
+
+fn dispatch(command: &str, startup: &Startup) -> Result<Value, String> {
     let input = read_input()?;
     match command {
         "map" => {
@@ -378,19 +443,29 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
                 .map_err(|e| format!("credential: {e}"))?;
             let approval: SignedApprovalView = serde_json::from_value(input["approval"].clone())
                 .map_err(|e| format!("iam approval: {e}"))?;
-            let anchor_trust_path = as_path(&input, "anchor_config_path")?;
-            let aa_trust_path = as_path(&input, "aa_trust_config_path")?;
-            let secret_path = as_path(&input, "anchor_secret_path")?;
-            let trust = AnchorIssuerConfig::load_from_trusted_location(&anchor_trust_path)
+            // T2.1: all trust roots and the signing key are startup-pinned.
+            // Same-named fields in the stdin request are deliberately ignored.
+            let anchor_trust_path = required_startup_path(
+                startup.anchor_issuer_config.as_deref(),
+                "--anchor-issuer-config",
+            )?;
+            let aa_trust_path =
+                required_startup_path(startup.aa_trust_config.as_deref(), "--aa-trust-config")?;
+            let secret_path =
+                required_startup_path(startup.anchor_secret.as_deref(), "--anchor-secret")?;
+            let trust = AnchorIssuerConfig::load_from_trusted_location(anchor_trust_path)
                 .map_err(|e| format!("anchor config: {e}"))?;
             let aa_trust =
-                T1TrustConfig::load(&aa_trust_path).map_err(|e| format!("aa trust config: {e}"))?;
-            let secret = read_secret(&secret_path)?;
+                T1TrustConfig::load(aa_trust_path).map_err(|e| format!("aa trust config: {e}"))?;
+            let secret = read_secret(secret_path)?;
             let issuer = AnchorIssuer::from_secret_bytes(&secret)
                 .map_err(|e| format!("anchor issuer secret: {e}"))?;
+            issuer
+                .matches_config(&trust)
+                .map_err(|e| format!("anchor keypair mismatch: {e}"))?;
             let issued_at = as_i64(&input, "issued_at")?;
             let expires_at = as_i64(&input, "expires_at")?;
-            let now = as_i64(&input, "now")?;
+            let now = trusted_now(startup.now)?;
             let anchor = issue_anchor(
                 &issuer,
                 &trust,
@@ -403,10 +478,10 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
                 now,
             )
             .map_err(|e| format!("issue anchor: {e}"))?;
-            Ok(json!({"ok": true, "anchor": anchor}))
+            Ok(json!({"ok": true, "anchor": anchor, "trusted_now": now}))
         }
         "prove-credential" => {
-            let config_path = trusted_config_path(verifier_config_path)?;
+            let config_path = trusted_config_path(startup.verifier_config.as_deref())?;
             let config = VerifierConfig::load_from_trusted_location(config_path)
                 .map_err(|e| format!("verifier config: {e}"))?;
             let context: CredentialContext = serde_json::from_value(input["context"].clone())
@@ -445,7 +520,7 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
             }))
         }
         "gate-credential" => {
-            let config_path = trusted_config_path(verifier_config_path)?;
+            let config_path = trusted_config_path(startup.verifier_config.as_deref())?;
             let config = VerifierConfig::load_from_trusted_location(config_path)
                 .map_err(|e| format!("verifier config: {e}"))?;
             let db_path = as_path(&input, "db_path")?;
@@ -469,11 +544,13 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
             Ok(json!({"ok": true, "result": result}))
         }
         "gate-anchor" => {
-            let config_path = trusted_config_path(verifier_config_path)?;
+            let config_path = trusted_config_path(startup.verifier_config.as_deref())?;
             let config = VerifierConfig::load_from_trusted_location(config_path)
                 .map_err(|e| format!("verifier config: {e}"))?;
-            let db_path = as_path(&input, "db_path")?;
-            let store = NullifierStore::open(&db_path)?;
+            let db_path = required_startup_path(startup.nullifier_db.as_deref(), "--nullifier-db")?;
+            let store = NullifierStore::open(db_path)?;
+            let now = trusted_now(startup.now)?;
+            // Request-side db_path / now / skip_consume are deliberately ignored.
             let gate_value = json!({
                 "anchor": input["anchor"],
                 "credential": input["credential"],
@@ -483,13 +560,35 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
                 "operation_id": input["operation_id"],
                 "binding_digest": input["binding_digest"],
                 "created_at": input["created_at"],
-                "now": input["now"],
-                "skip_consume": input["skip_consume"],
+                "now": now,
+                "skip_consume": false,
             });
             let gate_input: AnchorGateInput = serde_json::from_value(gate_value)
                 .map_err(|e| format!("anchor gate input: {e}"))?;
             let result = run_gate_with_anchor(&config, &store, &gate_input)?;
-            Ok(json!({"ok": true, "result": result}))
+            Ok(json!({"ok": true, "result": result, "trusted_now": now}))
+        }
+        "verify-anchor" => {
+            let config_path = trusted_config_path(startup.verifier_config.as_deref())?;
+            let config = VerifierConfig::load_from_trusted_location(config_path)
+                .map_err(|e| format!("verifier config: {e}"))?;
+            let now = trusted_now(startup.now)?;
+            let gate_value = json!({
+                "anchor": input["anchor"],
+                "credential": input["credential"],
+                "context": input["context"],
+                "submitted_public": input["submitted_public"],
+                "proof_hex": input["proof_hex"],
+                "operation_id": input["operation_id"],
+                "binding_digest": input["binding_digest"],
+                "created_at": input["created_at"],
+                "now": now,
+                "skip_consume": true,
+            });
+            let gate_input: AnchorGateInput = serde_json::from_value(gate_value)
+                .map_err(|e| format!("verify anchor input: {e}"))?;
+            let result = verify_gate_with_anchor(&config, &gate_input)?;
+            Ok(json!({"ok": true, "result": result, "trusted_now": now}))
         }
         "init-db" => {
             let db_path = as_path(&input, "db_path")?;
