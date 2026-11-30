@@ -5,6 +5,7 @@
 //! canonical self-digest so accidental replacement / field modification is
 //! detected without adding a production PKI.
 
+use crate::anchor::{AnchorIssuerConfig, AnchorVerifierTrust};
 use crate::canonical::{self, CanonicalError};
 use crate::t1_trust_config::T1TrustConfig;
 use ark_bls12_381::Bls12_381;
@@ -29,6 +30,18 @@ pub struct VerifierConfig {
     pub aa_key_id: String,
     pub aa_public_key_hex: String,
     pub aa_public_key_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_issuer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_public_key_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_public_key_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_issuer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_key_id: Option<String>,
     pub groth16_vk_hex: String,
     pub groth16_vk_sha256: String,
     pub config_digest: String,
@@ -45,6 +58,10 @@ pub enum VerifierConfigError {
     AaPublicKeyHex,
     AaPublicKeyLength,
     AaPublicKeyDigestMismatch,
+    MissingAnchorTrust,
+    AnchorPublicKeyHex,
+    AnchorPublicKeyLength,
+    AnchorPublicKeyDigestMismatch,
     Groth16VkHex,
     Groth16VkDeserialize,
     Groth16VkDigestMismatch,
@@ -78,10 +95,40 @@ impl VerifierConfig {
             aa_key_id: aa_trust.aa_key_id.clone(),
             aa_public_key_hex: aa_trust.aa_public_key_hex.clone(),
             aa_public_key_sha256: canonical::sha256_hex(&aa_bytes),
+            anchor_issuer_id: None,
+            anchor_key_id: None,
+            anchor_public_key_hex: None,
+            anchor_public_key_sha256: None,
+            approval_issuer_id: None,
+            approval_key_id: None,
             groth16_vk_hex: hex::encode(vk_bytes),
             groth16_vk_sha256: canonical::sha256_hex(vk_bytes),
             config_digest: String::new(),
         };
+        config.config_digest = config.compute_digest()?;
+        Ok(config)
+    }
+
+    /// Build the T2 config with three distinct pinned trust roles.
+    pub fn new_with_anchor(
+        aa_trust: &T1TrustConfig,
+        anchor_trust: &AnchorIssuerConfig,
+        vk_bytes: &[u8],
+        config_id: String,
+        config_version: u32,
+    ) -> Result<Self, VerifierConfigError> {
+        let mut config = Self::new(aa_trust, vk_bytes, config_id, config_version)?;
+        let _ = anchor_trust
+            .anchor_verifying_key()
+            .map_err(|_| VerifierConfigError::AnchorPublicKeyLength)?;
+        let anchor_bytes = hex::decode(&anchor_trust.anchor_public_key_hex)
+            .map_err(|_| VerifierConfigError::AnchorPublicKeyHex)?;
+        config.anchor_issuer_id = Some(anchor_trust.anchor_issuer_id.clone());
+        config.anchor_key_id = Some(anchor_trust.anchor_key_id.clone());
+        config.anchor_public_key_hex = Some(anchor_trust.anchor_public_key_hex.clone());
+        config.anchor_public_key_sha256 = Some(canonical::sha256_hex(&anchor_bytes));
+        config.approval_issuer_id = Some(anchor_trust.approval_issuer_id.clone());
+        config.approval_key_id = Some(anchor_trust.approval_key_id.clone());
         config.config_digest = config.compute_digest()?;
         Ok(config)
     }
@@ -99,7 +146,8 @@ impl VerifierConfig {
     /// never choose this path.
     pub fn load_from_trusted_location(path: &Path) -> Result<Self, VerifierConfigError> {
         let bytes = std::fs::read(path).map_err(|_| VerifierConfigError::Read)?;
-        let config: Self = serde_json::from_slice(&bytes).map_err(|_| VerifierConfigError::Parse)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| VerifierConfigError::Parse)?;
+        let config: Self = canonical::parse_strict(text).map_err(|_| VerifierConfigError::Parse)?;
         if config.domain != VERIFIER_CONFIG_DOMAIN {
             return Err(VerifierConfigError::Domain);
         }
@@ -118,6 +166,54 @@ impl VerifierConfig {
         self.aa_issuer_id == issuer_id && self.aa_key_id == key_id
     }
 
+    pub fn matches_anchor(&self, issuer_id: &str, key_id: &str) -> bool {
+        self.anchor_issuer_id.as_deref() == Some(issuer_id)
+            && self.anchor_key_id.as_deref() == Some(key_id)
+    }
+
+    pub fn anchor_verifying_key(&self) -> Result<AaVerifyingKey, VerifierConfigError> {
+        let hex_value = self
+            .anchor_public_key_hex
+            .as_ref()
+            .ok_or(VerifierConfigError::MissingAnchorTrust)?;
+        let digest = self
+            .anchor_public_key_sha256
+            .as_ref()
+            .ok_or(VerifierConfigError::MissingAnchorTrust)?;
+        let bytes = hex::decode(hex_value).map_err(|_| VerifierConfigError::AnchorPublicKeyHex)?;
+        if canonical::sha256_hex(&bytes) != *digest {
+            return Err(VerifierConfigError::AnchorPublicKeyDigestMismatch);
+        }
+        let array: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| VerifierConfigError::AnchorPublicKeyLength)?;
+        AaVerifyingKey::from_bytes(&array).map_err(|_| VerifierConfigError::AnchorPublicKeyLength)
+    }
+
+    pub fn anchor_verifier_trust(&self) -> Result<AnchorVerifierTrust, VerifierConfigError> {
+        let approval_issuer_id = self
+            .approval_issuer_id
+            .clone()
+            .ok_or(VerifierConfigError::MissingAnchorTrust)?;
+        let approval_key_id = self
+            .approval_key_id
+            .clone()
+            .ok_or(VerifierConfigError::MissingAnchorTrust)?;
+        Ok(AnchorVerifierTrust {
+            anchor_issuer_id: self
+                .anchor_issuer_id
+                .clone()
+                .ok_or(VerifierConfigError::MissingAnchorTrust)?,
+            anchor_key_id: self
+                .anchor_key_id
+                .clone()
+                .ok_or(VerifierConfigError::MissingAnchorTrust)?,
+            anchor_verifying_key: self.anchor_verifying_key()?,
+            approval_issuer_id,
+            approval_key_id,
+        })
+    }
+
     pub fn aa_verifying_key(&self) -> Result<AaVerifyingKey, VerifierConfigError> {
         let bytes = hex::decode(&self.aa_public_key_hex)
             .map_err(|_| VerifierConfigError::AaPublicKeyHex)?;
@@ -131,8 +227,8 @@ impl VerifierConfig {
     }
 
     pub fn groth16_vk(&self) -> Result<Groth16VerifyingKey<Bls12_381>, VerifierConfigError> {
-        let bytes = hex::decode(&self.groth16_vk_hex)
-            .map_err(|_| VerifierConfigError::Groth16VkHex)?;
+        let bytes =
+            hex::decode(&self.groth16_vk_hex).map_err(|_| VerifierConfigError::Groth16VkHex)?;
         if canonical::sha256_hex(&bytes) != self.groth16_vk_sha256 {
             return Err(VerifierConfigError::Groth16VkDigestMismatch);
         }

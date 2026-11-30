@@ -1,29 +1,31 @@
-# P2.2.1-T1.1 — Verifier Trust Root Pinning & Authority Boundary Repair
+# P2.2.1-T2 — Independent Anchor Issuer Integration
 
 ## 0. 结论
 
 ```text
-T1_1_OVERALL           = PASS
-RUST_TESTS             = 71 passed / 0 failed（含 T1-01～T1-25 与 T1.1-A/B/C/D 26 项）
+T2_OVERALL             = PASS
+RUST_TESTS             = 110 passed / 0 failed（T1/T1.1 71 + T2-A/B/C/D 39）
 SCENARIOS              = 10/10 passed
 VERIFIER_TRUST_ROOT    = PINNED_BY_CLI_CONFIG
 AA_PROVER_BOUNDARY     = SEPARATE_CLI_PROCESSES
 HOLDER_SECRET_BOUNDARY = HOLDER_SIDE_GENERATED
 TENANT_REGISTRY        = JOINT_KEY
 REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）
-TRUSTED_APPROVAL_ANCHOR= NOT_ACHIEVED
+APPROVAL_SIGNATURE     = VERIFIED_BY_AISSUER
+ANCHOR_ISSUER          = INDEPENDENT_ED25519
+TRUSTED_APPROVAL_ANCHOR= ACHIEVED_IN_EXPERIMENT
 PAPER_GO               = NO
 PRODUCTION_GO          = NO
 SECURITY_CLAIM_GO      = NO
 ```
 
-P2.2.1-T1.1 对 T1 做定向修复：Verifier 信任根由启动配置固定，
-AA 签发与 holder/prover 证明拆成独立 CLI 流程，属性 registry 使用联合键，
-并补上旧版 nonce 派生盲因子的攻击回归。P2.1.1 电路没有修改。
+P2.2.1-T2 增加独立 Anchor Issuer：它验证原始 IAM Approval Ed25519 签名与
+AA Attribute Credential 签名，确认二者属于同一审批实例，然后签发绑定五个
+Groth16 public inputs 的最终 Anchor。Verifier 从固定 Trust Config 加载 Anchor
+Issuer 公钥，先验 Anchor，再验 Groth16，最后消费 nullifier。P2.1.1 电路未改。
 
-这个结论成立有明确前提：信任配置是 harness 控制的本地实验配置，
-AA 私钥只进入签发进程，holder secrets 只由 holder 进程生成；
-本阶段不实现完整 Approval Anchor Issuer，也不声称形式化隐私或生产 PKI。
+结论成立有明确前提：Trust Config 是 harness 控制的本地实验配置；
+Anchor Issuer 是独立 CLI 进程和独立密钥，但不是生产 PKI、硬件隔离或形式化安全证明。
 
 ## 1. 字段映射（IAM 请求 -> P2.1.1 电路）
 
@@ -48,9 +50,9 @@ AA 私钥只进入签发进程，holder secrets 只由 holder 进程生成；
 ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence -> Journal RESULT -> Receipt
 ```
 
-T1.1 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥与 Groth16 VK；
-② 验 AA 凭证签名与上下文；③ 对齐凭证公开输入与提交公开输入；
-④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；
+T2 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥、Anchor Issuer 公钥与 Groth16 VK；
+② 验 Anchor 签名/时间/issuer 并逐字段对齐 Credential、Approval digest 与五个公开输入；
+③ 验 AA 凭证签名与上下文；④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；
 ⑥ 才调用 `RemoteIamCommandExecutor.execute()`。请求中的 trust_config_path/vk_path 被忽略。
 因此门禁拒绝时 Provider 不会收到请求。
 
@@ -63,13 +65,13 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 | 场景 | 预期 | 门禁判定 | 执行状态 | Provider dispatch / mutation | 通过 |
 |---|---|---|---|---|---|
 | T1 | EXECUTE_SUCCESS | ACCEPT_FIRST | SUCCEEDED | 1/1 | PASS |
-| T2 | REJECT_BEFORE_DISPATCH | REJECT_FIELD_BINDING | NOT_EXECUTED | 0/0 | PASS |
-| T3 | REJECT_BEFORE_DISPATCH | REJECT_FIELD_BINDING | NOT_EXECUTED | 0/0 | PASS |
-| T4 | REJECT_BEFORE_DISPATCH | REJECT_FIELD_BINDING | NOT_EXECUTED | 0/0 | PASS |
-| T5 | REJECT_BEFORE_DISPATCH | REJECT_FIELD_BINDING | NOT_EXECUTED | 0/0 | PASS |
+| T2 | REJECT_BEFORE_DISPATCH | REJECT_ANCHOR_PUBLIC_INPUT | NOT_EXECUTED | 0/0 | PASS |
+| T3 | REJECT_BEFORE_DISPATCH | REJECT_ANCHOR_PUBLIC_INPUT | NOT_EXECUTED | 0/0 | PASS |
+| T4 | REJECT_BEFORE_DISPATCH | REJECT_ANCHOR_PUBLIC_INPUT | NOT_EXECUTED | 0/0 | PASS |
+| T5 | REJECT_BEFORE_DISPATCH | REJECT_ANCHOR_PUBLIC_INPUT | NOT_EXECUTED | 0/0 | PASS |
 | T6 | RECOVERY_NO_SECOND_MUTATION | RECOVERY_ALLOWED | RECOVERED | 1/1 | PASS |
 | T7 | RECOVERY_AFTER_RESPONSE_LOST | RECOVERY_ALLOWED | SUCCEEDED | 2/1 | PASS |
-| T8 | REJECT_PROOF_REUSE | REJECT_CREDENTIAL_CONTEXT | NOT_EXECUTED | 1/1 | PASS |
+| T8 | REJECT_PROOF_REUSE | REJECT_ANCHOR_APPROVAL | NOT_EXECUTED | 1/1 | PASS |
 | C1 | ONE_ACCEPT_ONE_REJECT | ACCEPT_FIRST, REJECT_OPERATION_MISMATCH | - | nullifier rows=1 | PASS |
 | C2 | ALL_RECOVERY_ACCEPTED | ACCEPT_FIRST, RECOVERY_ALLOWED, RECOVERY_ALLOWED, RECOVERY_ALLOWED | - | nullifier rows=- | PASS |
 
@@ -84,14 +86,18 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 
 | 路径 | 指标 | 中位数 | min | max | n |
 |---|---|---:|---:|---:|---:|
-| A 原始 IAM | A_total | 65.231 ms | 63.136 ms | 161.534 ms | 10 |
-| B Groth16 门禁 wall | B_gate_wall | 27.349 ms | 26.14 ms | 36.186 ms | 10 |
-| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 3.0 ms | 4.0 ms | 10 |
-| C 完整门禁 wall | C_gate_wall | 41.073 ms | 33.235 ms | 51.801 ms | 10 |
-| C 纯 Groth16 verify | C_groth16_verify | 3.0 ms | 3.0 ms | 4.0 ms | 10 |
-| C nullifier store | C_nullifier_store | 13.0 ms | 5.0 ms | 25.0 ms | 10 |
+| A 原始 IAM | A_total | 64.76 ms | 63.163 ms | 101.209 ms | 10 |
+| B Groth16 门禁 wall | B_gate_wall | 29.971 ms | 29.146 ms | 30.668 ms | 10 |
+| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 3.0 ms | 3.0 ms | 10 |
+| B Anchor 签发（含 CLI 启动） | B_anchor_issue | 18.53 ms | 18.038 ms | 19.39 ms | 10 |
+| B Anchor 验签 | B_anchor_verify | 2.0 ms | 2.0 ms | 3.0 ms | 10 |
+| C 完整门禁 wall | C_gate_wall | 38.932 ms | 35.367 ms | 60.909 ms | 10 |
+| C 纯 Groth16 verify | C_groth16_verify | 3.5 ms | 3.0 ms | 4.0 ms | 10 |
+| C Anchor 签发（含 CLI 启动） | C_anchor_issue | 18.345 ms | 17.845 ms | 19.191 ms | 10 |
+| C Anchor 验签 | C_anchor_verify | 2.0 ms | 2.0 ms | 3.0 ms | 10 |
+| C nullifier store | C_nullifier_store | 8.5 ms | 5.0 ms | 30.0 ms | 10 |
 
-密码学原语：setup 125.515 ms，prove 680.284 ms（含 CLI 进程启动），
+密码学原语：setup 135.584 ms，prove 696.589 ms（含 CLI 进程启动），
 verify 3 ms，proof 192 bytes。
 
 口径声明：B/C 的 gate wall 时间包含 Rust CLI 进程启动开销，这是桥接的真实成本，
@@ -102,7 +108,7 @@ verify 3 ms，proof 192 bytes。
 - **SHA-256 原像不在电路内证明**：member_id/group_id/request_digest 经确定性 SHA-256→Fr 编码进入 request_ref，
   电路只证明这些 Fr 值的 Poseidon 关系。桥接编码可复核，但不是 ZK 证明。
 - **受控 registry 限制**：电路 target ∈ {1,2,3}，只支持 3 个 group；operation 只支持 AddMember/RemoveMember。
-- **审批签名仍在 IAM 层**：Ed25519 审批签名验证由现有 `ApprovalAuthority` 完成，未进电路。
+- **审批签名在 Anchor Issuer 验证**：使用原始 IAM 14 字段 payload 的规范 JSON 字节和可信公钥验 Ed25519；签名验证未进电路。
 - **信任配置是本地实验配置**：固定路径来自 harness，配置含 self-digest；不是生产 PKI，能改配置与证据的管理员仍可替换信任根。
 - **AA/Prover 隔离是 CLI 进程级**：AA 私钥只在 aa-issue 进程读取；prove 进程只读取公开 Credential 与两个私有 handle。
 - **联合键修复**：registry 以 (tenant_id, member_id) 精确匹配；跨 tenant 同名 member 不回退，不匹配返回同一 UnknownSubject。
@@ -129,7 +135,7 @@ verify 3 ms，proof 192 bytes。
 ## 7. 阶段判断与下一步
 
 ```text
-P2_2_1_T1_1              = PASS（定向修复；非论文/生产/形式化安全结论）
-TRUSTED_APPROVAL_ANCHOR  = NOT_ACHIEVED
-NEXT = 等待用户独立审查；通过后由用户决定是否进入 T2 Anchor Issuer 集成
+P2_2_1_T2                = PASS（实验范围；非论文/生产/形式化安全结论）
+TRUSTED_APPROVAL_ANCHOR  = ACHIEVED_IN_EXPERIMENT
+NEXT = 等待用户独立审查；未经审查不得进入 T3
 ```

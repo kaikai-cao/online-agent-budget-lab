@@ -7,6 +7,8 @@ zkcli process. Python passes public credential data only.
 from __future__ import annotations
 
 import tempfile
+import binascii
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -23,6 +25,7 @@ from experiments.iam_mutation_recovery.journal_adapter import create_journal_har
 from experiments.iam_mutation_recovery.model import MutationRequest
 from experiments.iam_mutation_recovery.provider import ProviderSimulator
 from experiments.iam_mutation_recovery.provider_store import ProviderStore
+from online_budget.canonical import public_key_bytes
 
 from . import zk_gate
 
@@ -48,6 +51,8 @@ class Case:
     nullifier_db: Path
     aa_secret_path: Path
     trust_config_path: Path
+    anchor_secret_path: Path
+    anchor_config_path: Path
     verifier_config_path: Path
     attribute_handle_path: Path
     holder_witness_path: Path
@@ -58,6 +63,8 @@ class Case:
     zk_proof_hex: str = ""
     zk_proof_bytes: int = 0
     zk_credential: dict[str, Any] = field(default_factory=dict)
+    zk_anchor: dict[str, Any] = field(default_factory=dict)
+    anchor_issue_ms: float = 0.0
 
     def close(self) -> None:
         try:
@@ -116,20 +123,34 @@ def make_case(
     nullifier_db = root / "nullifier.sqlite3"
     aa_secret_path = root / "aa_secret.bin"
     trust_config_path = root / "trust_config.json"
+    anchor_secret_path = root / "anchor_secret.bin"
+    anchor_config_path = root / "anchor_config.json"
     verifier_config_path = root / "verifier_config.json"
     attribute_handle_path = root / "attribute_handle.private.json"
     holder_witness_path = root / "holder_witness.private.json"
     zk_gate.setup(pk_path, vk_path)
     zk_gate.init_db(nullifier_db)
     zk_gate.aa_setup(aa_secret_path, trust_config_path)
+    approval_public_key_hex = binascii.hexlify(
+        public_key_bytes(authority.verify_key)
+    ).decode("ascii")
+    zk_gate.anchor_setup(
+        anchor_secret_path,
+        anchor_config_path,
+        approval_issuer_id=authority.issuer_id,
+        approval_key_id="iaa-key-1",
+        approval_public_key_hex=approval_public_key_hex,
+    )
     zk_gate.verifier_config_init(
-        trust_config_path, vk_path, verifier_config_path
+        trust_config_path, vk_path, anchor_config_path, verifier_config_path
     )
     return Case(
         tmp=tmp, root=root, store=store, provider=provider, authority=authority,
         executor=executor, pk_path=pk_path, vk_path=vk_path,
         nullifier_db=nullifier_db, aa_secret_path=aa_secret_path,
         trust_config_path=trust_config_path,
+        anchor_secret_path=anchor_secret_path,
+        anchor_config_path=anchor_config_path,
         verifier_config_path=verifier_config_path,
         attribute_handle_path=attribute_handle_path,
         holder_witness_path=holder_witness_path,
@@ -208,6 +229,19 @@ def issue_proof(case: Case, *, request: MutationRequest | None = None,
         now=NOW,
         attribute_handle_path=case.attribute_handle_path,
     )
+    t_anchor = time.perf_counter()
+    anchor = zk_gate.anchor_issue(
+        (approval or case.approval).as_dict(),
+        credential,
+        context,
+        anchor_secret_path=case.anchor_secret_path,
+        anchor_config_path=case.anchor_config_path,
+        aa_trust_config_path=case.trust_config_path,
+        issued_at=NOW,
+        expires_at=EXPIRES,
+        now=NOW,
+    )
+    case.anchor_issue_ms = (time.perf_counter() - t_anchor) * 1000
     proof = zk_gate.prove_credential(
         context,
         credential=credential,
@@ -221,6 +255,7 @@ def issue_proof(case: Case, *, request: MutationRequest | None = None,
     case.zk_proof_hex = proof.proof_hex
     case.zk_proof_bytes = proof.proof_bytes
     case.zk_credential = proof.credential
+    case.zk_anchor = anchor
     return proof
 
 
@@ -238,6 +273,7 @@ def authorize(case: Case, *, request: MutationRequest | None = None,
     binding_digest = case.executor.binding_digest(case.approval, req, operation_id)
     payload = {
         "db_path": str(case.nullifier_db),
+        "anchor": case.zk_anchor,
         "credential": prf.credential,
         "context": credential_context(case, req),
         "submitted_public": pub,
@@ -248,7 +284,7 @@ def authorize(case: Case, *, request: MutationRequest | None = None,
         "now": NOW,
         "skip_consume": skip_consume,
     }
-    return zk_gate.authorize_credential(payload, case.verifier_config_path)
+    return zk_gate.authorize_anchor(payload, case.verifier_config_path)
 
 
 def execute_attempt(case: Case, *, fault: FaultSpec | None = None,

@@ -34,7 +34,7 @@ test concurrent_same_operation_recovery_all_allowed ... ok
 test same_instance_recovery_is_allowed ... ok
 test same_nullifier_different_binding_is_rejected ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
 
 
 running 3 tests
@@ -42,7 +42,7 @@ test concurrent_two_operations_cannot_both_consume_one_nullifier ... ok
 test same_nullifier_different_operation_is_rejected ... ok
 test same_request_retry_vs_different_request_race_is_serialized ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
 
 running 26 tests
@@ -73,7 +73,51 @@ test t1_1_d03_repeated_issuance_uses_independent_blindings ... ok
 test t1_1_d04_legacy_generator_absent_from_production_source ... ok
 test t1_1_d05_sequence_of_distinct_contexts_keeps_independent_blindings ... ok
 
-test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.50s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.19s
+
+
+running 39 tests
+test t2_a01_valid_approval_verifies ... ok
+test t2_a02_invalid_approval_signature_rejected ... ok
+test t2_a03_unknown_approval_issuer_rejected ... ok
+test t2_a04_tampered_request_ref_rejected ... ok
+test t2_a05_tampered_operation_rejected ... ok
+test t2_a06_tampered_member_rejected ... ok
+test t2_a07_tampered_tenant_rejected ... ok
+test t2_a08_extra_approval_field_rejected ... ok
+test t2_a09_expired_approval_rejected ... ok
+test t2_a10_non_active_approval_rejected ... ok
+test t2_a11_payload_only_digest_is_not_object_digest ... ok
+test t2_a12_non_ascii_approval_value_rejected_by_canonical_profile ... ok
+test t2_b01_valid_credential_signature_and_context ... ok
+test t2_b02_forged_credential_signature_rejected ... ok
+test t2_b03_unknown_aa_key_id_rejected ... ok
+test t2_b04_expired_credential_rejected ... ok
+test t2_b05_credential_context_mismatch_rejected ... ok
+test t2_b06_resigned_attribute_commit_rejected ... ok
+test t2_b07_resigned_holder_commit_rejected ... ok
+test t2_b08_resigned_nullifier_rejected ... ok
+test t2_b09_resigned_subject_binding_rejected ... ok
+test t2_c01_valid_anchor_verifies ... ok
+test t2_c02_anchor_signature_forged_rejected ... ok
+test t2_c03_unknown_anchor_issuer_rejected ... ok
+test t2_c04_expired_anchor_rejected ... ok
+test t2_c05_modified_anchor_field_rejected ... ok
+test t2_c06_anchor_for_other_approval_rejected ... ok
+test t2_c07_anchor_for_other_credential_rejected ... ok
+test t2_c08_anchor_public_input_mismatch_rejected ... ok
+test t2_c09_duplicate_anchor_issuance_is_idempotent ... ok
+test t2_c10_duplicate_json_key_rejected ... ok
+test t2_c11_anchor_contains_no_private_fields ... ok
+test t2_c12_anchor_binds_all_five_public_inputs ... ok
+test t2_d01_real_groth16_valid_anchor_gate_accepts ... ok
+test t2_d02_invalid_proof_rejected_before_nullifier ... ok
+test t2_d03_nullifier_replay_rejected ... ok
+test t2_d04_two_operations_compete_for_one_nullifier ... ok
+test t2_d05_injected_trust_config_path_is_ignored ... ok
+test t2_d06_anchor_missing_is_rejected ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.91s
 
 
 running 25 tests
@@ -103,7 +147,7 @@ test t1_23_modified_public_input_is_rejected ... ok
 test t1_24_independent_random_proofs_both_verify ... ok
 test t1_25_attribute_handle_redacts_debug ... ok
 
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.66s
 
 
 running 4 tests
@@ -119,20 +163,15 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-   Compiling getrandom v0.4.3
-   Compiling windows-link v0.2.1
-   Compiling fastrand v2.5.0
-   Compiling windows-sys v0.61.2
-   Compiling tempfile v3.27.0
-   Compiling agent-iam-zkp-iam-integration v0.1.0 (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration)
-    Finished `release` profile [optimized] target(s) in 11.52s
-     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-3875d20e3fcb1194.exe)
-     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-8e63b285b4d50c1e.exe)
-     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-3df0f4390716b6dd.exe)
-     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-a07c85d02cdb7e09.exe)
-     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-68688135769ec978.exe)
-     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-cded613b7f41ade1.exe)
-     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-c1206b0fc6d45c51.exe)
-     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-128712c67553f551.exe)
-     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-b34093f169bdb3df.exe)
+    Finished `release` profile [optimized] target(s) in 0.51s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-566caa0ba44bfd5e.exe)
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-2637311c35ac497b.exe)
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-1f4c86c3b3a5cec0.exe)
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-c0452c5834d471c8.exe)
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-4bc74243bc76165b.exe)
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-71e4d5babfdaba72.exe)
+     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-2e3d0f63685f6bae.exe)
+     Running tests\t2_anchor_issuer.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_anchor_issuer-35fc54efe0440c7f.exe)
+     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-f2180cca37c01a1d.exe)
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-1698436d77ab25ed.exe)
    Doc-tests agent_iam_zkp_iam_integration

@@ -41,6 +41,8 @@ def path_a_original() -> dict[str, Any]:
             "path": "A_ORIGINAL_IAM",
             "total_ms": round(total_ms, 3),
             "groth16_verify_ms": None,
+            "anchor_issue_ms": None,
+            "anchor_verify_ms": None,
             "nullifier_store_ms": None,
             "gate_wall_ms": None,
             "status": attempt.status,
@@ -67,6 +69,8 @@ def _measure_path_b_or_c(with_nullifier: bool) -> dict[str, Any]:
             "total_ms": round(total_ms, 3),
             "groth16_verify_ms": gate["verify_ms"],
             "mapping_ms": gate["mapping_ms"],
+            "anchor_issue_ms": round(case.anchor_issue_ms, 3),
+            "anchor_verify_ms": gate["anchor_ms"],
             "nullifier_store_ms": gate["store_ms"],
             "gate_wall_ms": round(gate_wall_ms, 3),
             "gate_decision": gate["decision"],
@@ -106,8 +110,11 @@ def crypto_benchmark(repeats: int = 3) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     try:
         t_setup = time.perf_counter()
-        # setup already happened in make_case; re-setup to time it explicitly.
-        zk_gate.setup(case.pk_path, case.vk_path)
+        # Benchmark setup on separate paths; the case verifier config is bound
+        # to its original VK and must not be invalidated by re-setup.
+        bench_pk = case.root / "bench_pk.bin"
+        bench_vk = case.root / "bench_vk.bin"
+        zk_gate.setup(bench_pk, bench_vk)
         setup_ms = (time.perf_counter() - t_setup) * 1000
         t_prove = time.perf_counter()
         proof = ix.issue_proof(case)
@@ -140,13 +147,18 @@ def run_comparison() -> dict[str, Any]:
             "A_total": _summary(a, "total_ms"),
             "B_gate_wall": _summary(b, "gate_wall_ms"),
             "B_groth16_verify": _summary(b, "groth16_verify_ms"),
+            "B_anchor_issue": _summary(b, "anchor_issue_ms"),
+            "B_anchor_verify": _summary(b, "anchor_verify_ms"),
             "C_gate_wall": _summary(c, "gate_wall_ms"),
             "C_groth16_verify": _summary(c, "groth16_verify_ms"),
+            "C_anchor_issue": _summary(c, "anchor_issue_ms"),
+            "C_anchor_verify": _summary(c, "anchor_verify_ms"),
             "C_nullifier_store": _summary(c, "nullifier_store_ms"),
         },
         "notes": [
             "Gate wall time includes Rust CLI process startup; this is a real bridge cost, disclosed as a confound.",
             "Groth16 verify_ms is measured inside the Rust process by P2.1.1 verifier call.",
+            "anchor_verify_ms is measured inside the Rust anchor gate; anchor_issue_ms includes the anchor-issue CLI process startup.",
             "Setup and proving are excluded from per-request gate cost; they are measured separately in benchmark.csv.",
             "Three repeats would be too few; 10 per path are kept as raw samples.",
         ],

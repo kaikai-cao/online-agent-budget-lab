@@ -6,8 +6,12 @@
 //! - Fr values are canonical decimal strings; hex values are lowercase.
 //! - Signing input is `UTF8(domain) || 0x00 || CANON(payload)`.
 
-use serde_json::{Map, Value};
+use serde::de::{DeserializeOwned, Error as DeError, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalError {
@@ -17,7 +21,17 @@ pub enum CanonicalError {
     ControlCharacter,
     InvalidNumber,
     SerializeFailed,
+    Parse,
+    DuplicateKey,
 }
+
+impl fmt::Display for CanonicalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for CanonicalError {}
 
 fn validate_string(s: &str) -> Result<(), CanonicalError> {
     for ch in s.chars() {
@@ -60,6 +74,108 @@ fn validate_value(value: &Value) -> Result<(), CanonicalError> {
             Ok(())
         }
     }
+}
+
+#[derive(Clone, Debug)]
+enum StrictValue {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<StrictValue>),
+    Object(BTreeMap<String, StrictValue>),
+}
+
+impl From<StrictValue> for Value {
+    fn from(value: StrictValue) -> Self {
+        match value {
+            StrictValue::Null => Value::Null,
+            StrictValue::Bool(v) => Value::Bool(v),
+            StrictValue::Number(v) => Value::Number(v),
+            StrictValue::String(v) => Value::String(v),
+            StrictValue::Array(items) => Value::Array(items.into_iter().map(Into::into).collect()),
+            StrictValue::Object(map) => {
+                let out = map.into_iter().map(|(k, v)| (k, v.into())).collect();
+                Value::Object(out)
+            }
+        }
+    }
+}
+
+struct StrictVisitor;
+
+impl<'de> Visitor<'de> for StrictVisitor {
+    type Value = StrictValue;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value without duplicate object keys")
+    }
+
+    fn visit_bool<E: DeError>(self, v: bool) -> Result<Self::Value, E> {
+        Ok(StrictValue::Bool(v))
+    }
+
+    fn visit_i64<E: DeError>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(StrictValue::Number(Number::from(v)))
+    }
+
+    fn visit_u64<E: DeError>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(StrictValue::Number(Number::from(v)))
+    }
+
+    fn visit_f64<E: DeError>(self, v: f64) -> Result<Self::Value, E> {
+        Number::from_f64(v)
+            .map(StrictValue::Number)
+            .ok_or_else(|| E::custom("non-finite number"))
+    }
+
+    fn visit_str<E: DeError>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(StrictValue::String(v.to_string()))
+    }
+
+    fn visit_string<E: DeError>(self, v: String) -> Result<Self::Value, E> {
+        Ok(StrictValue::String(v))
+    }
+
+    fn visit_unit<E: DeError>(self) -> Result<Self::Value, E> {
+        Ok(StrictValue::Null)
+    }
+
+    fn visit_none<E: DeError>(self) -> Result<Self::Value, E> {
+        Ok(StrictValue::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut out = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            out.push(item);
+        }
+        Ok(StrictValue::Array(out))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut out = BTreeMap::new();
+        while let Some(key) = map.next_key::<String>()? {
+            let value: StrictValue = map.next_value()?;
+            if out.insert(key.clone(), value).is_some() {
+                return Err(A::Error::custom(format!("duplicate JSON key: {key}")));
+            }
+        }
+        Ok(StrictValue::Object(out))
+    }
+}
+
+impl<'de> Deserialize<'de> for StrictValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(StrictVisitor)
+    }
+}
+
+/// Parse JSON while rejecting duplicate object keys at every nesting level.
+pub fn parse_strict<T: DeserializeOwned>(input: &str) -> Result<T, CanonicalError> {
+    let strict: StrictValue = serde_json::from_str(input).map_err(|_| CanonicalError::Parse)?;
+    let value: Value = strict.into();
+    serde_json::from_value(value).map_err(|_| CanonicalError::Parse)
 }
 
 /// Canonical bytes for a JSON value under ZK-IAM-JCS-ASCII-V1.

@@ -92,16 +92,38 @@ def aa_setup(secret_path: Path, trust_config_path: Path) -> dict[str, Any]:
 def verifier_config_init(
     aa_trust_config_path: Path,
     vk_path: Path,
+    anchor_config_path: Path,
     output_path: Path,
 ) -> dict[str, Any]:
     return _invoke(
-        "verifier-config-init",
+        "t2-verifier-config-init",
         {
             "aa_trust_config_path": str(aa_trust_config_path),
+            "anchor_config_path": str(anchor_config_path),
             "vk_path": str(vk_path),
             "output_path": str(output_path),
-            "config_id": "verifier-config-experiment-1",
-            "config_version": 1,
+            "config_id": "verifier-config-experiment-t2",
+            "config_version": 2,
+        },
+    )
+
+
+def anchor_setup(
+    secret_path: Path,
+    config_path: Path,
+    *,
+    approval_issuer_id: str,
+    approval_key_id: str,
+    approval_public_key_hex: str,
+) -> dict[str, Any]:
+    return _invoke(
+        "anchor-setup",
+        {
+            "anchor_secret_path": str(secret_path),
+            "anchor_config_path": str(config_path),
+            "approval_issuer_id": approval_issuer_id,
+            "approval_key_id": approval_key_id,
+            "approval_public_key_hex": approval_public_key_hex,
         },
     )
 
@@ -148,6 +170,35 @@ def aa_issue(
     return dict(out["credential"])
 
 
+def anchor_issue(
+    approval: Mapping[str, Any],
+    credential: Mapping[str, Any],
+    context: Mapping[str, Any],
+    *,
+    anchor_secret_path: Path,
+    anchor_config_path: Path,
+    aa_trust_config_path: Path,
+    issued_at: int,
+    expires_at: int,
+    now: int,
+) -> dict[str, Any]:
+    out = _invoke(
+        "anchor-issue",
+        {
+            "approval": dict(approval),
+            "credential": dict(credential),
+            "context": dict(context),
+            "anchor_secret_path": str(anchor_secret_path),
+            "anchor_config_path": str(anchor_config_path),
+            "aa_trust_config_path": str(aa_trust_config_path),
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "now": now,
+        },
+    )
+    return dict(out["anchor"])
+
+
 def prove_credential(
     context: Mapping[str, Any],
     *,
@@ -184,6 +235,17 @@ def authorize_credential(
 ) -> dict[str, Any]:
     return _invoke(
         "gate-credential",
+        dict(payload),
+        verifier_config=verifier_config_path,
+    )["result"]
+
+
+def authorize_anchor(
+    payload: Mapping[str, Any],
+    verifier_config_path: Path,
+) -> dict[str, Any]:
+    return _invoke(
+        "gate-anchor",
         dict(payload),
         verifier_config=verifier_config_path,
     )["result"]

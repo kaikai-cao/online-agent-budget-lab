@@ -1,3 +1,4 @@
+pub mod anchor;
 pub mod attribute_authority;
 pub mod attribute_credential;
 pub mod authorization;

@@ -21,16 +21,19 @@
 
 use agent_iam_zkp::prover::{prove, setup};
 use agent_iam_zkp::relation::{approval_id, valid_witness};
-use agent_iam_zkp_iam_integration::attribute_authority::{
-    parse_commitment, AttributeAuthority,
+use agent_iam_zkp_iam_integration::anchor::{
+    issue_anchor, AnchorIssuer, AnchorIssuerConfig, SignedApprovalView,
 };
+use agent_iam_zkp_iam_integration::attribute_authority::{parse_commitment, AttributeAuthority};
 use agent_iam_zkp_iam_integration::attribute_credential::CredentialContext;
 use agent_iam_zkp_iam_integration::authorization::{
-    load_vk, run_gate, run_gate_with_credential, CredentialGateInput, GateInput,
+    load_vk, run_gate, run_gate_with_anchor, run_gate_with_credential, AnchorGateInput,
+    CredentialGateInput, GateInput,
 };
 use agent_iam_zkp_iam_integration::bridge::{
     build_witness_and_public, MappingInput, PublicInputsView,
 };
+use agent_iam_zkp_iam_integration::canonical;
 use agent_iam_zkp_iam_integration::credential_prover::prove_with_credential;
 use agent_iam_zkp_iam_integration::nullifier_store::NullifierStore;
 use agent_iam_zkp_iam_integration::private_witness::{
@@ -52,7 +55,7 @@ fn read_input() -> Result<Value, String> {
     std::io::stdin()
         .read_to_string(&mut buf)
         .map_err(|e| format!("read stdin: {e}"))?;
-    serde_json::from_str(&buf).map_err(|e| format!("parse json: {e}"))
+    canonical::parse_strict(&buf).map_err(|e| format!("parse json: {e}"))
 }
 
 fn err_value(msg: &str) -> Value {
@@ -104,11 +107,7 @@ fn write_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn write_json<T: serde::Serialize>(
-    path: &Path,
-    value: &T,
-    private: bool,
-) -> Result<(), String> {
+fn write_json<T: serde::Serialize>(path: &Path, value: &T, private: bool) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|e| format!("serialize json: {e}"))?;
     write_bytes(path, &bytes, private)
 }
@@ -235,8 +234,8 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
             let aa_trust_path = as_path(&input, "aa_trust_config_path")?;
             let vk_path = as_path(&input, "vk_path")?;
             let output_path = as_path(&input, "output_path")?;
-            let aa_trust = T1TrustConfig::load(&aa_trust_path)
-                .map_err(|e| format!("aa trust config: {e}"))?;
+            let aa_trust =
+                T1TrustConfig::load(&aa_trust_path).map_err(|e| format!("aa trust config: {e}"))?;
             let vk_bytes = std::fs::read(&vk_path).map_err(|e| format!("read vk: {e}"))?;
             let config_id = input["config_id"]
                 .as_str()
@@ -251,6 +250,73 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
                 "output_path": output_path.to_string_lossy(),
                 "config_digest": config.config_digest,
                 "aa_public_key_sha256": config.aa_public_key_sha256,
+                "groth16_vk_sha256": config.groth16_vk_sha256,
+            }))
+        }
+        "anchor-setup" => {
+            let secret_path = as_path(&input, "anchor_secret_path")?;
+            let config_path = as_path(&input, "anchor_config_path")?;
+            let approval_issuer_id = input["approval_issuer_id"]
+                .as_str()
+                .ok_or("anchor-setup needs approval_issuer_id")?
+                .to_string();
+            let approval_key_id = input["approval_key_id"]
+                .as_str()
+                .ok_or("anchor-setup needs approval_key_id")?
+                .to_string();
+            let approval_public_key_hex = input["approval_public_key_hex"]
+                .as_str()
+                .ok_or("anchor-setup needs approval_public_key_hex")?;
+            let issuer = AnchorIssuer::generate(&mut OsRng);
+            write_secret(&secret_path, &issuer.signing_key_bytes())?;
+            let config = AnchorIssuerConfig::new(
+                issuer.issuer_id().to_string(),
+                issuer.key_id().to_string(),
+                &issuer.verifying_key(),
+                approval_issuer_id,
+                approval_key_id,
+                approval_public_key_hex,
+            )
+            .map_err(|e| format!("anchor config: {e}"))?;
+            write_json(&config_path, &config, false)?;
+            Ok(json!({
+                "ok": true,
+                "anchor_issuer_id": issuer.issuer_id(),
+                "anchor_key_id": issuer.key_id(),
+                "anchor_public_key_sha256": config.anchor_public_key_sha256,
+                "approval_public_key_sha256": config.approval_public_key_sha256,
+            }))
+        }
+        "t2-verifier-config-init" => {
+            let aa_trust_path = as_path(&input, "aa_trust_config_path")?;
+            let anchor_config_path = as_path(&input, "anchor_config_path")?;
+            let vk_path = as_path(&input, "vk_path")?;
+            let output_path = as_path(&input, "output_path")?;
+            let aa_trust =
+                T1TrustConfig::load(&aa_trust_path).map_err(|e| format!("aa trust config: {e}"))?;
+            let anchor_trust = AnchorIssuerConfig::load_from_trusted_location(&anchor_config_path)
+                .map_err(|e| format!("anchor config: {e}"))?;
+            let vk_bytes = std::fs::read(&vk_path).map_err(|e| format!("read vk: {e}"))?;
+            let config_id = input["config_id"]
+                .as_str()
+                .unwrap_or("verifier-config-experiment-t2")
+                .to_string();
+            let config_version = input["config_version"].as_u64().unwrap_or(2) as u32;
+            let config = VerifierConfig::new_with_anchor(
+                &aa_trust,
+                &anchor_trust,
+                &vk_bytes,
+                config_id,
+                config_version,
+            )
+            .map_err(|e| format!("verifier config: {e}"))?;
+            write_json(&output_path, &config, false)?;
+            Ok(json!({
+                "ok": true,
+                "output_path": output_path.to_string_lossy(),
+                "config_digest": config.config_digest,
+                "aa_public_key_sha256": config.aa_public_key_sha256,
+                "anchor_public_key_sha256": config.anchor_public_key_sha256,
                 "groth16_vk_sha256": config.groth16_vk_sha256,
             }))
         }
@@ -305,6 +371,40 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
             write_json(&handle_path, &handle, true)?;
             Ok(json!({"ok": true, "credential": credential}))
         }
+        "anchor-issue" => {
+            let context: CredentialContext = serde_json::from_value(input["context"].clone())
+                .map_err(|e| format!("credential context: {e}"))?;
+            let credential = serde_json::from_value(input["credential"].clone())
+                .map_err(|e| format!("credential: {e}"))?;
+            let approval: SignedApprovalView = serde_json::from_value(input["approval"].clone())
+                .map_err(|e| format!("iam approval: {e}"))?;
+            let anchor_trust_path = as_path(&input, "anchor_config_path")?;
+            let aa_trust_path = as_path(&input, "aa_trust_config_path")?;
+            let secret_path = as_path(&input, "anchor_secret_path")?;
+            let trust = AnchorIssuerConfig::load_from_trusted_location(&anchor_trust_path)
+                .map_err(|e| format!("anchor config: {e}"))?;
+            let aa_trust =
+                T1TrustConfig::load(&aa_trust_path).map_err(|e| format!("aa trust config: {e}"))?;
+            let secret = read_secret(&secret_path)?;
+            let issuer = AnchorIssuer::from_secret_bytes(&secret)
+                .map_err(|e| format!("anchor issuer secret: {e}"))?;
+            let issued_at = as_i64(&input, "issued_at")?;
+            let expires_at = as_i64(&input, "expires_at")?;
+            let now = as_i64(&input, "now")?;
+            let anchor = issue_anchor(
+                &issuer,
+                &trust,
+                &aa_trust,
+                &approval,
+                &credential,
+                &context,
+                issued_at,
+                expires_at,
+                now,
+            )
+            .map_err(|e| format!("issue anchor: {e}"))?;
+            Ok(json!({"ok": true, "anchor": anchor}))
+        }
         "prove-credential" => {
             let config_path = trusted_config_path(verifier_config_path)?;
             let config = VerifierConfig::load_from_trusted_location(config_path)
@@ -313,7 +413,8 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
                 .map_err(|e| format!("credential context: {e}"))?;
             let credential = serde_json::from_value(input["credential"].clone())
                 .map_err(|e| format!("credential: {e}"))?;
-            let handle: AttributePrivateHandle = read_json(&as_path(&input, "attribute_handle_path")?)?;
+            let handle: AttributePrivateHandle =
+                read_json(&as_path(&input, "attribute_handle_path")?)?;
             let holder: HolderPrivateWitness = read_json(&as_path(&input, "holder_witness_path")?)?;
             let private = PrivateWitness::from_parts(&handle, &holder)
                 .map_err(|e| format!("private witness: {e}"))?;
@@ -367,6 +468,29 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
             let result = run_gate_with_credential(&config, &store, &gate_input)?;
             Ok(json!({"ok": true, "result": result}))
         }
+        "gate-anchor" => {
+            let config_path = trusted_config_path(verifier_config_path)?;
+            let config = VerifierConfig::load_from_trusted_location(config_path)
+                .map_err(|e| format!("verifier config: {e}"))?;
+            let db_path = as_path(&input, "db_path")?;
+            let store = NullifierStore::open(&db_path)?;
+            let gate_value = json!({
+                "anchor": input["anchor"],
+                "credential": input["credential"],
+                "context": input["context"],
+                "submitted_public": input["submitted_public"],
+                "proof_hex": input["proof_hex"],
+                "operation_id": input["operation_id"],
+                "binding_digest": input["binding_digest"],
+                "created_at": input["created_at"],
+                "now": input["now"],
+                "skip_consume": input["skip_consume"],
+            });
+            let gate_input: AnchorGateInput = serde_json::from_value(gate_value)
+                .map_err(|e| format!("anchor gate input: {e}"))?;
+            let result = run_gate_with_anchor(&config, &store, &gate_input)?;
+            Ok(json!({"ok": true, "result": result}))
+        }
         "init-db" => {
             let db_path = as_path(&input, "db_path")?;
             let _store = NullifierStore::init(&db_path)?;
@@ -397,9 +521,7 @@ fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value,
         }
         "store" => {
             let db_path = as_path(&input, "db_path")?;
-            let nullifier = input["nullifier"]
-                .as_str()
-                .ok_or("store needs nullifier")?;
+            let nullifier = input["nullifier"].as_str().ok_or("store needs nullifier")?;
             let store = NullifierStore::open(&db_path)?;
             let row = store.get(nullifier)?;
             Ok(json!({"ok": true, "row": row, "count": store.count()?}))

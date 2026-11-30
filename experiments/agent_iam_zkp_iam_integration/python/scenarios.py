@@ -136,7 +136,7 @@ def t2_wrong_operation() -> dict[str, Any]:
             rec = _record(case, "T2", expected="REJECT_BEFORE_DISPATCH", gate=gate,
                           attempt=attempt, note="valid AddMember proof + wrong RemoveMember public inputs")
             rec["pass"] = (
-                gate["decision"] == "REJECT_FIELD_BINDING"
+                gate["decision"] in {"REJECT_ANCHOR_PUBLIC_INPUT", "REJECT_FIELD_BINDING"}
                 and attempt is None and _dispatch(case) == 0 and _mutation(case) == 0
             )
             return rec
@@ -169,7 +169,7 @@ def t3_member_group_change() -> dict[str, Any]:
             rec = _record(case, "T3", expected="REJECT_BEFORE_DISPATCH", gate=gate,
                           attempt=attempt, note="member_id/group_id changed in submitted mapping")
             rec["pass"] = (
-                gate["decision"] == "REJECT_FIELD_BINDING"
+                gate["decision"] in {"REJECT_ANCHOR_PUBLIC_INPUT", "REJECT_FIELD_BINDING"}
                 and attempt is None and _dispatch(case) == 0 and _mutation(case) == 0
             )
             return rec
@@ -200,7 +200,7 @@ def t4_request_ref_replace() -> dict[str, Any]:
             rec = _record(case, "T4", expected="REJECT_BEFORE_DISPATCH", gate=gate,
                           attempt=attempt, note="request_ref replaced")
             rec["pass"] = (
-                gate["decision"] == "REJECT_FIELD_BINDING"
+                gate["decision"] in {"REJECT_ANCHOR_PUBLIC_INPUT", "REJECT_FIELD_BINDING"}
                 and attempt is None and _dispatch(case) == 0 and _mutation(case) == 0
             )
             return rec
@@ -222,7 +222,7 @@ def t5_op_digest_modify() -> dict[str, Any]:
         rec = _record(case, "T5", expected="REJECT_BEFORE_DISPATCH", gate=gate,
                       attempt=attempt, note="op_digest replaced with arbitrary value")
         rec["pass"] = (
-            gate["decision"] == "REJECT_FIELD_BINDING"
+            gate["decision"] in {"REJECT_ANCHOR_PUBLIC_INPUT", "REJECT_FIELD_BINDING"}
             and attempt is None and _dispatch(case) == 0 and _mutation(case) == 0
         )
         return rec
@@ -323,6 +323,7 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
             bd_b = alt.executor.binding_digest(alt.approval, alt.request, op_b)
             payload = {
                 "db_path": str(case.nullifier_db),
+                "anchor": case.zk_anchor,
                 "credential": case.zk_credential,
                 "context": ix.credential_context(alt),
                 "submitted_public": case.zk_public,
@@ -334,7 +335,7 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
                 "skip_consume": False,
             }
             # Original credential/context cannot be reused for operation B.
-            gate_raw = zk_gate.authorize_credential(payload, case.verifier_config_path)
+            gate_raw = zk_gate.authorize_anchor(payload, case.verifier_config_path)
             rec = _record(case, "T8", expected="REJECT_PROOF_REUSE", gate=gate_raw,
                           attempt=None, note="same proof/nullifier, different operation_id")
             rec["first_attempt_status"] = a1.status if a1 else None
@@ -342,7 +343,7 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
             rec["pass"] = (
                 g1["decision"] == "ACCEPT_FIRST" and a1 is not None and a1.status == "SUCCEEDED"
                 and gate_raw["decision"] in {
-                    "REJECT_CREDENTIAL_CONTEXT", "REJECT_FIELD_BINDING",
+                    "REJECT_CREDENTIAL_CONTEXT", "REJECT_ANCHOR_APPROVAL", "REJECT_FIELD_BINDING",
                     "REJECT_OPERATION_MISMATCH", "REJECT_BINDING_MISMATCH"
                 }
                 and _dispatch(alt) == 0 and _mutation(alt) == 0
@@ -369,6 +370,7 @@ def c1_concurrent_two_operations_one_nullifier() -> dict[str, Any]:
             barrier.wait()
             payload = {
                 "db_path": str(case.nullifier_db),
+                "anchor": case.zk_anchor,
                 "credential": case.zk_credential,
                 "context": ix.credential_context(case),
                 "submitted_public": case.zk_public,
@@ -379,7 +381,7 @@ def c1_concurrent_two_operations_one_nullifier() -> dict[str, Any]:
                 "now": NOW,
                 "skip_consume": False,
             }
-            results.append(zk_gate.authorize_credential(payload, case.verifier_config_path))
+            results.append(zk_gate.authorize_anchor(payload, case.verifier_config_path))
 
         t1 = threading.Thread(target=worker, args=("op-A", "bind-A"))
         t2 = threading.Thread(target=worker, args=("op-B", "bind-B"))

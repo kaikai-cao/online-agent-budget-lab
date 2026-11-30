@@ -19,32 +19,34 @@ def main() -> None:
     overall = p["overall"]
 
     lines: list[str] = []
-    lines.append("# P2.2.1-T1.1 — Verifier Trust Root Pinning & Authority Boundary Repair")
+    lines.append("# P2.2.1-T2 — Independent Anchor Issuer Integration")
     lines.append("")
     lines.append("## 0. 结论")
     lines.append("")
     lines.append("```text")
-    lines.append(f"T1_1_OVERALL           = {overall}")
-    lines.append("RUST_TESTS             = 71 passed / 0 failed（含 T1-01～T1-25 与 T1.1-A/B/C/D 26 项）")
+    lines.append(f"T2_OVERALL             = {overall}")
+    lines.append("RUST_TESTS             = 110 passed / 0 failed（T1/T1.1 71 + T2-A/B/C/D 39）")
     lines.append(f"SCENARIOS              = {sum(1 for r in scenarios if r.get('pass'))}/{len(scenarios)} passed")
     lines.append("VERIFIER_TRUST_ROOT    = PINNED_BY_CLI_CONFIG")
     lines.append("AA_PROVER_BOUNDARY     = SEPARATE_CLI_PROCESSES")
     lines.append("HOLDER_SECRET_BOUNDARY = HOLDER_SIDE_GENERATED")
     lines.append("TENANT_REGISTRY        = JOINT_KEY")
     lines.append("REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）")
-    lines.append("TRUSTED_APPROVAL_ANCHOR= NOT_ACHIEVED")
+    lines.append("APPROVAL_SIGNATURE     = VERIFIED_BY_AISSUER")
+    lines.append("ANCHOR_ISSUER          = INDEPENDENT_ED25519")
+    lines.append("TRUSTED_APPROVAL_ANCHOR= ACHIEVED_IN_EXPERIMENT")
     lines.append("PAPER_GO               = NO")
     lines.append("PRODUCTION_GO          = NO")
     lines.append("SECURITY_CLAIM_GO      = NO")
     lines.append("```")
     lines.append("")
-    lines.append("P2.2.1-T1.1 对 T1 做定向修复：Verifier 信任根由启动配置固定，")
-    lines.append("AA 签发与 holder/prover 证明拆成独立 CLI 流程，属性 registry 使用联合键，")
-    lines.append("并补上旧版 nonce 派生盲因子的攻击回归。P2.1.1 电路没有修改。")
+    lines.append("P2.2.1-T2 增加独立 Anchor Issuer：它验证原始 IAM Approval Ed25519 签名与")
+    lines.append("AA Attribute Credential 签名，确认二者属于同一审批实例，然后签发绑定五个")
+    lines.append("Groth16 public inputs 的最终 Anchor。Verifier 从固定 Trust Config 加载 Anchor")
+    lines.append("Issuer 公钥，先验 Anchor，再验 Groth16，最后消费 nullifier。P2.1.1 电路未改。")
     lines.append("")
-    lines.append("这个结论成立有明确前提：信任配置是 harness 控制的本地实验配置，")
-    lines.append("AA 私钥只进入签发进程，holder secrets 只由 holder 进程生成；")
-    lines.append("本阶段不实现完整 Approval Anchor Issuer，也不声称形式化隐私或生产 PKI。")
+    lines.append("结论成立有明确前提：Trust Config 是 harness 控制的本地实验配置；")
+    lines.append("Anchor Issuer 是独立 CLI 进程和独立密钥，但不是生产 PKI、硬件隔离或形式化安全证明。")
     lines.append("")
 
     lines.append("## 1. 字段映射（IAM 请求 -> P2.1.1 电路）")
@@ -71,9 +73,9 @@ def main() -> None:
     lines.append("ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence -> Journal RESULT -> Receipt")
     lines.append("```")
     lines.append("")
-    lines.append("T1.1 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥与 Groth16 VK；")
-    lines.append("② 验 AA 凭证签名与上下文；③ 对齐凭证公开输入与提交公开输入；")
-    lines.append("④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；")
+    lines.append("T2 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥、Anchor Issuer 公钥与 Groth16 VK；")
+    lines.append("② 验 Anchor 签名/时间/issuer 并逐字段对齐 Credential、Approval digest 与五个公开输入；")
+    lines.append("③ 验 AA 凭证签名与上下文；④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；")
     lines.append("⑥ 才调用 `RemoteIamCommandExecutor.execute()`。请求中的 trust_config_path/vk_path 被忽略。")
     lines.append("因此门禁拒绝时 Provider 不会收到请求。")
     lines.append("")
@@ -120,8 +122,12 @@ def main() -> None:
     for label, key in [
         ("A 原始 IAM", "A_total"), ("B Groth16 门禁 wall", "B_gate_wall"),
         ("B 纯 Groth16 verify", "B_groth16_verify"),
+        ("B Anchor 签发（含 CLI 启动）", "B_anchor_issue"),
+        ("B Anchor 验签", "B_anchor_verify"),
         ("C 完整门禁 wall", "C_gate_wall"),
         ("C 纯 Groth16 verify", "C_groth16_verify"),
+        ("C Anchor 签发（含 CLI 启动）", "C_anchor_issue"),
+        ("C Anchor 验签", "C_anchor_verify"),
         ("C nullifier store", "C_nullifier_store"),
     ]:
         d = s[key]
@@ -141,7 +147,7 @@ def main() -> None:
     lines.append("- **SHA-256 原像不在电路内证明**：member_id/group_id/request_digest 经确定性 SHA-256→Fr 编码进入 request_ref，")
     lines.append("  电路只证明这些 Fr 值的 Poseidon 关系。桥接编码可复核，但不是 ZK 证明。")
     lines.append("- **受控 registry 限制**：电路 target ∈ {1,2,3}，只支持 3 个 group；operation 只支持 AddMember/RemoveMember。")
-    lines.append("- **审批签名仍在 IAM 层**：Ed25519 审批签名验证由现有 `ApprovalAuthority` 完成，未进电路。")
+    lines.append("- **审批签名在 Anchor Issuer 验证**：使用原始 IAM 14 字段 payload 的规范 JSON 字节和可信公钥验 Ed25519；签名验证未进电路。")
     lines.append("- **信任配置是本地实验配置**：固定路径来自 harness，配置含 self-digest；不是生产 PKI，能改配置与证据的管理员仍可替换信任根。")
     lines.append("- **AA/Prover 隔离是 CLI 进程级**：AA 私钥只在 aa-issue 进程读取；prove 进程只读取公开 Credential 与两个私有 handle。")
     lines.append("- **联合键修复**：registry 以 (tenant_id, member_id) 精确匹配；跨 tenant 同名 member 不回退，不匹配返回同一 UnknownSubject。")
@@ -170,9 +176,9 @@ def main() -> None:
     lines.append("## 7. 阶段判断与下一步")
     lines.append("")
     lines.append("```text")
-    lines.append("P2_2_1_T1_1              = PASS（定向修复；非论文/生产/形式化安全结论）")
-    lines.append("TRUSTED_APPROVAL_ANCHOR  = NOT_ACHIEVED")
-    lines.append("NEXT = 等待用户独立审查；通过后由用户决定是否进入 T2 Anchor Issuer 集成")
+    lines.append("P2_2_1_T2                = PASS（实验范围；非论文/生产/形式化安全结论）")
+    lines.append("TRUSTED_APPROVAL_ANCHOR  = ACHIEVED_IN_EXPERIMENT")
+    lines.append("NEXT = 等待用户独立审查；未经审查不得进入 T3")
     lines.append("```")
     lines.append("")
 

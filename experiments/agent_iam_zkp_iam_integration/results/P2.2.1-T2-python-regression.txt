@@ -1,0 +1,13 @@
+$ PYTHONPATH="D:/Research/online-agent-budget-lab-p2-2-1-t2-anchor-issuer;D:/Research/online-agent-budget-lab-p2-2-1-t2-anchor-issuer/src" python experiments/agent_iam_zkp_iam_integration/run_experiment.py
+wrote D:\Research\online-agent-budget-lab-p2-2-1-t2-anchor-issuer\experiments\agent_iam_zkp_iam_integration\results\summary.md
+{
+  "overall": "PASS",
+  "rust_tests": {
+    "exit_code": 0,
+    "ok_result_lines": 11,
+    "failure_markers": 0,
+    "passed": true
+  },
+  "scenarios_pass": 10,
+  "scenarios_total": 10
+}

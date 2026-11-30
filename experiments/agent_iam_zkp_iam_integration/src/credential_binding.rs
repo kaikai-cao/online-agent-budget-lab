@@ -213,9 +213,43 @@ pub fn derive_commitments_for_issuance(
     })
 }
 
-pub fn public_inputs_from_issuance(
-    d: &IssuanceCommitments,
-) -> PublicInputs {
+/// Recompute the five Groth16 public inputs from public commitments only.
+///
+/// This is used by the Anchor Issuer, which must bind the submitted public
+/// inputs without learning clearance, attribute_blinding or holder secrets.
+pub fn public_inputs_from_public_commitments(
+    ctx: &CredentialContext,
+    attribute_commit: Scalar,
+    holder_commit: Scalar,
+    nullifier: Scalar,
+) -> Result<PublicInputs, String> {
+    if ctx.policy_version != 1 {
+        return Err("policy_version must be 1 in frozen circuit".to_string());
+    }
+    let op_code = map_operation(&ctx.operation)?;
+    let target_code = map_group(&ctx.group_id)?;
+    let request_ref_fr = request_binding_fr(ctx)?;
+    let nonce = nonce_fr(ctx);
+    let approval_commit = poseidon_hash_native(&[
+        s(op_code),
+        s(target_code),
+        nonce,
+        s(1),
+        holder_commit,
+        attribute_commit,
+        request_ref_fr,
+    ]);
+    let op_digest = poseidon_hash_native(&[s(op_code), s(target_code), nonce, request_ref_fr]);
+    Ok(PublicInputs {
+        approval_id: approval_id_fr(ctx),
+        approval_commit,
+        policy_version: s(1),
+        op_digest,
+        nullifier,
+    })
+}
+
+pub fn public_inputs_from_issuance(d: &IssuanceCommitments) -> PublicInputs {
     PublicInputs {
         approval_id: d.approval_id_fr,
         approval_commit: d.approval_commit,
