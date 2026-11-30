@@ -1,7 +1,8 @@
 {
   "schema": "p2-3-1-verifier-view-privacy-v1",
-  "generated_at": "2026-11-30T15:13:50.887942+00:00",
-  "baseline_commit": "9cad20bf40877010e88518a6ead7f31ef8aeb976",
+  "stage": "P2.3.1.1",
+  "generated_at": "2026-11-30T15:38:15.110611+00:00",
+  "baseline_commit": "4f45f5932059fbe5d0723a27c81f944ba341bee6",
   "experiment_a": {
     "verifier_received_top_level_fields": [
       "anchor",
@@ -159,7 +160,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 76,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -204,7 +205,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 76,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -375,7 +376,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 76,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -411,7 +412,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 76,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -487,16 +488,16 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
-        "field_path": "approval_digest",
+        "observer": "iam_approval_payload",
+        "field_path": "agent_id",
         "classification": "approval_metadata",
         "present": true,
         "nonempty": true,
-        "value_length": 71,
+        "value_length": 11,
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
         "field_path": "approval_nonce",
         "classification": "approval_metadata",
         "present": true,
@@ -505,7 +506,16 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
+        "field_path": "expires_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
         "field_path": "group_id",
         "classification": "direct_identity",
         "present": true,
@@ -514,7 +524,25 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
+        "field_path": "issued_at",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 10,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
+        "field_path": "issuer",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 17,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
         "field_path": "member_id",
         "classification": "direct_identity",
         "present": true,
@@ -523,7 +551,7 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
         "field_path": "operation",
         "classification": "request_metadata",
         "present": true,
@@ -532,7 +560,7 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
         "field_path": "policy_version",
         "classification": "approval_metadata",
         "present": true,
@@ -541,7 +569,16 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
+        "field_path": "provider_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 15,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
         "field_path": "request_digest",
         "classification": "request_metadata",
         "present": true,
@@ -550,12 +587,39 @@
         "raw_value_stored": false
       },
       {
-        "observer": "iam_approval",
+        "observer": "iam_approval_payload",
         "field_path": "request_ref",
         "classification": "request_metadata",
         "present": true,
         "nonempty": true,
         "value_length": 18,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
+        "field_path": "status",
+        "classification": "approval_metadata",
+        "present": true,
+        "nonempty": true,
+        "value_length": 6,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_payload",
+        "field_path": "tenant_id",
+        "classification": "direct_identity",
+        "present": true,
+        "nonempty": true,
+        "value_length": 8,
+        "raw_value_stored": false
+      },
+      {
+        "observer": "iam_approval_signature",
+        "field_path": "signature_b64",
+        "classification": "commitment_or_pseudonym",
+        "present": true,
+        "nonempty": true,
+        "value_length": 88,
         "raw_value_stored": false
       },
       {
@@ -672,7 +736,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 76,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -929,7 +993,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "AA attribute_blinding",
         "first_value_length": 77,
-        "second_value_length": 76
+        "second_value_length": 77
       },
       "credential.holder_commit": {
         "stable": false,
@@ -939,7 +1003,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding",
         "first_value_length": 77,
-        "second_value_length": 74
+        "second_value_length": 77
       },
       "credential.nullifier": {
         "stable": false,
@@ -948,7 +1012,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 76,
+        "first_value_length": 77,
         "second_value_length": 77
       },
       "credential.public_inputs.approval_id": {
@@ -969,7 +1033,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "derived from randomized commitments",
         "first_value_length": 77,
-        "second_value_length": 76
+        "second_value_length": 77
       },
       "credential.public_inputs.op_digest": {
         "stable": true,
@@ -988,7 +1052,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 76,
+        "first_value_length": 77,
         "second_value_length": 77
       },
       "anchor.approval_digest": {
@@ -1018,7 +1082,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 76,
+        "first_value_length": 77,
         "second_value_length": 77
       },
       "anchor.public_inputs.op_digest": {
@@ -1124,7 +1188,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "other",
         "first_value_length": 77,
-        "second_value_length": 77
+        "second_value_length": 76
       },
       "credential.approval_digest": {
         "stable": false,
@@ -1184,7 +1248,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "AA attribute_blinding",
         "first_value_length": 77,
-        "second_value_length": 77
+        "second_value_length": 76
       },
       "credential.holder_commit": {
         "stable": false,
@@ -1203,7 +1267,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 77
       },
       "anchor.approval_digest": {
@@ -1224,7 +1288,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "other",
         "first_value_length": 77,
-        "second_value_length": 77
+        "second_value_length": 76
       },
       "anchor.nullifier": {
         "stable": false,
@@ -1233,7 +1297,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 77
       }
     }
@@ -1278,14 +1342,14 @@
       }
     },
     "sizes": {
-      "public_credential_bytes": 1546,
-      "anchor_bytes": 1949,
-      "verifier_request_bytes": 5189,
+      "public_credential_bytes": 1551,
+      "anchor_bytes": 1954,
+      "verifier_request_bytes": 5200,
       "groth16_proof_binary_bytes": 192,
       "groth16_proof_reported_bytes": 192,
       "proof_hex_json_length": 384,
       "public_input_count": 5,
-      "public_inputs_serialized_bytes": 396,
+      "public_inputs_serialized_bytes": 397,
       "proof_hex_length_matches_binary": true,
       "verifier_request_bytes_matches_stdin": true,
       "public_inputs_bytes_matches_object": true
@@ -1297,6 +1361,25 @@
     "all_commands_are_real_verify_anchor": true,
     "all_stdin_json_parseable": true,
     "all_stdin_top_level_fields_match_payload": true,
+    "stdin_object_equality": [
+      {
+        "call": "repeat_a",
+        "equal": true
+      },
+      {
+        "call": "repeat_b",
+        "equal": true
+      },
+      {
+        "call": "cross_a",
+        "equal": true
+      },
+      {
+        "call": "cross_b",
+        "equal": true
+      }
+    ],
+    "all_stdin_objects_equal_payload": true,
     "all_decisions_accepted": true
   },
   "status": {
@@ -1306,7 +1389,14 @@
     "P2_3_1_CROSS_REQUEST_LINKABILITY": "PASS",
     "P2_3_1_PRIVATE_WITNESS_CHECK": "PASS",
     "P2_3_1_SERIALIZED_SIZE_MEASURED": "PASS",
+    "P2_3_1_1_FULL_14_FIELD_APPROVAL": "PASS",
+    "P2_3_1_1_REAL_STDIN_OBJECT_EQUALITY": "PASS",
+    "P2_3_1_1_EXISTING_PRIVACY_RESULTS_PRESERVED": "PASS",
+    "P2_3_1_1_PYTHON_REGRESSION": "PASS",
+    "P2_3_1_1_RUST_REGRESSION": "PASS",
     "P2_3_1_AUTOMATED_TESTS": "PASS",
+    "P2_3_1_1_EVIDENCE_INTEGRITY": "PASS",
+    "P2_3_1_1_FROZEN_BASELINES_UNMODIFIED": "PASS",
     "P2_3_1_EVIDENCE_INTEGRITY": "PASS",
     "P2_3_1_FROZEN_BASELINES_UNMODIFIED": "PASS"
   }

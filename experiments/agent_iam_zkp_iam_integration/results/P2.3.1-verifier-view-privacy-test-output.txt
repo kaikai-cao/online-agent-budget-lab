@@ -1,12 +1,12 @@
-=== P2.3.1 measurement: privacy_eval.py ===
+=== P2.3.1.1 measurement: privacy_eval.py ===
 {
-  "json": "D:\\Research\\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.json",
-  "csv": "D:\\Research\\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.csv",
-  "field_rows": 92,
+  "json": "D:\\Research\\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.json",
+  "csv": "D:\\Research\\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\\experiments\\agent_iam_zkp_iam_integration\\results\\P2.3.1-verifier-view-privacy.csv",
+  "field_rows": 99,
   "private_witness": "PASS"
 }
 MEASUREMENT_EXIT=0
-=== P2.3.1 unittest: test_privacy_eval.py ===
+=== P2.3.1.1 unittest: test_privacy_eval.py ===
 test_01_real_verifier_view_capture (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_01_real_verifier_view_capture) ... ok
 test_02_raw_field_disclosure_measured (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_02_raw_field_disclosure_measured) ... ok
 test_03_private_witness_not_exposed (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_03_private_witness_not_exposed) ... ok
@@ -16,13 +16,13 @@ test_06_evidence_files_store_no_raw_values (experiments.agent_iam_zkp_iam_integr
 test_07_serialized_size_consistency (experiments.agent_iam_zkp_iam_integration.python.test_privacy_eval.PrivacyEvalTest.test_07_serialized_size_consistency) ... ok
 
 ----------------------------------------------------------------------
-Ran 7 tests in 3.800s
+Ran 7 tests in 3.751s
 
 OK
 UNITTEST_EXIT=0
-=== P2.3.1 Rust regression: cargo test --release -- --test-threads=1 ===
-    Finished `release` profile [optimized] target(s) in 0.51s
-     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-480b0f141a022d0f.exe)
+=== P2.3.1.1 Rust regression: cargo test --release -- --test-threads=1 ===
+    Finished `release` profile [optimized] target(s) in 0.50s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-b99ec33793f29719.exe)
 
 running 3 tests
 test canonical::tests::anchor_vector_matches_v2_profile ... ok
@@ -31,13 +31,13 @@ test canonical::tests::null_float_and_non_ascii_are_rejected ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-976aaa9db1da68b3.exe)
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-9679b29a85d455b6.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-1b962ef633eeb4de.exe)
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-db4ecfe7676d378f.exe)
 
 running 4 tests
 test approval_request_mismatch_is_rejected ... ok
@@ -47,7 +47,7 @@ test unsupported_policy_version_is_rejected ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-3771f4f3058df9c4.exe)
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-0b6102cae7cef937.exe)
 
 running 3 tests
 test approval_digest_change_alters_approval_id ... ok
@@ -56,25 +56,25 @@ test request_ref_change_alters_op_digest ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-2f66000077c4efad.exe)
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-e35ced88f4d8e124.exe)
 
 running 3 tests
 test concurrent_same_operation_recovery_all_allowed ... ok
 test same_instance_recovery_is_allowed ... ok
 test same_nullifier_different_binding_is_rejected ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
 
-     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-6a41b371a865315d.exe)
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-5fa97d889597fc9d.exe)
 
 running 3 tests
 test concurrent_two_operations_cannot_both_consume_one_nullifier ... ok
 test same_nullifier_different_operation_is_rejected ... ok
 test same_request_retry_vs_different_request_race_is_serialized ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
-     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-9c5e8d39e37d82bd.exe)
+     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-73653c0489b78a50.exe)
 
 running 26 tests
 test t1_1_a01_fixed_config_accepts_valid_credential_and_proof ... ok
@@ -104,9 +104,9 @@ test t1_1_d03_repeated_issuance_uses_independent_blindings ... ok
 test t1_1_d04_legacy_generator_absent_from_production_source ... ok
 test t1_1_d05_sequence_of_distinct_contexts_keeps_independent_blindings ... ok
 
-test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.58s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.45s
 
-     Running tests\t2_1_runtime_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_1_runtime_boundary-b2039ad60fda0369.exe)
+     Running tests\t2_1_runtime_boundary.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_1_runtime_boundary-6eb3e23829ea8885.exe)
 
 running 22 tests
 test t2_1_a01_approval_expiry_bounds_anchor ... ok
@@ -132,9 +132,9 @@ test t2_1_c12_request_db_path_is_ignored ... ok
 test t2_1_c13_verify_only_never_consumes_and_is_not_accept_first ... ok
 test t2_1_c14_competing_operations_still_consume_at_most_once ... ok
 
-test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.71s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.65s
 
-     Running tests\t2_anchor_issuer.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_anchor_issuer-acc40da4e5530537.exe)
+     Running tests\t2_anchor_issuer.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\t2_anchor_issuer-bcc724732537d444.exe)
 
 running 39 tests
 test t2_a01_valid_approval_verifies ... ok
@@ -177,9 +177,9 @@ test t2_d04_two_operations_compete_for_one_nullifier ... ok
 test t2_d05_injected_trust_config_path_is_ignored ... ok
 test t2_d06_anchor_missing_is_rejected ... ok
 
-test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.04s
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.15s
 
-     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-2c834341a74a85a2.exe)
+     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-c0c50a8bc36c3c8b.exe)
 
 running 25 tests
 test t1_01_aa_issues_for_known_member ... ok
@@ -208,9 +208,9 @@ test t1_23_modified_public_input_is_rejected ... ok
 test t1_24_independent_random_proofs_both_verify ... ok
 test t1_25_attribute_handle_redacts_debug ... ok
 
-test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.77s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.81s
 
-     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-3-1-verifier-view-privacy-baseline\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-84f3603acb3d24b6.exe)
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-3-1-1-approval-baseline-fix\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-9bb58762baabbd91.exe)
 
 running 4 tests
 test member_id_change_alters_op_digest ... ok

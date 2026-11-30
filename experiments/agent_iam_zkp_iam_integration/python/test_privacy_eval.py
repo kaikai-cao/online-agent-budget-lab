@@ -28,17 +28,30 @@ class PrivacyEvalTest(unittest.TestCase):
         self.assertTrue(integrity["all_commands_are_real_verify_anchor"])
         self.assertTrue(integrity["all_stdin_json_parseable"])
         self.assertTrue(integrity["all_stdin_top_level_fields_match_payload"])
+        self.assertEqual(len(integrity["stdin_object_equality"]), 4)
+        for item in integrity["stdin_object_equality"]:
+            with self.subTest(call=item["call"]):
+                self.assertTrue(item["equal"])
+        self.assertTrue(integrity["all_stdin_objects_equal_payload"])
         self.assertTrue(integrity["all_decisions_accepted"])
 
     def test_02_raw_field_disclosure_measured(self) -> None:
         rows = self.result["experiment_a"]["field_rows"]
         by_key = {(row["observer"], row["field_path"]): row for row in rows}
+        approval_payload_rows = [row for row in rows if row["observer"] == "iam_approval_payload"]
+        self.assertEqual(len(approval_payload_rows), 14)
+        approval_signature_rows = [row for row in rows if row["observer"] == "iam_approval_signature"]
+        self.assertEqual(len(approval_signature_rows), 1)
+        self.assertEqual(approval_signature_rows[0]["field_path"], "signature_b64")
+        self.assertEqual(approval_signature_rows[0]["classification"], "commitment_or_pseudonym")
         for field in ("member_id", "group_id"):
-            row = by_key[("verifier_context", field)]
-            self.assertEqual(row["classification"], "direct_identity")
-            self.assertTrue(row["present"])
-            self.assertTrue(row["nonempty"])
-            self.assertFalse(row["raw_value_stored"])
+            payload_row = by_key[("iam_approval_payload", field)]
+            verifier_row = by_key[("verifier_context", field)]
+            for row in (payload_row, verifier_row):
+                self.assertEqual(row["classification"], "direct_identity")
+                self.assertTrue(row["present"])
+                self.assertTrue(row["nonempty"])
+                self.assertFalse(row["raw_value_stored"])
         for field in ("member_id", "group_id"):
             self.assertNotIn(("credential", field), by_key)
         credential_rows = [row for row in rows if row["observer"] == "credential"]

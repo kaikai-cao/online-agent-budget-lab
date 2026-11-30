@@ -47,6 +47,7 @@ REQUEST_METADATA_FIELDS = {
 }
 APPROVAL_METADATA_FIELDS = {
     "approval_nonce",
+    "issuer",
     "policy_version",
     "approval_digest",
     "approval_id",
@@ -72,6 +73,7 @@ PSEUDONYM_FIELDS = {
     "holder_commit",
     "nullifier",
     "signature",
+    "signature_b64",
     "proof_hex",
 }
 PRIVATE_WITNESS_FIELDS = (
@@ -393,7 +395,26 @@ def run_privacy_baseline() -> dict[str, Any]:
         cross_capture_b = capture_one(cross_b, proof=cross_proof_b)
 
         payload = capture_a["payload"]
-        field_rows = _field_rows("iam_approval", integration._approval_view(repeat_case.approval))
+        approval_dict = repeat_case.approval.as_dict()
+        full_approval_ok = len(approval_dict["payload"]) == 14
+        if not full_approval_ok:
+            raise RuntimeError("expected full 14-field IAM approval payload")
+        captures = {
+            "repeat_a": capture_a,
+            "repeat_b": capture_b,
+            "cross_a": cross_capture_a,
+            "cross_b": cross_capture_b,
+        }
+        stdin_object_equality = [
+            {
+                "call": name,
+                "equal": json.loads(cap["stdin_text"]) == cap["payload"],
+            }
+            for name, cap in captures.items()
+        ]
+        stdin_objects_equal = all(item["equal"] for item in stdin_object_equality)
+        field_rows = _field_rows("iam_approval_payload", approval_dict["payload"])
+        field_rows += _field_rows("iam_approval_signature", {"signature_b64": approval_dict["signature_b64"]})
         field_rows += _field_rows("iam_request", integration._request_view(repeat_case.request))
         field_rows += _field_rows("credential", payload["credential"])
         field_rows += _field_rows("anchor", payload["anchor"])
@@ -412,8 +433,9 @@ def run_privacy_baseline() -> dict[str, Any]:
 
         result = {
             "schema": SCHEMA,
+            "stage": "P2.3.1.1",
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "baseline_commit": "9cad20bf40877010e88518a6ead7f31ef8aeb976",
+            "baseline_commit": "4f45f5932059fbe5d0723a27c81f944ba341bee6",
             "experiment_a": {
                 "verifier_received_top_level_fields": sorted(payload.keys()),
                 "credential_field_count": len(list(_flatten(payload["credential"]))),
@@ -445,8 +467,10 @@ def run_privacy_baseline() -> dict[str, Any]:
                 ),
                 "all_stdin_top_level_fields_match_payload": all(
                     set(json.loads(cap["stdin_text"]).keys()) == set(cap["payload"].keys())
-                    for cap in (capture_a, capture_b, cross_capture_a, cross_capture_b)
+                    for cap in captures.values()
                 ),
+                "stdin_object_equality": stdin_object_equality,
+                "all_stdin_objects_equal_payload": stdin_objects_equal,
                 "all_decisions_accepted": all(
                     cap["result"].get("decision") in {"ACCEPT_VERIFY_ONLY", "ACCEPT_FIRST"}
                     for cap in (capture_a, capture_b, cross_capture_a, cross_capture_b)
@@ -461,6 +485,8 @@ def run_privacy_baseline() -> dict[str, Any]:
                 if not any(item["exposed_any"] for item in exposure["checks"].values())
                 else "FAIL",
                 "P2_3_1_SERIALIZED_SIZE_MEASURED": "PASS",
+                "P2_3_1_1_FULL_14_FIELD_APPROVAL": "PASS" if full_approval_ok else "FAIL",
+                "P2_3_1_1_REAL_STDIN_OBJECT_EQUALITY": "PASS" if stdin_objects_equal else "FAIL",
                 "P2_3_1_EVIDENCE_INTEGRITY": "PENDING",
                 "P2_3_1_FROZEN_BASELINES_UNMODIFIED": "PENDING",
             },
