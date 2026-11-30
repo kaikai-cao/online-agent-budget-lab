@@ -1,7 +1,8 @@
 """Python-side bridge to the Rust zkcli binary.
 
-The Python layer only marshals public JSON. Private witness material is never
-constructed, passed, logged or stored here.
+T1.1: AA issuance, holder preparation, and proving are separate CLI processes.
+The verifier config path is a trusted command-line argument, never a request
+field. Python never constructs or logs private witness material.
 """
 
 from __future__ import annotations
@@ -33,11 +34,27 @@ class ZkProof:
         return self.public_inputs["nullifier"]
 
 
-def _invoke(command: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+@dataclass
+class HolderPrepared:
+    holder_commit: str
+    nullifier: str
+    holder_witness_path: Path
+
+
+def _invoke(
+    command: str,
+    payload: Mapping[str, Any],
+    *,
+    verifier_config: Path | None = None,
+) -> dict[str, Any]:
     if not ZKBIN.exists():
         raise ZkCliError(f"zkcli binary not found: {ZKBIN}")
+    args = [str(ZKBIN)]
+    if verifier_config is not None:
+        args.extend(["--verifier-config", str(verifier_config)])
+    args.append(command)
     proc = subprocess.run(
-        [str(ZKBIN), command],
+        args,
         input=json.dumps(dict(payload)),
         text=True,
         capture_output=True,
@@ -72,40 +89,108 @@ def aa_setup(secret_path: Path, trust_config_path: Path) -> dict[str, Any]:
     )
 
 
-def map_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
-    return _invoke("map", dict(payload))
+def verifier_config_init(
+    aa_trust_config_path: Path,
+    vk_path: Path,
+    output_path: Path,
+) -> dict[str, Any]:
+    return _invoke(
+        "verifier-config-init",
+        {
+            "aa_trust_config_path": str(aa_trust_config_path),
+            "vk_path": str(vk_path),
+            "output_path": str(output_path),
+            "config_id": "verifier-config-experiment-1",
+            "config_version": 1,
+        },
+    )
+
+
+def holder_prepare(context: Mapping[str, Any], holder_witness_path: Path) -> HolderPrepared:
+    out = _invoke(
+        "holder-prepare",
+        {
+            "context": dict(context),
+            "holder_witness_path": str(holder_witness_path),
+        },
+    )
+    return HolderPrepared(
+        holder_commit=out["holder_commit"],
+        nullifier=out["nullifier"],
+        holder_witness_path=Path(out["holder_witness_path"]),
+    )
+
+
+def aa_issue(
+    context: Mapping[str, Any],
+    *,
+    aa_secret_path: Path,
+    holder_commit: str,
+    nullifier: str,
+    issued_at: int,
+    expires_at: int,
+    now: int,
+    attribute_handle_path: Path,
+) -> dict[str, Any]:
+    out = _invoke(
+        "aa-issue",
+        {
+            "context": dict(context),
+            "aa_secret_path": str(aa_secret_path),
+            "holder_commit": holder_commit,
+            "nullifier": nullifier,
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "now": now,
+            "attribute_handle_path": str(attribute_handle_path),
+        },
+    )
+    return dict(out["credential"])
 
 
 def prove_credential(
     context: Mapping[str, Any],
     *,
-    issued_at: int,
-    expires_at: int,
-    now: int,
-    aa_secret_path: Path,
+    credential: Mapping[str, Any],
+    attribute_handle_path: Path,
+    holder_witness_path: Path,
     pk_path: Path,
+    verifier_config_path: Path,
+    now: int,
 ) -> ZkProof:
     out = _invoke(
         "prove-credential",
         {
             "context": dict(context),
-            "issued_at": issued_at,
-            "expires_at": expires_at,
-            "now": now,
-            "aa_secret_path": str(aa_secret_path),
+            "credential": dict(credential),
+            "attribute_handle_path": str(attribute_handle_path),
+            "holder_witness_path": str(holder_witness_path),
             "pk_path": str(pk_path),
+            "now": now,
         },
+        verifier_config=verifier_config_path,
     )
     return ZkProof(
         proof_hex=out["proof_hex"],
         proof_bytes=out["proof_bytes"],
         public_inputs=dict(out["public_inputs"]),
-        credential=dict(out["credential"]),
+        credential=dict(credential),
     )
 
 
-def authorize_credential(payload: Mapping[str, Any]) -> dict[str, Any]:
-    return _invoke("gate-credential", dict(payload))["result"]
+def authorize_credential(
+    payload: Mapping[str, Any],
+    verifier_config_path: Path,
+) -> dict[str, Any]:
+    return _invoke(
+        "gate-credential",
+        dict(payload),
+        verifier_config=verifier_config_path,
+    )["result"]
+
+
+def map_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return _invoke("map", dict(payload))
 
 
 def store_row(db_path: Path, nullifier: str) -> dict[str, Any]:

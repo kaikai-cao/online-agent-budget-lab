@@ -27,6 +27,24 @@ pub struct DerivedCommitments {
     pub nullifier: Scalar,
 }
 
+/// Commitments derived during AA issuance, before holder secrets are known.
+///
+/// `holder_commit` and `nullifier` are supplied by the holder/prover side; the
+/// Attribute Authority never sees or generates holder secrets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IssuanceCommitments {
+    pub op_code: u64,
+    pub target_code: u64,
+    pub request_ref_fr: Scalar,
+    pub nonce_fr: Scalar,
+    pub approval_id_fr: Scalar,
+    pub attribute_commit: Scalar,
+    pub holder_commit: Scalar,
+    pub approval_commit: Scalar,
+    pub op_digest: Scalar,
+    pub nullifier: Scalar,
+}
+
 pub fn s(v: u64) -> Scalar {
     Scalar::from(v)
 }
@@ -96,6 +114,16 @@ pub fn approval_id_fr(ctx: &CredentialContext) -> Scalar {
     hash_to_fr(DOMAIN_APPROVAL_ID, ctx.approval_digest.as_bytes())
 }
 
+/// Holder-side commitment; AA never needs the underlying holder secrets.
+pub fn holder_commit_fr(holder_secret: Scalar, holder_blinding: Scalar) -> Scalar {
+    poseidon_hash_native(&[holder_secret, holder_blinding])
+}
+
+/// Holder-side nullifier; derived only from public nonce and holder secret.
+pub fn nullifier_fr(ctx: &CredentialContext, holder_secret: Scalar) -> Scalar {
+    poseidon_hash_native(&[s(NULLIFIER_DOMAIN_U64), nonce_fr(ctx), holder_secret])
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn derive_commitments(
     ctx: &CredentialContext,
@@ -139,6 +167,62 @@ pub fn derive_commitments(
         op_digest,
         nullifier,
     })
+}
+
+/// Derive issuance-time public commitments from AA-owned attribute material and
+/// holder-provided public commitments. This function deliberately does not
+/// accept holder secrets.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_commitments_for_issuance(
+    ctx: &CredentialContext,
+    clearance: Scalar,
+    attribute_blinding: Scalar,
+    holder_commit: Scalar,
+    nullifier: Scalar,
+) -> Result<IssuanceCommitments, String> {
+    if ctx.policy_version != 1 {
+        return Err("policy_version must be 1 in frozen circuit".to_string());
+    }
+    let op_code = map_operation(&ctx.operation)?;
+    let target_code = map_group(&ctx.group_id)?;
+    let request_ref_fr = request_binding_fr(ctx)?;
+    let nonce = nonce_fr(ctx);
+    let approval_id = approval_id_fr(ctx);
+    let attribute_commit = poseidon_hash_native(&[clearance, attribute_blinding]);
+    let approval_commit = poseidon_hash_native(&[
+        s(op_code),
+        s(target_code),
+        nonce,
+        s(1),
+        holder_commit,
+        attribute_commit,
+        request_ref_fr,
+    ]);
+    let op_digest = poseidon_hash_native(&[s(op_code), s(target_code), nonce, request_ref_fr]);
+    Ok(IssuanceCommitments {
+        op_code,
+        target_code,
+        request_ref_fr,
+        nonce_fr: nonce,
+        approval_id_fr: approval_id,
+        attribute_commit,
+        holder_commit,
+        approval_commit,
+        op_digest,
+        nullifier,
+    })
+}
+
+pub fn public_inputs_from_issuance(
+    d: &IssuanceCommitments,
+) -> PublicInputs {
+    PublicInputs {
+        approval_id: d.approval_id_fr,
+        approval_commit: d.approval_commit,
+        policy_version: s(1),
+        op_digest: d.op_digest,
+        nullifier: d.nullifier,
+    }
 }
 
 pub fn public_inputs_from_derived(ctx: &CredentialContext, d: &DerivedCommitments) -> PublicInputs {

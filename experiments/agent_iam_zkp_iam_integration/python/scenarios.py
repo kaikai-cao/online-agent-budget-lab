@@ -322,9 +322,7 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
             op_b = alt.executor.operation_id(alt.approval, alt.request)
             bd_b = alt.executor.binding_digest(alt.approval, alt.request, op_b)
             payload = {
-                "vk_path": str(case.vk_path),
                 "db_path": str(case.nullifier_db),
-                "trust_config_path": str(case.trust_config_path),
                 "credential": case.zk_credential,
                 "context": ix.credential_context(alt),
                 "submitted_public": case.zk_public,
@@ -336,7 +334,7 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
                 "skip_consume": False,
             }
             # Original credential/context cannot be reused for operation B.
-            gate_raw = zk_gate.authorize_credential(payload)
+            gate_raw = zk_gate.authorize_credential(payload, case.verifier_config_path)
             rec = _record(case, "T8", expected="REJECT_PROOF_REUSE", gate=gate_raw,
                           attempt=None, note="same proof/nullifier, different operation_id")
             rec["first_attempt_status"] = a1.status if a1 else None
@@ -370,9 +368,7 @@ def c1_concurrent_two_operations_one_nullifier() -> dict[str, Any]:
         def worker(op_id: str, bind: str) -> None:
             barrier.wait()
             payload = {
-                "vk_path": str(case.vk_path),
                 "db_path": str(case.nullifier_db),
-                "trust_config_path": str(case.trust_config_path),
                 "credential": case.zk_credential,
                 "context": ix.credential_context(case),
                 "submitted_public": case.zk_public,
@@ -383,7 +379,7 @@ def c1_concurrent_two_operations_one_nullifier() -> dict[str, Any]:
                 "now": NOW,
                 "skip_consume": False,
             }
-            results.append(zk_gate.authorize_credential(payload))
+            results.append(zk_gate.authorize_credential(payload, case.verifier_config_path))
 
         t1 = threading.Thread(target=worker, args=("op-A", "bind-A"))
         t2 = threading.Thread(target=worker, args=("op-B", "bind-B"))

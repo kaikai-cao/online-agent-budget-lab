@@ -13,7 +13,7 @@ use crate::attribute_credential::{
 };
 use crate::bridge::{expected_public, MappingInput, PublicInputsView};
 use crate::nullifier_store::{ConsumeDecision, ConsumeRequest, NullifierStore};
-use crate::t1_trust_config::T1TrustConfig;
+use crate::verifier_config::VerifierConfig;
 use agent_iam_zkp::verifier::cryptographic_verify;
 use ark_bls12_381::Bls12_381;
 use ark_groth16::{Proof, VerifyingKey};
@@ -194,26 +194,25 @@ fn credential_reject(t0: Instant, decision: &str, detail: String, mapping_ms: u1
 /// This is not an Approval Anchor implementation. It intentionally does not
 /// claim the final three-authority trust closure.
 pub fn run_gate_with_credential(
-    vk: &VerifyingKey<Bls12_381>,
-    trust_config: &T1TrustConfig,
+    config: &VerifierConfig,
     store: &NullifierStore,
     input: &CredentialGateInput,
 ) -> Result<GateResult, String> {
     let t0 = Instant::now();
     let t_map = Instant::now();
 
-    if !trust_config.matches_credential(&input.credential.issuer_id, &input.credential.key_id) {
+    if !config.matches_credential(&input.credential.issuer_id, &input.credential.key_id) {
         return Ok(credential_reject(
             t0,
             "REJECT_CREDENTIAL_UNKNOWN_KEY",
-            "credential issuer/key_id not in verifier trust config".to_string(),
+            "credential issuer/key_id not in pinned verifier config".to_string(),
             t_map.elapsed().as_millis(),
         ));
     }
-    let aa_vk = trust_config
-        .verifying_key()
-        .map_err(|e| format!("trust config verifying key: {e}"))?;
-    if let Err(e) = verify_signature(&input.credential, &aa_vk, &trust_config.aa_key_id) {
+    let aa_vk = config
+        .aa_verifying_key()
+        .map_err(|e| format!("verifier config AA key: {e}"))?;
+    if let Err(e) = verify_signature(&input.credential, &aa_vk, &config.aa_key_id) {
         return Ok(credential_reject(
             t0,
             "REJECT_CREDENTIAL_SIGNATURE",
@@ -240,9 +239,12 @@ pub fn run_gate_with_credential(
     let mapping_ms = t_map.elapsed().as_millis();
 
     let proof: Proof<Bls12_381> = parse_hex(&input.proof_hex, "proof")?;
+    let vk = config
+        .groth16_vk()
+        .map_err(|e| format!("verifier config Groth16 VK: {e}"))?;
     let t_verify = Instant::now();
     let submitted = input.submitted_public.to_public()?;
-    let proof_result = cryptographic_verify(vk, &submitted, &proof);
+    let proof_result = cryptographic_verify(&vk, &submitted, &proof);
     let verify_ms = t_verify.elapsed().as_millis();
     if proof_result.is_err() {
         return Ok(GateResult {

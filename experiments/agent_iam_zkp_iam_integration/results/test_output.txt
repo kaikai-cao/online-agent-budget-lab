@@ -34,7 +34,7 @@ test concurrent_same_operation_recovery_all_allowed ... ok
 test same_instance_recovery_is_allowed ... ok
 test same_nullifier_different_binding_is_rejected ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
 
 running 3 tests
@@ -45,7 +45,38 @@ test same_request_retry_vs_different_request_race_is_serialized ... ok
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
 
-running 24 tests
+running 26 tests
+test t1_1_a01_fixed_config_accepts_valid_credential_and_proof ... ok
+test t1_1_a02_injected_trust_config_path_is_ignored ... ok
+test t1_1_a03_injected_vk_path_is_ignored ... ok
+test t1_1_a04_attacker_aa_key_cannot_be_used ... ok
+test t1_1_a05_attacker_groth16_vk_cannot_be_used ... ok
+test t1_1_a06_missing_verifier_config_rejected ... ok
+test t1_1_a07_unknown_issuer_key_id_rejected ... ok
+test t1_1_a08_modified_verifier_config_detected ... ok
+test t1_1_b01_split_flow_generates_real_proof ... ok
+test t1_1_b02_prover_ignores_injected_aa_secret_path ... ok
+test t1_1_b03_credential_proves_after_aa_secret_deleted ... ok
+test t1_1_b04_modified_credential_rejected ... ok
+test t1_1_b05_modified_holder_witness_rejected ... ok
+test t1_1_b06_aa_secret_not_in_prover_output ... ok
+test t1_1_c01_tenant1_member1_lookup_ok ... ok
+test t1_1_c02_tenant2_member1_lookup_ok ... ok
+test t1_1_c03_absent_tenant1_member2_rejected ... ok
+test t1_1_c04_tenant3_member1_rejected ... ok
+test t1_1_c05_duplicate_joint_key_rejected ... ok
+test t1_1_c06_modified_credential_tenant_rejected ... ok
+test t1_1_c07_tenant1_credential_rejected_for_tenant2_request ... ok
+test t1_1_d01_current_blinding_not_derived_from_nonce ... ok
+test t1_1_d02_finite_candidate_search_with_legacy_blinding_fails ... ok
+test t1_1_d03_repeated_issuance_uses_independent_blindings ... ok
+test t1_1_d04_legacy_generator_absent_from_production_source ... ok
+test t1_1_d05_sequence_of_distinct_contexts_keeps_independent_blindings ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.50s
+
+
+running 25 tests
 test t1_01_aa_issues_for_known_member ... ok
 test t1_02_unknown_member_rejected ... ok
 test t1_03_cross_tenant_subject_rejected ... ok
@@ -70,8 +101,9 @@ test t1_21_valid_credential_generates_real_proof ... ok
 test t1_22_frozen_verifier_accepts_proof ... ok
 test t1_23_modified_public_input_is_rejected ... ok
 test t1_24_independent_random_proofs_both_verify ... ok
+test t1_25_attribute_handle_redacts_debug ... ok
 
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.62s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s
 
 
 running 4 tests
@@ -87,13 +119,20 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `release` profile [optimized] target(s) in 0.49s
-     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-06dbe6a9ffaaeeae.exe)
-     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-3dc4a4d7c22d9cde.exe)
-     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-68c6a75d01eefa5c.exe)
-     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-cf4628191cf2c6e0.exe)
-     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-ca632b411660038b.exe)
-     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-9cbb0c0ae3c9b807.exe)
-     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-8771fddff02b8203.exe)
-     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-80742eb531d94863.exe)
+   Compiling getrandom v0.4.3
+   Compiling windows-link v0.2.1
+   Compiling fastrand v2.5.0
+   Compiling windows-sys v0.61.2
+   Compiling tempfile v3.27.0
+   Compiling agent-iam-zkp-iam-integration v0.1.0 (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration)
+    Finished `release` profile [optimized] target(s) in 11.52s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-3875d20e3fcb1194.exe)
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-8e63b285b4d50c1e.exe)
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-3df0f4390716b6dd.exe)
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-a07c85d02cdb7e09.exe)
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-68688135769ec978.exe)
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-cded613b7f41ade1.exe)
+     Running tests\t1_1_trust_boundary.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\t1_1_trust_boundary-c1206b0fc6d45c51.exe)
+     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\trusted_attribute_credential-128712c67553f551.exe)
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-b34093f169bdb3df.exe)
    Doc-tests agent_iam_zkp_iam_integration

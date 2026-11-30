@@ -1,22 +1,30 @@
 //! JSON command-line bridge between Python IAM flow and P2.1.1 Groth16.
 //!
 //! Commands (JSON on stdin, JSON on stdout):
-//!   map              {mapping input} -> public field mapping only
-//!   setup            {} -> writes pk/vk files with CSPRNG setup randomness
-//!   prove            {mapping input, pk_path} -> legacy proof path (no private output)
-//!   aa-setup         {aa_secret_path, trust_config_path} -> public trust config
-//!   prove-credential {context, issued_at, expires_at, now, aa_secret_path, pk_path}
-//!   gate-credential  {trust_config_path, vk_path, db_path, credential, context, ...}
-//!   init-db          {db_path} -> persisted nullifier store schema
-//!   gate             legacy field-binding gate
-//!   store            {db_path, nullifier} -> persisted nullifier row
+//!   map                  {mapping input} -> public field mapping only
+//!   setup                {} -> writes pk/vk files with CSPRNG setup randomness
+//!   prove                {mapping input, pk_path} -> legacy proof path
+//!   aa-setup             {aa_secret_path, trust_config_path} -> public AA trust config
+//!   verifier-config-init {aa_trust_config_path, vk_path, output_path}
+//!   holder-prepare       {context, holder_witness_path}
+//!   aa-issue             {context, holder_commit, nullifier, aa_secret_path,
+//!                         attribute_handle_path, issued_at, expires_at, now}
+//!   prove-credential     {context, credential, attribute_handle_path,
+//!                         holder_witness_path, pk_path} + --verifier-config
+//!   gate-credential      {db_path, credential, context, ...} + --verifier-config
+//!   init-db              {db_path}
+//!   gate                 legacy field-binding gate
+//!   store                {db_path, nullifier}
+//!
+//! T1.1: trust config path and Groth16 VK path are command-line trusted inputs
+//! supplied by the harness, never ordinary request fields.
 
 use agent_iam_zkp::prover::{prove, setup};
 use agent_iam_zkp::relation::{approval_id, valid_witness};
-use agent_iam_zkp_iam_integration::attribute_authority::AttributeAuthority;
-use agent_iam_zkp_iam_integration::attribute_credential::{
-    verify_context, verify_signature, CredentialContext,
+use agent_iam_zkp_iam_integration::attribute_authority::{
+    parse_commitment, AttributeAuthority,
 };
+use agent_iam_zkp_iam_integration::attribute_credential::CredentialContext;
 use agent_iam_zkp_iam_integration::authorization::{
     load_vk, run_gate, run_gate_with_credential, CredentialGateInput, GateInput,
 };
@@ -25,11 +33,16 @@ use agent_iam_zkp_iam_integration::bridge::{
 };
 use agent_iam_zkp_iam_integration::credential_prover::prove_with_credential;
 use agent_iam_zkp_iam_integration::nullifier_store::NullifierStore;
+use agent_iam_zkp_iam_integration::private_witness::{
+    AttributePrivateHandle, HolderPrivateWitness, PrivateWitness,
+};
 use agent_iam_zkp_iam_integration::t1_trust_config::T1TrustConfig;
+use agent_iam_zkp_iam_integration::verifier_config::VerifierConfig;
 use ark_bls12_381::Bls12_381;
 use ark_groth16::{Proof, ProvingKey};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use rand_core::OsRng;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -47,13 +60,62 @@ fn err_value(msg: &str) -> Value {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let command = args.get(1).map(String::as_str).unwrap_or("");
-    let result = dispatch(command);
+    let mut args = std::env::args().skip(1);
+    let mut verifier_config_path: Option<PathBuf> = None;
+    let mut command: Option<String> = None;
+    while let Some(arg) = args.next() {
+        if arg == "--verifier-config" {
+            match args.next() {
+                Some(path) => verifier_config_path = Some(PathBuf::from(path)),
+                None => {
+                    println!("{}", err_value("--verifier-config needs a path"));
+                    return;
+                }
+            }
+        } else {
+            command = Some(arg);
+            break;
+        }
+    }
+    let result = match command.as_deref() {
+        Some(cmd) => dispatch(cmd, verifier_config_path.as_deref()),
+        None => Err("missing command".to_string()),
+    };
     match result {
         Ok(v) => println!("{}", serde_json::to_string(&v).expect("serialize output")),
         Err(e) => println!("{}", err_value(&e)),
     }
+}
+
+fn restrict_private_file(_path: &Path) {
+    #[cfg(unix)]
+    {
+        let path = _path;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+fn write_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    if private {
+        restrict_private_file(path);
+    }
+    Ok(())
+}
+
+fn write_json<T: serde::Serialize>(
+    path: &Path,
+    value: &T,
+    private: bool,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| format!("serialize json: {e}"))?;
+    write_bytes(path, &bytes, private)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
 fn load_pk(path: &Path) -> Result<ProvingKey<Bls12_381>, String> {
@@ -63,14 +125,7 @@ fn load_pk(path: &Path) -> Result<ProvingKey<Bls12_381>, String> {
 }
 
 fn write_secret(path: &Path, bytes: &[u8; 32]) -> Result<(), String> {
-    std::fs::write(path, bytes).map_err(|e| format!("write AA secret: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("set AA secret permissions: {e}"))?;
-    }
-    Ok(())
+    write_bytes(path, bytes, true)
 }
 
 fn read_secret(path: &Path) -> Result<[u8; 32], String> {
@@ -87,7 +142,18 @@ fn as_i64(input: &Value, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("{field} must be an integer"))
 }
 
-fn dispatch(command: &str) -> Result<Value, String> {
+fn as_path(input: &Value, field: &str) -> Result<PathBuf, String> {
+    let s = input[field]
+        .as_str()
+        .ok_or_else(|| format!("{field} must be a path string"))?;
+    Ok(PathBuf::from(s))
+}
+
+fn trusted_config_path(path: Option<&Path>) -> Result<&Path, String> {
+    path.ok_or_else(|| "verifier config must be supplied via --verifier-config".to_string())
+}
+
+fn dispatch(command: &str, verifier_config_path: Option<&Path>) -> Result<Value, String> {
     let input = read_input()?;
     match command {
         "map" => {
@@ -97,11 +163,10 @@ fn dispatch(command: &str) -> Result<Value, String> {
             Ok(json!({"ok": true, "mapping": m}))
         }
         "setup" => {
-            let pk_path = PathBuf::from(input["pk_path"].as_str().ok_or("setup needs pk_path")?);
-            let vk_path = PathBuf::from(input["vk_path"].as_str().ok_or("setup needs vk_path")?);
+            let pk_path = as_path(&input, "pk_path")?;
+            let vk_path = as_path(&input, "vk_path")?;
             let mut rng = OsRng;
-            let witness = valid_witness();
-            let public = witness.public_inputs(approval_id());
+            let public = valid_witness().public_inputs(approval_id());
             let artifacts = setup(&public, 0, &mut rng).map_err(|e| format!("setup: {e}"))?;
             let mut pk_bytes = Vec::new();
             let mut vk_bytes = Vec::new();
@@ -113,8 +178,8 @@ fn dispatch(command: &str) -> Result<Value, String> {
                 .vk
                 .serialize_compressed(&mut vk_bytes)
                 .map_err(|e| format!("serialize vk: {e}"))?;
-            std::fs::write(&pk_path, pk_bytes).map_err(|e| format!("write pk: {e}"))?;
-            std::fs::write(&vk_path, vk_bytes).map_err(|e| format!("write vk: {e}"))?;
+            write_bytes(&pk_path, &pk_bytes, false)?;
+            write_bytes(&vk_path, &vk_bytes, false)?;
             Ok(json!({
                 "ok": true,
                 "pk_path": pk_path.to_string_lossy(),
@@ -130,8 +195,7 @@ fn dispatch(command: &str) -> Result<Value, String> {
                 "holder_secret_seed": input.get("holder_secret_seed").cloned().unwrap_or(json!("")),
             }))
             .map_err(|e| format!("prove mapping input: {e}"))?;
-            let pk_path = PathBuf::from(input["pk_path"].as_str().ok_or("prove needs pk_path")?);
-            let pk = load_pk(&pk_path)?;
+            let pk = load_pk(&as_path(&input, "pk_path")?)?;
             let (witness, public, mapping_view) = build_witness_and_public(&mapping)?;
             let mut rng = OsRng;
             let proof: Proof<Bls12_381> =
@@ -149,16 +213,8 @@ fn dispatch(command: &str) -> Result<Value, String> {
             }))
         }
         "aa-setup" => {
-            let secret_path = PathBuf::from(
-                input["aa_secret_path"]
-                    .as_str()
-                    .ok_or("aa-setup needs aa_secret_path")?,
-            );
-            let config_path = PathBuf::from(
-                input["trust_config_path"]
-                    .as_str()
-                    .ok_or("aa-setup needs trust_config_path")?,
-            );
+            let secret_path = as_path(&input, "aa_secret_path")?;
+            let config_path = as_path(&input, "trust_config_path")?;
             let aa = AttributeAuthority::generate(&mut OsRng)
                 .map_err(|e| format!("aa generate: {e}"))?;
             write_secret(&secret_path, &aa.signing_key_bytes())?;
@@ -167,10 +223,7 @@ fn dispatch(command: &str) -> Result<Value, String> {
                 aa.key_id().to_string(),
                 &aa.verifying_key(),
             );
-            let config_bytes = serde_json::to_vec_pretty(&config)
-                .map_err(|e| format!("serialize trust config: {e}"))?;
-            std::fs::write(&config_path, config_bytes)
-                .map_err(|e| format!("write trust config: {e}"))?;
+            write_json(&config_path, &config, false)?;
             Ok(json!({
                 "ok": true,
                 "aa_issuer_id": aa.issuer_id(),
@@ -178,39 +231,104 @@ fn dispatch(command: &str) -> Result<Value, String> {
                 "trust_config_path": config_path.to_string_lossy(),
             }))
         }
-        "prove-credential" => {
+        "verifier-config-init" => {
+            let aa_trust_path = as_path(&input, "aa_trust_config_path")?;
+            let vk_path = as_path(&input, "vk_path")?;
+            let output_path = as_path(&input, "output_path")?;
+            let aa_trust = T1TrustConfig::load(&aa_trust_path)
+                .map_err(|e| format!("aa trust config: {e}"))?;
+            let vk_bytes = std::fs::read(&vk_path).map_err(|e| format!("read vk: {e}"))?;
+            let config_id = input["config_id"]
+                .as_str()
+                .unwrap_or("verifier-config-experiment-1")
+                .to_string();
+            let config_version = input["config_version"].as_u64().unwrap_or(1) as u32;
+            let config = VerifierConfig::new(&aa_trust, &vk_bytes, config_id, config_version)
+                .map_err(|e| format!("verifier config: {e}"))?;
+            write_json(&output_path, &config, false)?;
+            Ok(json!({
+                "ok": true,
+                "output_path": output_path.to_string_lossy(),
+                "config_digest": config.config_digest,
+                "aa_public_key_sha256": config.aa_public_key_sha256,
+                "groth16_vk_sha256": config.groth16_vk_sha256,
+            }))
+        }
+        "holder-prepare" => {
             let context: CredentialContext = serde_json::from_value(input["context"].clone())
                 .map_err(|e| format!("credential context: {e}"))?;
+            let holder_path = as_path(&input, "holder_witness_path")?;
+            let holder = HolderPrivateWitness::generate(&mut OsRng);
+            let (holder_commit, nullifier) = holder
+                .public_commitments(&context)
+                .map_err(|e| format!("holder commitments: {e}"))?;
+            write_json(&holder_path, &holder, true)?;
+            Ok(json!({
+                "ok": true,
+                "holder_commit": agent_iam_zkp_iam_integration::credential_binding::fr_dec(holder_commit),
+                "nullifier": agent_iam_zkp_iam_integration::credential_binding::fr_dec(nullifier),
+                "holder_witness_path": holder_path.to_string_lossy(),
+            }))
+        }
+        "aa-issue" => {
+            let context: CredentialContext = serde_json::from_value(input["context"].clone())
+                .map_err(|e| format!("credential context: {e}"))?;
+            let holder_commit = parse_commitment(
+                input["holder_commit"]
+                    .as_str()
+                    .ok_or("aa-issue needs holder_commit")?,
+            )
+            .map_err(|e| format!("holder_commit: {e}"))?;
+            let nullifier = parse_commitment(
+                input["nullifier"]
+                    .as_str()
+                    .ok_or("aa-issue needs nullifier")?,
+            )
+            .map_err(|e| format!("nullifier: {e}"))?;
             let issued_at = as_i64(&input, "issued_at")?;
             let expires_at = as_i64(&input, "expires_at")?;
             let now = as_i64(&input, "now")?;
-            let secret_path = PathBuf::from(
-                input["aa_secret_path"]
-                    .as_str()
-                    .ok_or("prove-credential needs aa_secret_path")?,
-            );
-            let pk_path = PathBuf::from(
-                input["pk_path"]
-                    .as_str()
-                    .ok_or("prove-credential needs pk_path")?,
-            );
+            let secret_path = as_path(&input, "aa_secret_path")?;
+            let handle_path = as_path(&input, "attribute_handle_path")?;
             let aa = AttributeAuthority::from_secret_bytes(&read_secret(&secret_path)?)
                 .map_err(|e| format!("load AA: {e}"))?;
-            let (credential, private) = aa
-                .issue_credential(&context, issued_at, expires_at, now)
+            let (credential, handle) = aa
+                .issue_credential(
+                    &context,
+                    holder_commit,
+                    nullifier,
+                    issued_at,
+                    expires_at,
+                    now,
+                )
                 .map_err(|e| format!("issue credential: {e}"))?;
-            verify_context(&credential, &context, now)
+            write_json(&handle_path, &handle, true)?;
+            Ok(json!({"ok": true, "credential": credential}))
+        }
+        "prove-credential" => {
+            let config_path = trusted_config_path(verifier_config_path)?;
+            let config = VerifierConfig::load_from_trusted_location(config_path)
+                .map_err(|e| format!("verifier config: {e}"))?;
+            let context: CredentialContext = serde_json::from_value(input["context"].clone())
                 .map_err(|e| format!("credential context: {e}"))?;
-            verify_signature(&credential, &aa.verifying_key(), aa.key_id())
-                .map_err(|e| format!("credential signature: {e}"))?;
-            let pk = load_pk(&pk_path)?;
+            let credential = serde_json::from_value(input["credential"].clone())
+                .map_err(|e| format!("credential: {e}"))?;
+            let handle: AttributePrivateHandle = read_json(&as_path(&input, "attribute_handle_path")?)?;
+            let holder: HolderPrivateWitness = read_json(&as_path(&input, "holder_witness_path")?)?;
+            let private = PrivateWitness::from_parts(&handle, &holder)
+                .map_err(|e| format!("private witness: {e}"))?;
+            let pk = load_pk(&as_path(&input, "pk_path")?)?;
+            let aa_vk = config
+                .aa_verifying_key()
+                .map_err(|e| format!("verifier config AA key: {e}"))?;
+            let now = as_i64(&input, "now")?;
             let bundle = prove_with_credential(
                 &pk,
                 &credential,
                 &private,
                 &context,
-                &aa.verifying_key(),
-                aa.key_id(),
+                &aa_vk,
+                &config.aa_key_id,
                 now,
                 &mut OsRng,
                 0,
@@ -221,31 +339,18 @@ fn dispatch(command: &str) -> Result<Value, String> {
                 "proof_hex": bundle.proof_hex,
                 "proof_bytes": bundle.proof_bytes,
                 "public_inputs": bundle.public_inputs,
-                "credential": credential,
                 "binding_status": bundle.binding_status,
                 "prove_ms": bundle.prove_ms,
             }))
         }
         "gate-credential" => {
-            let vk_path = PathBuf::from(
-                input["vk_path"]
-                    .as_str()
-                    .ok_or("gate-credential needs vk_path")?,
-            );
-            let db_path = PathBuf::from(
-                input["db_path"]
-                    .as_str()
-                    .ok_or("gate-credential needs db_path")?,
-            );
-            let config_path = PathBuf::from(
-                input["trust_config_path"]
-                    .as_str()
-                    .ok_or("gate-credential needs trust_config_path")?,
-            );
-            let trust_config =
-                T1TrustConfig::load(&config_path).map_err(|e| format!("trust config: {e}"))?;
-            let vk = load_vk(&vk_path)?;
+            let config_path = trusted_config_path(verifier_config_path)?;
+            let config = VerifierConfig::load_from_trusted_location(config_path)
+                .map_err(|e| format!("verifier config: {e}"))?;
+            let db_path = as_path(&input, "db_path")?;
             let store = NullifierStore::open(&db_path)?;
+            // Only these fields are accepted from the request. Any injected
+            // trust_config_path / vk_path is ignored by construction.
             let gate_value = json!({
                 "credential": input["credential"],
                 "context": input["context"],
@@ -259,17 +364,17 @@ fn dispatch(command: &str) -> Result<Value, String> {
             });
             let gate_input: CredentialGateInput = serde_json::from_value(gate_value)
                 .map_err(|e| format!("credential gate input: {e}"))?;
-            let result = run_gate_with_credential(&vk, &trust_config, &store, &gate_input)?;
+            let result = run_gate_with_credential(&config, &store, &gate_input)?;
             Ok(json!({"ok": true, "result": result}))
         }
         "init-db" => {
-            let db_path = PathBuf::from(input["db_path"].as_str().ok_or("init-db needs db_path")?);
+            let db_path = as_path(&input, "db_path")?;
             let _store = NullifierStore::init(&db_path)?;
             Ok(json!({"ok": true, "db_path": db_path.to_string_lossy()}))
         }
         "gate" => {
-            let vk_path = PathBuf::from(input["vk_path"].as_str().ok_or("gate needs vk_path")?);
-            let db_path = PathBuf::from(input["db_path"].as_str().ok_or("gate needs db_path")?);
+            let vk_path = as_path(&input, "vk_path")?;
+            let db_path = as_path(&input, "db_path")?;
             let vk = load_vk(&vk_path)?;
             let store = NullifierStore::open(&db_path)?;
             let gate_value = json!({
@@ -291,8 +396,10 @@ fn dispatch(command: &str) -> Result<Value, String> {
             Ok(json!({"ok": true, "result": result}))
         }
         "store" => {
-            let db_path = PathBuf::from(input["db_path"].as_str().ok_or("store needs db_path")?);
-            let nullifier = input["nullifier"].as_str().ok_or("store needs nullifier")?;
+            let db_path = as_path(&input, "db_path")?;
+            let nullifier = input["nullifier"]
+                .as_str()
+                .ok_or("store needs nullifier")?;
             let store = NullifierStore::open(&db_path)?;
             let row = store.get(nullifier)?;
             Ok(json!({"ok": true, "row": row, "count": store.count()?}))

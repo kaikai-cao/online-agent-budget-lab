@@ -2,19 +2,26 @@
 //!
 //! The registry is an explicit experiment trust root. It is not a real
 //! organizational identity source and is not a production PKI.
+//!
+//! T1.1 boundary: AA issuance never generates holder secrets. The holder side
+//! supplies only the public `holder_commit` and `nullifier`; AA returns a
+//! private handle containing `clearance` and `attribute_blinding` only.
 
 use crate::attribute_credential::{
     CredentialContext, PublicAttributeCredential, ATTRIBUTE_CREDENTIAL_DOMAIN,
     ATTRIBUTE_CREDENTIAL_SCHEMA,
 };
-use crate::credential_binding::{self, fr_dec, public_inputs_from_derived};
-use crate::private_witness::PrivateWitness;
+use crate::credential_binding::{
+    derive_commitments_for_issuance, fr_dec, fr_parse, public_inputs_from_issuance,
+};
+use crate::private_witness::AttributePrivateHandle;
 use agent_iam_zkp::relation::Scalar;
 use ark_ff::UniformRand;
 use ark_std::rand::{CryptoRng, RngCore, SeedableRng};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use rand_core::OsRng;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::fmt;
 
 const REGISTRY_JSON: &str = include_str!("../fixtures/attribute_registry.experiment.json");
@@ -40,15 +47,15 @@ struct RegistryEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttributeError {
     RegistryJson,
+    DuplicateJointKey,
     UnknownSubject,
-    TenantMismatch,
     IllegalClearance,
     AttributeExpired,
     CredentialWindowInvalid,
     UnsupportedPolicy,
+    InvalidCommitment,
     Binding(String),
     Canonical,
-    Sign,
 }
 
 impl fmt::Display for AttributeError {
@@ -71,6 +78,12 @@ impl AttributeRegistry {
         if file.domain != "zk-iam-attribute-registry-experiment-v1" {
             return Err(AttributeError::RegistryJson);
         }
+        let mut seen = HashSet::new();
+        for entry in &file.entries {
+            if !seen.insert((entry.tenant_id.clone(), entry.member_id.clone())) {
+                return Err(AttributeError::DuplicateJointKey);
+            }
+        }
         Ok(Self { file })
     }
 
@@ -78,26 +91,27 @@ impl AttributeRegistry {
         Self::from_json(REGISTRY_JSON)
     }
 
+    pub fn experiment_default_json() -> &'static str {
+        REGISTRY_JSON
+    }
+
+    /// Exact joint-key lookup. A non-matching tenant never reveals whether the
+    /// member_id exists under another tenant.
     fn lookup(
         &self,
         tenant_id: &str,
         member_id: &str,
         now: i64,
     ) -> Result<(u64, u64), AttributeError> {
-        let mut found: Option<&RegistryEntry> = None;
-        for entry in &self.file.entries {
-            if entry.member_id == member_id {
-                if entry.tenant_id != tenant_id {
-                    return Err(AttributeError::TenantMismatch);
-                }
-                if entry.valid_from <= now && now < entry.valid_to {
-                    found = Some(entry);
-                    break;
-                }
-                return Err(AttributeError::AttributeExpired);
-            }
+        let entry = self
+            .file
+            .entries
+            .iter()
+            .find(|e| e.tenant_id == tenant_id && e.member_id == member_id)
+            .ok_or(AttributeError::UnknownSubject)?;
+        if !(entry.valid_from <= now && now < entry.valid_to) {
+            return Err(AttributeError::AttributeExpired);
         }
-        let entry = found.ok_or(AttributeError::UnknownSubject)?;
         if !(3..=5).contains(&entry.clearance) {
             return Err(AttributeError::IllegalClearance);
         }
@@ -176,22 +190,34 @@ impl AttributeAuthority {
     pub fn issue_credential(
         &self,
         ctx: &CredentialContext,
+        holder_commit: Scalar,
+        nullifier: Scalar,
         issued_at: i64,
         expires_at: i64,
         now: i64,
-    ) -> Result<(PublicAttributeCredential, PrivateWitness), AttributeError> {
+    ) -> Result<(PublicAttributeCredential, AttributePrivateHandle), AttributeError> {
         let mut rng = OsRng;
-        self.issue_credential_with_rng(ctx, issued_at, expires_at, now, &mut rng)
+        self.issue_credential_with_rng(
+            ctx,
+            holder_commit,
+            nullifier,
+            issued_at,
+            expires_at,
+            now,
+            &mut rng,
+        )
     }
 
     pub fn issue_credential_with_rng<R: RngCore + CryptoRng>(
         &self,
         ctx: &CredentialContext,
+        holder_commit: Scalar,
+        nullifier: Scalar,
         issued_at: i64,
         expires_at: i64,
         now: i64,
         rng: &mut R,
-    ) -> Result<(PublicAttributeCredential, PrivateWitness), AttributeError> {
+    ) -> Result<(PublicAttributeCredential, AttributePrivateHandle), AttributeError> {
         if ctx.policy_version != 1 {
             return Err(AttributeError::UnsupportedPolicy);
         }
@@ -203,16 +229,16 @@ impl AttributeAuthority {
 
         let clearance = Scalar::from(clearance_u64);
         let attribute_blinding = Scalar::rand(rng);
-        let private = PrivateWitness::generate_holder_secrets(clearance, attribute_blinding, rng);
-        let derived = credential_binding::derive_commitments(
+        let handle = AttributePrivateHandle::new(clearance, attribute_blinding);
+        let derived = derive_commitments_for_issuance(
             ctx,
-            private.clearance(),
-            private.attribute_blinding(),
-            private.holder_secret(),
-            private.holder_blinding(),
+            clearance,
+            attribute_blinding,
+            holder_commit,
+            nullifier,
         )
         .map_err(AttributeError::Binding)?;
-        let public = public_inputs_from_derived(ctx, &derived);
+        let public = public_inputs_from_issuance(&derived);
         let public_inputs = crate::bridge::PublicInputsView::from_public(&public);
 
         let mut credential = PublicAttributeCredential {
@@ -242,8 +268,12 @@ impl AttributeAuthority {
         let sig = self.signing_key.sign(bytes.as_slice());
         credential.signature = hex::encode(sig.to_bytes());
         let _ = ATTRIBUTE_CREDENTIAL_DOMAIN;
-        Ok((credential, private))
+        Ok((credential, handle))
     }
+}
+
+pub fn parse_commitment(value: &str) -> Result<Scalar, AttributeError> {
+    fr_parse(value).map_err(|_| AttributeError::InvalidCommitment)
 }
 
 /// Test-only deterministic RNG helper. Never used by the CLI prove path.

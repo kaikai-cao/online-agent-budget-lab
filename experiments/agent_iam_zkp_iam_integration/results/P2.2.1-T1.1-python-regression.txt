@@ -1,0 +1,13 @@
+$ PYTHONPATH="D:/Research/online-agent-budget-lab-p2-2-1-t1-1-trust-boundary;D:/Research/online-agent-budget-lab-p2-2-1-t1-1-trust-boundary/src" python experiments/agent_iam_zkp_iam_integration/run_experiment.py
+wrote D:\Research\online-agent-budget-lab-p2-2-1-t1-1-trust-boundary\experiments\agent_iam_zkp_iam_integration\results\summary.md
+{
+  "overall": "PASS",
+  "rust_tests": {
+    "exit_code": 0,
+    "ok_result_lines": 10,
+    "failure_markers": 0,
+    "passed": true
+  },
+  "scenarios_pass": 10,
+  "scenarios_total": 10
+}

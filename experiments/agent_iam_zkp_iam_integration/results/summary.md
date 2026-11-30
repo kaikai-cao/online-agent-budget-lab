@@ -1,13 +1,15 @@
-# P2.2.1-T1 — Trusted Attribute Credential & Private Witness Implementation
+# P2.2.1-T1.1 — Verifier Trust Root Pinning & Authority Boundary Repair
 
 ## 0. 结论
 
 ```text
-P2_2_1_T1_OVERALL      = PASS
-RUST_UNIT_TESTS        = 44 passed / 0 failed（含 T1-01 至 T1-24）
+T1_1_OVERALL           = PASS
+RUST_TESTS             = 71 passed / 0 failed（含 T1-01～T1-25 与 T1.1-A/B/C/D 26 项）
 SCENARIOS              = 10/10 passed
-AA_ATTRIBUTE_SOURCE    = EXPERIMENT_FIXTURE
-AA_CREDENTIAL_SIGNING  = ED25519
+VERIFIER_TRUST_ROOT    = PINNED_BY_CLI_CONFIG
+AA_PROVER_BOUNDARY     = SEPARATE_CLI_PROCESSES
+HOLDER_SECRET_BOUNDARY = HOLDER_SIDE_GENERATED
+TENANT_REGISTRY        = JOINT_KEY
 REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）
 TRUSTED_APPROVAL_ANCHOR= NOT_ACHIEVED
 PAPER_GO               = NO
@@ -15,12 +17,13 @@ PRODUCTION_GO          = NO
 SECURITY_CLAIM_GO      = NO
 ```
 
-P2.2.1-T1 在 P2.2 执行链上加入实验 Attribute Authority 与公开属性承诺凭证，
-回答的核心问题是：**Groth16 prover 能否使用由 AA 签发的属性承诺生成授权证明，
-同时不向 verifier、CLI 输出、日志或实验记录泄露私有属性 witness。**
+P2.2.1-T1.1 对 T1 做定向修复：Verifier 信任根由启动配置固定，
+AA 签发与 holder/prover 证明拆成独立 CLI 流程，属性 registry 使用联合键，
+并补上旧版 nonce 派生盲因子的攻击回归。P2.1.1 电路没有修改。
 
-这个结论成立有明确前提：属性来源是实验 fixture，AA 凭证在电路外验签，
-P2.1.1 电路继续证明承诺关系；本阶段不实现完整 Approval Anchor Issuer，也不声称形式化隐私证明。
+这个结论成立有明确前提：信任配置是 harness 控制的本地实验配置，
+AA 私钥只进入签发进程，holder secrets 只由 holder 进程生成；
+本阶段不实现完整 Approval Anchor Issuer，也不声称形式化隐私或生产 PKI。
 
 ## 1. 字段映射（IAM 请求 -> P2.1.1 电路）
 
@@ -30,10 +33,11 @@ P2.1.1 电路继续证明承诺关系；本阶段不实现完整 Approval Anchor
 | `group_id` | `target` / `authorized_target` | 受控 registry -> 1/2/3 | 是：target ∈ {1,2,3} 且 target == authorized_target |
 | `member_id`, `group_id`, `request_ref`, `request_digest`, scope, `if_match`, approval digest/nonce | `request_ref` (Fr) | SHA256(DOMAIN ‖ 0x00 ‖ canonical_json(全部字段)) mod Fr | 否（编码在电路外，电路证明 Poseidon 关系） |
 | approval nonce | `nonce` (Fr, 私有) | SHA256 确定性编码 | 电路内进入 approval_commit/op_digest/nullifier |
-| AA 私有属性 witness | 承诺值（公开） | AA 在进程内用 CSPRNG 生成并签名承诺 | 电路重算承诺，witness 不输出 |
+| AA 私有属性 witness | 承诺值（公开） | AA 签发进程生成 attribute_blinding；holder 进程生成 holder secrets | 电路重算承诺，witness 不输出 |
 | approval digest | `approval_id` (公开) | SHA256 -> Fr | 由 AA 凭证公开输入锚定 |
 
-公开映射由 `zkcli map` 输出；私有 witness 只在 Rust 进程内传递，不进入任何输出。
+公开映射由 `zkcli map` 输出；AA 私有 handle 与 holder 私有 witness 分别写入受控本地文件，
+只在 prover CLI 进程内合并，不进入 stdout、日志或实验记录。
 电路约束的 `op_digest = Poseidon(op, target, nonce, request_ref)` 和
 `approval_commit = Poseidon(..., request_ref, ...)` 同时包含编码后的 `request_ref`，
 因此改动 member_id/group_id/request_ref/operation 都会改变 op_digest 或 approval_commit。
@@ -44,9 +48,10 @@ P2.1.1 电路继续证明承诺关系；本阶段不实现完整 Approval Anchor
 ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence -> Journal RESULT -> Receipt
 ```
 
-T1 门禁顺序严格为：① 用 verifier 信任配置验 AA 凭证签名与上下文；
-② 对齐凭证公开输入与提交公开输入；③ 调用 P2.1.1 Groth16 verify；
-④ 仅在 proof 有效后消费 SQLite nullifier；⑤ 才调用 `RemoteIamCommandExecutor.execute()`。
+T1.1 门禁顺序严格为：① 从 `--verifier-config` 固定配置加载 AA 公钥与 Groth16 VK；
+② 验 AA 凭证签名与上下文；③ 对齐凭证公开输入与提交公开输入；
+④ 调用 P2.1.1 Groth16 verify；⑤ 仅在 proof 有效后消费 SQLite nullifier；
+⑥ 才调用 `RemoteIamCommandExecutor.execute()`。请求中的 trust_config_path/vk_path 被忽略。
 因此门禁拒绝时 Provider 不会收到请求。
 
 Journal RESULT 中保存完整 Provider 签名事件，`recover_result()` 重新验证
@@ -65,7 +70,7 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 | T6 | RECOVERY_NO_SECOND_MUTATION | RECOVERY_ALLOWED | RECOVERED | 1/1 | PASS |
 | T7 | RECOVERY_AFTER_RESPONSE_LOST | RECOVERY_ALLOWED | SUCCEEDED | 2/1 | PASS |
 | T8 | REJECT_PROOF_REUSE | REJECT_CREDENTIAL_CONTEXT | NOT_EXECUTED | 1/1 | PASS |
-| C1 | ONE_ACCEPT_ONE_REJECT | REJECT_OPERATION_MISMATCH, ACCEPT_FIRST | - | nullifier rows=1 | PASS |
+| C1 | ONE_ACCEPT_ONE_REJECT | ACCEPT_FIRST, REJECT_OPERATION_MISMATCH | - | nullifier rows=1 | PASS |
 | C2 | ALL_RECOVERY_ACCEPTED | ACCEPT_FIRST, RECOVERY_ALLOWED, RECOVERY_ALLOWED, RECOVERY_ALLOWED | - | nullifier rows=- | PASS |
 
 - T2–T5：无效/被替换的授权在 dispatch 前被拒绝，Provider dispatch=0、mutation=0。
@@ -79,14 +84,14 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 
 | 路径 | 指标 | 中位数 | min | max | n |
 |---|---|---:|---:|---:|---:|
-| A 原始 IAM | A_total | 69.481 ms | 65.318 ms | 126.323 ms | 10 |
-| B Groth16 门禁 wall | B_gate_wall | 29.351 ms | 27.191 ms | 31.89 ms | 10 |
-| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 2.0 ms | 4.0 ms | 10 |
-| C 完整门禁 wall | C_gate_wall | 41.898 ms | 37.168 ms | 44.218 ms | 10 |
-| C 纯 Groth16 verify | C_groth16_verify | 3.0 ms | 2.0 ms | 4.0 ms | 10 |
-| C nullifier store | C_nullifier_store | 12.5 ms | 10.0 ms | 15.0 ms | 10 |
+| A 原始 IAM | A_total | 65.231 ms | 63.136 ms | 161.534 ms | 10 |
+| B Groth16 门禁 wall | B_gate_wall | 27.349 ms | 26.14 ms | 36.186 ms | 10 |
+| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 3.0 ms | 4.0 ms | 10 |
+| C 完整门禁 wall | C_gate_wall | 41.073 ms | 33.235 ms | 51.801 ms | 10 |
+| C 纯 Groth16 verify | C_groth16_verify | 3.0 ms | 3.0 ms | 4.0 ms | 10 |
+| C nullifier store | C_nullifier_store | 13.0 ms | 5.0 ms | 25.0 ms | 10 |
 
-密码学原语：setup 128.276 ms，prove 666.958 ms（含 CLI 进程启动），
+密码学原语：setup 125.515 ms，prove 680.284 ms（含 CLI 进程启动），
 verify 3 ms，proof 192 bytes。
 
 口径声明：B/C 的 gate wall 时间包含 Rust CLI 进程启动开销，这是桥接的真实成本，
@@ -98,6 +103,9 @@ verify 3 ms，proof 192 bytes。
   电路只证明这些 Fr 值的 Poseidon 关系。桥接编码可复核，但不是 ZK 证明。
 - **受控 registry 限制**：电路 target ∈ {1,2,3}，只支持 3 个 group；operation 只支持 AddMember/RemoveMember。
 - **审批签名仍在 IAM 层**：Ed25519 审批签名验证由现有 `ApprovalAuthority` 完成，未进电路。
+- **信任配置是本地实验配置**：固定路径来自 harness，配置含 self-digest；不是生产 PKI，能改配置与证据的管理员仍可替换信任根。
+- **AA/Prover 隔离是 CLI 进程级**：AA 私钥只在 aa-issue 进程读取；prove 进程只读取公开 Credential 与两个私有 handle。
+- **联合键修复**：registry 以 (tenant_id, member_id) 精确匹配；跨 tenant 同名 member 不回退，不匹配返回同一 UnknownSubject。
 - **ZKP 不是 Provider 执行证明**：Provider evidence 仍是独立信任来源；本原型不把 VerifyAuth 解释为执行成功。
 - **nullifier 是 SQLite 单文件事务**：BEGIN IMMEDIATE + 唯一约束保证同进程/多进程单文件串行化，
   不证明分布式原子性或跨地域一致性。
@@ -121,7 +129,7 @@ verify 3 ms，proof 192 bytes。
 ## 7. 阶段判断与下一步
 
 ```text
-P2_2_1_T1_IMPLEMENTATION = PASS（AA Credential 与私有 witness 链，非论文/生产结论）
+P2_2_1_T1_1              = PASS（定向修复；非论文/生产/形式化安全结论）
 TRUSTED_APPROVAL_ANCHOR  = NOT_ACHIEVED
-NEXT = 由用户独立审查后决定是否进入 T2 Anchor Issuer 集成；本阶段不自动推进
+NEXT = 等待用户独立审查；通过后由用户决定是否进入 T2 Anchor Issuer 集成
 ```
