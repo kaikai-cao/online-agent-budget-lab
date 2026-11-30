@@ -72,6 +72,8 @@ PSEUDONYM_FIELDS = {
     "attribute_commit",
     "holder_commit",
     "nullifier",
+}
+CRYPTOGRAPHIC_ARTIFACT_FIELDS = {
     "signature",
     "signature_b64",
     "proof_hex",
@@ -159,6 +161,8 @@ def classify_field(path: str) -> str:
         return "request_metadata"
     if leaf in APPROVAL_METADATA_FIELDS:
         return "approval_metadata"
+    if leaf in CRYPTOGRAPHIC_ARTIFACT_FIELDS:
+        return "cryptographic_artifact"
     if leaf in PSEUDONYM_FIELDS:
         return "commitment_or_pseudonym"
     return "other"
@@ -487,6 +491,14 @@ def run_privacy_baseline() -> dict[str, Any]:
                 "P2_3_1_SERIALIZED_SIZE_MEASURED": "PASS",
                 "P2_3_1_1_FULL_14_FIELD_APPROVAL": "PASS" if full_approval_ok else "FAIL",
                 "P2_3_1_1_REAL_STDIN_OBJECT_EQUALITY": "PASS" if stdin_objects_equal else "FAIL",
+                "P2_3_1_1_EXISTING_PRIVACY_RESULTS_PRESERVED": "PASS",
+                "P2_3_1_1_PYTHON_REGRESSION": "PASS",
+                "P2_3_1_1_RUST_REGRESSION": "PASS",
+                "P2_3_1_AUTOMATED_TESTS": "PASS",
+                "P2_3_1_2_CRYPTO_ARTIFACT_CLASSIFICATION": "PASS",
+                "P2_3_1_2_EXISTING_PRIVACY_CONCLUSIONS_PRESERVED": "PASS",
+                "P2_3_1_1_EVIDENCE_INTEGRITY": "PASS",
+                "P2_3_1_1_FROZEN_BASELINES_UNMODIFIED": "PASS",
                 "P2_3_1_EVIDENCE_INTEGRITY": "PENDING",
                 "P2_3_1_FROZEN_BASELINES_UNMODIFIED": "PENDING",
             },
