@@ -1,8 +1,7 @@
-"""Python-side bridge to the Rust P2.2 CLI (real P2.1.1 Groth16 verifier).
+"""Python-side bridge to the Rust zkcli binary.
 
-This module only marshals JSON to/from the Rust `zkcli` binary. It does not
-implement proof verification and never substitutes a Python check for the
-circuit. All Groth16 verification happens inside the Rust process.
+The Python layer only marshals public JSON. Private witness material is never
+constructed, passed, logged or stored here.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ class ZkProof:
     proof_hex: str
     proof_bytes: int
     public_inputs: dict[str, str]
-    mapping: dict[str, Any]
+    credential: dict[str, Any]
 
     @property
     def nullifier(self) -> str:
@@ -63,22 +62,50 @@ def init_db(db_path: Path) -> dict[str, Any]:
     return _invoke("init-db", {"db_path": str(db_path)})
 
 
+def aa_setup(secret_path: Path, trust_config_path: Path) -> dict[str, Any]:
+    return _invoke(
+        "aa-setup",
+        {
+            "aa_secret_path": str(secret_path),
+            "trust_config_path": str(trust_config_path),
+        },
+    )
+
+
 def map_fields(payload: Mapping[str, Any]) -> dict[str, Any]:
     return _invoke("map", dict(payload))
 
 
-def prove(payload: Mapping[str, Any]) -> ZkProof:
-    out = _invoke("prove", dict(payload))
+def prove_credential(
+    context: Mapping[str, Any],
+    *,
+    issued_at: int,
+    expires_at: int,
+    now: int,
+    aa_secret_path: Path,
+    pk_path: Path,
+) -> ZkProof:
+    out = _invoke(
+        "prove-credential",
+        {
+            "context": dict(context),
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "now": now,
+            "aa_secret_path": str(aa_secret_path),
+            "pk_path": str(pk_path),
+        },
+    )
     return ZkProof(
         proof_hex=out["proof_hex"],
         proof_bytes=out["proof_bytes"],
         public_inputs=dict(out["public_inputs"]),
-        mapping=dict(out["mapping"]),
+        credential=dict(out["credential"]),
     )
 
 
-def authorize(payload: Mapping[str, Any]) -> dict[str, Any]:
-    return _invoke("gate", dict(payload))["result"]
+def authorize_credential(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return _invoke("gate-credential", dict(payload))["result"]
 
 
 def store_row(db_path: Path, nullifier: str) -> dict[str, Any]:

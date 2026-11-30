@@ -1,0 +1,33 @@
+{
+  "domain": "zk-iam-attribute-registry-experiment-v1",
+  "note": "EXPERIMENT_TRUST_ROOT_ONLY_NOT_REAL_ORG_GOVERNANCE",
+  "entries": [
+    {
+      "tenant_id": "tenant-1",
+      "member_id": "member-1",
+      "clearance": 4,
+      "attribute_version": 1,
+      "valid_from": 1800000000,
+      "valid_to": 1803600000,
+      "updated_by": "experiment-fixture"
+    },
+    {
+      "tenant_id": "tenant-1",
+      "member_id": "member-2",
+      "clearance": 3,
+      "attribute_version": 1,
+      "valid_from": 1800000000,
+      "valid_to": 1803600000,
+      "updated_by": "experiment-fixture"
+    },
+    {
+      "tenant_id": "tenant-2",
+      "member_id": "member-1",
+      "clearance": 5,
+      "attribute_version": 1,
+      "valid_from": 1800000000,
+      "valid_to": 1803600000,
+      "updated_by": "experiment-fixture"
+    }
+  ]
+}

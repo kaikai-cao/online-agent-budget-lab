@@ -1,0 +1,99 @@
+   Compiling agent-iam-zkp-iam-integration v0.1.0 (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.49s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\agent_iam_zkp_iam_integration-a3b5886835b8e100.exe)
+
+running 3 tests
+test canonical::tests::anchor_vector_matches_v2_profile ... ok
+test canonical::tests::credential_vector_matches_v2_profile ... ok
+test canonical::tests::null_float_and_non_ascii_are_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\zkcli-852ae93e67592404.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\invalid_authorization-042ae2da7fe02951.exe)
+
+running 4 tests
+test approval_request_mismatch_is_rejected ... ok
+test group_outside_controlled_registry_is_rejected ... ok
+test unsupported_operation_is_rejected ... ok
+test unsupported_policy_version_is_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\operation_binding-f38d9fcbc7147a91.exe)
+
+running 3 tests
+test approval_digest_change_alters_approval_id ... ok
+test holder_secret_change_preserves_public_binding_but_changes_nullifier ... ok
+test request_ref_change_alters_op_digest ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\recovery-0acb04d691dae256.exe)
+
+running 3 tests
+test concurrent_same_operation_recovery_all_allowed ... ok
+test same_instance_recovery_is_allowed ... ok
+test same_nullifier_different_binding_is_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\replay-c99bdf784723a2c3.exe)
+
+running 3 tests
+test concurrent_two_operations_cannot_both_consume_one_nullifier ... ok
+test same_nullifier_different_operation_is_rejected ... ok
+test same_request_retry_vs_different_request_race_is_serialized ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests\trusted_attribute_credential.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\trusted_attribute_credential-632b428cb47be231.exe)
+
+running 24 tests
+test t1_01_aa_issues_for_known_member ... ok
+test t1_02_unknown_member_rejected ... ok
+test t1_03_cross_tenant_subject_rejected ... ok
+test t1_04_tampered_attribute_commit_rejected ... ok
+test t1_05_tampered_aa_signature_rejected ... ok
+test t1_06_unknown_key_id_rejected ... ok
+test t1_07_expired_credential_rejected ... ok
+test t1_08_modified_approval_digest_rejected ... ok
+test t1_09_public_credential_has_no_clearance ... ok
+test t1_10_public_credential_has_no_attribute_blinding ... ok
+test t1_11_public_credential_has_no_holder_secret ... ok
+test t1_12_public_credential_has_no_holder_blinding ... ok
+test t1_13_cli_stdout_stderr_no_secrets ... ok
+test t1_14_evidence_files_no_secrets ... ok
+test t1_15_enumeration_cannot_recover_clearance ... ok
+test t1_16_distinct_credentials_have_distinct_blindings ... ok
+test t1_17_holder_secret_not_derived_from_public_nonce ... ok
+test t1_18_repeated_context_has_independent_blinding ... ok
+test t1_19_tampered_private_witness_rejected ... ok
+test t1_20_holder_commit_and_nullifier_binding_rejected ... ok
+test t1_21_valid_credential_generates_real_proof ... ok
+test t1_22_frozen_verifier_accepts_proof ... ok
+test t1_23_modified_public_input_is_rejected ... ok
+test t1_24_independent_random_proofs_both_verify ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.92s
+
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2-1-t1-attribute-credential\experiments\agent_iam_zkp_iam_integration\target\debug\deps\valid_execution-f44128e2f8bb54d7.exe)
+
+running 4 tests
+test member_id_change_alters_op_digest ... ok
+test operation_change_alters_op_code_and_digest ... ok
+test request_digest_change_alters_op_digest ... ok
+test valid_mapping_builds_witness_and_public ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+   Doc-tests agent_iam_zkp_iam_integration
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

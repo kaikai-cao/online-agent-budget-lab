@@ -10,7 +10,8 @@
 //! mapped value is emitted so the mapping can be independently recomputed.
 
 use agent_iam_zkp::relation::{PublicInputs, Scalar, Witness};
-use ark_ff::PrimeField;
+use ark_ff::{PrimeField, UniformRand};
+use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -24,11 +25,8 @@ pub const DOMAIN_APPROVAL_ID: &str = "zk-iam-approval-id-v1";
 
 /// Controlled group registry: the P2.1.1 circuit target has only three values.
 /// This is an explicit interface boundary, not a circuit capability.
-pub const GROUP_REGISTRY: [(&str, u64); 3] = [
-    ("team-alpha", 1),
-    ("team-beta", 2),
-    ("team-gamma", 3),
-];
+pub const GROUP_REGISTRY: [(&str, u64); 3] =
+    [("team-alpha", 1), ("team-beta", 2), ("team-gamma", 3)];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct IamRequestView {
@@ -60,7 +58,8 @@ pub struct ApprovalView {
 pub struct MappingInput {
     pub request: IamRequestView,
     pub approval: ApprovalView,
-    /// Secret seed held only by the prover. Never sent to the verifier.
+    /// Deprecated compatibility field. T1 ignores it; private secrets are
+    /// generated in-process with a CSPRNG and are never serialized.
     #[serde(default)]
     pub holder_secret_seed: String,
 }
@@ -100,11 +99,8 @@ impl PublicInputsView {
 pub struct Mapping {
     pub op_code: u64,
     pub target_code: u64,
-    pub clearance: u64,
     pub policy_version: u64,
     pub request_ref_fr: String,
-    pub nonce_fr: String,
-    pub holder_secret_fr: String,
     pub approval_id_fr: String,
     pub public_inputs: PublicInputsView,
     pub encoding_notes: Vec<String>,
@@ -181,7 +177,9 @@ fn check_approval_context(input: &MappingInput) -> Result<(), String> {
 }
 
 /// Derive the full witness and public inputs from an IAM request + approval.
-pub fn build_witness_and_public(input: &MappingInput) -> Result<(Witness, PublicInputs, Mapping), String> {
+pub fn build_witness_and_public(
+    input: &MappingInput,
+) -> Result<(Witness, PublicInputs, Mapping), String> {
     check_approval_context(input)?;
 
     let r = &input.request;
@@ -211,18 +209,10 @@ pub fn build_witness_and_public(input: &MappingInput) -> Result<(Witness, Public
     // nonce is a deterministic function of the signed approval nonce. It is a
     // private witness but reproducible by the gate for the field-binding check.
     let nonce_fr = hash_to_fr(DOMAIN_NONCE, a.approval_nonce.as_bytes());
-    let holder_secret_fr = hash_to_fr(
-        DOMAIN_HOLDER,
-        format!("{}:{}", input.holder_secret_seed, a.approval_nonce).as_bytes(),
-    );
-    let holder_blinding_fr = hash_to_fr(
-        DOMAIN_BLINDING,
-        format!("holder:{}", a.approval_nonce).as_bytes(),
-    );
-    let attribute_blinding_fr = hash_to_fr(
-        DOMAIN_BLINDING,
-        format!("attribute:{}", a.approval_nonce).as_bytes(),
-    );
+    let mut rng = OsRng;
+    let holder_secret_fr = Scalar::rand(&mut rng);
+    let holder_blinding_fr = Scalar::rand(&mut rng);
+    let attribute_blinding_fr = Scalar::rand(&mut rng);
     let approval_id_fr = hash_to_fr(DOMAIN_APPROVAL_ID, a.approval_digest.as_bytes());
 
     // clearance=4 satisfies P2.1.1 policy {3,4,5}; bit1=0, bit2=1, bit0=0.
@@ -247,11 +237,8 @@ pub fn build_witness_and_public(input: &MappingInput) -> Result<(Witness, Public
     let mapping = Mapping {
         op_code,
         target_code,
-        clearance: 4,
         policy_version: 1,
         request_ref_fr: fr_dec(request_ref_fr),
-        nonce_fr: fr_dec(nonce_fr),
-        holder_secret_fr: fr_dec(holder_secret_fr),
         approval_id_fr: fr_dec(approval_id_fr),
         public_inputs: PublicInputsView::from_public(&public),
         encoding_notes: vec![
@@ -259,7 +246,7 @@ pub fn build_witness_and_public(input: &MappingInput) -> Result<(Witness, Public
             "target: controlled group registry -> 1/2/3 (circuit target in {1,2,3})".to_string(),
             "request_ref: SHA256(DOMAIN_REQUEST || 0x00 || canonical_json(all IAM fields)) mod Fr".to_string(),
             "nonce: SHA256(DOMAIN_NONCE || 0x00 || approval_nonce) mod Fr; private witness but reproducible by gate".to_string(),
-            "holder_secret: SHA256(DOMAIN_HOLDER || 0x00 || prover_seed || approval_nonce) mod Fr; never sent to verifier".to_string(),
+            "holder_secret/holder_blinding/attribute_blinding: CSPRNG-sampled Fr values; not serialized; deprecated holder_secret_seed is ignored".to_string(),
             "approval_id: SHA256(DOMAIN_APPROVAL_ID || 0x00 || approval_digest) mod Fr".to_string(),
             "SHA-256 preimages are NOT proved in-circuit; the circuit proves Poseidon relations over these Fr values".to_string(),
         ],

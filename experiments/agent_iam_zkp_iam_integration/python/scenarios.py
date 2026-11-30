@@ -32,7 +32,6 @@ TENANT_ID = ix.TENANT_ID
 CLIENT_ID = ix.CLIENT_ID
 ENDPOINT_SCOPE = ix.ENDPOINT_SCOPE
 EXPIRES = ix.EXPIRES
-HOLDER_SEED = ix.HOLDER_SEED
 
 
 def _dispatch(case: ix.Case) -> int:
@@ -123,13 +122,14 @@ def t2_wrong_operation() -> dict[str, Any]:
         alt = ix.make_case("t2-alt", operation="RemoveMember")
         try:
             # Submit the AddMember proof but claim RemoveMember-derived public inputs.
-            alt_pub = zk_gate.map_fields(ix.mapping_payload(alt))["mapping"]["public_inputs"]
+            ix.issue_proof(alt)
+            alt_pub = alt.zk_public
             gate = ix.authorize(
                 case,
                 submitted_public=alt_pub,
                 proof=zk_gate.ZkProof(
                     proof_hex=case.zk_proof_hex, proof_bytes=case.zk_proof_bytes,
-                    public_inputs=case.zk_public, mapping=case.zk_mapping,
+                    public_inputs=case.zk_public, credential=case.zk_credential,
                 ),
             )
             attempt = ix.execute_attempt(case) if gate["decision"].startswith("ACCEPT") else None
@@ -155,13 +155,14 @@ def t3_member_group_change() -> dict[str, Any]:
         ix.issue_proof(case)
         alt = ix.make_case("t3-alt", member_id="member-2", group_id="team-beta")
         try:
-            alt_pub = zk_gate.map_fields(ix.mapping_payload(alt))["mapping"]["public_inputs"]
+            ix.issue_proof(alt)
+            alt_pub = alt.zk_public
             gate = ix.authorize(
                 case,
                 submitted_public=alt_pub,
                 proof=zk_gate.ZkProof(
                     proof_hex=case.zk_proof_hex, proof_bytes=case.zk_proof_bytes,
-                    public_inputs=case.zk_public, mapping=case.zk_mapping,
+                    public_inputs=case.zk_public, credential=case.zk_credential,
                 ),
             )
             attempt = ix.execute_attempt(case) if gate["decision"].startswith("ACCEPT") else None
@@ -185,13 +186,14 @@ def t4_request_ref_replace() -> dict[str, Any]:
         ix.issue_proof(case)
         alt = ix.make_case("t4-alt", request_ref="req-replaced")
         try:
-            alt_pub = zk_gate.map_fields(ix.mapping_payload(alt))["mapping"]["public_inputs"]
+            ix.issue_proof(alt)
+            alt_pub = alt.zk_public
             gate = ix.authorize(
                 case,
                 submitted_public=alt_pub,
                 proof=zk_gate.ZkProof(
                     proof_hex=case.zk_proof_hex, proof_bytes=case.zk_proof_bytes,
-                    public_inputs=case.zk_public, mapping=case.zk_mapping,
+                    public_inputs=case.zk_public, credential=case.zk_credential,
                 ),
             )
             attempt = ix.execute_attempt(case) if gate["decision"].startswith("ACCEPT") else None
@@ -319,20 +321,22 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
             # Submit the original proof/public inputs but with operation B's id.
             op_b = alt.executor.operation_id(alt.approval, alt.request)
             bd_b = alt.executor.binding_digest(alt.approval, alt.request, op_b)
-            payload = ix.mapping_payload(alt)
-            payload.update({
+            payload = {
                 "vk_path": str(case.vk_path),
                 "db_path": str(case.nullifier_db),
+                "trust_config_path": str(case.trust_config_path),
+                "credential": case.zk_credential,
+                "context": ix.credential_context(alt),
                 "submitted_public": case.zk_public,
                 "proof_hex": case.zk_proof_hex,
                 "operation_id": op_b,
                 "binding_digest": bd_b,
                 "created_at": NOW,
+                "now": NOW,
                 "skip_consume": False,
-            })
-            # For operation B, field binding uses alt's mapping; since the proof
-            # was issued for A, the gate recomputes B's expected public inputs.
-            gate_raw = zk_gate.authorize(payload)
+            }
+            # Original credential/context cannot be reused for operation B.
+            gate_raw = zk_gate.authorize_credential(payload)
             rec = _record(case, "T8", expected="REJECT_PROOF_REUSE", gate=gate_raw,
                           attempt=None, note="same proof/nullifier, different operation_id")
             rec["first_attempt_status"] = a1.status if a1 else None
@@ -340,7 +344,8 @@ def t8_proof_reuse_different_operation() -> dict[str, Any]:
             rec["pass"] = (
                 g1["decision"] == "ACCEPT_FIRST" and a1 is not None and a1.status == "SUCCEEDED"
                 and gate_raw["decision"] in {
-                    "REJECT_FIELD_BINDING", "REJECT_OPERATION_MISMATCH", "REJECT_BINDING_MISMATCH"
+                    "REJECT_CREDENTIAL_CONTEXT", "REJECT_FIELD_BINDING",
+                    "REJECT_OPERATION_MISMATCH", "REJECT_BINDING_MISMATCH"
                 }
                 and _dispatch(alt) == 0 and _mutation(alt) == 0
                 and case.provider.mutation_counts.get(case.request.request_ref, 0) == 1
@@ -364,18 +369,21 @@ def c1_concurrent_two_operations_one_nullifier() -> dict[str, Any]:
 
         def worker(op_id: str, bind: str) -> None:
             barrier.wait()
-            payload = ix.mapping_payload(case)
-            payload.update({
+            payload = {
                 "vk_path": str(case.vk_path),
                 "db_path": str(case.nullifier_db),
+                "trust_config_path": str(case.trust_config_path),
+                "credential": case.zk_credential,
+                "context": ix.credential_context(case),
                 "submitted_public": case.zk_public,
                 "proof_hex": case.zk_proof_hex,
                 "operation_id": op_id,
                 "binding_digest": bind,
                 "created_at": NOW,
+                "now": NOW,
                 "skip_consume": False,
-            })
-            results.append(zk_gate.authorize(payload))
+            }
+            results.append(zk_gate.authorize_credential(payload))
 
         t1 = threading.Thread(target=worker, args=("op-A", "bind-A"))
         t2 = threading.Thread(target=worker, args=("op-B", "bind-B"))

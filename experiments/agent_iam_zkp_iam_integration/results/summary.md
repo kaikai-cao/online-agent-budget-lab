@@ -1,23 +1,26 @@
-# P2.2 — Groth16 授权证明与 Agent IAM 执行链集成验证
+# P2.2.1-T1 — Trusted Attribute Credential & Private Witness Implementation
 
 ## 0. 结论
 
 ```text
-P2_2_OVERALL           = PASS
-RUST_UNIT_TESTS        = 17 passed / 0 failed（8 个 ok 结果行）
+P2_2_1_T1_OVERALL      = PASS
+RUST_UNIT_TESTS        = 44 passed / 0 failed（含 T1-01 至 T1-24）
 SCENARIOS              = 10/10 passed
+AA_ATTRIBUTE_SOURCE    = EXPERIMENT_FIXTURE
+AA_CREDENTIAL_SIGNING  = ED25519
 REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）
+TRUSTED_APPROVAL_ANCHOR= NOT_ACHIEVED
 PAPER_GO               = NO
 PRODUCTION_GO          = NO
 SECURITY_CLAIM_GO      = NO
 ```
 
-P2.2 把 P2.1.1 的真实 Groth16 授权证明接入了 S5.2 的 IAM mutation 执行链，
-并在可运行实验中回答了核心问题：**一份通过验证的授权证明可以被严格绑定到唯一一次 IAM 操作；
-Provider 响应丢失和 Journal 恢复时，同一授权实例可恢复同一操作，但不能授权不同操作。**
+P2.2.1-T1 在 P2.2 执行链上加入实验 Attribute Authority 与公开属性承诺凭证，
+回答的核心问题是：**Groth16 prover 能否使用由 AA 签发的属性承诺生成授权证明，
+同时不向 verifier、CLI 输出、日志或实验记录泄露私有属性 witness。**
 
-这个结论成立有明确前提：字段绑定是「P2.1.1 电路约束 + 确定性桥接编码 + 可信 registry 锚点」的组合，
-其中 SHA-256 原像不在电路内证明（见 §5 接口边界）。本阶段不夸大这一点。
+这个结论成立有明确前提：属性来源是实验 fixture，AA 凭证在电路外验签，
+P2.1.1 电路继续证明承诺关系；本阶段不实现完整 Approval Anchor Issuer，也不声称形式化隐私证明。
 
 ## 1. 字段映射（IAM 请求 -> P2.1.1 电路）
 
@@ -26,11 +29,11 @@ Provider 响应丢失和 Journal 恢复时，同一授权实例可恢复同一�
 | `operation` (AddMember/RemoveMember) | `op` / `authorized_op` | 1 / 2 | 是：op ∈ {1,2} 且 op == authorized_op |
 | `group_id` | `target` / `authorized_target` | 受控 registry -> 1/2/3 | 是：target ∈ {1,2,3} 且 target == authorized_target |
 | `member_id`, `group_id`, `request_ref`, `request_digest`, scope, `if_match`, approval digest/nonce | `request_ref` (Fr) | SHA256(DOMAIN ‖ 0x00 ‖ canonical_json(全部字段)) mod Fr | 否（编码在电路外，电路证明 Poseidon 关系） |
-| approval nonce | `nonce` (Fr, 私有) | SHA256 确定性派生 | 电路内进入 approval_commit/op_digest/nullifier |
-| prover 私有种子 | `holder_secret` (Fr, 私有) | SHA256 派生，不入公开输入 | 电路内进入 nullifier |
-| approval digest | `approval_id` (公开) | SHA256 -> Fr | 由可信 registry 锚定 |
+| approval nonce | `nonce` (Fr, 私有) | SHA256 确定性编码 | 电路内进入 approval_commit/op_digest/nullifier |
+| AA 私有属性 witness | 承诺值（公开） | AA 在进程内用 CSPRNG 生成并签名承诺 | 电路重算承诺，witness 不输出 |
+| approval digest | `approval_id` (公开) | SHA256 -> Fr | 由 AA 凭证公开输入锚定 |
 
-完整映射由 `src/bridge.rs` 生成并通过 `zkcli map` 输出，任何人可重算复核。
+公开映射由 `zkcli map` 输出；私有 witness 只在 Rust 进程内传递，不进入任何输出。
 电路约束的 `op_digest = Poseidon(op, target, nonce, request_ref)` 和
 `approval_commit = Poseidon(..., request_ref, ...)` 同时包含编码后的 `request_ref`，
 因此改动 member_id/group_id/request_ref/operation 都会改变 op_digest 或 approval_commit。
@@ -41,9 +44,9 @@ Provider 响应丢失和 Journal 恢复时，同一授权实例可恢复同一�
 ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence -> Journal RESULT -> Receipt
 ```
 
-门禁顺序严格为：① 从 IAM 请求+审批重算期望公开输入并逐字段比对；
-② 调用 P2.1.1 Groth16 verify；③ 仅在 proof 有效后消费 SQLite nullifier；
-④ 才允许调用 `RemoteIamCommandExecutor.execute()`。
+T1 门禁顺序严格为：① 用 verifier 信任配置验 AA 凭证签名与上下文；
+② 对齐凭证公开输入与提交公开输入；③ 调用 P2.1.1 Groth16 verify；
+④ 仅在 proof 有效后消费 SQLite nullifier；⑤ 才调用 `RemoteIamCommandExecutor.execute()`。
 因此门禁拒绝时 Provider 不会收到请求。
 
 Journal RESULT 中保存完整 Provider 签名事件，`recover_result()` 重新验证
@@ -61,8 +64,8 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 | T5 | REJECT_BEFORE_DISPATCH | REJECT_FIELD_BINDING | NOT_EXECUTED | 0/0 | PASS |
 | T6 | RECOVERY_NO_SECOND_MUTATION | RECOVERY_ALLOWED | RECOVERED | 1/1 | PASS |
 | T7 | RECOVERY_AFTER_RESPONSE_LOST | RECOVERY_ALLOWED | SUCCEEDED | 2/1 | PASS |
-| T8 | REJECT_PROOF_REUSE | REJECT_FIELD_BINDING | NOT_EXECUTED | 1/1 | PASS |
-| C1 | ONE_ACCEPT_ONE_REJECT | ACCEPT_FIRST, REJECT_OPERATION_MISMATCH | - | nullifier rows=1 | PASS |
+| T8 | REJECT_PROOF_REUSE | REJECT_CREDENTIAL_CONTEXT | NOT_EXECUTED | 1/1 | PASS |
+| C1 | ONE_ACCEPT_ONE_REJECT | REJECT_OPERATION_MISMATCH, ACCEPT_FIRST | - | nullifier rows=1 | PASS |
 | C2 | ALL_RECOVERY_ACCEPTED | ACCEPT_FIRST, RECOVERY_ALLOWED, RECOVERY_ALLOWED, RECOVERY_ALLOWED | - | nullifier rows=- | PASS |
 
 - T2–T5：无效/被替换的授权在 dispatch 前被拒绝，Provider dispatch=0、mutation=0。
@@ -76,14 +79,14 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 
 | 路径 | 指标 | 中位数 | min | max | n |
 |---|---|---:|---:|---:|---:|
-| A 原始 IAM | A_total | 69.1 ms | 64.165 ms | 78.443 ms | 10 |
-| B Groth16 门禁 wall | B_gate_wall | 32.591 ms | 30.722 ms | 34.895 ms | 10 |
-| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 2.0 ms | 3.0 ms | 10 |
-| C 完整门禁 wall | C_gate_wall | 37.792 ms | 36.682 ms | 39.833 ms | 10 |
-| C 纯 Groth16 verify | C_groth16_verify | 3.0 ms | 2.0 ms | 3.0 ms | 10 |
-| C nullifier store | C_nullifier_store | 6.0 ms | 5.0 ms | 6.0 ms | 10 |
+| A 原始 IAM | A_total | 69.481 ms | 65.318 ms | 126.323 ms | 10 |
+| B Groth16 门禁 wall | B_gate_wall | 29.351 ms | 27.191 ms | 31.89 ms | 10 |
+| B 纯 Groth16 verify | B_groth16_verify | 3.0 ms | 2.0 ms | 4.0 ms | 10 |
+| C 完整门禁 wall | C_gate_wall | 41.898 ms | 37.168 ms | 44.218 ms | 10 |
+| C 纯 Groth16 verify | C_groth16_verify | 3.0 ms | 2.0 ms | 4.0 ms | 10 |
+| C nullifier store | C_nullifier_store | 12.5 ms | 10.0 ms | 15.0 ms | 10 |
 
-密码学原语：setup 136.267 ms，prove 700.241 ms（含 CLI 进程启动），
+密码学原语：setup 128.276 ms，prove 666.958 ms（含 CLI 进程启动），
 verify 3 ms，proof 192 bytes。
 
 口径声明：B/C 的 gate wall 时间包含 Rust CLI 进程启动开销，这是桥接的真实成本，
@@ -104,7 +107,7 @@ verify 3 ms，proof 192 bytes。
 
 ## 6. 对五个研究问题的回答
 
-1. **不公开完整身份属性下提供授权验证？** 部分成立：clearance 与 holder_secret 保持私有，
+1. **不公开完整身份属性下提供授权验证？** 部分成立：属性与 holder 秘密保持私有，
    公开输入只有 5 个 Fr；但 member_id 等并非「ZK 隐藏」，而是经桥接编码后不在公开输入中出现，
    其原像绑定不在电路内证明。
 2. **与审批实例/操作摘要/执行证据正确绑定？** 在实验范围内成立：T1–T8 显示字段替换、proof 挪用均在
@@ -118,7 +121,7 @@ verify 3 ms，proof 192 bytes。
 ## 7. 阶段判断与下一步
 
 ```text
-P2_2_END_TO_END_PROTOTYPE = PASS（可运行实验，非论文/生产结论）
-NEXT = 由用户独立审查后决定：最小电路扩展（把 SHA-256 映射/成员字段纳入电路）
-       或 Groth16 vs Halo2 同关系比较
+P2_2_1_T1_IMPLEMENTATION = PASS（AA Credential 与私有 witness 链，非论文/生产结论）
+TRUSTED_APPROVAL_ANCHOR  = NOT_ACHIEVED
+NEXT = 由用户独立审查后决定是否进入 T2 Anchor Issuer 集成；本阶段不自动推进
 ```

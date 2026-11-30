@@ -1,10 +1,7 @@
-"""P2.2 end-to-end integration: Groth16 authorization gate x IAM execution chain.
+"""P2.2.1-T1 end-to-end integration: AA credential x Groth16 x IAM chain.
 
-Binds:
-  ZKAuthorization -> Journal INTENT -> Provider -> ProviderEvidence
-                  -> Journal RESULT -> Receipt
-The ZK gate runs BEFORE RemoteIamCommandExecutor.execute(). If the gate rejects,
-the executor is never called and the Provider never receives a request.
+Private witness material is generated and consumed only inside the Rust
+zkcli process. Python passes public credential data only.
 """
 
 from __future__ import annotations
@@ -36,7 +33,6 @@ TENANT_ID = "tenant-1"
 CLIENT_ID = "iam-client-1"
 ENDPOINT_SCOPE = "GroupMembership"
 RECEIVER_ID = "auditor-1"
-HOLDER_SEED = "p2-prover-secret-alpha"
 
 
 @dataclass
@@ -50,13 +46,15 @@ class Case:
     pk_path: Path
     vk_path: Path
     nullifier_db: Path
+    aa_secret_path: Path
+    trust_config_path: Path
     request: MutationRequest
     approval: SignedApproval
     group_id: str
     zk_public: dict[str, str] = field(default_factory=dict)
     zk_proof_hex: str = ""
     zk_proof_bytes: int = 0
-    zk_mapping: dict[str, Any] = field(default_factory=dict)
+    zk_credential: dict[str, Any] = field(default_factory=dict)
 
     def close(self) -> None:
         try:
@@ -75,7 +73,7 @@ def make_case(
     if_match: str | None = '"v1"',
     nonce: str | None = None,
 ) -> Case:
-    tmp = tempfile.TemporaryDirectory(prefix=f"p22-{case_id}-")
+    tmp = tempfile.TemporaryDirectory(prefix=f"p221t1-{case_id}-")
     root = Path(tmp.name)
     store = ProviderStore(root / "provider.sqlite3")
     store.bootstrap_group(
@@ -113,18 +111,25 @@ def make_case(
     pk_path = root / "pk.bin"
     vk_path = root / "vk.bin"
     nullifier_db = root / "nullifier.sqlite3"
+    aa_secret_path = root / "aa_secret.bin"
+    trust_config_path = root / "trust_config.json"
     zk_gate.setup(pk_path, vk_path)
     zk_gate.init_db(nullifier_db)
+    zk_gate.aa_setup(aa_secret_path, trust_config_path)
     return Case(
         tmp=tmp, root=root, store=store, provider=provider, authority=authority,
         executor=executor, pk_path=pk_path, vk_path=vk_path,
-        nullifier_db=nullifier_db,
+        nullifier_db=nullifier_db, aa_secret_path=aa_secret_path,
+        trust_config_path=trust_config_path,
         request=request, approval=approval, group_id=group_id,
     )
 
 
 def _approval_view(approval: SignedApproval) -> dict[str, Any]:
     p = approval.payload
+    # approval.approval_digest is the P2.2 object digest over
+    # {"payload": ..., "signature_b64": ...}. It is NOT the payload-only
+    # digest returned by ApprovalAuthority.approval_digest().
     return {
         "approval_digest": approval.approval_digest,
         "approval_nonce": p["approval_nonce"],
@@ -152,28 +157,47 @@ def _request_view(request: MutationRequest) -> dict[str, Any]:
     }
 
 
+def credential_context(case: Case, request: MutationRequest | None = None,
+                       approval: SignedApproval | None = None) -> dict[str, Any]:
+    req = request or case.request
+    ap = approval or case.approval
+    context = _request_view(req)
+    context.update({
+        "approval_digest": ap.approval_digest,
+        "approval_nonce": ap.payload["approval_nonce"],
+        "policy_version": ap.payload["policy_version"],
+    })
+    return context
+
+
 def mapping_payload(case: Case, request: MutationRequest | None = None,
                     approval: SignedApproval | None = None) -> dict[str, Any]:
+    """Legacy P2.2 mapping payload; no private seed is present."""
     return {
         "request": _request_view(request or case.request),
         "approval": _approval_view(approval or case.approval),
-        "holder_secret_seed": HOLDER_SEED,
     }
+
+
+ZkProofRecord = zk_gate.ZkProof
 
 
 def issue_proof(case: Case, *, request: MutationRequest | None = None,
                 approval: SignedApproval | None = None) -> ZkProofRecord:
-    payload = mapping_payload(case, request, approval)
-    payload["pk_path"] = str(case.pk_path)
-    proof = zk_gate.prove(payload)
+    context = credential_context(case, request, approval)
+    proof = zk_gate.prove_credential(
+        context,
+        issued_at=NOW,
+        expires_at=EXPIRES,
+        now=NOW,
+        aa_secret_path=case.aa_secret_path,
+        pk_path=case.pk_path,
+    )
     case.zk_public = proof.public_inputs
     case.zk_proof_hex = proof.proof_hex
     case.zk_proof_bytes = proof.proof_bytes
-    case.zk_mapping = proof.mapping
+    case.zk_credential = proof.credential
     return proof
-
-
-ZkProofRecord = zk_gate.ZkProof
 
 
 def authorize(case: Case, *, request: MutationRequest | None = None,
@@ -183,23 +207,26 @@ def authorize(case: Case, *, request: MutationRequest | None = None,
     req = request or case.request
     prf = proof or ZkProofRecord(
         proof_hex=case.zk_proof_hex, proof_bytes=case.zk_proof_bytes,
-        public_inputs=case.zk_public, mapping=case.zk_mapping,
+        public_inputs=case.zk_public, credential=case.zk_credential,
     )
     pub = dict(submitted_public or prf.public_inputs)
     operation_id = case.executor.operation_id(case.approval, req)
     binding_digest = case.executor.binding_digest(case.approval, req, operation_id)
-    payload = mapping_payload(case, req)
-    payload.update({
+    payload = {
         "vk_path": str(case.vk_path),
         "db_path": str(case.nullifier_db),
+        "trust_config_path": str(case.trust_config_path),
+        "credential": prf.credential,
+        "context": credential_context(case, req),
         "submitted_public": pub,
         "proof_hex": prf.proof_hex,
         "operation_id": operation_id,
         "binding_digest": binding_digest,
         "created_at": NOW,
+        "now": NOW,
         "skip_consume": skip_consume,
-    })
-    return zk_gate.authorize(payload)
+    }
+    return zk_gate.authorize_credential(payload)
 
 
 def execute_attempt(case: Case, *, fault: FaultSpec | None = None,
