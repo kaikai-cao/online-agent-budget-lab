@@ -1,0 +1,211 @@
+﻿...........................................F.......... [ 14%]
+.....................s...F.................................................sss..............ssss..............................ss............ [ 51%]
+..............sss...........sssssss [ 60%]
+sssssssssssssssssss.......................sssssssssssssssssssssssss..... [ 79%]
+............................................ [ 91%]
+................................                                      [100%]
+================================== FAILURES ===================================
+_ E111CrossBindingTests.test_06_revoke_consume_race_is_linearizable_over_many_rounds _
+
+path = 'C:\\Users\\dell\\AppData\\Local\\Temp\\s5e1-race-9-g_v80ce3'
+dir_fd = None
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x0000028D0043CA90>
+
+    def _rmtree_unsafe(path, dir_fd, onexc):
+        if dir_fd is not None:
+            raise NotImplementedError("dir_fd unavailable on this platform")
+        try:
+            st = os.lstat(path)
+        except OSError as err:
+            onexc(os.lstat, path, err)
+            return
+        try:
+            if _rmtree_islink(st):
+                # symlinks to directories are forbidden, see bug #1669
+                raise OSError("Cannot call rmtree on a symbolic link")
+        except OSError as err:
+            onexc(os.path.islink, path, err)
+            # can't continue even if onexc hook returns
+            return
+        def onerror(err):
+            if not isinstance(err, FileNotFoundError):
+                onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except FileNotFoundError:
+                    continue
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 鍙︿竴涓▼搴忔鍦ㄤ娇鐢ㄦ鏂囦欢锛岃繘绋嬫棤娉曡闂€? 'C:\\Users\\dell\\AppData\\Local\\Temp\\s5e1-race-9-g_v80ce3\\provider.sqlite3'
+
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\shutil.py:701: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests testMethod=test_06_revoke_consume_race_is_linearizable_over_many_rounds>
+
+    def test_06_revoke_consume_race_is_linearizable_over_many_rounds(self) -> None:
+>       records = run_revoke_consume_race(rounds=20, timeout_seconds=5.0)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+experiments\iam_mutation_recovery\tests\test_e1_1_1_cross_binding.py:302: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+experiments\iam_mutation_recovery\tests\test_e1_1_1_cross_binding.py:179: in run_revoke_consume_race
+    _close_case(case)
+experiments\iam_mutation_recovery\tests\test_e1_1_1_cross_binding.py:35: in _close_case
+    case.tmp.cleanup()
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:976: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:956: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\shutil.py:852: in rmtree
+    _rmtree_impl(path, dir_fd, onexc)
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\shutil.py:705: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>
+path = 'C:\\Users\\dell\\AppData\\Local\\Temp\\s5e1-race-9-g_v80ce3\\provider.sqlite3'
+exc = PermissionError(13, '鍙︿竴涓▼搴忔鍦ㄤ娇鐢ㄦ鏂囦欢锛岃繘绋嬫棤娉曡闂€?)
+
+    def onexc(func, path, exc):
+        # On DragonFly BSD, UF_NOUNLINK removal fails with EISDIR, not EPERM.
+        if isinstance(exc, (PermissionError, IsADirectoryError)):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 鍙︿竴涓▼搴忔鍦ㄤ娇鐢ㄦ鏂囦欢锛岃繘绋嬫棤娉曡闂€? 'C:\\Users\\dell\\AppData\\Local\\Temp\\s5e1-race-9-g_v80ce3\\provider.sqlite3'
+
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\tempfile.py:931: PermissionError
+_ D10ToolExecutionTests.test_concurrent_exact_replay_returns_one_durable_receipt _
+
+self = <test_d10_tool_execution.D10ToolExecutionTests testMethod=test_concurrent_exact_replay_returns_one_durable_receipt>
+
+    def test_concurrent_exact_replay_returns_one_durable_receipt(self):
+        args = {"invoice_id": "INV-CONCURRENT"}
+        binding = self._binding(args)
+        budget_receipt = self._admit(binding)
+        clock_lock = threading.Lock()
+        ticks = [self.NOW]
+    
+        def advancing_clock():
+            with clock_lock:
+                ticks[0] += 1
+                return ticks[0]
+    
+        self.executor.clock = advancing_clock
+    
+        def invoke(_):
+            return self.executor.execute(
+                binding=binding, arguments=args, online_lease_grant=self.lease,
+                execution_grant=self.execution, budget_receipt=budget_receipt,
+            )
+    
+        with ThreadPoolExecutor(max_workers=8) as pool:
+>           receipts = list(pool.map(invoke, range(16)))
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_d10_tool_execution.py:225: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\_base.py:645: in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\_base.py:312: in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\_base.py:447: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\_base.py:396: in __get_result
+    raise self._exception
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\concurrent\futures\thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+tests\test_d10_tool_execution.py:219: in invoke
+    return self.executor.execute(
+src\online_budget\executor.py:422: in execute
+    return self._dispatch_and_seal(
+src\online_budget\executor.py:353: in _dispatch_and_seal
+    state, result, error, execution_receipt, _created = self.store.execute_once(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <online_budget.execution_store.ExecutionStore object at 0x0000028D005CF100>
+operation_id = 'op-d10-1'
+binding_digest = 'sha256:7ffaf6cf718b632bcfb0cbfa734222c4c86d0d234a81244b94f924291bb237d6'
+binding = {'version': 1, 'operation_id': 'op-d10-1', 'gateway_id': 'gateway-d10-test', 'coordinator_id': 'coordinator-d10-test', ...}
+execute = <function TrustedToolExecutor._dispatch_and_seal.<locals>.<lambda> at 0x0000028D006DC930>
+make_receipt = <function TrustedToolExecutor._dispatch_and_seal.<locals>.make_receipt at 0x0000028D006DC880>
+now = 1800000007, con = None, before_commit = None
+
+    def execute_once(
+        self, *, operation_id: str, binding_digest: str, binding: Mapping[str, Any],
+        execute: Callable[[], Any], make_receipt: Callable[[str, Any, str | None, int], Mapping[str, Any]],
+        now: int, con=None, before_commit: Callable[[dict[str, Any]], None] | None = None,
+    ) -> tuple[str, Any, str | None, dict[str, Any], bool]:
+        """Execute once and atomically persist both result and signed receipt.
+    
+        The callback must be a deterministic local function without external side
+        effects. Receipt construction is kept inside the same transaction so
+        concurrent exact retries always observe the same durable receipt.
+    
+        E1.9-C.1 additions (both optional, backwards compatible):
+          * ``con`` -- an externally managed connection from ``write_transaction``.
+            When supplied, the caller owns BEGIN/commit/rollback and this method
+            does NOT commit (A1 lock spans the whole orchestration).
+          * ``before_commit`` -- called with the freshly signed receipt before the
+            local row is inserted/committed, so Journal RESULT is authoritative
+            first.  No gate, credential or signature semantics are changed.
+        """
+        if con is not None:
+            return self._execute_once_body(
+                con, operation_id=operation_id, binding_digest=binding_digest,
+                binding=binding, execute=execute, make_receipt=make_receipt,
+                now=now, before_commit=before_commit, commit=False,
+            )
+        with self._db() as own:
+>           own.execute("BEGIN IMMEDIATE")
+E           sqlite3.OperationalError: attempt to write a readonly database
+
+src\online_budget\execution_store.py:166: OperationalError
+============================== warnings summary ===============================
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_concurrency.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_registration.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_replay.py)
+    class TestProofVerifier:
+
+experiments\d11_3_d_reference\proof_verifier.py:41
+  D:\Research\online-agent-budget-lab-s5-2-e1\experiments\d11_3_d_reference\proof_verifier.py:41: PytestCollectionWarning: cannot collect test class 'TestProofVerifier' because it has a __init__ constructor (from: experiments/d11_3_d_reference/tests/test_transition.py)
+    class TestProofVerifier:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED experiments/iam_mutation_recovery/tests/test_e1_1_1_cross_binding.py::E111CrossBindingTests::test_06_revoke_consume_race_is_linearizable_over_many_rounds
+FAILED tests/test_d10_tool_execution.py::D10ToolExecutionTests::test_concurrent_exact_replay_returns_one_durable_receipt
+2 failed, 311 passed, 64 skipped, 4 warnings, 90 subtests passed in 71.41s (0:01:11)
