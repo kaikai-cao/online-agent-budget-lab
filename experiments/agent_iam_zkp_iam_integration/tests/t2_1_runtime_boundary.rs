@@ -463,15 +463,18 @@ impl CliEnv {
         })
     }
 
-    fn gate(&self, extra: &Value, now: i64) -> Value {
+    fn payload_with_extra(&self, extra: &Value) -> Value {
         let mut payload = self.gate_payload();
         if let (Some(obj), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
             for (k, v) in extra_obj {
-                if k != "db_path" && k != "now" && k != "skip_consume" {
-                    obj.insert(k.clone(), v.clone());
-                }
+                obj.insert(k.clone(), v.clone());
             }
         }
+        payload
+    }
+
+    fn gate(&self, extra: &Value, now: i64) -> Value {
+        let payload = self.payload_with_extra(extra);
         run_raw(
             &[
                 "--verifier-config",
@@ -487,14 +490,7 @@ impl CliEnv {
     }
 
     fn verify(&self, extra: &Value, now: i64) -> Value {
-        let mut payload = self.gate_payload();
-        if let (Some(obj), Some(extra_obj)) = (payload.as_object_mut(), extra.as_object()) {
-            for (k, v) in extra_obj {
-                if k != "db_path" && k != "now" && k != "skip_consume" {
-                    obj.insert(k.clone(), v.clone());
-                }
-            }
-        }
+        let payload = self.payload_with_extra(extra);
         run_raw(
             &[
                 "--verifier-config",
@@ -795,11 +791,21 @@ fn t2_1_c10_gate_requires_startup_nullifier_db() {
 #[test]
 fn t2_1_c11_request_skip_consume_cannot_bypass_execution_gate() {
     let env = CliEnv::new();
-    let first = env.gate(&json!({"skip_consume": true}), NOW);
+    let attack_input = json!({"skip_consume": true});
+    let payload = env.payload_with_extra(&attack_input);
+    let serialized = payload.to_string();
+    assert_eq!(payload["skip_consume"], json!(true));
+    assert!(serialized.contains("\"skip_consume\":true"));
+
+    let first = env.gate(&attack_input, NOW);
+    assert_eq!(first["ok"], json!(true));
     assert_eq!(first["result"]["decision"], json!("ACCEPT_FIRST"));
     assert_eq!(env.nullifier_count(), 1);
-    let second = env.gate(&json!({"skip_consume": true}), NOW);
-    assert_ne!(second["result"]["decision"], json!("ACCEPT_FIRST"));
+
+    let second = env.gate(&attack_input, NOW);
+    assert_eq!(second["ok"], json!(true));
+    assert_eq!(second["result"]["decision"], json!("RECOVERY_ALLOWED"));
+    assert_eq!(env.nullifier_count(), 1);
 }
 
 #[test]
@@ -810,19 +816,45 @@ fn t2_1_c12_request_db_path_is_ignored() {
         &["init-db"],
         &json!({"db_path": attacker_db.to_string_lossy()}),
     );
-    let out = env.gate(&json!({"db_path": attacker_db.to_string_lossy()}), NOW);
+    assert_ne!(env.db, attacker_db);
+
+    let attack_input = json!({"db_path": attacker_db.to_string_lossy()});
+    let payload = env.payload_with_extra(&attack_input);
+    let serialized = payload.to_string();
+    assert_eq!(payload["db_path"], json!(attacker_db.to_string_lossy()));
+    assert!(serialized.contains("attacker-nullifier.sqlite3"));
+
+    let out = env.gate(&attack_input, NOW);
+    assert_eq!(out["ok"], json!(true));
     assert_eq!(out["result"]["decision"], json!("ACCEPT_FIRST"));
     assert_eq!(env.nullifier_count(), 1);
+
+    let nullifier = env.proof["public_inputs"]["nullifier"].clone();
     let attacker_count = run_raw(
         &["store"],
         &json!({
             "db_path": attacker_db.to_string_lossy(),
-            "nullifier": env.proof["public_inputs"]["nullifier"]
+            "nullifier": nullifier
         }),
     )["count"]
         .as_i64()
         .unwrap();
     assert_eq!(attacker_count, 0);
+
+    let second = env.gate(&attack_input, NOW);
+    assert_eq!(second["ok"], json!(true));
+    assert_eq!(second["result"]["decision"], json!("RECOVERY_ALLOWED"));
+    assert_eq!(env.nullifier_count(), 1);
+    let attacker_count_after = run_raw(
+        &["store"],
+        &json!({
+            "db_path": attacker_db.to_string_lossy(),
+            "nullifier": nullifier
+        }),
+    )["count"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(attacker_count_after, 0);
 }
 
 #[test]

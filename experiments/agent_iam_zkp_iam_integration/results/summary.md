@@ -1,9 +1,12 @@
-# P2.2.1-T2.1 — Anchor Issuer & Verifier Runtime Trust-Boundary Closure
+# P2.2.1-T2.1.1 — Runtime Boundary Attack-Test Evidence Fix
 
 ## 0. 结论
 
 ```text
-T2_1_OVERALL           = PASS
+T2_1_1_OVERALL         = PASS
+T2_1_1_C11_REAL_INPUT  = PASS
+T2_1_1_C12_REAL_INPUT  = PASS
+T2_1_1_EVIDENCE_FIX    = PASS
 RUST_TESTS             = 132 passed / 0 failed（T1/T1.1 基线 71 + T2 39 + T2.1 22）
 SCENARIOS              = 10/10 passed
 VERIFIER_TRUST_ROOT    = PINNED_BY_CLI_CONFIG
@@ -20,7 +23,7 @@ REAL_GROTH16_VERIFIER  = YES（调用 P2.1.1 verifier::cryptographic_verify）
 APPROVAL_SIGNATURE     = VERIFIED_BY_AISSUER
 ANCHOR_ISSUER          = INDEPENDENT_ED25519
 TRUSTED_APPROVAL_ANCHOR= ACHIEVED_IN_EXPERIMENT
-P2_2_1_T2_1            = PASS（实验范围）
+P2_2_1_T2_1_1          = PASS（实验范围）
 PAPER_GO               = NO
 PRODUCTION_GO          = NO
 SECURITY_CLAIM_GO      = NO
@@ -32,6 +35,11 @@ config/trust/secret 不再由普通请求 stdin 决定；Anchor 私钥派生公�
 Anchor 有效期被限制在 Approval 与 Credential 有效期内；Verifier 的 nullifier DB
 由启动参数固定，普通 Gate 必须消费，verify-only 仅作为独立 benchmark 路径。
 P2.1.1 电路、IAM 原始 14 字段协议和 T2 冻结提交均未改动。
+
+P2.2.1-T2.1.1 只修复 T2.1 独立审查指出的 C11/C12 测试证据缺口：`CliEnv::gate()` 与
+`CliEnv::verify()` 不再过滤请求中的 `skip_consume`、`db_path`、`now` 字段，攻击字段被
+完整写入真实 `zkcli gate-anchor` 的 stdin；C11/C12 同时断言真实 Nullifier DB 记录与
+同操作恢复决策。生产实现、CLI 启动参数信任边界和电路均未改动。
 
 结论成立有明确前提：`config_digest` 仍是本地实验 self-digest，不是独立签名的信任锚；
 CLI 进程拆分不是 OS/容器/硬件隔离；Credential 仍公开 tenant/request 上下文。
@@ -99,18 +107,18 @@ Journal 的 operation_id/binding_digest 与授权实例一致（见 raw_runs.jso
 
 | 路径 | 指标 | 中位数 | min | max | n |
 |---|---|---:|---:|---:|---:|
-| A 原始 IAM | A_total | 89.326 ms | 81.967 ms | 102.94 ms | 10 |
-| B Groth16 门禁 wall | B_gate_wall | 36.96 ms | 35.84 ms | 39.823 ms | 10 |
-| B 纯 Groth16 verify | B_groth16_verify | 4.0 ms | 4.0 ms | 4.0 ms | 10 |
-| B Anchor 签发（含 CLI 启动） | B_anchor_issue | 27.96 ms | 26.929 ms | 29.132 ms | 10 |
-| B Anchor 验签 | B_anchor_verify | 4.0 ms | 3.0 ms | 4.0 ms | 10 |
-| C 完整门禁 wall | C_gate_wall | 46.409 ms | 43.72 ms | 47.799 ms | 10 |
+| A 原始 IAM | A_total | 102.803 ms | 81.479 ms | 145.47 ms | 10 |
+| B Groth16 门禁 wall | B_gate_wall | 35.805 ms | 32.575 ms | 37.441 ms | 10 |
+| B 纯 Groth16 verify | B_groth16_verify | 4.0 ms | 3.0 ms | 5.0 ms | 10 |
+| B Anchor 签发（含 CLI 启动） | B_anchor_issue | 26.297 ms | 24.887 ms | 27.561 ms | 10 |
+| B Anchor 验签 | B_anchor_verify | 3.0 ms | 3.0 ms | 4.0 ms | 10 |
+| C 完整门禁 wall | C_gate_wall | 47.392 ms | 42.778 ms | 52.653 ms | 10 |
 | C 纯 Groth16 verify | C_groth16_verify | 4.0 ms | 4.0 ms | 4.0 ms | 10 |
-| C Anchor 签发（含 CLI 启动） | C_anchor_issue | 27.761 ms | 27.164 ms | 29.335 ms | 10 |
-| C Anchor 验签 | C_anchor_verify | 3.0 ms | 3.0 ms | 3.0 ms | 10 |
-| C nullifier store | C_nullifier_store | 6.5 ms | 6.0 ms | 7.0 ms | 10 |
+| C Anchor 签发（含 CLI 启动） | C_anchor_issue | 26.752 ms | 25.09 ms | 34.371 ms | 10 |
+| C Anchor 验签 | C_anchor_verify | 3.0 ms | 2.0 ms | 3.0 ms | 10 |
+| C nullifier store | C_nullifier_store | 10.0 ms | 6.0 ms | 16.0 ms | 10 |
 
-密码学原语：setup 155.263 ms，prove 847.37 ms（含 CLI 进程启动），
+密码学原语：setup 149.175 ms，prove 799.217 ms（含 CLI 进程启动），
 verify 4 ms，proof 192 bytes。
 
 口径声明：B/C 的 gate wall 时间包含 Rust CLI 进程启动开销，这是桥接的真实成本，
@@ -152,7 +160,9 @@ verify 4 ms，proof 192 bytes。
 ## 7. 阶段判断与下一步
 
 ```text
-P2_2_1_T2_1             = PASS（实验范围；非论文/生产/形式化安全结论）
+P2_2_1_T2_1_1           = PASS（实验范围；非论文/生产/形式化安全结论）
+T2_1_1_C11_REAL_INPUT   = PASS
+T2_1_1_C12_REAL_INPUT   = PASS
 ANCHOR_RUNTIME_BOUNDARY = CLOSED_IN_EXPERIMENT
 TRUSTED_APPROVAL_ANCHOR = ACHIEVED_IN_EXPERIMENT
 NEXT = 等待用户独立审查；未经审查不得进入 T3
