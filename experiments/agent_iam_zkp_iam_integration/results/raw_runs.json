@@ -1,0 +1,715 @@
+{
+  "schema": "p2-2-groth16-iam-execution-link-v1",
+  "generated_at": "2026-11-30T11:28:34.013847+00:00",
+  "overall": "PASS",
+  "rust_tests": {
+    "exit_code": 0,
+    "ok_result_lines": 8,
+    "failure_markers": 0,
+    "passed": true
+  },
+  "scenarios": [
+    {
+      "scenario": "T1",
+      "expected": "EXECUTE_SUCCESS",
+      "gate_decision": "ACCEPT_FIRST",
+      "gate_field_binding_ok": true,
+      "gate_verify_ms": 3,
+      "gate_store_ms": 7,
+      "attempt_status": "SUCCEEDED",
+      "outcome": "APPLIED",
+      "counts": {
+        "provider_dispatch": 1,
+        "state_mutation": 1,
+        "journal_intent": 1,
+        "journal_result": 1
+      },
+      "nullifier_rows": 1,
+      "note": "valid proof + correct AddMember",
+      "final_members": [
+        "member-1"
+      ],
+      "audit": {
+        "journal_result_present": true,
+        "receipt_verified": true,
+        "provider_event_digest": "sha256:9b5dbc991dd4c2a24064d39b2c7388b7f1ac92d4aa73c42ea29b76e5f8b63bcf",
+        "provider_event_request_ref": "req-t1",
+        "provider_event_request_digest": "sha256:c77c793c9cb3d320b86a947cc181a73a81c2a1378eacde3626a434806410b552",
+        "journal_operation_id": "sha256:57d3870dc3470c7b3463ed0e0d44179af302c3d21ed05b4f3ed97ecb40b68e38",
+        "journal_binding_digest": "sha256:50a762335f529ed606aead12d43c0af22f2ce02d35a45bb35df705d9fbfb1736",
+        "nullifier_row": {
+          "approval_id": "51907724973435725513020541601683868977198262339280168644137714791203547789094",
+          "binding_digest": "sha256:50a762335f529ed606aead12d43c0af22f2ce02d35a45bb35df705d9fbfb1736",
+          "consume_count": 1,
+          "created_at": 1800000000,
+          "nullifier": "37591853119503041694461336812123324622247357397859257354446124680430308306664",
+          "operation_id": "sha256:57d3870dc3470c7b3463ed0e0d44179af302c3d21ed05b4f3ed97ecb40b68e38",
+          "status": "CONSUMED"
+        },
+        "nullifier_count": 1,
+        "journal_integrity_entries": 2
+      },
+      "pass": true
+    },
+    {
+      "scenario": "T2",
+      "expected": "REJECT_BEFORE_DISPATCH",
+      "gate_decision": "REJECT_FIELD_BINDING",
+      "gate_field_binding_ok": false,
+      "gate_verify_ms": 0,
+      "gate_store_ms": 0,
+      "attempt_status": "NOT_EXECUTED",
+      "outcome": null,
+      "counts": {
+        "provider_dispatch": 0,
+        "state_mutation": 0,
+        "journal_intent": 0,
+        "journal_result": 0
+      },
+      "nullifier_rows": 0,
+      "note": "valid AddMember proof + wrong RemoveMember public inputs",
+      "pass": true
+    },
+    {
+      "scenario": "T3",
+      "expected": "REJECT_BEFORE_DISPATCH",
+      "gate_decision": "REJECT_FIELD_BINDING",
+      "gate_field_binding_ok": false,
+      "gate_verify_ms": 0,
+      "gate_store_ms": 0,
+      "attempt_status": "NOT_EXECUTED",
+      "outcome": null,
+      "counts": {
+        "provider_dispatch": 0,
+        "state_mutation": 0,
+        "journal_intent": 0,
+        "journal_result": 0
+      },
+      "nullifier_rows": 0,
+      "note": "member_id/group_id changed in submitted mapping",
+      "pass": true
+    },
+    {
+      "scenario": "T4",
+      "expected": "REJECT_BEFORE_DISPATCH",
+      "gate_decision": "REJECT_FIELD_BINDING",
+      "gate_field_binding_ok": false,
+      "gate_verify_ms": 0,
+      "gate_store_ms": 0,
+      "attempt_status": "NOT_EXECUTED",
+      "outcome": null,
+      "counts": {
+        "provider_dispatch": 0,
+        "state_mutation": 0,
+        "journal_intent": 0,
+        "journal_result": 0
+      },
+      "nullifier_rows": 0,
+      "note": "request_ref replaced",
+      "pass": true
+    },
+    {
+      "scenario": "T5",
+      "expected": "REJECT_BEFORE_DISPATCH",
+      "gate_decision": "REJECT_FIELD_BINDING",
+      "gate_field_binding_ok": false,
+      "gate_verify_ms": 0,
+      "gate_store_ms": 0,
+      "attempt_status": "NOT_EXECUTED",
+      "outcome": null,
+      "counts": {
+        "provider_dispatch": 0,
+        "state_mutation": 0,
+        "journal_intent": 0,
+        "journal_result": 0
+      },
+      "nullifier_rows": 0,
+      "note": "op_digest replaced with arbitrary value",
+      "pass": true
+    },
+    {
+      "scenario": "T6",
+      "expected": "RECOVERY_NO_SECOND_MUTATION",
+      "gate_decision": "RECOVERY_ALLOWED",
+      "gate_field_binding_ok": true,
+      "gate_verify_ms": 2,
+      "gate_store_ms": 4,
+      "attempt_status": "RECOVERED",
+      "outcome": "APPLIED",
+      "counts": {
+        "provider_dispatch": 1,
+        "state_mutation": 1,
+        "journal_intent": 1,
+        "journal_result": 1
+      },
+      "nullifier_rows": 1,
+      "note": "first=ACCEPT_FIRST, second=RECOVERY_ALLOWED",
+      "first_attempt_status": "SUCCEEDED",
+      "second_attempt_status": "RECOVERED",
+      "final_members": [
+        "member-1"
+      ],
+      "nullifier_consume_count": 2,
+      "pass": true
+    },
+    {
+      "scenario": "T7",
+      "expected": "RECOVERY_AFTER_RESPONSE_LOST",
+      "gate_decision": "RECOVERY_ALLOWED",
+      "gate_field_binding_ok": true,
+      "gate_verify_ms": 2,
+      "gate_store_ms": 5,
+      "attempt_status": "SUCCEEDED",
+      "outcome": "APPLIED",
+      "counts": {
+        "provider_dispatch": 2,
+        "state_mutation": 1,
+        "journal_intent": 1,
+        "journal_result": 1
+      },
+      "nullifier_rows": 1,
+      "note": "fault=after_commit_before_response, then retry",
+      "first_attempt_status": "UNKNOWN",
+      "first_error_code": "PROVIDER_RESPONSE_LOST",
+      "second_attempt_status": "SUCCEEDED",
+      "final_members": [
+        "member-1"
+      ],
+      "nullifier_consume_count": 2,
+      "pass": true
+    },
+    {
+      "scenario": "T8",
+      "expected": "REJECT_PROOF_REUSE",
+      "gate_decision": "REJECT_FIELD_BINDING",
+      "gate_field_binding_ok": false,
+      "gate_verify_ms": 0,
+      "gate_store_ms": 0,
+      "attempt_status": "NOT_EXECUTED",
+      "outcome": null,
+      "counts": {
+        "provider_dispatch": 1,
+        "state_mutation": 1,
+        "journal_intent": 1,
+        "journal_result": 1
+      },
+      "nullifier_rows": 1,
+      "note": "same proof/nullifier, different operation_id",
+      "first_attempt_status": "SUCCEEDED",
+      "mutations_for_A": 1,
+      "pass": true
+    },
+    {
+      "scenario": "C1",
+      "expected": "ONE_ACCEPT_ONE_REJECT",
+      "decisions": [
+        "ACCEPT_FIRST",
+        "REJECT_OPERATION_MISMATCH"
+      ],
+      "nullifier_rows": 1,
+      "pass": true
+    },
+    {
+      "scenario": "C2",
+      "expected": "ALL_RECOVERY_ACCEPTED",
+      "decisions": [
+        "ACCEPT_FIRST",
+        "RECOVERY_ALLOWED",
+        "RECOVERY_ALLOWED",
+        "RECOVERY_ALLOWED"
+      ],
+      "consume_count": 4,
+      "pass": true
+    }
+  ],
+  "all_scenarios_pass": true,
+  "performance": {
+    "schema": "p2-2-performance-comparison-v1",
+    "repeats": 10,
+    "raw_samples": {
+      "A": [
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 68.384,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 69.243,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 68.958,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 78.443,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 73.866,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 68.195,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 73.264,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 67.981,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 72.766,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        },
+        {
+          "path": "A_ORIGINAL_IAM",
+          "total_ms": 64.165,
+          "groth16_verify_ms": null,
+          "nullifier_store_ms": null,
+          "gate_wall_ms": null,
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1
+        }
+      ],
+      "B": [
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 101.568,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 31.062,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 103.398,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 31.389,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 110.384,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 7,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 33.065,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 162.6,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 31.035,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 105.609,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 33.445,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 108.916,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 7,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 33.788,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 103.399,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 7,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 33.383,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 116.845,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 34.895,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 100.275,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 32.118,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "B_GROTH16_GATE",
+          "total_ms": 100.565,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 0,
+          "gate_wall_ms": 30.722,
+          "gate_decision": "ACCEPT_VERIFY_ONLY",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        }
+      ],
+      "C": [
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 105.389,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 37.055,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 110.532,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 37.936,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 104.712,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 5,
+          "gate_wall_ms": 36.682,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 108.156,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 7,
+          "nullifier_store_ms": 5,
+          "gate_wall_ms": 38.15,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 106.656,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 38.607,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 103.123,
+          "groth16_verify_ms": 2,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 36.852,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 104.497,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 5,
+          "gate_wall_ms": 37.362,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 104.22,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 37.648,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 109.005,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 5,
+          "gate_wall_ms": 39.833,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        },
+        {
+          "path": "C_GROTH16_PLUS_PERSISTENT_NULLIFIER",
+          "total_ms": 115.123,
+          "groth16_verify_ms": 3,
+          "mapping_ms": 6,
+          "nullifier_store_ms": 6,
+          "gate_wall_ms": 39.445,
+          "gate_decision": "ACCEPT_FIRST",
+          "status": "SUCCEEDED",
+          "provider_dispatch": 1,
+          "state_mutation": 1,
+          "final_members": [
+            "member-1"
+          ]
+        }
+      ]
+    },
+    "summary": {
+      "A_total": {
+        "n": 10,
+        "median_ms": 69.1,
+        "min_ms": 64.165,
+        "max_ms": 78.443
+      },
+      "B_gate_wall": {
+        "n": 10,
+        "median_ms": 32.591,
+        "min_ms": 30.722,
+        "max_ms": 34.895
+      },
+      "B_groth16_verify": {
+        "n": 10,
+        "median_ms": 3.0,
+        "min_ms": 2.0,
+        "max_ms": 3.0
+      },
+      "C_gate_wall": {
+        "n": 10,
+        "median_ms": 37.792,
+        "min_ms": 36.682,
+        "max_ms": 39.833
+      },
+      "C_groth16_verify": {
+        "n": 10,
+        "median_ms": 3.0,
+        "min_ms": 2.0,
+        "max_ms": 3.0
+      },
+      "C_nullifier_store": {
+        "n": 10,
+        "median_ms": 6.0,
+        "min_ms": 5.0,
+        "max_ms": 6.0
+      }
+    },
+    "notes": [
+      "Gate wall time includes Rust CLI process startup; this is a real bridge cost, disclosed as a confound.",
+      "Groth16 verify_ms is measured inside the Rust process by P2.1.1 verifier call.",
+      "Setup and proving are excluded from per-request gate cost; they are measured separately in benchmark.csv.",
+      "Three repeats would be too few; 10 per path are kept as raw samples."
+    ]
+  },
+  "crypto_benchmark": {
+    "schema": "p2-2-crypto-benchmark-v1",
+    "repeats": 3,
+    "rows": [
+      {
+        "repeat": 0,
+        "setup_ms": 136.267,
+        "prove_ms": 700.241,
+        "verify_ms": 3,
+        "mapping_ms": 6,
+        "proof_bytes": 192,
+        "gate_decision": "ACCEPT_VERIFY_ONLY"
+      },
+      {
+        "repeat": 1,
+        "setup_ms": 136.267,
+        "prove_ms": 700.241,
+        "verify_ms": 3,
+        "mapping_ms": 7,
+        "proof_bytes": 192,
+        "gate_decision": "ACCEPT_VERIFY_ONLY"
+      },
+      {
+        "repeat": 2,
+        "setup_ms": 136.267,
+        "prove_ms": 700.241,
+        "verify_ms": 3,
+        "mapping_ms": 6,
+        "proof_bytes": 192,
+        "gate_decision": "ACCEPT_VERIFY_ONLY"
+      }
+    ]
+  }
+}

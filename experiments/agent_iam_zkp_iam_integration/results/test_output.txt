@@ -1,0 +1,66 @@
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test approval_request_mismatch_is_rejected ... ok
+test group_outside_controlled_registry_is_rejected ... ok
+test unsupported_operation_is_rejected ... ok
+test unsupported_policy_version_is_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test approval_digest_change_alters_approval_id ... ok
+test holder_secret_change_preserves_public_binding_but_changes_nullifier ... ok
+test request_ref_change_alters_op_digest ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+running 3 tests
+test concurrent_same_operation_recovery_all_allowed ... ok
+test same_instance_recovery_is_allowed ... ok
+test same_nullifier_different_binding_is_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+
+running 3 tests
+test concurrent_two_operations_cannot_both_consume_one_nullifier ... ok
+test same_nullifier_different_operation_is_rejected ... ok
+test same_request_retry_vs_different_request_race_is_serialized ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 4 tests
+test member_id_change_alters_op_digest ... ok
+test operation_change_alters_op_code_and_digest ... ok
+test request_digest_change_alters_op_digest ... ok
+test valid_mapping_builds_witness_and_public ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `release` profile [optimized] target(s) in 0.59s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\agent_iam_zkp_iam_integration-0a8377ca57e24db6.exe)
+     Running unittests src\bin\zkcli.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\zkcli-1afce7614d423516.exe)
+     Running tests\invalid_authorization.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\invalid_authorization-2c0c5d83b4a02a04.exe)
+     Running tests\operation_binding.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\operation_binding-1007d26037ff178c.exe)
+     Running tests\recovery.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\recovery-7b7be6d9a522e888.exe)
+     Running tests\replay.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\replay-1aa50007bd39ccef.exe)
+     Running tests\valid_execution.rs (D:\Research\online-agent-budget-lab-p2-2\experiments\agent_iam_zkp_iam_integration\target\release\deps\valid_execution-818f8600fb6b1d08.exe)
+   Doc-tests agent_iam_zkp_iam_integration
