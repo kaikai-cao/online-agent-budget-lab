@@ -5,6 +5,7 @@ from typing import Any
 
 from .approval import ApprovalVerificationError, SignedApproval, VerifyApprovalBeforeDispatch
 from .command_executor import ExecutionAttempt, RemoteIamCommandExecutor
+from .faults import FaultSpec
 from .model import MutationRequest
 from .provider import ProviderSimulator
 from .provider_store import ProviderStore
@@ -45,7 +46,8 @@ class DesiredStateReconciler:
         self.executor = executor
 
     def reconcile(self, target: DesiredState, approval: SignedApproval,
-                  request_base: MutationRequest, *, now: int, max_retries: int = 3) -> ReconcileResult:
+                  request_base: MutationRequest, *, now: int, max_retries: int = 3,
+                  fault: FaultSpec | None = None) -> ReconcileResult:
         ctx = self.executor._approval_context(request_base)
         VerifyApprovalBeforeDispatch(approval, self.executor._authority, ctx, now=now)
 
@@ -82,7 +84,7 @@ class DesiredStateReconciler:
                 operation=operation,
                 if_match=state["etag"],
             )
-            attempt = self.executor.execute(approval, request, now=now)
+            attempt = self.executor.execute(approval, request, now=now, fault=fault)
             attempts.append(attempt)
             dispatches = self.provider.dispatch_counts.get(request.request_ref, 0)
             if attempt.status == "SUCCEEDED" and attempt.outcome in {"APPLIED", "NO_CHANGE"}:
