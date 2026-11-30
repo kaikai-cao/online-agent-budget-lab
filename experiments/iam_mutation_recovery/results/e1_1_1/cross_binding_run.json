@@ -1,0 +1,860 @@
+{
+  "schema_version": "s5-2-e1-1-1-receipt-journal-cross-binding-v1",
+  "generated_at": "2026-11-30T08:45:42.356555+00:00",
+  "overall": "PASS",
+  "acceptance": {
+    "CONSISTENT_RECOVERY": "PASS",
+    "RECEIPT_RESULT_VS_JOURNAL_RESULT": "PASS",
+    "RECEIPT_OPERATION_ID_CROSS_BINDING": "PASS",
+    "RECEIPT_BINDING_DIGEST_CROSS_BINDING": "PASS",
+    "REVOKE_CONSUME_RACE_LINEARIZABLE": "PASS"
+  },
+  "targeted_tests": {
+    "total": 6,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "records": [
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_01_consistent_recovery_succeeds",
+        "status": "PASS"
+      },
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_02_signed_receipt_for_result_a_not_b_fails_closed",
+        "status": "PASS"
+      },
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_03_valid_receipt_with_replaced_operation_id_fails_closed",
+        "status": "PASS"
+      },
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_04_valid_receipt_with_replaced_binding_digest_fails_closed",
+        "status": "PASS"
+      },
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_05_journal_and_receipt_operation_id_both_differ_from_recovery",
+        "status": "PASS"
+      },
+      {
+        "test": "experiments.iam_mutation_recovery.tests.test_e1_1_1_cross_binding.E111CrossBindingTests.test_06_revoke_consume_race_is_linearizable_over_many_rounds",
+        "status": "PASS"
+      }
+    ]
+  },
+  "race_summary": {
+    "rounds": 20,
+    "linearization_counts": {
+      "CONSUME_FIRST": 12,
+      "REVOKE_FIRST": 8
+    },
+    "records": [
+      {
+        "round": 1,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 1.017
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 1.123
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 6.987
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 19.44
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 2,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.36
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.452
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.519
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 14.55
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 3,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.351
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.509
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 6.444
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 24.104
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 4,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.286
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.38
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.603
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 22.107
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 5,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.299
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.392
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.957
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 26.604
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 6,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.379
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.486
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 5.447
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 21.821
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 7,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.288
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.381
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 5.684
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 25.067
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 8,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.326
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.436
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 4.992
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 14.38
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 9,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.329
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.427
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 4.967
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 14.209
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 10,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.328
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.432
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 6.312
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 26.345
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 11,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.634
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.771
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 6.176
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 9.385
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 12,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.325
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.412
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.738
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 22.277
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 13,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.343
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.447
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 5.318
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 16.859
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 14,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.322
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.423
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 6.343
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 13.551
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 15,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.433
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.577
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 6.251
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 22.355
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 16,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.38
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.488
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.471
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 17.322
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 17,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.348
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.45
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.124
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 12.77
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 18,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.341
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.439
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 5.222
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 10.295
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      },
+      {
+        "round": 19,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.313
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.395
+          },
+          {
+            "action": "CONSUME",
+            "phase": "COMMIT",
+            "outcome": "CONSUMED",
+            "elapsed_ms": 5.662
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 17.784
+          }
+        ],
+        "linearization": "CONSUME_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "CONSUMED",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 1,
+        "provider_dispatch_count": 1,
+        "journal_intent_count": 1,
+        "journal_result_count": 1,
+        "current_operation": "SUCCEEDED/APPLIED",
+        "different_request_reused_nonce": false,
+        "explanation": "CONSUME committed before REVOKE; this operation remains recoverable while a different request cannot reuse the nonce."
+      },
+      {
+        "round": 20,
+        "event_order": [
+          {
+            "action": "CONSUME",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.741
+          },
+          {
+            "action": "REVOKE",
+            "phase": "BEGIN",
+            "outcome": "WAITING_FOR_SQLITE_WRITE_LOCK",
+            "elapsed_ms": 0.837
+          },
+          {
+            "action": "REVOKE",
+            "phase": "COMMIT",
+            "outcome": "REVOKED",
+            "elapsed_ms": 6.147
+          },
+          {
+            "action": "CONSUME",
+            "phase": "REJECTED",
+            "outcome": "ApprovalNotActiveError",
+            "elapsed_ms": 11.095
+          }
+        ],
+        "linearization": "REVOKE_FIRST",
+        "revoke_result": "REVOKED",
+        "consume_result": "APPROVAL_NOT_ACTIVE",
+        "final_approval_status": "REVOKED",
+        "nonce_consumption_rows": 0,
+        "provider_dispatch_count": 0,
+        "journal_intent_count": 0,
+        "journal_result_count": 0,
+        "current_operation": "FAIL_CLOSED",
+        "different_request_reused_nonce": false,
+        "explanation": "REVOKE committed before CONSUME; consume saw status REVOKED, no nonce was consumed, and Provider was not called."
+      }
+    ]
+  },
+  "boundaries": [
+    "Adversarial Journal entries are injected at the JournalClient boundary; the frozen Journal Service signature path is not modified.",
+    "Forged Receipt payloads are re-signed with the experiment executor test key; they test cross-binding, not compromise of a production key.",
+    "The revoke/consume race uses two threads in one process over SQLite BEGIN IMMEDIATE; it is not a multi-process or distributed race proof.",
+    "No ZKP, Halo2, Groth16, real SCIM deployment, Outbox extension or production performance measurement is added.",
+    "Only the two specified linearizations are accepted; contradictory approval, consumption and execution states fail the test."
+  ]
+}

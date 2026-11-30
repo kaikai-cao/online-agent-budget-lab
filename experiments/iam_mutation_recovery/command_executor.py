@@ -31,10 +31,21 @@ class ProviderEvidenceBindingError(ValueError):
     """Provider evidence is signed but does not bind to the requested instance."""
 
 
+class JournalCrossBindingError(ValueError):
+    """Journal RESULT and its signed ExecutionReceipt are not the same result instance."""
+
+
 def _require_equal(field: str, expected: Any, actual: Any) -> None:
     if actual != expected:
         raise ProviderEvidenceBindingError(
             f"provider evidence {field} mismatch: expected {expected!r}, got {actual!r}"
+        )
+
+
+def _require_cross_equal(field: str, expected: Any, actual: Any) -> None:
+    if actual != expected:
+        raise JournalCrossBindingError(
+            f"journal/receipt cross-binding {field} mismatch: expected {expected!r}, got {actual!r}"
         )
 
 
@@ -244,17 +255,34 @@ class RemoteIamCommandExecutor:
         """Independently recover and re-verify the Provider evidence stored in Journal RESULT."""
         entry = self.journal.client.get_entry(operation_id=operation_id, phase="RESULT")
         if entry is None:
-            raise ValueError("Journal RESULT not found")
-        envelope = entry["envelope"]
-        _require_equal("journal.operation_id", operation_id, envelope.get("operation_id"))
-        _require_equal("journal.binding_digest", binding_digest, envelope.get("binding_digest"))
+            raise JournalCrossBindingError("Journal RESULT not found")
+        envelope = entry.get("envelope")
+        if not isinstance(envelope, Mapping):
+            raise JournalCrossBindingError("Journal RESULT envelope is malformed")
+        if not isinstance(envelope.get("result"), Mapping):
+            raise JournalCrossBindingError("Journal RESULT result is malformed")
+
+        _require_cross_equal("journal.operation_id vs recovery", operation_id, envelope.get("operation_id"))
+        _require_cross_equal("journal.binding_digest vs recovery", binding_digest, envelope.get("binding_digest"))
         receipt = ExecutionReceipt.from_dict(envelope["execution_receipt"])
+        receipt_payload = receipt.payload
+        _require_cross_equal(
+            "receipt.operation_id vs journal", envelope.get("operation_id"),
+            receipt_payload.get("operation_id"),
+        )
+        _require_cross_equal(
+            "receipt.binding_digest vs journal", envelope.get("binding_digest"),
+            receipt_payload.get("binding_digest"),
+        )
+        _require_cross_equal(
+            "receipt.result vs journal.result", envelope["result"], receipt_payload.get("result")
+        )
         if not verify_execution_receipt(
             receipt,
             self.journal.executor_verify_key,
             expected={"operation_id": operation_id, "binding_digest": binding_digest},
         ):
-            raise ValueError("journal RESULT contains an invalid ExecutionReceipt")
+            raise JournalCrossBindingError("journal RESULT contains an invalid ExecutionReceipt")
         result = dict(envelope["result"])
         provider_event = ProviderEvent.from_dict(result["provider_event"])
         _require_equal(
