@@ -45,6 +45,7 @@ class PrivacyEvalTest(unittest.TestCase):
         self.assertEqual(approval_signature_rows[0]["field_path"], "signature_b64")
         self.assertEqual(approval_signature_rows[0]["classification"], "cryptographic_artifact")
         for observer, field in (
+            ("credential", "signature"),
             ("iam_approval_signature", "signature_b64"),
             ("anchor", "signature"),
             ("verifier_request_top", "proof_hex"),
@@ -63,6 +64,24 @@ class PrivacyEvalTest(unittest.TestCase):
         ):
             with self.subTest(observer=observer, field=field):
                 self.assertEqual(by_key[(observer, field)]["classification"], "commitment_or_pseudonym")
+        public_input_fields = (
+            "approval_id",
+            "approval_commit",
+            "policy_version",
+            "op_digest",
+            "nullifier",
+        )
+        for observer, prefix in (
+            ("credential", "public_inputs."),
+            ("anchor", "public_inputs."),
+            ("submitted_public", ""),
+        ):
+            observed = [row for row in rows if row["observer"] == observer and row["field_path"].startswith(prefix)]
+            self.assertEqual(len(observed), len(public_input_fields))
+            for field in public_input_fields:
+                path = f"{prefix}{field}"
+                with self.subTest(observer=observer, field=path):
+                    self.assertEqual(by_key[(observer, path)]["classification"], "crypto_public_input")
         for field in ("member_id", "group_id"):
             payload_row = by_key[("iam_approval_payload", field)]
             verifier_row = by_key[("verifier_context", field)]

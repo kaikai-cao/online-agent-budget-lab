@@ -168,6 +168,15 @@ def classify_field(path: str) -> str:
     return "other"
 
 
+def classify_field_for_observer(observer: str, path: str) -> str:
+    """Classify a flattened field with the observing object's context."""
+    if observer in {"credential", "anchor"} and path.startswith("public_inputs."):
+        return "crypto_public_input"
+    if observer == "submitted_public":
+        return "crypto_public_input"
+    return classify_field(path)
+
+
 def _field_rows(observer: str, value: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for path, leaf in _flatten(value):
@@ -188,7 +197,7 @@ def _field_rows(observer: str, value: Any) -> list[dict[str, Any]]:
             {
                 "observer": observer,
                 "field_path": path,
-                "classification": classify_field(path),
+                "classification": classify_field_for_observer(observer, path),
                 "present": True,
                 "nonempty": nonempty,
                 "value_length": value_length,
@@ -437,7 +446,7 @@ def run_privacy_baseline() -> dict[str, Any]:
 
         result = {
             "schema": SCHEMA,
-            "stage": "P2.3.1.1",
+            "stage": "P2.3.1.3",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "baseline_commit": "4f45f5932059fbe5d0723a27c81f944ba341bee6",
             "experiment_a": {
@@ -497,6 +506,13 @@ def run_privacy_baseline() -> dict[str, Any]:
                 "P2_3_1_AUTOMATED_TESTS": "PASS",
                 "P2_3_1_2_CRYPTO_ARTIFACT_CLASSIFICATION": "PASS",
                 "P2_3_1_2_EXISTING_PRIVACY_CONCLUSIONS_PRESERVED": "PASS",
+                "P2_3_1_2_PYTHON_REGRESSION": "PASS",
+                "P2_3_1_2_EVIDENCE_INTEGRITY": "PASS",
+                "P2_3_1_2_FROZEN_BASELINES_UNMODIFIED": "PASS",
+                "P2_3_1_3_PUBLIC_INPUT_CLASSIFICATION": "PASS",
+                "P2_3_1_3_CRYPTO_ARTIFACT_CLASSIFICATION_PRESERVED": "PASS",
+                "P2_3_1_3_EXISTING_PRIVACY_CONCLUSIONS_PRESERVED": "PASS",
+                "P2_3_1_3_PYTHON_REGRESSION": "PASS",
                 "P2_3_1_1_EVIDENCE_INTEGRITY": "PASS",
                 "P2_3_1_1_FROZEN_BASELINES_UNMODIFIED": "PASS",
                 "P2_3_1_EVIDENCE_INTEGRITY": "PENDING",

@@ -1,7 +1,7 @@
 {
   "schema": "p2-3-1-verifier-view-privacy-v1",
-  "stage": "P2.3.1.1",
-  "generated_at": "2026-11-30T15:52:26.737947+00:00",
+  "stage": "P2.3.1.3",
+  "generated_at": "2026-11-30T23:41:00.569737+00:00",
   "baseline_commit": "4f45f5932059fbe5d0723a27c81f944ba341bee6",
   "experiment_a": {
     "verifier_received_top_level_fields": [
@@ -97,7 +97,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
@@ -160,7 +160,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
@@ -184,7 +184,7 @@
       {
         "observer": "anchor",
         "field_path": "public_inputs.approval_commit",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -193,7 +193,7 @@
       {
         "observer": "anchor",
         "field_path": "public_inputs.approval_id",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -202,16 +202,16 @@
       {
         "observer": "anchor",
         "field_path": "public_inputs.nullifier",
-        "classification": "commitment_or_pseudonym",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
         "observer": "anchor",
         "field_path": "public_inputs.op_digest",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -220,7 +220,7 @@
       {
         "observer": "anchor",
         "field_path": "public_inputs.policy_version",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 1,
@@ -268,7 +268,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 75,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -313,7 +313,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
@@ -376,7 +376,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
@@ -391,7 +391,7 @@
       {
         "observer": "credential",
         "field_path": "public_inputs.approval_commit",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -400,7 +400,7 @@
       {
         "observer": "credential",
         "field_path": "public_inputs.approval_id",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -409,16 +409,16 @@
       {
         "observer": "credential",
         "field_path": "public_inputs.nullifier",
-        "classification": "commitment_or_pseudonym",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
         "observer": "credential",
         "field_path": "public_inputs.op_digest",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -427,7 +427,7 @@
       {
         "observer": "credential",
         "field_path": "public_inputs.policy_version",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 1,
@@ -475,7 +475,7 @@
         "classification": "commitment_or_pseudonym",
         "present": true,
         "nonempty": true,
-        "value_length": 75,
+        "value_length": 77,
         "raw_value_stored": false
       },
       {
@@ -715,7 +715,7 @@
       {
         "observer": "submitted_public",
         "field_path": "approval_commit",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -724,7 +724,7 @@
       {
         "observer": "submitted_public",
         "field_path": "approval_id",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -733,16 +733,16 @@
       {
         "observer": "submitted_public",
         "field_path": "nullifier",
-        "classification": "commitment_or_pseudonym",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
-        "value_length": 77,
+        "value_length": 76,
         "raw_value_stored": false
       },
       {
         "observer": "submitted_public",
         "field_path": "op_digest",
-        "classification": "other",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 77,
@@ -751,7 +751,7 @@
       {
         "observer": "submitted_public",
         "field_path": "policy_version",
-        "classification": "approval_metadata",
+        "classification": "crypto_public_input",
         "present": true,
         "nonempty": true,
         "value_length": 1,
@@ -922,8 +922,8 @@
         "direct_linkable": false,
         "pseudonymous_linkable": true,
         "randomization_source": "not randomized: approval/context derived",
-        "first_value_length": 75,
-        "second_value_length": 75
+        "first_value_length": 77,
+        "second_value_length": 77
       },
       "credential.approval_digest": {
         "stable": true,
@@ -992,7 +992,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "AA attribute_blinding",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 76
       },
       "credential.holder_commit": {
@@ -1003,7 +1003,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding",
         "first_value_length": 77,
-        "second_value_length": 75
+        "second_value_length": 77
       },
       "credential.nullifier": {
         "stable": false,
@@ -1012,7 +1012,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 77
       },
       "credential.public_inputs.approval_id": {
@@ -1052,7 +1052,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 77
       },
       "anchor.approval_digest": {
@@ -1072,8 +1072,8 @@
         "direct_linkable": false,
         "pseudonymous_linkable": true,
         "randomization_source": "not randomized: approval/context derived",
-        "first_value_length": 75,
-        "second_value_length": 75
+        "first_value_length": 77,
+        "second_value_length": 77
       },
       "anchor.nullifier": {
         "stable": false,
@@ -1082,7 +1082,7 @@
         "direct_linkable": false,
         "pseudonymous_linkable": false,
         "randomization_source": "holder_secret/holder_blinding propagated through nullifier",
-        "first_value_length": 77,
+        "first_value_length": 76,
         "second_value_length": 77
       },
       "anchor.public_inputs.op_digest": {
@@ -1188,7 +1188,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "other",
         "first_value_length": 76,
-        "second_value_length": 77
+        "second_value_length": 76
       },
       "credential.approval_digest": {
         "stable": false,
@@ -1288,7 +1288,7 @@
         "pseudonymous_linkable": false,
         "randomization_source": "other",
         "first_value_length": 76,
-        "second_value_length": 77
+        "second_value_length": 76
       },
       "anchor.nullifier": {
         "stable": false,
@@ -1342,9 +1342,9 @@
       }
     },
     "sizes": {
-      "public_credential_bytes": 1548,
-      "anchor_bytes": 1951,
-      "verifier_request_bytes": 5195,
+      "public_credential_bytes": 1552,
+      "anchor_bytes": 1955,
+      "verifier_request_bytes": 5203,
       "groth16_proof_binary_bytes": 192,
       "groth16_proof_reported_bytes": 192,
       "proof_hex_json_length": 384,
@@ -1398,10 +1398,16 @@
     "P2_3_1_2_CRYPTO_ARTIFACT_CLASSIFICATION": "PASS",
     "P2_3_1_2_EXISTING_PRIVACY_CONCLUSIONS_PRESERVED": "PASS",
     "P2_3_1_2_PYTHON_REGRESSION": "PASS",
-    "P2_3_1_1_EVIDENCE_INTEGRITY": "PASS",
-    "P2_3_1_1_FROZEN_BASELINES_UNMODIFIED": "PASS",
     "P2_3_1_2_EVIDENCE_INTEGRITY": "PASS",
     "P2_3_1_2_FROZEN_BASELINES_UNMODIFIED": "PASS",
+    "P2_3_1_3_PUBLIC_INPUT_CLASSIFICATION": "PASS",
+    "P2_3_1_3_CRYPTO_ARTIFACT_CLASSIFICATION_PRESERVED": "PASS",
+    "P2_3_1_3_EXISTING_PRIVACY_CONCLUSIONS_PRESERVED": "PASS",
+    "P2_3_1_3_PYTHON_REGRESSION": "PASS",
+    "P2_3_1_1_EVIDENCE_INTEGRITY": "PASS",
+    "P2_3_1_1_FROZEN_BASELINES_UNMODIFIED": "PASS",
+    "P2_3_1_3_EVIDENCE_INTEGRITY": "PASS",
+    "P2_3_1_3_FROZEN_BASELINES_UNMODIFIED": "PASS",
     "P2_3_1_EVIDENCE_INTEGRITY": "PASS",
     "P2_3_1_FROZEN_BASELINES_UNMODIFIED": "PASS"
   }
