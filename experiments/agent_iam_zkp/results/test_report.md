@@ -60,7 +60,7 @@ approval_id, approval_commit, policy_version, op_digest, nullifier
 
 ## 3. 测试环境
 
-- 日期：2026-12-01
+- 日期：2026-11-30
 - Rust：`cargo 1.98.1` / `rustc 1.98.1`
 - Arkworks：`0.5.x`
 - 证明系统：Groth16 over BLS12-381
