@@ -137,3 +137,14 @@ P1 是研究与证据整理阶段，不修改 `src/online_budget`，不修改 E.
 - 30 条 `ETAG_CHANGED/DESIRED_REAUTHORIZED` 记录的 `recovery_outcome` 由错误的 `REJECTED_OR_CONFLICT` 改为 `NOT_APPLICABLE`，并在 `notes` 中说明这是重新授权后的新操作，不是原操作恢复，也不额外增加独立样本数。
 
 修正后总记录数仍为 368；E.1–E.3 原始数据、冻结实验文件和 `src/online_budget` 均未修改。
+
+## 10. SHA256 字节口径
+
+`SHA256SUMS.txt` 以 Git 对象库中的 blob 原始字节为唯一基准，不以工作区文本重新编码后的字节为准。可复现的核验方式：
+
+```bash
+git cat-file blob HEAD:<path> | sha256sum
+git rev-parse HEAD:<path>
+```
+
+本仓库启用 `core.autocrlf=true`。CSV 文件在工作区以 CRLF 写出，而 Git 提交对象按 LF 保存；早期清单按工作区字节计算，导致 3 个 CSV 的哈希与 blob 原始字节不一致。P1.1.1 只按 blob 原始字节重算清单，不改变任何数据文件内容。直接对工作区执行 `sha256sum -c` 可能因换行表示不同而不匹配，不能据此判定提交文件被改动。
