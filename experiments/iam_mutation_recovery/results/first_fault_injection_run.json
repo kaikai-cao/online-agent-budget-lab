@@ -1,0 +1,396 @@
+{
+  "schema_version": "s5-2-e1-first-run-v1",
+  "generated_at": "2026-11-30T08:19:05.155725+00:00",
+  "overall": "PASS",
+  "acceptance": {
+    "PROVIDER_ATOMIC_LOCAL_COMMIT": "PASS",
+    "REQUEST_IDEMPOTENCY": "PASS",
+    "RESPONSE_LOSS_RECOVERY": "PASS",
+    "APPROVAL_NONCE_SINGLE_CONSUMPTION": "PASS",
+    "PROVIDER_EVENT_SIGNATURE": "PASS",
+    "OUTBOX_AT_LEAST_ONCE": "PASS",
+    "EVENT_INBOX_DEDUP": "PASS",
+    "IF_MATCH_CONFLICT": "PASS",
+    "NO_CHANGE_DISTINGUISHED": "PASS",
+    "DESIRED_STATE_RECOVERY": "PASS",
+    "APPROVAL_REVOKE_FAIL_CLOSED": "PASS"
+  },
+  "scenarios": [
+    {
+      "scenario_id": "E1",
+      "description": "Provider crash before local commit",
+      "operation_id": "",
+      "approval_nonce": "nonce-e1",
+      "request_ref": "req-e1",
+      "request_digest": "sha256:d95393a46faeee66cd0acc5b62240ab75addf3816cbd3b1c885f8d760e32750e",
+      "provider_txn": "",
+      "jti": "",
+      "outcome": "NO_COMMIT",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [],
+      "final_etag": "\"v1\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "request_record_exists": false
+      }
+    },
+    {
+      "scenario_id": "E2",
+      "description": "Provider committed but response lost; same key retry recovers original result",
+      "operation_id": "sha256:55f2f0fabed7d0757036991dacca47d5a13bf60400975f366d00c2856e008d7a",
+      "approval_nonce": "nonce-e2",
+      "request_ref": "req-e2",
+      "request_digest": "sha256:adc7836f3140a2a6e6adbf0ad6687fd20019337e67a20b04df9f44cae26b602a",
+      "provider_txn": "sha256:e9111fbb5318c0b4c7719cf1c8a27f9f1a7efdbb2fb86f4125af69640b8f8ea6",
+      "jti": "sha256:e19b465f892452a137b205048fda65e3e62a414a489bd5aea6bd135eafc5608a",
+      "outcome": "APPLIED",
+      "provider_dispatch_count": 2,
+      "state_mutation_count": 1,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 1,
+      "journal_result_count": 1,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 1,
+      "details": {
+        "first_attempt": {
+          "status": "UNKNOWN",
+          "outcome": "UNKNOWN",
+          "operation_id": "sha256:55f2f0fabed7d0757036991dacca47d5a13bf60400975f366d00c2856e008d7a",
+          "request_ref": "req-e2",
+          "request_digest": "sha256:adc7836f3140a2a6e6adbf0ad6687fd20019337e67a20b04df9f44cae26b602a",
+          "approval_consumed": true,
+          "journal_intent_count": 1,
+          "journal_result_count": 0,
+          "provider_txn": null,
+          "provider_jti": null,
+          "recovery_needed": true,
+          "error_code": "PROVIDER_RESPONSE_LOST"
+        },
+        "second_attempt": {
+          "status": "SUCCEEDED",
+          "outcome": "APPLIED",
+          "operation_id": "sha256:55f2f0fabed7d0757036991dacca47d5a13bf60400975f366d00c2856e008d7a",
+          "request_ref": "req-e2",
+          "request_digest": "sha256:adc7836f3140a2a6e6adbf0ad6687fd20019337e67a20b04df9f44cae26b602a",
+          "approval_consumed": false,
+          "journal_intent_count": 1,
+          "journal_result_count": 1,
+          "provider_txn": "sha256:e9111fbb5318c0b4c7719cf1c8a27f9f1a7efdbb2fb86f4125af69640b8f8ea6",
+          "provider_jti": "sha256:e19b465f892452a137b205048fda65e3e62a414a489bd5aea6bd135eafc5608a",
+          "recovery_needed": false,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "scenario_id": "E3",
+      "description": "Same request_ref with a different request digest",
+      "operation_id": "",
+      "approval_nonce": "nonce-e3",
+      "request_ref": "req-e3",
+      "request_digest": "sha256:28575231a0d69dbdba44afb14c3f7fd6451ef3827eb120cd2e7bf1448a513185",
+      "provider_txn": "sha256:7b7a35442c5fc75c9d7aab2639e211da2a5de7fa9acbd6cb3516890b4c84f4b4",
+      "jti": "sha256:9b9071decdd8918f3a648a6b1a2c24bca885e07979568a2d3a850d412d6887ef",
+      "outcome": "CONFLICT",
+      "provider_dispatch_count": 2,
+      "state_mutation_count": 1,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "first_outcome": "APPLIED",
+        "second_reason": "REQUEST_DIGEST_MISMATCH",
+        "mutations_after_first": 1,
+        "mutations_after_second": 1
+      }
+    },
+    {
+      "scenario_id": "E4",
+      "description": "Different request_ref with the same mutation body",
+      "operation_id": "",
+      "approval_nonce": "nonce-e4",
+      "request_ref": "req-e4-second",
+      "request_digest": "sha256:060751bab6d620752a42d16afc78cb329214d1f1895266e39ebd9918fe38dbc4",
+      "provider_txn": "sha256:2f548a7644549668d0420c582d1c655f565bd78a38f23cc2ee1a6d6eadb47b3a",
+      "jti": "sha256:744101f0c14337444c7d52796c3b991bec818a7103d90f73cdbc70e9540b0cda",
+      "outcome": "NO_CHANGE",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "first_outcome": "APPLIED",
+        "second_reason": "ALREADY_PRESENT"
+      }
+    },
+    {
+      "scenario_id": "E5",
+      "description": "Outbox delivered the same jti twice; inbox deduplicates",
+      "operation_id": "",
+      "approval_nonce": "nonce-e5",
+      "request_ref": "req-e5",
+      "request_digest": "sha256:237ad176e78022be93529966d687170fb4bdca491b161a613b3e425abc4af508",
+      "provider_txn": "sha256:d5906f283b14809ca306493093d2fe24e5a8ed0eb0987d1e7709359c49697a5b",
+      "jti": "sha256:c2230904f3091b92abfc8ae2638572a13984a8f2906c15a09b746b13b0891e4d",
+      "outcome": "APPLIED",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 1,
+      "outbox_publish_count": 1,
+      "inbox_process_count": 1,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "delivery_attempts": 2
+      }
+    },
+    {
+      "scenario_id": "E6",
+      "description": "Second request reuses the stale ETag",
+      "operation_id": "",
+      "approval_nonce": "nonce-e6",
+      "request_ref": "req-e6-stale",
+      "request_digest": "sha256:048bf37c82d0a46d0adc65878ac6f076d6013fb87ab077610a51d98a2ccc7fe6",
+      "provider_txn": "sha256:d1f389ad2ddde8ab4e40f0ac5dde0d68b2642e393ff4683540b858372b94c208",
+      "jti": "sha256:33491c3de7da607cc81e474d058d1967b071f7428d0bb0cab8f47c710207df89",
+      "outcome": "CONFLICT",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "reason": "IF_MATCH_MISMATCH",
+        "http_mapping": "412 Precondition Failed"
+      }
+    },
+    {
+      "scenario_id": "E7",
+      "description": "Concurrent approval nonce consumption with different requests",
+      "operation_id": "",
+      "approval_nonce": "nonce-e7",
+      "request_ref": "req-e7",
+      "request_digest": "sha256:8e4d439b48b0904289834af5932f37ebda901be5d0dadce5ed0789981ec747b8",
+      "provider_txn": "",
+      "jti": "",
+      "outcome": "ONE_CONSUMED",
+      "provider_dispatch_count": 0,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [],
+      "final_etag": "\"v1\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "thread_outcomes": [
+          "conflict",
+          "consumed"
+        ],
+        "ledger_rows": 1
+      }
+    },
+    {
+      "scenario_id": "E8",
+      "description": "Crash after Provider commit but before Journal RESULT",
+      "operation_id": "sha256:28d4de34ee8683cfff08fbe8f695da7b20b3690f53eabff371cb72e54e176f3a",
+      "approval_nonce": "nonce-e8",
+      "request_ref": "req-e8",
+      "request_digest": "sha256:62d604555c0a3aa36580756b22e6db36717ddb1aaa8f4bbf86cb9f92d16ee556",
+      "provider_txn": "sha256:882a756202e3f4db7441cf97779b581cfdb9a430dc68966bc9ed4adc4ddc0085",
+      "jti": "sha256:b8da4ad35613d93c23850d243c12ebeaf819f7569ed6578cc4fd089c97b64809",
+      "outcome": "APPLIED",
+      "provider_dispatch_count": 2,
+      "state_mutation_count": 1,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 1,
+      "journal_result_count": 1,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 1,
+      "details": {
+        "second_attempt": {
+          "status": "SUCCEEDED",
+          "outcome": "APPLIED",
+          "operation_id": "sha256:28d4de34ee8683cfff08fbe8f695da7b20b3690f53eabff371cb72e54e176f3a",
+          "request_ref": "req-e8",
+          "request_digest": "sha256:62d604555c0a3aa36580756b22e6db36717ddb1aaa8f4bbf86cb9f92d16ee556",
+          "approval_consumed": false,
+          "journal_intent_count": 1,
+          "journal_result_count": 1,
+          "provider_txn": "sha256:882a756202e3f4db7441cf97779b581cfdb9a430dc68966bc9ed4adc4ddc0085",
+          "provider_jti": "sha256:b8da4ad35613d93c23850d243c12ebeaf819f7569ed6578cc4fd089c97b64809",
+          "recovery_needed": false,
+          "error_code": null
+        }
+      }
+    },
+    {
+      "scenario_id": "E9",
+      "description": "Desired-state reconciler restart does not repeat an already satisfied mutation",
+      "operation_id": "sha256:edd05658071105d93ce3339ddf17cccc9780687d07ad1b65c9034a7d16d2cb95",
+      "approval_nonce": "nonce-e9",
+      "request_ref": "req-e9",
+      "request_digest": "sha256:68f03a1342c574284deed455fe891bfbc2a3f4e4c475433f582e3e40622b3c3c",
+      "provider_txn": "sha256:088ce1c2d8d65bc370b4a540b3adf9ffb5d62fd821b045ccec48c056cd3b9290",
+      "jti": "sha256:ce9e5f73e100c3e70631b952b0332356aefa8e51af113e7d087a532bc45d8c79",
+      "outcome": "TARGET_ALREADY_SATISFIED",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 1,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 1,
+      "journal_result_count": 1,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "first_caused_mutation": true,
+        "second_caused_mutation": false,
+        "second_observations": 1
+      }
+    },
+    {
+      "scenario_id": "E10",
+      "description": "Reconciler fails closed after approval revocation",
+      "operation_id": "",
+      "approval_nonce": "nonce-e10",
+      "request_ref": "req-e10",
+      "request_digest": "sha256:8e1d54a4320c99228df3584bede0c78752248fc61f32132b4bdc1c10faf5e9eb",
+      "provider_txn": "",
+      "jti": "",
+      "outcome": "FAIL_CLOSED",
+      "provider_dispatch_count": 0,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [],
+      "final_etag": "\"v1\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "error": "approval registry status is REVOKED"
+      }
+    },
+    {
+      "scenario_id": "IF_MATCH_ABSENT",
+      "description": "If-Match omitted",
+      "operation_id": "",
+      "approval_nonce": "nonce-ifmatch-absent",
+      "request_ref": "req-ifmatch-absent",
+      "request_digest": "sha256:a7bc8b6062aa2cbc49ecf89f229086435ebee42a28632ca54a88f64d1f48bb0d",
+      "provider_txn": "sha256:f079df246ab62baba390d6b7961a0ec172746c97ac43ba0c248f4e5d31960835",
+      "jti": "sha256:fa2d1fd5c51f9d5019e5a397a0765853540c51e6c88e29136a1cdd3504adbe63",
+      "outcome": "CONFLICT",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [],
+      "final_etag": "\"v1\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "reason": "IF_MATCH_MISSING"
+      }
+    },
+    {
+      "scenario_id": "IF_MATCH_SAME_OLD",
+      "description": "Two requests use the same old ETag",
+      "operation_id": "",
+      "approval_nonce": "nonce-ifmatch-old",
+      "request_ref": "req-ifmatch-old-2",
+      "request_digest": "sha256:5c3761bb8d3f524eacca23f9526d01d65c3ce4cbc0723764f09d0d7fa5260617",
+      "provider_txn": "sha256:167ed5961971c40b78c62f9dd267b183e53548c7a31b650ee915584769be6906",
+      "jti": "sha256:9ea90133233b5578ee510842b92d583f3d80157abf1a48eddcf96de8c292120d",
+      "outcome": "CONFLICT",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "reason": "IF_MATCH_MISMATCH"
+      }
+    },
+    {
+      "scenario_id": "IF_MATCH_REREAD_NEW",
+      "description": "Second request re-reads the new ETag",
+      "operation_id": "",
+      "approval_nonce": "nonce-ifmatch-new",
+      "request_ref": "req-ifmatch-new-2",
+      "request_digest": "sha256:a110576acffbf19b7d2acb334e54f0d940707737a9a12f82239c931f482c7ed2",
+      "provider_txn": "sha256:7d11f07fa5e984579a6465ce79ffff7ca1472455729b929772dc44d05d7621a8",
+      "jti": "sha256:48a0e2ae1e14f4b57fa4b2f84421f127226858a0be80d829576fd7d4276e08d7",
+      "outcome": "NO_CHANGE",
+      "provider_dispatch_count": 1,
+      "state_mutation_count": 0,
+      "outbox_publish_count": 0,
+      "inbox_process_count": 0,
+      "journal_intent_count": 0,
+      "journal_result_count": 0,
+      "final_group_members": [
+        "member-1"
+      ],
+      "final_etag": "\"v2\"",
+      "recovery_attempt_count": 0,
+      "details": {
+        "reason": "ALREADY_PRESENT"
+      }
+    }
+  ],
+  "boundaries": [
+    "SQLite SCIM Provider is a local simulator, not a real enterprise SCIM service.",
+    "No Halo2/Groth16/ZKP circuit is used in this stage.",
+    "No D10/D11 budget credential is validated or fabricated; receipt digest fields are structural test markers.",
+    "InProcessChannel is a test path and does not provide OS identity isolation.",
+    "Provider signed evidence is a signed fact, not a cryptographic proof of real-world state transition.",
+    "No production performance claim is made from this testbed."
+  ]
+}
