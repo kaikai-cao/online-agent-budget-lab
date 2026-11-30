@@ -118,6 +118,8 @@ E2.1 的 `RUNNER_REPRODUCIBLE_COUNTS` 在 P1 中按 `EXPECTED_RECORD_COUNTS` 理
 - 五个 E.2 场景；
 - 每臂每场景 30 个独立样本；
 - 共 450 条记录；
+- 样本单位明确为：一个架构 × 一个场景 × 一个独立试验；450 条指 450 个架构试验样本，不是阶段记录数；
+- ETag 场景的旧审批尝试与重新授权是同一试验内的子阶段；重新授权不额外增加独立样本数，也不写成原操作恢复成功；
 - 统一记录 P1 定义的十类指标；
 - 不做新系统、不加 ZKP、不做生产部署。
 
@@ -126,3 +128,12 @@ E2.1 的 `RUNNER_REPRODUCIBLE_COUNTS` 在 P1 中按 `EXPECTED_RECORD_COUNTS` 理
 ## 8. 边界声明
 
 P1 是研究与证据整理阶段，不修改 `src/online_budget`，不修改 E.1–E.3 实验文件。所有结论只适用于本地模拟器与已冻结原型，不代表生产环境结果，也不声称形式化安全或密码学性质。
+
+## 9. P1.1 归一化映射修正
+
+独立审查发现两处仅影响归一化映射、不影响原始实验语义的问题，已在 P1.1 中修正：
+
+- 30 条 `ETAG_CHANGED/COMMAND_ORIGINAL_APPROVAL` 记录的 `architecture` 由错误的 `DESIRED_STATE` 改为 `COMMAND_DRIVEN`；原始 E2 记录中的 `strategy=COMMAND_ORIGINAL_APPROVAL` 未变。
+- 30 条 `ETAG_CHANGED/DESIRED_REAUTHORIZED` 记录的 `recovery_outcome` 由错误的 `REJECTED_OR_CONFLICT` 改为 `NOT_APPLICABLE`，并在 `notes` 中说明这是重新授权后的新操作，不是原操作恢复，也不额外增加独立样本数。
+
+修正后总记录数仍为 368；E.1–E.3 原始数据、冻结实验文件和 `src/online_budget` 均未修改。
