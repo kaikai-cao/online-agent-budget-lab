@@ -1554,7 +1554,7 @@ WHERE event_type = 'FREEZE_RECLAIM_INFLOW';
 
 ## 11. 待 P2.5.1-B 明确
 
-1. `state_commit`/`allocation_state_commit` 的 Poseidon 域分隔与字段顺序；
+1. `state_commit`/`allocation_state_commit` 的 Poseidon 域分隔与字段顺序：`B.1_CONTRACT_FROZEN`，见 `P2_5_1_B_1_STATE_COMMITMENT_CONTRACT.md`；本项仅冻结编码契约，真实数据库列与 Groth16 gadget 实现仍待后续阶段；
 2. `D`/`L` 祖先传播的电路内可证明粒度：全路径承诺还是增量证明；
 3. `Q` 与 `R` 是否需要独立公开承诺以平衡隐私与审计；
 4. `allocation_closure` 的维护责任与深度上限；
