@@ -830,6 +830,14 @@ COMMIT;
 
 本节先给出 `COMBINED_FREEZE_THEN_CLOSE` 同事务组合路径；随后 §8.4.1 给出 `FREEZE_FIRST_TIME` 独立冻结路径，§8.4.2 给出 `CLOSE_AFTER_COMMITTED_FREEZE` 冻结后独立关闭路径。三条路径必须按名称分别调用，不得把组合路径中的“冻结后直接关闭”误当成独立事务中无需冻结 UPDATE 的路径。
 
+组合路径的事件顺序固定为：
+
+```text
+source FREEZE →（仅 FROZEN 接收方）FREEZE_RECLAIM_INFLOW → CLOSE_RECLAIM
+```
+
+`source FREEZE` 是本事务内插入的冻结事件，其 `event_id` 即 `:source_freeze_event_id`，也是后续 inflow 与 close 的付款锚点。`CLOSE_RECLAIM` 必须是组合路径最后一个事件，其 `prev_event_digest` 按接收方状态确定：`ACTIVE` 分支指向 `source_freeze_event_digest`，`FROZEN` 分支指向 `inflow_event_digest`。
+
 ```sql
 BEGIN IMMEDIATE;
 
@@ -837,7 +845,10 @@ BEGIN IMMEDIATE;
 --    event_id 不存在：正常执行。
 --    event_id 存在且完整 canonical payload 相同：COMMIT(no-op)，返回原结果。
 --    event_id 存在但任意不可变字段不同：ROLLBACK + REJECT_IDEMPOTENCY。
+--    组合路径必须对 :source_freeze_event_id、:close_event_id
+--    以及 FROZEN 分支的 :inflow_event_id 分别执行预检查。
 --    若 child.status='CLOSED' 或 edge.status='CLOSED_RECLAIMED'：返回原结果或 REJECT_STATE。
+--    :ledger_tail_before_txn 为事务开始前最后一条事件的 event_digest。
 
 -- 1. 账户冻结：COMBINED_FREEZE_THEN_CLOSE 路径专用，仅 ACTIVE -> FROZEN 执行一次。
 --    独立冻结请使用 §8.4.1；独立关闭请使用 §8.4.2，不得在本模板中执行独立关闭分支。
@@ -870,7 +881,152 @@ RETURNING version AS frozen_edge_version;
 
 -- changed == 1；否则 ROLLBACK。账户已 CAS 而边 CAS 失败也必须整体回滚。
 
--- 2. 付款账户关闭：使用冻结后账户版本。
+-- 2. source FREEZE 事件追加：组合路径的第一个事件。
+--    canonical_payload 必须显式写入：
+--      operation_fields.payer_account_id = :child
+--      operation_fields.receiver_account_id = :parent
+--      edge.edge_id = :edge_id
+--      edge.child_allocation_id = :child
+--      edge.parent_allocation_id = :parent
+--      edge.new_status = :target_frozen_edge_status
+--      expected_versions.accounts[child] = :expected_child_version
+--      new_versions.accounts[child] = :frozen_child_version
+--      expected_versions.edges[edge_id] = :expected_edge_version
+--      new_versions.edges[edge_id] = :frozen_edge_version
+--      prev_event_digest = :ledger_tail_before_txn
+INSERT INTO allocation_events (
+  event_id, schema_version, canonicalization_version, canonical_payload,
+  event_type, payload_digest, affected_accounts, amount,
+  expected_versions, new_versions, before_commits, after_commits,
+  epoch, prev_event_digest, event_digest, ledger_signature
+) VALUES (
+  :source_freeze_event_id, :schema_version, :canonicalization_version, :freeze_canonical_payload_blob,
+  'FREEZE', :freeze_payload_digest, :freeze_affected_accounts_json, :expected_freeze_amount,
+  :freeze_expected_versions_json, :freeze_new_versions_json,
+  :freeze_before_commits_json, :freeze_after_commits_json,
+  :epoch, :ledger_tail_before_txn, :source_freeze_event_digest, :freeze_ledger_signature
+);
+
+-- 事件 id 唯一约束、摘要计算与 payload 规范化全部成功；否则 ROLLBACK。
+
+-- 2b. source 锚点同事务自检。
+SELECT schema_version, canonicalization_version, canonical_payload,
+       payload_digest, event_digest, event_type
+FROM allocation_events
+WHERE event_id = :source_freeze_event_id;
+
+-- 必须验证：event_type='FREEZE'；UTF-8 与规范化格式有效；重算 payload_digest
+-- 与 event_digest 均一致；edge.child/parent/edge_id 绑定本事务的 :child/:parent/:edge_id；
+-- new_versions.accounts[child] = :frozen_child_version；
+-- new_versions.edges[edge_id] = :frozen_edge_version。
+-- 任一步失败：ROLLBACK + REJECT_SOURCE_FREEZE_CREDENTIAL。
+-- 此处得到或复核的 :source_freeze_event_digest 是后续事件链的唯一付款锚点摘要。
+
+-- 3. 接收方状态读取与互斥分支准备。
+SELECT version, status
+FROM allocation_accounts
+WHERE allocation_id = :parent;
+
+-- 记当前行为 :current_parent_version 与 :parent_status。
+
+IF :parent_status = 'ACTIVE' THEN
+  -- 分支 A：ACTIVE 接收方不验证 receiver 锚点。
+  -- :receiver_freeze_event_id 必须为 NULL；非 NULL 则 ROLLBACK + REJECT_RECEIVER_ANCHOR_NOT_ALLOWED。
+  -- 不执行 receiver 冻结凭据查询、不执行 receiver 续接链查询、不执行 F->Q、不写 inflow。
+  SET :receiver_expected_version = :current_parent_version;
+  SET :effective_receiver_freeze_event_id = NULL;
+
+ELSEIF :parent_status = 'FROZEN' THEN
+  -- 分支 B：FROZEN 接收方必须验证两个不同锚点。
+  -- :receiver_freeze_event_id 不得为 NULL，且不得等于 :source_freeze_event_id；
+  -- 否则 ROLLBACK + REJECT_RECEIVER_FREEZE_CREDENTIAL。
+  -- 按 §8.4.2 的“接收账户 receiver 冻结凭据验证”与“冻结后账户版本处理”执行：
+  --   1. 事件存在且 event_type IN ('FREEZE','EXPIRE','REVOKE')；
+  --   2. canonical_payload 为合法 UTF-8 且符合 canonicalization_version；
+  --   3. 重算 payload_digest 与 event_digest 均与存储值一致；
+  --   4. edge.child_allocation_id = :parent（receiver 锚点绑定接收账户自身）；
+  --   5. edge.new_status IN ('SUSPENDED','EXPIRED','REVOKED')，
+  --      edge.new_edge_version 等于当前接收账户冻结边版本，closed_version IS NULL；
+  --   6. new_versions.accounts[parent] = :receiver_freeze_account_version；
+  --   7. 当前接收账户版本等于该版本，或具备按 :receiver_freeze_event_id + :parent
+  --      查询得到的连续 FREEZE_RECLAIM_INFLOW 版本链。
+  -- 任一步失败：ROLLBACK + REJECT_RECEIVER_FREEZE_CREDENTIAL。
+  SET :receiver_expected_version = :receiver_chain_expected_version;
+  SET :effective_receiver_freeze_event_id = :receiver_freeze_event_id;
+
+ELSE
+  ROLLBACK; -- 非 ACTIVE/FROZEN 接收方状态不允许。
+END IF;
+
+-- 4. 接收账户入账：两个分支使用各自的 receiver_expected_version。
+UPDATE allocation_accounts
+SET L = L - :r,
+    F = F + :r,
+    version = version + 1,
+    state_commit = :new_parent_credit_commit
+WHERE allocation_id = :parent
+  AND version = :receiver_expected_version
+  AND status IN ('ACTIVE', 'FROZEN')
+  AND L >= :r
+RETURNING version AS parent_credit_version, status AS parent_status_after_credit;
+
+-- changed == 1；否则 ROLLBACK。接受账户只增 F，R 不变。
+-- parent_status_after_credit 必须与上一步分支一致，否则 ROLLBACK。
+
+-- 5. FROZEN 分支：F->Q 与 FREEZE_RECLAIM_INFLOW 事件，恰好各一次。
+IF :parent_status = 'FROZEN' THEN
+  UPDATE allocation_accounts
+  SET F = F - :r,
+      Q = Q + :r,
+      version = version + 1,
+      state_commit = :new_parent_refrozen_commit
+  WHERE allocation_id = :parent
+    AND version = :parent_credit_version
+    AND status = 'FROZEN'
+    AND F = :r;
+  -- changed == 1；否则 ROLLBACK。ACTIVE 分支绝不执行本 UPDATE。
+  SET :parent_final_version = :parent_credit_version + 1;
+  SET :parent_final_commit = :new_parent_refrozen_commit;
+
+  -- FREEZE_RECLAIM_INFLOW 事件必须同时写入：
+  --   source_freeze_event_id = :source_freeze_event_id
+  --   receiver_freeze_event_id = :receiver_freeze_event_id
+  --   operation_fields.reclaim_operation_id
+  --   operation_fields.payer_account_id = :child
+  --   operation_fields.receiver_account_id = :parent
+  --   operation_fields.receiver_frozen_edge_id / receiver_frozen_edge_version 取自 receiver 锚点
+  --   edge.edge_id = :edge_id
+  --   amount = :r
+  --   expected_versions.accounts[parent] = :parent_credit_version
+  --   new_versions.accounts[parent] = :parent_credit_version+1
+  --   before_commits/after_commits 对应两次 state_commit
+  --   affected_accounts = [:child, :parent]，但不得据此推断账户角色。
+  -- 本事件的 prev_event_digest 固定为 :source_freeze_event_digest。
+  INSERT INTO allocation_events (
+    event_id, schema_version, canonicalization_version, canonical_payload,
+    event_type, payload_digest, affected_accounts, amount,
+    expected_versions, new_versions, before_commits, after_commits,
+    epoch, prev_event_digest, event_digest, ledger_signature
+  ) VALUES (
+    :inflow_event_id, :schema_version, :canonicalization_version, :inflow_canonical_payload_blob,
+    'FREEZE_RECLAIM_INFLOW', :inflow_payload_digest, :inflow_affected_accounts_json, :r,
+    :inflow_expected_versions_json, :inflow_new_versions_json,
+    :inflow_before_commits_json, :inflow_after_commits_json,
+    :epoch, :source_freeze_event_digest, :inflow_event_digest, :inflow_ledger_signature
+  );
+  -- changed == 1，事件唯一约束通过；否则 ROLLBACK。
+  SET :close_prev_event_digest = :inflow_event_digest;
+
+ELSE
+  -- 分支 A：ACTIVE 接收方不产生 inflow 事件，版本总增量 +1。
+  SET :parent_final_version = :parent_credit_version;
+  SET :parent_final_commit = :new_parent_credit_commit;
+  SET :inflow_event_id = NULL;
+  SET :inflow_event_digest = NULL;
+  SET :close_prev_event_digest = :source_freeze_event_digest;
+END IF;
+
+-- 6. 付款账户关闭：使用本事务冻结后版本。
 UPDATE allocation_accounts
 SET Q = Q - :r,
     R = R + :r,
@@ -887,34 +1043,7 @@ WHERE allocation_id = :child
 
 -- changed == 1；否则 ROLLBACK。Q > r 的部分回收不得提前 CLOSED。
 
--- 3. 接收账户入账：ACTIVE 或 FROZEN，不能 CLOSED。
-UPDATE allocation_accounts
-SET L = L - :r,
-    F = F + :r,
-    version = version + 1,
-    state_commit = :new_parent_credit_commit
-WHERE allocation_id = :parent
-  AND version = :expected_parent_version
-  AND status IN ('ACTIVE', 'FROZEN')
-  AND L >= :r
-RETURNING version AS parent_credit_version, status AS parent_status;
-
--- changed == 1；否则 ROLLBACK。接收方只增 F，R 不变。
-
--- 3b. 若 parent_status='FROZEN'，同事务把流入转入 Q。
-UPDATE allocation_accounts
-SET F = F - :r,
-    Q = Q + :r,
-    version = version + 1,
-    state_commit = :new_parent_refrozen_commit
-WHERE allocation_id = :parent
-  AND version = :parent_credit_version
-  AND status = 'FROZEN'
-  AND F = :r;
-
--- ACTIVE 接收方跳过；FROZEN 接收方 changed 必须为 1。
-
--- 4. 边关闭：使用冻结后边版本，closed_version 等于关闭后 version。
+-- 7. 边关闭：使用冻结后边版本，closed_version 等于关闭后 version。
 UPDATE allocation_edges
 SET status = 'CLOSED_RECLAIMED',
     version = version + 1,
@@ -930,29 +1059,53 @@ RETURNING version AS closed_edge_version, closed_version AS returned_closed_vers
 
 -- changed == 1；且 closed_edge_version == returned_closed_version；否则 ROLLBACK。
 
--- 5. 事件追加：每个 INSERT 都带 payload_digest 与 canonical payload 字段。
-INSERT INTO allocation_events (...) VALUES (... :freeze_event_id ...);
-INSERT INTO allocation_events (...) VALUES (... :close_event_id ...);
--- 若接收账户原本为 FROZEN，追加同一事务内的 FREEZE_RECLAIM_INFLOW 事件。
--- 该事件必须同时写入 :source_freeze_event_id 与 :receiver_freeze_event_id，
--- 显式写入 :payer_account_id / :receiver_account_id，且不得用 affected_accounts[0] 推断接收方。
-INSERT INTO allocation_events (...) VALUES (... :inflow_event_id ...);
+-- 8. CLOSE_RECLAIM 事件追加：组合路径最后一个事件。
+--    canonical_payload 必须含：
+--      source_freeze_event_id = :source_freeze_event_id
+--      effective_receiver_freeze_event_id（ACTIVE 分支为 null，FROZEN 分支为 :receiver_freeze_event_id）
+--      operation_fields.payer_account_id / receiver_account_id / reclaim_operation_id
+--      付款账户关闭前后版本、接收账户最终版本 :parent_final_version
+--      边冻结版本与关闭版本、closed_version
+--      FROZEN 分支还须含 inflow_event_id 与 inflow_event_digest。
+--    ACTIVE 分支 prev_event_digest = :source_freeze_event_digest。
+--    FROZEN 分支 prev_event_digest = :inflow_event_digest。
+INSERT INTO allocation_events (
+  event_id, schema_version, canonicalization_version, canonical_payload,
+  event_type, payload_digest, affected_accounts, amount,
+  expected_versions, new_versions, before_commits, after_commits,
+  epoch, prev_event_digest, event_digest, ledger_signature
+) VALUES (
+  :close_event_id, :schema_version, :canonicalization_version, :close_canonical_payload_blob,
+  'CLOSE_RECLAIM', :close_payload_digest, :close_affected_accounts_json, :r,
+  :close_expected_versions_json, :close_new_versions_json,
+  :close_before_commits_json, :close_after_commits_json,
+  :epoch, :close_prev_event_digest, :close_event_digest, :close_ledger_signature
+);
 
--- 所有 INSERT 必须满足 event_id 唯一约束；冲突则 ROLLBACK。
+-- 所有 UPDATE/INSERT 的 changed、摘要、唯一约束与 closed_version 校验成功才 COMMIT；
+-- 任一步失败整体 ROLLBACK，账户、边、事件不留下部分可见状态。
 COMMIT;
 ```
 
+事件链与分支对应表：
+
+| 接收方状态 | 第 1 个事件 | 第 2 个事件 | 第 3 个事件 | `CLOSE_RECLAIM.prev_event_digest` |
+|---|---|---|---|---|
+| `ACTIVE` | `FREEZE` | 无 | `CLOSE_RECLAIM` | `source_freeze_event_digest` |
+| `FROZEN` | `FREEZE` | `FREEZE_RECLAIM_INFLOW` | `CLOSE_RECLAIM` | `inflow_event_digest` |
+
 约束说明：
 
-1. `ACTIVE → FROZEN` 与 `F -= f, Q += f` 在同一条账户 UPDATE 中完成，版本 `v_c→v_c+1`；
-2. 边 `ACTIVE → SUSPENDED/EXPIRED/REVOKED` 在同事务以 `version=:expected_edge_version` CAS，`edge_v→edge_v+1`；
-3. `FROZEN → CLOSED` 使用 `frozen_child_version`，边关闭使用 `frozen_edge_version`，二者都不能复用冻结前版本；
-4. `closed_version` 必须等于关闭后的边 `version`，并由 `RETURNING` 校验；
-5. `r` 来自冻结后账户快照 `frozen_q`，且要求 `A-D-R=r`、`F=0`、`L=0`；`Q>r` 不得关闭；
-6. 接收账户先 `L-=r,F+=r` 且 `R` 不变；若原本 `FROZEN`，同事务 `F-=r,Q+=r,version++`，仍不修改 `R`；
-7. 任一 UPDATE/INSERT 的 `changed != 1`、唯一约束冲突或 `closed_version` 不等，都整体回滚；
-8. 并发消费与冻结竞争同一账户版本；并发关闭竞争同一边版本；两者都只能有一个旧版本 CAS 成功；
-9. 若接收账户原本 `FROZEN`，它向更上层回收必须使用 `FREEZE_RECLAIM_INFLOW` 后的版本。
+1. `ACTIVE → FROZEN` 与 `F -= f, Q += f` 在同一条账户 UPDATE 中完成，版本 `v_c→v_c+1`；边 `ACTIVE → SUSPENDED/EXPIRED/REVOKED` 在同事务 CAS，`edge_v→edge_v+1`；
+2. `source FREEZE` 事件必须在本组合事务中第一个追加，且必须先于任何 `FREEZE_RECLAIM_INFLOW` 与 `CLOSE_RECLAIM`；其 `event_id` 即 `:source_freeze_event_id`；
+3. `ACTIVE` 接收方：`:receiver_freeze_event_id` 必须为 `null`；不验证 receiver 锚点、不执行 receiver 续接链查询、不执行 `F→Q`、不写 `FREEZE_RECLAIM_INFLOW`；版本总增量 `+1`；
+4. `FROZEN` 接收方：必须验证 `:receiver_freeze_event_id` 非空且不同于 `:source_freeze_event_id`；必须按 §8.4.2 完成 receiver 冻结凭据与 receiver 续接链验证；必须执行 `F→Q` 并写入恰好一条完整双锚点 `FREEZE_RECLAIM_INFLOW`；版本总增量 `+2`；
+5. 付款账户 `FROZEN → CLOSED` 使用 `frozen_child_version`，边关闭使用 `frozen_edge_version`，二者都不能复用冻结前版本；
+6. `closed_version` 必须等于关闭后的边 `version`，并由 `RETURNING` 校验；`r` 来自冻结后账户快照 `frozen_q`，且要求 `A-D-R=r`、`F=0`、`L=0`；`Q>r` 不得关闭；
+7. 接收账户先 `L-=r,F+=r` 且 `R` 不变；若为 `FROZEN`，同事务 `F-=r,Q+=r,version++`，仍不修改 `R`；
+8. 若接收账户原本 `FROZEN`，它向更上层回收时使用该账户自身的 `receiver_freeze_event_id` 续接链，而不是本次付款账户的 `source_freeze_event_id`；
+9. 任一 UPDATE/INSERT 的 `changed != 1`、摘要或 payload 校验失败、唯一约束冲突、`closed_version` 不等、分支与状态不一致，都整体回滚；
+10. 并发消费与冻结竞争同一账户版本；并发关闭竞争同一边版本；两者都只能有一个旧版本 CAS 成功。
 
 若回收来自 `PENDING`，可直接以 `r=amount` 进入关闭路径；若来自已消费账户，`r=A_child-D_child-R_child` 且要求 `L_child=0`。从 `F` 扣减时必须写 `AND F >= :amount`；从 `Q` 回收时必须写 `AND Q = :r`。所有 UPDATE 均检查 `changed == 1`。
 
