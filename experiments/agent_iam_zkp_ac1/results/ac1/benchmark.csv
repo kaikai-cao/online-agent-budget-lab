@@ -1,0 +1,4 @@
+variant,repeat,setup_ms,prove_ms,verify_ms,proof_bytes,num_constraints,num_instance_variables,num_witness_variables,public_inputs,witness_fields,ok
+ac1_base,0,1457,1549,46,192,8850,6,8859,5,23,true
+ac1_base,1,1457,1529,45,192,8850,6,8859,5,23,true
+ac1_base,2,1457,1533,46,192,8850,6,8859,5,23,true

@@ -1,0 +1,11 @@
+{
+  "relation_id": "p2-3-2-2-a-ac1-v1",
+  "schema_version": "ac1-relation-v1",
+  "curve": "BLS12-381",
+  "arkworks_version": "0.5.0",
+  "old_vk_rejects_new_proof": true,
+  "new_vk_rejects_old_proof": true,
+  "params_manifest": "p2-3-2-2-a-ac1-v1-params.json",
+  "pk_sha256": "48c20e2062cdcffe68329e028703a8f6638ad6409f3243e734817ce79d93ac98",
+  "vk_sha256": "3a80764e5a32a13be1bee2138b6840f58aa4d0532213cc003eea48a0d3f0879a"
+}

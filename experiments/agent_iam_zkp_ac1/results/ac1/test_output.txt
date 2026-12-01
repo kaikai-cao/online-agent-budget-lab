@@ -1,0 +1,171 @@
+   Compiling agent-iam-zkp-ac1 v0.1.0 (D:\Research\online-agent-budget-lab-p2-3-2-2-a-ac1-groth16-relation\experiments\agent_iam_zkp_ac1)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.81s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-a-ac1-groth16-relation\experiments\agent_iam_zkp_ac1\target\debug\deps\agent_iam_zkp_ac1-9dc49e2d678f9896.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\ac1_benchmark.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-a-ac1-groth16-relation\experiments\agent_iam_zkp_ac1\target\debug\deps\ac1_benchmark-9ce1447d5a55e0e9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\ac1_cross_key.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-a-ac1-groth16-relation\experiments\agent_iam_zkp_ac1\target\debug\deps\ac1_cross_key-34f32383ed2f4fc7.exe)
+
+running 1 test
+test old_and_new_verifying_keys_cross_reject ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.83s
+
+     Running tests\ac1_relation.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-a-ac1-groth16-relation\experiments\agent_iam_zkp_ac1\target\debug\deps\ac1_relation-266f8c11c729d3db.exe)
+
+running 4 tests
+test ac1_public_input_interface_is_fixed ... ok
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+CASE member_id: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE group_id: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE tenant_id: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE provider_id: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE client_id: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE clearance_policy: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE authorization_scope: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+CASE verifier_public_nullifier_tamper: constraint_satisfied=false prove_ok=true verify_ok=false
+test ac1_valid_proof_is_rejected_under_tampered_verifier_public_inputs ... ok
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE request_ref: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE rho_req: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE approval_nonce: constraint_satisfied=false prove_ok=false verify_ok=false
+test ac1_valid_witness_satisfies_relation_and_verifies ... ok
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE holder_secret: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE anchor_tag: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE rho_tag_witness: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE approval_digest_witness: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_approval_tag: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_request_commit: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_op_digest: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_nullifier: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_policy_version: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE public_input_order_swap: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE cross_domain_request_commit: constraint_satisfied=false prove_ok=false verify_ok=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'ac1_negative_matrix_is_rejected' (4536) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+CASE identity_blinding: constraint_satisfied=false prove_ok=false verify_ok=false
+test ac1_negative_matrix_is_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.99s
+
+   Doc-tests agent_iam_zkp_ac1
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

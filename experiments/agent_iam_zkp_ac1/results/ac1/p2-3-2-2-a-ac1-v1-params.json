@@ -1,0 +1,14 @@
+{
+  "relation_id": "p2-3-2-2-a-ac1-v1",
+  "schema_version": "ac1-relation-v1",
+  "curve": "BLS12-381",
+  "arkworks_version": "0.5.0",
+  "public_input_names": ["approval_tag", "request_commit", "policy_version", "op_digest", "nullifier"],
+  "num_constraints": 8850,
+  "num_instance_variables": 6,
+  "num_witness_variables": 8859,
+  "pk_file": "p2-3-2-2-a-ac1-v1-pk.bin",
+  "pk_sha256": "48c20e2062cdcffe68329e028703a8f6638ad6409f3243e734817ce79d93ac98",
+  "vk_file": "p2-3-2-2-a-ac1-v1-vk.bin",
+  "vk_sha256": "3a80764e5a32a13be1bee2138b6840f58aa4d0532213cc003eea48a0d3f0879a"
+}
