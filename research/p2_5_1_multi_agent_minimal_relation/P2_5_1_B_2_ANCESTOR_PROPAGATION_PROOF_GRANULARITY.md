@@ -8,7 +8,7 @@
 | 前置状态 | 按任务包，B.1 已通过独立审查；本阶段只读核验 Git 与冻结 refs |
 | 新分支 | `p2-5-1-b-2-ancestor-proof` |
 | worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-2-ancestor-proof` |
-| 状态 | `B.2.1_CORRECTIONS_APPLIED / READY_FOR_INDEPENDENT_REVIEW` |
+| 状态 | `B.2.2_STATE_ROOT_UPDATE_BOUNDARY_CORRECTED / READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | 设计冻结：比较并确定 `D/L` 祖先传播的可证明粒度 |
 | 提交 SHA | 见最终 Git 记录；本报告不内嵌自身提交 SHA，避免自引用 |
 
@@ -27,6 +27,7 @@ B.2 承接 B.1 已冻结的 `state_commit` / `allocation_state_commit`，不修�
 - 推荐关系族写成 `R_h`，经 B.2.1 收紧为 `R_h^+`；`h` 为祖先数量，不给 `h` 固定常数；B.4 之后才能冻结 `h_max` / padding 策略；
 - 独立审查后由 B.2.1 补足认证锚点与整数语义：中间祖先状态必须绑定到经认证的状态快照，路径账户 ID 必须两两不同，`x>0`、`F_v>=x`、祖先 `L_a>=x` 与 u64 无回绕成为关系前提；
 - 推荐路线为全局 `AllocationStateRoot` + 私有 Merkle membership witness，状态根由状态服务签名/checkpoint；可信快照逐账户认证保留为退化方案；
+- B.2.2 进一步冻结键索引 SMT 唯一键语义与 `R_state' = BatchUpdateRoot(R_state, Updates)`：不同账户 ID 虽两两不同，仍可能共享祖先/兄弟子树，因此 sibling 只能在更新集为空时复用，含更新的共享子树必须重算；详见 `P2_5_1_B_2_2_AUTHENTICATED_STATE_ROOT_UPDATE.md`；
 - 本阶段不声称数据库已原子更新、不证明当前状态新鲜度、不声称 ZK soundness 或隐私强度结论。
 
 ---
@@ -396,7 +397,7 @@ R_h = 全路径私有 witness + 逐边局部关系约束
 4. 祖先账户的 `status` 是否必须参与传播允许条件尚未冻结。A 阶段 SQL 只要求祖先 `L>=x` 并做版本 CAS；若后续要求祖先必须 `ACTIVE`，需作为显式策略变更处理，本阶段不擅自修改；
 5. B.1 的 `edge_set_commit` 不提交边级剩余额；若 `CONSUME` 必须改变边承诺，需要 B.4/B.5 先做 schema 版本升级；
 6. `x>0`、`F_v>=x`、`L_a>=x`、u64 范围与无回绕已由 B.2.1 写成关系前提；具体 range/comparison gadget 与 `R_h^+` 的 Groth16 实现不在本阶段；
-7. 中间祖先状态的认证锚点已由 B.2.1 推荐为全局 `AllocationStateRoot` + 私有 Merkle membership witness；Merkle 参数、leaf hash、树深度和签名/checkpoint 的精确编码留待后续阶段；
+7. 中间祖先状态的认证锚点由 B.2.1 推荐、B.2.2 冻结为 key-indexed SMT：叶哈希、节点哈希、255 位键路径、空叶、CLOSED tombstone 与 `BatchUpdateRoot` 已形成设计规范；签名密钥管理、checkpoint 与抗回滚仍属于 B.7；
 8. 本阶段不声称 soundness、ZK、匿名性或性能结论。
 
 ### 8.1 后续实现接口
@@ -453,3 +454,16 @@ P2_5_1_B_2 = READY_FOR_INDEPENDENT_REVIEW
 4. 旧状态预算不变量的归纳前提明确为：Genesis 满足 `I_tree`，后续每一步有效状态转移保持 `I_tree`，当前路径状态来自该历史并绑定到认证快照。
 
 原有三方案比较与 S1–S10 场景全部保留；本阶段没有实现电路、账本、CAS、签名验证或全局状态树。
+
+---
+
+## 11. B.2.2 修正索引
+
+`P2_5_1_B_2_2_AUTHENTICATED_STATE_ROOT_UPDATE.md` 在不推翻 `R_h^+` 的前提下进一步冻结：
+
+1. 255 位 key-indexed SMT：路径由账户 ID Fr 唯一决定，leaf 绑定完整 key、`allocation_state_commit` 与版本；
+2. `R_state' = BatchUpdateRoot(R_state, Updates)` 的递归算法：sibling 仅在其子树更新集为空时可复用，含更新的共享子树必须自底向上重算；
+3. `Updates` 必须恰好等于 `CONSUME(v,x)` 的路径账户集合，路径外账户不得在本证明中变化；
+4. `update_commit`、锚点摘要、`ledger_version`、`epoch` 与 Groth16 公开输入的宿主绑定规则。
+
+B.2 的三方案比较、S1–S10 与 B.2.1 的 C1–C8 全部保留；B.2.2 没有实现电路、状态树、账本或签名验证。

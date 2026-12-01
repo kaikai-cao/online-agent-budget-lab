@@ -1555,7 +1555,7 @@ WHERE event_type = 'FREEZE_RECLAIM_INFLOW';
 ## 11. 待 P2.5.1-B 明确
 
 1. `state_commit`/`allocation_state_commit` 的 Poseidon 域分隔与字段顺序：`B.1_CONTRACT_FROZEN`，见 `P2_5_1_B_1_STATE_COMMITMENT_CONTRACT.md`；本项仅冻结编码契约，真实数据库列与 Groth16 gadget 实现仍待后续阶段；
-2. `D`/`L` 祖先传播的电路内可证明粒度：`B.2_GRANULARITY_FROZEN`；独立审查边界由 `B.2.1_ANCHOR_AND_INTEGER_BOUNDARY_CORRECTED` 收紧，采用 `R_h^+ = 全路径私有 witness + 逐边局部关系约束 + 已认证快照锚点 + ID 两两不同 + 整数下界/范围`，见 `P2_5_1_B_2_ANCESTOR_PROPAGATION_PROOF_GRANULARITY.md` 与 `P2_5_1_B_2_1_INDEPENDENT_REVIEW_CORRECTIONS.md`；完整路径不作为公开输入，`h_max`/padding、`PropagationAnchor` 精确字段、Merkle 参数与 Groth16 实现仍待 B.4/B.5 及后续阶段；
+2. `D`/`L` 祖先传播的电路内可证明粒度：`B.2_GRANULARITY_FROZEN`；独立审查边界由 `B.2.1_ANCHOR_AND_INTEGER_BOUNDARY_CORRECTED` 收紧，采用 `R_h^+ = 全路径私有 witness + 逐边局部关系约束 + 已认证快照锚点 + ID 两两不同 + 整数下界/范围`，见 `P2_5_1_B_2_ANCESTOR_PROPAGATION_PROOF_GRANULARITY.md` 与 `P2_5_1_B_2_1_INDEPENDENT_REVIEW_CORRECTIONS.md`；B.2.2 进一步用 `B.2.2_AUTHENTICATED_STATE_ROOT_UPDATE_BOUNDARY_CORRECTED` 冻结 key-indexed SMT 唯一键、`R_state' = BatchUpdateRoot(R_state, Updates)` 与锚点/公开输入绑定，见 `P2_5_1_B_2_2_AUTHENTICATED_STATE_ROOT_UPDATE.md`；完整路径不作为公开输入，`h_max`/padding、`PropagationAnchor` 精确字段与 Groth16 实现仍待 B.4/B.5 及后续阶段；
 3. `Q` 与 `R` 是否需要独立公开承诺以平衡隐私与审计；
 4. `allocation_closure` 的维护责任与深度上限；
 5. `operation_id`、`consumption_id`、Receipt、Journal 事件的精确绑定字段；

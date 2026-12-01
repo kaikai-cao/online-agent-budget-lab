@@ -156,7 +156,7 @@ A_snap = Checkpoint(
 R_state' = MerkleRoot({ leaf_i' | updated path accounts use new commitments, others unchanged })
 ```
 
-因为 `CONSUME` 在当前 B.1 schema 下不改变 `edge_set_commit_i`，被更新账户的 leaf 只因 `state_commit_i` 改变而改变。路径账户 ID 两两不同后，同一树位置不会被重复更新，因此可复用同一组 sibling witness 计算旧根和新根。具体 gadget 与成本留给后续阶段，但语义上要求：
+因为 `CONSUME` 在当前 B.1 schema 下不改变 `edge_set_commit_i`，被更新账户的 leaf 只因 `state_commit_i` 改变而改变。路径账户 ID 两两不同后，同一树位置不会被重复更新；但这只排除重复叶，不足以推出 sibling witness 可直接复用。B.2.2 将复用条件收紧为：仅当 sibling 子树更新集为空时可复用；若 sibling 子树包含另一个待更新账户，必须递归重算。具体 gadget 与成本留给后续阶段，但语义上要求：
 
 - 旧路径账户承诺属于 `R_state`；
 - 新路径账户承诺属于 `R_state'`；
@@ -448,7 +448,7 @@ B.2 原有 S1–S10 全部保留。B.2.1 增加如下针对性负例语义：
 
 ## 9. 未解决问题与边界
 
-1. Merkle tree 实现、leaf hash、combiner、域分隔标签和树深度尚未冻结；
+1. B.2.2 已冻结 key-indexed SMT 的 leaf hash、节点 combiner、域分隔标签和 255 位树深度语义；真实树实现、gadget 与运行测试仍未实现；
 2. `h_max` / padding 与 `m` 上界仍属于 B.4；
 3. `PropagationAnchor` 精确字段、Receipt/Journal 绑定仍属于 B.5；
 4. 状态服务签名密钥管理、轮换、checkpoint 与抗回滚仍属于 B.7；
@@ -466,3 +466,14 @@ P2_5_1_B_2_1 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
 本阶段完成后停止，等待独立审查；不进入 B.3，不修改 Groth16 主线，不引入递归 SNARK。
+
+---
+
+## 11. B.2.2 边界收紧索引
+
+`P2_5_1_B_2_2_AUTHENTICATED_STATE_ROOT_UPDATE.md` 不推翻本报告的 `R_h^+`，只收紧两个后续边界：
+
+1. B.2.1 中“ID 两两不同后不重复更新同一树位置”继续成立；但 sibling witness 不再无条件复用，只有更新集为空的子树可沿用旧哈希；
+2. 中间祖先状态认证从“属于 `R_state`/`R_state'` 的语义要求”细化为 key-indexed SMT 与 `BatchUpdateRoot(R_state, Updates)` 的确定性关系，并增加 `update_commit`、签名锚点和公开输入的绑定规则。
+
+本报告的 C1–C8、路线比较和整数/归纳前提全部保留。
