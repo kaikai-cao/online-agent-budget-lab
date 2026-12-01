@@ -1,0 +1,531 @@
+{
+  "schema": "P2_4_4_PERFORMANCE_COMPARISON_V1",
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "relation_status": "RELATION_EQUIVALENT",
+  "scope": "TESTED_CORPUS_ONLY",
+  "classification_legend": {
+    "RAW_OBSERVATION": "Value observed in a pinned source under its native profile and boundary.",
+    "COMPARABLE_WITH_CAVEAT": "Comparison is meaningful only with explicit caveats recorded in the reason/note.",
+    "NOT_DIRECTLY_COMPARABLE": "Pinned evidence does not support a direct comparison or ranking.",
+    "NOT_MEASURED": "No value exists in the pinned evidence; do not infer a number."
+  },
+  "cross_system_comparability": [
+    {
+      "metric": "relation_equivalence",
+      "classification": "COMPARABLE_WITH_CAVEAT",
+      "reason": "Same relation id, field, 5 public inputs, 23 witness fields, Poseidon parameters and Policy v1 in pinned sources; scope is TESTED_CORPUS_ONLY, not formal equivalence."
+    },
+    {
+      "metric": "prove_time",
+      "classification": "NOT_DIRECTLY_COMPARABLE",
+      "reason": "Groth16 measurements are dev profile; PLONK and Halo2 are release; timing boundaries also differ."
+    },
+    {
+      "metric": "verify_time",
+      "classification": "NOT_DIRECTLY_COMPARABLE",
+      "reason": "Groth16 dev vs release and different verifier/timing boundaries; raw values are retained only as observations."
+    },
+    {
+      "metric": "setup_time",
+      "classification": "NOT_DIRECTLY_COMPARABLE",
+      "reason": "Groth16 circuit-specific setup vs universal/local KZG SRS; trust models and generated artifacts differ."
+    },
+    {
+      "metric": "proof_vk_pk_srs_sizes",
+      "classification": "COMPARABLE_WITH_CAVEAT",
+      "reason": "Artifact sizes are factual, but serialization formats, security parameters and included data differ; PLONK PK is NOT_MEASURED."
+    },
+    {
+      "metric": "structure_counts",
+      "classification": "NOT_DIRECTLY_COMPARABLE",
+      "reason": "R1CS constraints, PLONK gates and Halo2 rows/domain/selectors are different units."
+    },
+    {
+      "metric": "peak_memory",
+      "classification": "NOT_MEASURED",
+      "reason": "No comparable peak-memory measurement exists in the pinned sources."
+    }
+  ],
+  "systems": {
+    "groth16": {
+      "label": "Groth16 O2",
+      "backend": "Arkworks Groth16",
+      "source_commits": {
+        "primary": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+        "setup": "66cede059bd0e9569afb6e1133c256afc321a2a8"
+      },
+      "profile": "dev",
+      "structure": {
+        "expression": "R1CS",
+        "metric": "num_constraints",
+        "value": 8455,
+        "classification": "RAW_OBSERVATION"
+      },
+      "setup_type": "circuit-specific Groth16 setup",
+      "pcs": "NOT_APPLICABLE_IN_FIXED_SOURCE",
+      "metrics": {
+        "prove_ms": {
+          "unit": "ms",
+          "source": "groth16_b_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            1765.0,
+            1783.0,
+            1762.0,
+            1783.0,
+            1764.0
+          ],
+          "sample_count": 5,
+          "median": 1765.0,
+          "min": 1762.0,
+          "max": 1783.0,
+          "range": 21.0,
+          "sample_stddev": 10.644247,
+          "q1": 1764.0,
+          "q3": 1783.0,
+          "iqr": 19.0
+        },
+        "verify_ms": {
+          "unit": "ms",
+          "source": "groth16_b_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            56.0,
+            49.0,
+            53.0,
+            53.0,
+            49.0
+          ],
+          "sample_count": 5,
+          "median": 53.0,
+          "min": 49.0,
+          "max": 56.0,
+          "range": 7.0,
+          "sample_stddev": 3.0,
+          "q1": 49.0,
+          "q3": 53.0,
+          "iqr": 4.0
+        },
+        "circuit_build_ms": {
+          "unit": "ms",
+          "source": "groth16_b_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            46.0,
+            46.0,
+            46.0,
+            46.0,
+            46.0
+          ],
+          "sample_count": 5,
+          "median": 46.0,
+          "min": 46.0,
+          "max": 46.0,
+          "range": 0.0,
+          "sample_stddev": 0.0,
+          "q1": 46.0,
+          "q3": 46.0,
+          "iqr": 0.0
+        },
+        "setup_ms": {
+          "unit": "ms",
+          "source": "groth16_b11_raw",
+          "classification": "COMPARABLE_WITH_CAVEAT",
+          "note": "Five independent pure Setup runs; B benchmark.csv repeats one setup value and is not used here.",
+          "samples": [
+            2610.0,
+            2576.0,
+            2545.0,
+            2635.0,
+            2594.0
+          ],
+          "sample_count": 5,
+          "median": 2594.0,
+          "min": 2545.0,
+          "max": 2635.0,
+          "range": 90.0,
+          "sample_stddev": 34.066112,
+          "q1": 2576.0,
+          "q3": 2610.0,
+          "iqr": 34.0
+        },
+        "setup_ms_repeated_observation": {
+          "unit": "ms",
+          "source": "groth16_b_raw",
+          "classification": "NOT_DIRECTLY_COMPARABLE",
+          "note": "One setup call copied into five rows; retained only to show why it is not independent.",
+          "samples": [
+            1703.0,
+            1703.0,
+            1703.0,
+            1703.0,
+            1703.0
+          ],
+          "sample_count": 5,
+          "median": 1703.0,
+          "min": 1703.0,
+          "max": 1703.0,
+          "range": 0.0,
+          "sample_stddev": 0.0,
+          "q1": 1703.0,
+          "q3": 1703.0,
+          "iqr": 0.0
+        },
+        "proof_bytes": {
+          "value": 192,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "vk_bytes": {
+          "value": 632,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "pk_bytes": {
+          "value": 2819664,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "srs_bytes": {
+          "value": "NOT_APPLICABLE_CIRCUIT_SPECIFIC",
+          "classification": "NOT_MEASURED"
+        },
+        "peak_memory": {
+          "value": "NOT_MEASURED",
+          "classification": "NOT_MEASURED"
+        }
+      }
+    },
+    "plonk": {
+      "label": "PLONK O2",
+      "backend": "catmcgee/rust-plonk",
+      "source_commits": {
+        "primary": "69fc1943555264b27e4e36ce04d4e99243cf4893"
+      },
+      "profile": "release",
+      "structure": {
+        "expression": "vanilla PLONK gates",
+        "metric": "gates",
+        "value": 33147,
+        "variables": 33167,
+        "required_srs_degree": 65541,
+        "classification": "RAW_OBSERVATION"
+      },
+      "setup_type": "universal/local KZG SRS (Srs::setup, research use)",
+      "pcs": "KZG10 over BLS12-381",
+      "metrics": {
+        "srs_setup_ms": {
+          "unit": "ms",
+          "source": "plonk_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Local tau generated by Srs::setup; not a trusted ceremony.",
+          "samples": [
+            5253.4303,
+            5253.4034,
+            5254.3131,
+            5285.6276,
+            5239.2213
+          ],
+          "sample_count": 5,
+          "median": 5253.4303,
+          "min": 5239.2213,
+          "max": 5285.6276,
+          "range": 46.4063,
+          "sample_stddev": 17.090356,
+          "q1": 5253.4034,
+          "q3": 5254.3131,
+          "iqr": 0.9097
+        },
+        "preprocess_ms": {
+          "unit": "ms",
+          "source": "plonk_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            1241.4911,
+            1242.3376,
+            1218.4955,
+            1233.799,
+            1222.6178
+          ],
+          "sample_count": 5,
+          "median": 1233.799,
+          "min": 1218.4955,
+          "max": 1242.3376,
+          "range": 23.8421,
+          "sample_stddev": 10.84278,
+          "q1": 1222.6178,
+          "q3": 1241.4911,
+          "iqr": 18.8733
+        },
+        "prove_ms": {
+          "unit": "ms",
+          "source": "plonk_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            1173.4172,
+            1158.4458,
+            1154.8918,
+            1146.4895,
+            1150.1725
+          ],
+          "sample_count": 5,
+          "median": 1154.8918,
+          "min": 1146.4895,
+          "max": 1173.4172,
+          "range": 26.9277,
+          "sample_stddev": 10.40004,
+          "q1": 1150.1725,
+          "q3": 1158.4458,
+          "iqr": 8.2733
+        },
+        "verify_ms": {
+          "unit": "ms",
+          "source": "plonk_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            4.4035,
+            4.1186,
+            3.8998,
+            4.581,
+            4.4182
+          ],
+          "sample_count": 5,
+          "median": 4.4035,
+          "min": 3.8998,
+          "max": 4.581,
+          "range": 0.6812,
+          "sample_stddev": 0.271784,
+          "q1": 4.1186,
+          "q3": 4.4182,
+          "iqr": 0.2996
+        },
+        "circuit_build_ms": {
+          "unit": "ms",
+          "source": "plonk_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            5.4879,
+            5.2337,
+            5.2484,
+            5.017,
+            5.3128
+          ],
+          "sample_count": 5,
+          "median": 5.2484,
+          "min": 5.017,
+          "max": 5.4879,
+          "range": 0.4709,
+          "sample_stddev": 0.169264,
+          "q1": 5.2337,
+          "q3": 5.3128,
+          "iqr": 0.0791
+        },
+        "proof_bytes": {
+          "value": 624,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "vk_bytes": {
+          "value": 704,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Compressed VK serialization."
+        },
+        "pk_bytes": {
+          "value": "NOT_MEASURED",
+          "classification": "NOT_MEASURED"
+        },
+        "srs_bytes": {
+          "value": 6357968,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Local ceremony-text serialization."
+        },
+        "peak_memory": {
+          "value": "NOT_MEASURED",
+          "classification": "NOT_MEASURED"
+        },
+        "vk_generation_ms": {
+          "value": "NOT_SEPARATELY_MEASURABLE_INCLUDED_IN_PREPROCESS",
+          "classification": "NOT_MEASURED"
+        }
+      }
+    },
+    "halo2": {
+      "label": "Halo2-derived O2",
+      "backend": "Midnight Proofs",
+      "source_commits": {
+        "primary": "7c3945c9ef1105eb6aa610a4f77701151d7ad371"
+      },
+      "profile": "release",
+      "structure": {
+        "expression": "Halo2-derived advice/fixed/instance/selector/copy constraints",
+        "metric": "rows",
+        "value": 4545,
+        "k": 14,
+        "domain_size": 16384,
+        "advice_columns": 6,
+        "fixed_columns": 18,
+        "selectors": 6,
+        "classification": "RAW_OBSERVATION"
+      },
+      "setup_type": "universal/local KZG SRS (unsafe_setup, research use)",
+      "pcs": "KZG over BLS12-381",
+      "metrics": {
+        "srs_setup_ms": {
+          "unit": "ms",
+          "source": "halo2_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "unsafe_setup research-test SRS; not a trusted ceremony.",
+          "samples": [
+            228.4235,
+            235.9894,
+            222.9247,
+            231.1473,
+            226.6318
+          ],
+          "sample_count": 5,
+          "median": 228.4235,
+          "min": 222.9247,
+          "max": 235.9894,
+          "range": 13.0647,
+          "sample_stddev": 4.90688,
+          "q1": 226.6318,
+          "q3": 231.1473,
+          "iqr": 4.5155
+        },
+        "vk_generation_ms": {
+          "unit": "ms",
+          "source": "halo2_raw",
+          "classification": "COMPARABLE_WITH_CAVEAT",
+          "note": "Full keygen_vk_with_k includes circuit synthesis.",
+          "samples": [
+            203.5381,
+            197.0501,
+            196.343,
+            200.63,
+            189.7756
+          ],
+          "sample_count": 5,
+          "median": 197.0501,
+          "min": 189.7756,
+          "max": 203.5381,
+          "range": 13.7625,
+          "sample_stddev": 5.183089,
+          "q1": 196.343,
+          "q3": 200.63,
+          "iqr": 4.287
+        },
+        "pk_generation_ms": {
+          "unit": "ms",
+          "source": "halo2_raw",
+          "classification": "COMPARABLE_WITH_CAVEAT",
+          "note": "Full keygen_pk includes circuit synthesis.",
+          "samples": [
+            182.4628,
+            183.1681,
+            181.9273,
+            186.3076,
+            183.9433
+          ],
+          "sample_count": 5,
+          "median": 183.1681,
+          "min": 181.9273,
+          "max": 186.3076,
+          "range": 4.3803,
+          "sample_stddev": 1.711677,
+          "q1": 182.4628,
+          "q3": 183.9433,
+          "iqr": 1.4805
+        },
+        "prove_ms": {
+          "unit": "ms",
+          "source": "halo2_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            247.7297,
+            248.0719,
+            249.5281,
+            241.799,
+            250.6499
+          ],
+          "sample_count": 5,
+          "median": 248.0719,
+          "min": 241.799,
+          "max": 250.6499,
+          "range": 8.8509,
+          "sample_stddev": 3.424207,
+          "q1": 247.7297,
+          "q3": 249.5281,
+          "iqr": 1.7984
+        },
+        "verify_ms": {
+          "unit": "ms",
+          "source": "halo2_raw",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking.",
+          "samples": [
+            2.3726,
+            2.6547,
+            2.4711,
+            2.3596,
+            2.2533
+          ],
+          "sample_count": 5,
+          "median": 2.3726,
+          "min": 2.2533,
+          "max": 2.6547,
+          "range": 0.4014,
+          "sample_stddev": 0.151124,
+          "q1": 2.3596,
+          "q3": 2.4711,
+          "iqr": 0.1115
+        },
+        "proof_bytes": {
+          "value": 2580,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "vk_bytes": {
+          "value": 3170,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "pk_bytes": {
+          "value": 17304814,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "Raw observed value under the source experiment profile; not a cross-system ranking."
+        },
+        "srs_bytes": {
+          "value": 3146116,
+          "unit": "bytes",
+          "classification": "RAW_OBSERVATION",
+          "note": "RawBytes SRS serialization."
+        },
+        "peak_memory": {
+          "value": "NOT_MEASURED",
+          "classification": "NOT_MEASURED"
+        }
+      }
+    }
+  },
+  "decision": {
+    "unified_release_benchmark_required": true,
+    "reason": "Existing data supports architecture and engineering-cost comparison, but not a paper-grade performance ranking."
+  }
+}

@@ -1,0 +1,277 @@
+{
+  "schema": "P2_4_4_SOURCE_MANIFEST_V1",
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "note": "All entries are read through git show from exact commits; no default-branch content is used.",
+  "sources": [
+    {
+      "key": "groth16_b_report",
+      "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+      "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/P2_3_2_2_B_REPORT.md",
+      "role": "groth16_primary_report",
+      "fields": [
+        "dev_profile",
+        "O2 structure",
+        "prove/verify medians",
+        "artifact sizes"
+      ],
+      "bytes": 8105,
+      "sha256": "964c9ba1d40c03bd56d98b726395a64315cbcfe615c90c219dc41ee7cc186d16"
+    },
+    {
+      "key": "groth16_b_raw",
+      "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+      "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark.csv",
+      "role": "groth16_primary_raw",
+      "fields": [
+        "variant",
+        "prove_ms",
+        "verify_ms",
+        "proof_bytes",
+        "pk_bytes",
+        "vk_bytes",
+        "num_constraints"
+      ],
+      "bytes": 1593,
+      "sha256": "a61dcbba543ab3be70bc60a6f538f16600f2a57a9e43d5581c5ff6033414aa05"
+    },
+    {
+      "key": "groth16_b11_report",
+      "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+      "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/P2_3_2_2_B1_1_REPORT.md",
+      "role": "groth16_setup_report",
+      "fields": [
+        "dev_profile",
+        "pure setup timing boundary",
+        "five independent runs"
+      ],
+      "bytes": 5064,
+      "sha256": "b1f49395c0acb07b5fd1fcdc7fb82f86d5350013d133897ffb3df21b9de6a89d"
+    },
+    {
+      "key": "groth16_b11_raw",
+      "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+      "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_benchmark.csv",
+      "role": "groth16_setup_raw",
+      "fields": [
+        "variant",
+        "run_id",
+        "seed",
+        "setup_ms"
+      ],
+      "bytes": 762,
+      "sha256": "fbf92aa9c7c2c139f754c77d5d218885b874dda8cf99ede145d7ab8185b5ed22"
+    },
+    {
+      "key": "groth16_b11_stats",
+      "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+      "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_stats.csv",
+      "role": "groth16_setup_stats",
+      "fields": [
+        "variant",
+        "median_ms",
+        "min_ms",
+        "max_ms",
+        "sample_stddev_ms",
+        "iqr_ms"
+      ],
+      "bytes": 555,
+      "sha256": "ea064f3a631ef53402749f6ddc1f394b19f1668ebb4965f1aef7a6aca2a365b2"
+    },
+    {
+      "key": "plonk_report",
+      "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+      "path": "experiments/plonk_o2_relation/results/plonk/P2_4_2_REPORT.md",
+      "role": "plonk_report",
+      "fields": [
+        "release profile",
+        "gates",
+        "variables",
+        "F1/F2/F3/F4 coverage"
+      ],
+      "bytes": 12463,
+      "sha256": "ecdbff2056a6668cbe4603a959ed06902603ae147cb2ad3e425bd07e38d0a2d5"
+    },
+    {
+      "key": "plonk_raw",
+      "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+      "path": "experiments/plonk_o2_relation/results/plonk/performance_raw.json",
+      "role": "plonk_raw",
+      "fields": [
+        "runs",
+        "ns timings",
+        "proof_bytes",
+        "vk_compressed_bytes",
+        "srs_ceremony_text_bytes"
+      ],
+      "bytes": 4888,
+      "sha256": "8f41133c89257fce92a07d50f3b44b737f8764dc8c8dd8a086a5b19fdd64f426"
+    },
+    {
+      "key": "plonk_summary",
+      "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+      "path": "experiments/plonk_o2_relation/results/plonk/performance_summary.json",
+      "role": "plonk_summary",
+      "fields": [
+        "metrics",
+        "median",
+        "min",
+        "max",
+        "sample_stddev",
+        "iqr"
+      ],
+      "bytes": 3719,
+      "sha256": "70a0903e09302d12400963ba0369c9f4c2a5bcd2eb4632b10c2b9e251f45da8d"
+    },
+    {
+      "key": "halo2_report",
+      "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+      "path": "experiments/halo2_o2_relation/results/halo2/P2_4_3_REPORT.md",
+      "role": "halo2_report",
+      "fields": [
+        "release profile",
+        "rows",
+        "domain",
+        "KZG unsafe_setup",
+        "F1/F2/F3/F4 coverage"
+      ],
+      "bytes": 6737,
+      "sha256": "8b0fcb1b3087ba40bb9c599bf37d32ec546395ab8e362bb33cb94b5b256c2950"
+    },
+    {
+      "key": "halo2_raw",
+      "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+      "path": "experiments/halo2_o2_relation/results/halo2/performance_raw.json",
+      "role": "halo2_raw",
+      "fields": [
+        "ms timing arrays",
+        "proof_bytes",
+        "vk_bytes",
+        "pk_bytes",
+        "srs_bytes",
+        "rows"
+      ],
+      "bytes": 1857,
+      "sha256": "eef214eec1792307cb6a31ad06b11fc918e177fabfffd694f0f67a3f0b7088f5"
+    },
+    {
+      "key": "halo2_summary",
+      "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+      "path": "experiments/halo2_o2_relation/results/halo2/performance_summary.json",
+      "role": "halo2_summary",
+      "fields": [
+        "metrics",
+        "median",
+        "min",
+        "max",
+        "sample_stddev",
+        "IQR"
+      ],
+      "bytes": 4424,
+      "sha256": "966120139a324e2b38f25e8c299c64bf64a8a421c4d45c2e99409ea1f4944613"
+    },
+    {
+      "key": "spec_CROSS_SYSTEM_ACCEPTANCE.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/CROSS_SYSTEM_ACCEPTANCE.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 18297,
+      "sha256": "bf0cafc09c712c42e8e27d0deb27d3370d8ccf30090a75233b1b8cc52dcdfaf5"
+    },
+    {
+      "key": "spec_O2_RELATION_SPEC.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/O2_RELATION_SPEC.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 8140,
+      "sha256": "301e8d45057571754c1008552aadd17936abd609e3491a69763586bafac7953e"
+    },
+    {
+      "key": "spec_POLICY_V1.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/POLICY_V1.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 4132,
+      "sha256": "8bce6ab092484bd0703baa7e72c113e9517b98208611d537a6b0292d98541351"
+    },
+    {
+      "key": "spec_POSEIDON_PARAMETERS.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/POSEIDON_PARAMETERS.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 6649,
+      "sha256": "0a8bb262dc96ded9967c15468c2eaddbb13d385a38b18dd6bc876e02a4881291"
+    },
+    {
+      "key": "spec_PUBLIC_PRIVATE_INPUTS.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/PUBLIC_PRIVATE_INPUTS.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 6736,
+      "sha256": "dfdf9038cdc30bd78a73640947229a1196762861dea086350692d3519166e063"
+    },
+    {
+      "key": "spec_SHA256SUMS.txt",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/SHA256SUMS.txt",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 863,
+      "sha256": "b9c5c9a0296ece4897fc726809e25c5c0617750c857b2fb98d45cb3a0871e9f7"
+    },
+    {
+      "key": "spec_TRUST_BOUNDARY.md",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/TRUST_BOUNDARY.md",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 8168,
+      "sha256": "7f0c3a513375d304dd27cf37a2b97740bc27aacdcd8a520533afcad768c674f0"
+    },
+    {
+      "key": "spec_source_manifest.sha256",
+      "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
+      "path": "experiments/cross_proof_system_spec/source_manifest.sha256",
+      "role": "frozen_relation_or_setup_spec",
+      "fields": [
+        "relation equivalence",
+        "Setup/PCS separation",
+        "test vector model"
+      ],
+      "bytes": 2758,
+      "sha256": "82fd4d75e7f9bd8f7e76c95af2e427271b6e045c2d3ce7a5da0d3ced9f0eeb56"
+    }
+  ]
+}

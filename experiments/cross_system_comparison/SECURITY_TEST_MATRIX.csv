@@ -1,0 +1,19 @@
+system,category,status,mechanism,failure_layer,classification
+Groth16 O2,V0_V7,NOT_MEASURED_UNDER_P2_4_1_LABELS,"Pinned B report records three randomization groups and O2 regressions, not the later V0-V7 labels.",N/A,NOT_MEASURED
+Groth16 O2,F1,PASS,B report: R1CS witness/policy negatives; Groth16::prove aborts via satisfaction assert and tests use catch_unwind.,prove-time constraint rejection; not a normal verifier rejection,RAW_OBSERVATION
+Groth16 O2,F2,NOT_TRIGGERED,No independent proof-system failure in pinned source.,N/A,NOT_MEASURED
+Groth16 O2,F3,PASS,B report: public input tamper and old/new VK cross rejection.,verifier rejection for tampered public inputs/wrong VK,RAW_OBSERVATION
+Groth16 O2,F4,NOT_MEASURED_IN_FIXED_SOURCE,Pinned B/B1.1 evidence does not include P2.4.1 execution_link_tag sanity.,N/A,NOT_MEASURED
+Groth16 O2,randomization,PASS,B report records three positive randomization groups.,positive behavioral check,RAW_OBSERVATION
+PLONK O2,V0_V7,PASS,Eight frozen vectors produce real proofs and verify.,real proof/verify,RAW_OBSERVATION
+PLONK O2,F1,PASS,Thirteen witness/policy negatives fail circuit satisfaction and prove rejection.,constraint/prove rejection,RAW_OBSERVATION
+PLONK O2,F2,NOT_TRIGGERED,No independent proof-system failure in pinned source.,N/A,NOT_MEASURED
+PLONK O2,F3,PASS,Five public-input tampers and wrong VK rejected by verify.,verifier rejection,RAW_OBSERVATION
+PLONK O2,F4,PASS_INTERFACE_SANITY,execution_link_tag binding sanity only; full recover() path not rerun.,interface-layer binding,COMPARABLE_WITH_CAVEAT
+PLONK O2,randomization,PASS,Five randomization behaviors match frozen spec.,positive behavioral check,RAW_OBSERVATION
+Halo2-derived O2,V0_V7,PASS,Eight frozen vectors produce real proofs and verify.,real proof/verify,RAW_OBSERVATION
+Halo2-derived O2,F1,PASS,Thirteen witness/policy negatives rejected by MockProver constraints.,constraint rejection in MockProver,RAW_OBSERVATION
+Halo2-derived O2,F2,NOT_TRIGGERED,No independent proof-system failure in pinned source.,N/A,NOT_MEASURED
+Halo2-derived O2,F3,PASS,Five public-input tampers and wrong VK rejected by verify.,verifier rejection,RAW_OBSERVATION
+Halo2-derived O2,F4,PASS_INTERFACE_SANITY,execution_link_tag binding sanity only; full recover() path not rerun.,interface-layer binding,COMPARABLE_WITH_CAVEAT
+Halo2-derived O2,randomization,PASS,Five randomization behaviors match frozen spec.,positive behavioral check,RAW_OBSERVATION
