@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 阶段 | P2.5.1-A — 最小多 Agent 授权关系与信任边界设计 |
-| 基线 | `f4c795a37d30abf99b4efd18171dbca77f879667` |
+| 阶段 | P2.5.1-A / A.1 预算层级守恒修正 |
+| 基线 | P2.5.1-A: `f4c795a37d30abf99b4efd18171dbca77f879667`；A.1: `11f09acbc695f63a360c45425790b31b846cd0b` |
 | 状态 | 研究设计，未实现电路、协议或业务代码 |
 | 关联 | 承接 `research/p2_5_multi_agent_authorization/` 的 P2.5.0-R1 模型 |
 
@@ -80,8 +80,8 @@ DelegationState_i = (
   expiry_i,
   policy_version_i,
   single_op_cost_cap_i,
-  allocation_i,
-  remaining_budget_i,
+  allocation_id,
+  allocation_state_commit,
   issuer_commitment_i,
   nonce_i
 )
@@ -95,8 +95,8 @@ DelegationState_i = (
 - `expiry_i`：凭证有效期；
 - `policy_version_i`：策略版本，当前 O2 仅允许 `1`；
 - `single_op_cost_cap_i`：单次操作成本上限，不等同于共享预算实际消费；
-- `allocation_i`：父节点分配的预算额度；
-- `remaining_budget_i`：扣除活跃子分配与自身实际消费后的余额；
+- `allocation_id`：Allocation Ledger 中账户/分配记录标识；
+- `allocation_state_commit`：当前账本账户状态承诺。净剩余为 `L_i + Q_i + F_i`，自由余额为 `F_i`；不得把净剩余当作可重复消费的余额副本，见 `BUDGET_ALLOCATION_AND_CONCURRENCY.md`；
 - `issuer_commitment_i`、`nonce_i`：签发者绑定与防重放材料。
 
 ### 2.4 委托凭证
@@ -128,7 +128,7 @@ delegated_scope_commit = Commit(op_set_child, target_set_child,
 delegation_state_commit = Commit(path_depth, max_depth,
                                  remaining_delegation_depth, expiry,
                                  policy_version, single_op_cost_cap,
-                                 allocation_i, remaining_budget_i,
+                                 allocation_id, allocation_state_commit,
                                  issuer_commitment_i, nonce_i)
 credential_commit  = Commit(parent_commit, child_commit,
                             delegated_scope_commit, delegation_state_commit,
@@ -149,6 +149,7 @@ ExecutionRequest = (
   credential_commit,
   task_commit,
   allocation_id,
+  allocation_state_commit,
   state_version,
   request_commit,
   exec_nonce,
@@ -163,7 +164,7 @@ ExecutionRequest = (
 - `exec_agent_id` 是本请求的凭证持有 Agent，最小版要求 `exec_agent_id = child_agent_id`；若执行端是现有 Executor 服务，它只是验签与执行方，不代替子 Agent 持有凭证或生成 PoP。
 - `pop_signature = Sign(sk_child, credential_commit || request_commit || exec_nonce || epoch)`，用于证明调用方控制 `child_agent_id` 对应的私钥。
 - `state_version` 是调用方读取的 Allocation Ledger 版本，必须由状态服务检查新鲜度；proof 本身不能证明它仍是当前版本。
-- `allocation_id` 指向 Allocation Ledger 中的一条预算预留记录；其 `amount` 应等于 `delegation_state_commit` 中承诺的 `allocation_i`，详见 `BUDGET_ALLOCATION_AND_CONCURRENCY.md`。
+- `allocation_id` 指向 Allocation Ledger 账户；`allocation_state_commit` 必须等于该账户当前状态承诺，不能只绑定原始 `amount` 或旧 `F` 值，详见 `BUDGET_ALLOCATION_AND_CONCURRENCY.md`。
 
 ---
 
@@ -325,9 +326,9 @@ Root:  Scope={op:{1,2}, target:{1,2,3}, role:{ANALYZE,EXECUTE}}, depth=0, remain
 
 | 类别 | 项目 |
 |---|---|
-| 可进入新 Groth16 关系 | Scope 四维非扩张、DelegationState 深度/expiry/policy/cost cap 转换、credential/task/allocation 承诺一致性、joint 交集或 partition 覆盖关系、局部 `sum(child_allocations) <= parent_available_at_version` |
+| 可进入新 Groth16 关系 | Scope 四维非扩张、DelegationState 深度/expiry/policy/cost cap 转换、credential/task/allocation 承诺一致性、joint 交集或 partition 覆盖关系、相对于某 `allocation_state_commit` 的 `sum(child_allocations) <= F_parent` |
 | 必须由链下服务承担 | Agent Registry 身份状态、父签名与 Issuer 背书验证、PoP 验签、可信时钟/epoch、Allocation Ledger 的当前版本与原子写入、撤销状态发布、Journal 记录连续性 |
-| 不能由本阶段声称 | 形式化 soundness/ZK/匿名性、全局预算守恒、跨 Executor 全局防重放、外部 exactly-once、工具执行真实性、私钥不可共享 |
+| 不能由本阶段声称 | 形式化 soundness/ZK/匿名性、ZKP 单独保证全局预算守恒、跨 Executor 全局防重放、外部 exactly-once、工具执行真实性、私钥不可共享 |
 
 ---
 

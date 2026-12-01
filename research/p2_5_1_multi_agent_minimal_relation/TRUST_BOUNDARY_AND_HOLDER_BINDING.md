@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 阶段 | P2.5.1-A — 最小多 Agent 授权关系与信任边界设计 |
-| 基线 | `f4c795a37d30abf99b4efd18171dbca77f879667` |
+| 阶段 | P2.5.1-A / A.1 预算层级守恒修正 |
+| 基线 | P2.5.1-A: `f4c795a37d30abf99b4efd18171dbca77f879667`；A.1: `11f09acbc695f63a360c45425790b31b846cd0b` |
 | 状态 | 研究设计，未实现电路、协议或业务代码 |
 | 主题 | 凭证真实性、Agent Holder Binding、PoP、串谋假设与信任边界 |
 
@@ -101,7 +101,7 @@ Verify(public_key_child, pop_signature, challenge) = ACCEPT
 
 - `exec_nonce` 一次一用，绑定到 `operation_id`；
 - `epoch` 来自可信时钟/epoch 服务；
-- `request_commit` 包含操作、参数摘要、task、allocation 与 agent 字段；
+- `request_commit` 包含操作、参数摘要、task、`allocation_id`/`allocation_state_commit` 与 agent 字段；
 - PoP 由链外执行门禁验证，结果可作为审计事实记录，但不作为 Groth16 proof 的一部分。
 
 ### 3.3 能阻止什么
@@ -166,14 +166,14 @@ Verify(public_key_child, pop_signature, challenge) = ACCEPT
 
 | 状态 | 含义 | 允许动作 |
 |---|---|---|
-| `ISSUED` | Issuer 已背书，未注册预算分配 | 可申请 allocation；不可执行 |
-| `ALLOCATED` | 已绑定有效 `allocation_id` 与 state version | 可生成 PoP 与证明 |
+| `ISSUED` | Issuer 已背书，未绑定 Allocation Ledger 账户 | 可申请 allocation；不可执行 |
+| `ALLOCATED` | 已绑定有效 `allocation_id` 与当前 `allocation_state_commit` | 可生成 PoP 与证明 |
 | `SUSPENDED` | Registry/Issuer/状态服务标记挂起 | 不可新执行；已提交 Receipt 不自动消失 |
-| `REVOKED` | 凭证或 Agent 被撤销 | 不可新执行；未消费预算进入回收流程 |
-| `EXPIRED` | `epoch > expiry` | 不可新执行；可按规则回收 |
+| `REVOKED` | 凭证或 Agent 被撤销 | 不可新执行；净额 `L+Q+F` 按版本化规则自底向上回收 |
+| `EXPIRED` | `epoch > expiry` | 不可新执行；净额 `L+Q+F` 按版本化规则自底向上回收 |
 | `CONSUMED` | nonce 或 allocation 已用于某次原子提交 | 不可重用；重试按幂等规则恢复原 Receipt |
 
-状态转换由可信服务发布并经 epoch/ledger version 检查；ZKP 不提供时间新鲜度，也不自动判断某个撤销是否已生效。
+状态转换由可信服务发布并经 epoch/ledger version 检查；冻结、回收与自底向上结算的具体账本语义见 `BUDGET_ALLOCATION_AND_CONCURRENCY.md`。ZKP 不提供时间新鲜度，也不自动判断某个撤销是否已生效。
 
 ---
 

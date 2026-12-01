@@ -2,290 +2,730 @@
 
 | 项 | 内容 |
 |---|---|
-| 阶段 | P2.5.1-A — 最小多 Agent 授权关系与信任边界设计 |
-| 基线 | `f4c795a37d30abf99b4efd18171dbca77f879667` |
-| 状态 | 研究设计，未实现电路、协议或业务代码 |
-| 主题 | 预算守恒、Allocation Ledger、状态版本、并发更新、撤销与回收 |
+| 阶段 | P2.5.1-A.1 — Hierarchical Budget Conservation Correction |
+| 基线 | P2.5.1-A: `f4c795a37d30abf99b4efd18171dbca77f879667` |
+| A.1 基线 | `11f09acbc695f63a360c45425790b31b846cd0b` |
+| 状态 | 研究设计修正，未实现电路、协议或业务代码 |
+| 主题 | 层级预算守恒、Allocation Ledger、并发分配/消费/回收、CAS 与审计 |
 
-本文档把 P2.5.0-R1 的预算层级转化为可实现的机制。核心原则是：**密码学证明可以约束局部授权关系，但不能替代状态新鲜性、原子性和并发一致性。** 父节点 A 有 100 预算、B 和 C 同时各申请 80 的反例必须靠版本化原子状态更新解决，不能靠两个独立局部 ZKP 各自通过来解决。
+本文档只修正 P2.5.1-A 的预算层级记账模型。身份认证、委托授权、Holder Binding、PoP、Scope 非扩张、Partitioned Subtask 优先等已通过审查的设计不在本阶段改动。
+
+本阶段要回答的唯一标准是：
+
+> 无论 Agent 委托多少层、消费多少次、何时撤销或过期，都能从账本中准确回答每一单位预算去了哪里。
 
 ---
 
-## 1. 三种预算语义必须分开
+## 0. 原模型缺口与修正原则
+
+### 0.1 原模型
+
+P2.5.1-A 使用：
+
+```text
+A_i = U_i + L_i + F_i
+```
+
+并定义：
+
+- `A_i`：本节点总分配额度；
+- `U_i`：本节点自身已实际消费；
+- `L_i`：已锁定给子节点或回收流程的额度；
+- `F_i`：当前可自由分配余额。
+
+这个式子在“只有一层分配且子节点从未消费”时成立，但在任意深度委托下不完整。
+
+### 0.2 三个具体缺口
+
+1. **消费归属丢失。**
+   B 从 A 得到 100 并消费 30。原模型只把 `U_B` 增加 30。若 A 的 `L_A` 仍为 100，A 的方程仍成立，但 A 的账本看不出这 30 已经被消费；若把 `L_A` 直接减 30，却不增加 A 子树消费，则 A 的方程变成 `100 = 0 + 70 + 0`，凭空少 30。
+
+2. **`L_i` 被重载。**
+   原 `L_i` 同时表示“活跃子节点额度”“过期/撤销未回收额度”“回收流程冻结额度”。子节点消费、父节点回收、撤销冻结都写同一个池子，无法区分“仍在子树中”与“已回到父节点可分配”。
+
+3. **CAS 只校验版本，未显式校验余额条件。**
+   原 SQL：
+   ```sql
+   UPDATE allocation_accounts
+   SET F = F - :amount, L = L + :amount, version = version + 1
+   WHERE allocation_id = :parent AND version = :expected_version
+   ```
+   版本一致只说明调用方看到的行未被别人改过，不能替代“当前 `F` 足够”的显式不变量。余额条件必须写在 UPDATE 的 WHERE 中，并由 `changed == 1` 确认。
+
+### 0.3 修正原则
+
+修正不是取消 `A_i = U_i + L_i + F_i`，而是把其中两个变量改成不再重载的语义，并补齐冻结/回收维度：
+
+```text
+A_i = D_i + L_i + Q_i + F_i + R_i
+```
+
+其中 `D_i` 是**子树消费**，`L_i` 是**对子节点的净额 lien**，`Q_i` 是冻结待回收，`R_i` 是从该子树回收给父节点的累计额。每一单位预算在任意时刻只处于以下一种最终/当前状态：
+
+```text
+某个节点子树中已消费 D_root
+某节点的自由余额 F_i
+某节点的冻结余额 Q_i
+已回收并成为某个祖先的 F_ancestor
+```
+
+已回收额 `R_i` 不是第五种“消失”的状态；它必然在父节点或更高祖先的 `F` 中再次出现。审计时禁止把 `R_i` 与接收方 `F` 重复计数。
+
+---
+
+## 1. 三种预算语义与六个账本字段必须分开
 
 | 语义 | 字段 | 含义 | 是否等于实际消费 |
 |---|---|---|---|
 | 单次操作成本上限 | `single_op_cost_cap_i` | 一次动作允许的最大成本，属于 DelegationState | 否 |
-| 委托树预算预留/分配 | `allocation_i`、`remaining_budget_i` | 父节点向子节点划出的额度，属于委托状态/Allocation Ledger | 否 |
-| 共享预算实际消费 | `State.used` | 执行成功后原子扣减的实际使用量 | 是 |
+| 分配本金 | `A_i` | 父节点划入该账户的总额度；根节点为初始授权预算 | 否 |
+| 自身消费 | `C_i` | 节点 i 自己从 `F_i` 消费的部分 | 是，但只是子树消费的一部分 |
+| 子树消费 | `D_i` | `C_i + Σ D_child`，整棵委托子树已实际消费的总量 | 是，递归口径 |
+| 净额 lien | `L_i` | `Σ (A_child - D_child - R_child)`，子节点尚未消费且未回收的剩余本金 | 否 |
+| 冻结待回收 | `Q_i` | 因 PENDING / EXPIRED / REVOKED / SUSPENDED 不可再消费的余额 | 否 |
+| 自由余额 | `F_i` | 当前可用于新分配或自身消费的余额 | 否 |
+| 已回收额 | `R_i` | 该子树已返还给父节点的累计额；接收方计入祖先 `F` | 否 |
 
-沿用 P2.5.0-R1：`State σ = (version, used, limit, consumed_nullifiers, epoch)`；`State.used` 与 `allocation_i/remaining_budget_i` 不同，见 `research/p2_5_multi_agent_authorization/MULTI_AGENT_AUTHORIZATION_MODEL.md:250-284`。逐边 `child_budget <= parent_budget` 不足以保证全局预算守恒，兄弟节点分配约束为：
+补充关系：
 
 ```text
-sum(child_allocations) <= parent_remaining_budget
+N_i = A_i - D_i - R_i = L_i + Q_i + F_i
 ```
+
+`N_i` 是该账户及其子树的净剩余预算；`F_i` 才是当前可继续分配或消费的余额。原文档中的“available_i = F_i”保留，但不再把 `F_i` 误称为全树的剩余预算。
+
+沿用 P2.5.0-R1：
+
+```text
+State σ = (version, used, limit, consumed_nullifiers, epoch)
+```
+
+`State.used` 是 E3 共享状态模块的实际消费计数；A.1 账本中的 `D_i` 是层级委托树口径的子树消费。二者若由同一执行事务更新，必须原子一致；若分属不同服务，不能声称它们天然相等。当前阶段只定义账本语义，不实现跨服务一致性。
+
+兄弟节点分配约束仍然是：
+
+```text
+Σ amount(child_i) <= F_parent_at_version
+```
+
+但子节点后续消费不再改变父节点对“已分配本金”的历史事实，而是通过 `D`/`L` 递归传播。
 
 ---
 
-## 2. Allocation Ledger 数据模型
+## 2. 修正后的账户不变量
 
-### 2.1 节点预算账户
+### 2.1 单节点不变量
+
+对任意账户 `i`：
 
 ```text
-AllocationAccount_i = (
-  node_id,                 -- parent allocation id 或 root budget id
-  allocation_id,           -- 本账户自身的分配记录 id
-  parent_allocation_id,    -- 根节点为空
-  A_i,                     -- 本节点总分配额度
-  U_i,                     -- 本节点自身已实际消费
-  L_i,                     -- 已锁定给子节点或回收流程的额度
-  F_i,                     -- 当前可自由分配余额
-  version_i,               -- 本账户状态版本
-  epoch_i,                 -- 最近可信状态更新时间
-  state_commit_i           -- Commit(A_i, U_i, L_i, F_i, version_i, epoch_i)
+A_i = D_i + L_i + Q_i + F_i + R_i
+```
+
+且：
+
+```text
+D_i >= 0, L_i >= 0, Q_i >= 0, F_i >= 0, R_i >= 0
+L_i = Σ_{c ∈ children(i)} (A_c - D_c - R_c)
+state_commit_i = Commit(
+  allocation_id_i, parent_allocation_id_i,
+  A_i, C_i, D_i, L_i, Q_i, F_i, R_i,
+  version_i, epoch_i, status_i
 )
 ```
 
-守恒不变量：
+`C_i` 用于审计“谁自己动手消费”，`D_i` 用于守恒。根账户 `R_root = 0`。
+
+### 2.2 递归守恒
+
+把 `L_i` 展开：
 
 ```text
-A_i = U_i + L_i + F_i
-F_i >= 0
+A_i = D_i + Q_i + F_i + R_i
+    + Σ_{c ∈ children(i)} (A_c - D_c - R_c)
 ```
 
-其中 `L_i` 包括：
-
-- 状态为 `PENDING` 或 `COMMITTED` 的子节点分配；
-- 已过期/撤销但尚未完成 `RECLAIM` 的冻结额度。
-
-因此 `available_i = F_i`。任何新分配必须从 `F_i` 扣减并转入 `L_i`；任何实际消费必须从 `L_i` 或 `F_i` 中扣除合法部分并转入 `U_i`，不得改变 `A_i` 总额。
-
-### 2.2 分配事件
+继续对每个子节点展开，直至叶子：
 
 ```text
-AllocationEvent = (
-  event_id,
-  event_type,              -- RESERVE / COMMIT / CONSUME / EXPIRE / REVOKE / RECLAIM
-  parent_allocation_id,
-  child_allocation_id,
-  amount,
-  expected_parent_version,
-  new_parent_version,
-  credential_commit,
-  operation_id,            -- CONSUME 时绑定
-  epoch,
-  prev_event_digest,
-  event_digest,
-  ledger_signature
-)
+A_root = D_root + Σ_{v ∈ V} (F_v + Q_v)
 ```
 
-Allocation Ledger 是追加式事件序列。每条事件必须由状态服务签名，且 `event_digest` 覆盖全部字段；事件链以 `prev_event_digest` 串联，便于审计重放。
+解释：
 
-### 2.3 子节点分配状态机
+- `D_root` 是整棵树累计消费；
+- `F_v` 是当前停留在某节点、尚未分配/消费的自由余额；
+- `Q_v` 是当前冻结、等待回收或等待 COMMIT 的余额；
+- `R_v` 不在全局式中重复出现，因为它已成为某个祖先的 `F`。
+
+这就是任意深度的可对账标准。对于任意节点 `i`，同样有：
 
 ```text
-PENDING → COMMITTED → CONSUMED
-                ↘ EXPIRED → RECLAIMED
-                ↘ REVOKED → RECLAIMED
+A_i - R_i = D_i + Q_i + F_i
+          + Σ_{c ∈ children(i)} (A_c - D_c - R_c)
 ```
 
-- `PENDING`：已锁定额度但尚未完成执行绑定；
-- `COMMITTED`：分配生效，可用于执行；
-- `CONSUMED`：已与某次 `operation_id` 绑定并完成实际消费；
-- `EXPIRED` / `REVOKED`：不再允许新执行，但未消费部分不能立即被父节点和子节点同时视为可用；
-- `RECLAIMED`：父节点通过版本化事件正式回收未消费额度，状态才回到 `F_parent`。
+### 2.3 父子消费传播
+
+若后代 `v` 消费 `x`，必须在同一事务中执行：
+
+```text
+F_v -= x, C_v += x, D_v += x
+对所有 ancestor a of v:
+  D_a += x
+  L_a -= x
+```
+
+因此父节点的 `L` 是**净额 lien**，不是“原始分配额快照”。原始分配额仍保存在子账户的 `A_child` 与分配事件的 `amount` 中，不会被消费改写。
 
 ---
 
-## 3. 预算守恒关系
+## 3. 账本方案比较
 
-### 3.1 同级分配
+| 方案 | 记号 | 优点 | 致命限制 | 本阶段判断 |
+|---|---|---|---|---|
+| 方案一：原始重载账户 | `A_i=U_i+L_i+F_i`，`U_i` 为自身消费，`L_i` 混合活跃/冻结/回收 | 字段少；一层分配直观 | 子节点消费后父节点无法同时保持方程与归属；撤销回收与并发消费会双花或丢账；不能回答任意深度每单位去向 | **不采用** |
+| 方案二：修正账户树 + 子树消费 + 净额 lien | `A_i=D_i+L_i+Q_i+F_i+R_i`，`L_i=Σ(A_c-D_c-R_c)` | 字段可控；与现有 CAS/版本模型同构；任意深度可回收；能回答每单位预算当前位置 | 需要祖先传播与严格事务；`Q`/`R` 增加状态复杂度 | **采用** |
+| 方案三：单位级 provenance / UTXO 账本 | 每单位预算一个 token，状态为 `FREE/LOCKED/CONSUMED/RECLAIMED`，带完整 owner 链 | 审计最强；天然回答“每一单位在哪里”；并发冲突可按 token 粒度处理 | 状态数量随预算单位增长；schema 与证明承诺成本更大；当前仓库没有对应原语 | **保留为未来强审计路线，不作为最小版** |
 
-对父节点 `p` 的同一次状态版本 `v`：
-
-```text
-Σ amount(child_i) <= F_parent(v)
-```
-
-每个子分配写入后：
-
-```text
-F_parent' = F_parent - amount(child)
-L_parent' = L_parent + amount(child)
-A_parent = U_parent + L_parent' + F_parent'
-```
-
-### 3.2 嵌套委托
-
-子节点 `c` 的额度 `A_c` 来自父节点分配：
-
-```text
-A_c = amount(parent → child)
-F_c = A_c - U_c - L_c
-Σ amount(grandchild_j) <= F_c
-```
-
-可递归写成：
-
-```text
-child.remaining_budget = child.allocation - sum(grandchild_allocations)
-```
-
-但这只描述分配层；实际消费必须额外更新 `U_child`，不能把 `remaining_budget` 当成可重复消费的“余额副本”。
-
-### 3.3 实际消费
-
-对一次合法执行：
-
-```text
-cost <= single_op_cost_cap_exec
-cost <= F_executor_or_allocation_available
-U_i' = U_i + cost
-F_i' = F_i - cost        -- 若从本节点自由余额直接消费
-```
-
-若消费来自某条 `COMMITTED` 的子分配，则该分配转为 `CONSUMED`，`L_parent` 减少，`U_child` 增加。必须在同一版本化事务中完成，不能先消费后补记。
-
-### 3.4 撤销、过期与回收
-
-- 已 `CONSUMED` 的部分不回收；已提交 Receipt 不因之后撤销自动消失。
-- 只有 `EXPIRED`/`REVOKED` 且未消费的额度可回收。
-- 回收事件必须绑定被回收的 `child_allocation_id`、`amount`、父节点 `expected_version` 与 `new_version`。
-- 回收完成后，`L_parent -= amount`、`F_parent += amount`；子节点状态标记 `RECLAIMED`，不得再用于 PoP 或执行。
-- 回收与新分配必须在同一原子边界竞争； stale version 的回收请求必须失败。
+选择方案二的原因：它保留 P2.5.1-A 已审查的“原子服务 + 版本 CAS + 追加事件链 + 承诺绑定”结构，只修正记账语义，不引入新的证明系统，也不改变身份/PoP/Scope 机制。方案三可作为 P2.5.1-B 之后的强审计对照，但本阶段不实现。
 
 ---
 
-## 4. 100 / 80 / 80 并发反例
+## 4. 完整状态转移表
 
-### 4.1 场景
+记 `a` 为分配金额，`x` 为消费金额，`r` 为回收金额。`v` 表示版本，每次成功更新必须推进版本并生成新 `state_commit`。
+
+| 事件 | 前置条件 | 本节点更新 | 父/祖先更新 | 边/账户状态 | 失败条件 |
+|---|---|---|---|---|---|
+| `ROOT_INIT` | 根授权额度 `M` 确定 | `A=M,D=0,L=0,Q=0,F=M,R=0,v=1` | 无 | `ACTIVE` | 重复 root id |
+| `RESERVE(p→c,a)` | `p.status=ACTIVE`，`F_p>=a`，`v_p=expected` | `F_p-=a,L_p+=a,v_p++` | 祖先的 `A-D-R` 不变，不更新 | 创建 `c`: `A=a,Q=a,F=0,D=L=R=0`，边 `PENDING` | `REJECT_STATE`：版本冲突或 `F_p<a` |
+| `COMMIT(c)` | 边 `PENDING`，凭证/Issuer/Scope 通过 | `Q_c-=a,F_c+=a,v_c++` | 无 | 边 `PENDING→COMMITTED`，账户 `ACTIVE` | 凭据或版本不满足 |
+| `CANCEL_PENDING(c)` | 边 `PENDING`，无执行记录 | `Q_c-=a,R_c+=a,v_c++`；父 `L_p-=a,F_p+=a,v_p++` | 祖先不变 | 边 `PENDING→CLOSED_RECLAIMED` | 已 COMMIT 或版本冲突 |
+| `CONSUME(c,x,operation_id)` | `c.status=ACTIVE`，`F_c>=x`，`x<=single_op_cost_cap_c`，`operation_id` 未用，版本当前 | `F_c-=x,C_c+=x,D_c+=x,v_c++` | 每个祖先 `D_a+=x,L_a-=x,v_a++` 且 `L_a>=x` | 边剩余额减少；写入唯一 `ConsumptionRecord` | `REJECT_STATE` 或 `REJECT_BINDING` |
+| `REDELEGATE(c→g,a)` | 等价于 `RESERVE`，父为 `c` | `F_c-=a,L_c+=a`；创建/扩展 `g` | `c` 的祖先不变，因为 `A_c-D_c-R_c` 未变 | 子节点边 `PENDING` | `F_c<a` 或版本冲突 |
+| `FREEZE(c)` | 边 `COMMITTED/ACTIVE`，收到可信挂起 | `F_c→Q_c`，`v_c++`；若有后代，必须在同一事务内级联冻结后代 `F→Q` | 祖先 `D/L` 不变 | 账户 `FROZEN`，边 `SUSPENDED` | 部分冻结成功、部分失败必须回滚 |
+| `EXPIRE(c)` | `epoch>expiry_c` 且可信 epoch | 同 `FREEZE`，并禁止新 `CONSUME`/`REDELEGATE` | 祖先 `D/L` 不变 | 边 `EXPIRED`，账户 `FROZEN` | epoch 不可信或版本冲突 |
+| `REVOKE(c)` | 父/凭证/Issuer 撤销生效 | 同 `FREEZE` | 祖先 `D/L` 不变 | 边 `REVOKED`，账户 `FROZEN` | 撤销未生效或版本冲突 |
+| `CLOSE_RECLAIM(c→p)` | 边 `EXPIRED/REVOKED`，`L_c=0`，`r=Q_c+F_c` | `Q_c-=r,F_c-=r,R_c+=r,v_c++`，账户 `CLOSED` | 父 `L_p-=r,F_p+=r,v_p++`；祖先不变 | 边 `CLOSED_RECLAIMED` | `L_c>0` 必须先递归回收后代 |
+| `REJECT_STALE` | 任一 expected version 不等于当前版本 | 无状态变化 | 无 | 记录审计拒绝事件 | 返回当前版本与原因码 |
+
+关键约束：
+
+1. `CONSUME` 的祖先传播必须在同一事务完成；禁止只更新子账户。
+2. `CLOSE_RECLAIM` 只允许自底向上；子账户仍有 `L_c>0` 时不得回收，否则会把后代额度从父节点重复拿走。
+3. `FREEZE/EXPIRE/REVOKE` 改变的是可消费性，不改变 `A-D-R`，所以祖先无需更新。
+4. `CLOSE_RECLAIM` 把 `L_p` 减少 `r` 而不是减少原始 `a`；已消费部分已经在 `D_p` 中，不能再次从父账户扣除。
+
+---
+
+## 5. 可手工复核的数值案例
+
+所有案例均以根节点 `A_root=100` 开始，且 `D_root` 表示整棵树累计消费。
+
+### 案例 1：一层分配，兄弟合计正好 100
 
 ```text
-父 Agent A：A_A = 100，U_A = 0，L_A = 0，F_A = 100，version = 7
-子 Agent B 请求 allocation = 80，expected_version = 7
-子 Agent C 请求 allocation = 80，expected_version = 7
+ROOT_INIT: A=100, D=0, L=0, Q=0, F=100, R=0
+RESERVE(B,80): root F=20,L=80; B A=80,Q=80,F=0
+RESERVE(C,20): root F=0,L=100; C A=20,Q=20,F=0
+COMMIT(B): B Q=0,F=80
+COMMIT(C): C Q=0,F=20
 ```
 
-若 B 和 C 各自读取版本 7 的旧状态，分别做局部检查 `80 <= 100`，都可能通过。若没有版本化原子更新，就会形成 160 的超额分配。
-
-### 4.2 本设计的处理
-
-Allocation Ledger 对父节点账户使用 `BEGIN IMMEDIATE` 或等价的 CAS 事务：
+校验：
 
 ```text
+root: 100 = D 0 + L(80+20)=100 + Q 0 + F 0 + R 0
+B:     80 = D 0 + L 0 + Q 0 + F 80 + R 0
+C:     20 = D 0 + L 0 + Q 0 + F 20 + R 0
+全局: 100 = D_root 0 + F_B 80 + F_C 20 + F_root 0
+```
+
+### 案例 2：B 消费 30
+
+```text
+CONSUME(B,30,op1):
+  B:      F 80→50, C=30, D=30
+  root:   D 0→30, L 100→70
+```
+
+校验：
+
+```text
+root: 100 = D 30 + L( B净剩 50 + C净剩 20 )=70 + F 0
+B:     80 = D 30 + L 0 + F 50
+C:     20 = D 0 + L 0 + F 20
+全局: 100 = D_root 30 + F_root 0 + F_B 50 + F_C 20
+```
+
+### 案例 3：B 继续委托 40 给 D，D 消费 10
+
+```text
+RESERVE(B→D,40):
+  B: F 50→10, L 0→40; D A=40,Q=40
+COMMIT(D):
+  D: Q 40→0, F 0→40
+CONSUME(D,10,op2):
+  D:      F 40→30, D=10
+  B:      D 30→40, L 40→30
+  root:   D 30→40, L 70→60
+```
+
+校验：
+
+```text
+root: 100 = D 40 + L( B净剩 40 + C净剩 20 )=60 + F 0
+B:     80 = D 40 + L( D净剩 30 ) + F 10
+D:     40 = D 10 + L 0 + F 30
+C:     20 = D 0 + F 20
+全局: 100 = D_root 40 + F_B 10 + F_D 30 + F_C 20
+```
+
+### 案例 4：C 撤销并回收 20
+
+```text
+REVOKE(C): C F 20→Q 20，祖先 D/L 不变
+CLOSE_RECLAIM(C→root):
+  C:   Q 20→0, R 0→20, status=CLOSED
+  root: L 60→40, F 0→20
+```
+
+校验：
+
+```text
+root: 100 = D 40 + L( B净剩 40 )=40 + F 20
+B:     80 = D 40 + L(D净剩 30) + F 10
+D:     40 = D 10 + F 30
+C:     20 = D 0 + R 20
+全局: 100 = D_root 40 + F_root 20 + F_B 10 + F_D 30
+```
+
+注意：回收的 20 只作为 `root.F=20` 计入一次；`C.R=20` 是溯源字段，不与 `root.F` 重复求和。
+
+### 案例 5：D 撤销回收 30，再由 B 回收 40
+
+```text
+REVOKE(D): D F 30→Q 30
+CLOSE_RECLAIM(D→B), r=30:
+  D: Q 30→0, R 0→30, CLOSED
+  B: L 30→0, F 10→40
+REVOKE(B): B F 40→Q 40
+CLOSE_RECLAIM(B→root), r=40:
+  B: Q 40→0, R 30→70, CLOSED
+  root: L 40→0, F 20→60
+```
+
+校验：
+
+```text
+root: 100 = D 40 + L 0 + F 60
+B:     80 = D 40 + R 40
+D:     40 = D 10 + R 30
+C:     20 = R 20
+全局: 100 = D_root 40 + F_root 60
+```
+
+三层委托、两次消费、三次回收后，账本仍能回答：40 被消费，60 回到根节点可再用，子节点中的 `R` 只说明其原始额度流向。
+
+### 案例 6：B 已消费 30，A 回收剩余额时的并发
+
+初始态：
+
+```text
+A(root): A=100, D=30, L=70, F=0
+B:       A=100, D=30, L=0,  Q=0, F=70, status=ACTIVE→FROZEN
+r = B.Q + B.F = 70
+```
+
+两种合法交错：
+
+| 交错 | 先提交者 | 结果 | 另一请求 |
+|---|---|---|---|
+| R1 回收先 | `CLOSE_RECLAIM(B→A,70)` | `A: L=0,F=70`；`B: R=70,F=0,CLOSED` | B 的 `CONSUME(20)` 因 `status=CLOSED`、`F=0` 或版本冲突拒绝 |
+| R1 消费先 | `CONSUME(B,20,op2)` | `B: F=50,D=50`；`A: D=50,L=50` | A 的 `CLOSE_RECLAIM(70)` 因 B 版本冲突拒绝；刷新后只能回收 `r=50` |
+
+R1 消费先的最终态：
+
+```text
+A(root): A=100, D=50, L=0, F=50
+B:       A=100, D=50, R=50, CLOSED
+全局: 100 = D_root 50 + F_root 50
+```
+
+不存在“消费 20 后又回收 70”的状态，因为两个事务竞争同一账户版本与同一余额。
+
+---
+
+## 6. 100 / 80 / 80 并发反例复核
+
+### 6.1 场景
+
+```text
+A(root): A=100, D=0, L=0, F=100, v=7
+B 请求 RESERVE 80，expected_version=7
+C 请求 RESERVE 80，expected_version=7
+```
+
+若 B、C 各自只做局部检查 `80 <= F_at_v7=100` 并各自本地通过，就会形成 160 的超额分配。
+
+### 6.2 正确时序
+
+| 步骤 | B 请求 | C 请求 | Ledger 状态 |
+|---|---|---|---|
+| 1 | 读 v=7,F=100 | 读 v=7,F=100 | `v=7,F=100,L=0,D=0` |
+| 2 | 提交 `RESERVE(B,80,expected=7)` | — | `v=8,F=20,L=80,D=0`；B `PENDING` |
+| 3 | — | 提交 `RESERVE(C,80,expected=7)` | CAS 失败：`REJECT_STATE` 版本冲突 |
+| 4 | — | 刷新到 v=8，读 F=20 | `20 < 80`，拒绝 `REJECT_STATE` |
+| 5 | 可选：C 改为 20 并用 expected=8 | — | `v=9,F=0,L=100` |
+
+即使 C 的局部 proof 声称“在 v=7 下 80 ≤ 100”，执行门禁也必须检查 `state_commit`/`state_version` 是否为当前值；stale proof 不能覆盖 v=8 的事实。
+
+### 6.3 必须同时具备的条件
+
+1. 请求携带 `expected_parent_version` 与 `allocation_state_commit`；
+2. 状态服务原子检查版本、`status=ACTIVE` 与 `F >= amount`；
+3. 账户更新、子账户创建/扩展和事件追加在同一事务中完成；
+4. 冲突返回明确 `REJECT_STATE` 和当前版本，调用方必须刷新后重新评估；
+5. proof 绑定 `allocation_state_commit`，不能只绑定一个可重放的旧余额。
+
+---
+
+## 7. Allocation Ledger 数据模型
+
+### 7.1 账户表
+
+```sql
+CREATE TABLE allocation_accounts (
+  allocation_id        TEXT PRIMARY KEY,
+  parent_allocation_id TEXT,
+  root_allocation_id   TEXT NOT NULL,
+  agent_id_commit      TEXT,
+  credential_commit    TEXT,
+  A                    INTEGER NOT NULL CHECK (A >= 0),
+  C                    INTEGER NOT NULL DEFAULT 0 CHECK (C >= 0),
+  D                    INTEGER NOT NULL DEFAULT 0 CHECK (D >= 0),
+  L                    INTEGER NOT NULL DEFAULT 0 CHECK (L >= 0),
+  Q                    INTEGER NOT NULL DEFAULT 0 CHECK (Q >= 0),
+  F                    INTEGER NOT NULL DEFAULT 0 CHECK (F >= 0),
+  R                    INTEGER NOT NULL DEFAULT 0 CHECK (R >= 0),
+  version              INTEGER NOT NULL CHECK (version >= 1),
+  epoch                INTEGER NOT NULL,
+  status               TEXT NOT NULL, -- ACTIVE/FROZEN/CLOSED
+  state_commit         TEXT NOT NULL,
+  CHECK (A = D + L + Q + F + R)
+);
+```
+
+约束：
+
+- 根账户 `parent_allocation_id = NULL`，`R=0`；
+- 只有 `status=ACTIVE` 的账户可以 `CONSUME` 或 `RESERVE`；
+- `FROZEN` 账户只能进入 `CLOSE_RECLAIM`；
+- `CLOSED` 账户必须 `L=0,Q=0,F=0` 且 `A=D+R`；
+- `state_commit` 覆盖本节 §2.1 列出的全部字段。
+
+### 7.2 分配边表
+
+```sql
+CREATE TABLE allocation_edges (
+  edge_id              TEXT PRIMARY KEY,
+  parent_allocation_id TEXT NOT NULL,
+  child_allocation_id  TEXT NOT NULL,
+  original_amount      INTEGER NOT NULL CHECK (original_amount > 0),
+  status               TEXT NOT NULL, -- PENDING/COMMITTED/ACTIVE/SUSPENDED/EXPIRED/REVOKED/CLOSED_RECLAIMED
+  expected_version     INTEGER NOT NULL,
+  closed_version       INTEGER,
+  credential_commit    TEXT NOT NULL,
+  delegation_commit    TEXT NOT NULL,
+  created_epoch        INTEGER NOT NULL,
+  closed_epoch         INTEGER
+);
+
+CREATE VIEW active_edge_residual AS
+SELECT e.edge_id,
+       e.child_allocation_id,
+       c.A - c.D - c.R AS residual,
+       e.status
+FROM allocation_edges e
+JOIN allocation_accounts c ON c.allocation_id = e.child_allocation_id
+WHERE e.status <> 'CLOSED_RECLAIMED';
+```
+
+`L_parent` 必须等于 `active_edge_residual` 中父子关系匹配的 residual 之和。
+
+### 7.3 消费记录表
+
+```sql
+CREATE TABLE consumption_records (
+  consumption_id   TEXT PRIMARY KEY,
+  allocation_id    TEXT NOT NULL,
+  operation_id     TEXT NOT NULL UNIQUE,
+  amount           INTEGER NOT NULL CHECK (amount > 0),
+  account_version  INTEGER NOT NULL,
+  event_id         TEXT NOT NULL UNIQUE,
+  credential_commit TEXT NOT NULL,
+  request_commit   TEXT NOT NULL,
+  created_epoch    INTEGER NOT NULL
+);
+```
+
+`operation_id` 唯一约束防止同一操作重复消费。`consumption_id` 必须进入 Receipt/Journal 的绑定字段，但 Receipt 仍不是外部执行真实性证明。
+
+### 7.4 事件表
+
+```sql
+CREATE TABLE allocation_events (
+  event_id             TEXT PRIMARY KEY,
+  event_type           TEXT NOT NULL, -- ROOT_INIT/RESERVE/COMMIT/CANCEL_PENDING/
+                                      -- CONSUME/REDELEGATE/FREEZE/EXPIRE/REVOKE/
+                                      -- CLOSE_RECLAIM/REJECT_STALE
+  affected_accounts    TEXT NOT NULL, -- canonical JSON array
+  amount               INTEGER NOT NULL CHECK (amount >= 0),
+  expected_versions    TEXT NOT NULL, -- canonical JSON map
+  new_versions         TEXT NOT NULL,
+  before_commits       TEXT NOT NULL,
+  after_commits        TEXT NOT NULL,
+  consumption_id       TEXT,
+  operation_id         TEXT,
+  credential_commit    TEXT,
+  reason_code          TEXT,
+  epoch                INTEGER NOT NULL,
+  prev_event_digest    TEXT NOT NULL,
+  event_digest         TEXT NOT NULL,
+  ledger_signature     TEXT NOT NULL
+);
+```
+
+事件链只提供可重放审计，不提供并发顺序保证；顺序由事务与版本 CAS 决定。
+
+### 7.5 祖先索引
+
+```sql
+CREATE TABLE allocation_closure (
+  ancestor_id   TEXT NOT NULL,
+  descendant_id TEXT NOT NULL,
+  depth         INTEGER NOT NULL CHECK (depth >= 0),
+  PRIMARY KEY (ancestor_id, descendant_id)
+);
+```
+
+`CONSUME` 的祖先传播使用 `allocation_closure` 获取全部 ancestor；深度任意时不依赖硬编码三层。
+
+---
+
+## 8. CAS 与事务约束修正
+
+### 8.1 原 SQL 的问题
+
+原分配 CAS：
+
+```sql
 UPDATE allocation_accounts
 SET F = F - :amount, L = L + :amount, version = version + 1
 WHERE allocation_id = :parent AND version = :expected_version
 ```
 
-并要求 `rowcount/changed == 1`，否则拒绝。
+问题：
 
-时序：
+- 没有显式 `F >= :amount`，余额不足只能依赖调用方先读后算；
+- 没有约束 `status`，`FROZEN` 账户也可能被更新；
+- 没有把子账户创建与事件追加写入同一事务；
+- 消费与回收没有对应的版本/余额条件。
 
-| 步骤 | B 请求 | C 请求 | Ledger 状态 |
-|---|---|---|---|
-| 1 | 读取 v=7，F=100 | 读取 v=7，F=100 | v=7，F=100 |
-| 2 | 提交 RESERVE(B,80,expected=7) | — | v=8，F=20，L=80，B=COMMITTED |
-| 3 | — | 提交 RESERVE(C,80,expected=7) | CAS 失败：`REJECT_STATE` 版本冲突 |
-| 4 | — | 重新读取 v=8，F=20 | 20 < 80，拒绝 `REJECT_STATE` |
-| 5 | 可选：C 改为 20 并使用 expected=8 | — | v=9，F=0，L=100 |
+### 8.2 修正后的分配 CAS
 
-最终分配总额最多 100，不会是 160。若 C 的 proof 仍然基于 v=7，即使证明“80 ≤ 100 at v=7”也无效，因为执行门禁会检查 `state_version` 是否为当前版本并拒绝 stale proof。
+```sql
+BEGIN IMMEDIATE;
 
-### 4.3 必须同时具备的条件
+UPDATE allocation_accounts
+SET F = F - :amount,
+    L = L + :amount,
+    version = version + 1,
+    state_commit = :new_parent_commit
+WHERE allocation_id = :parent
+  AND version = :expected_parent_version
+  AND status = 'ACTIVE'
+  AND F >= :amount;
 
-1. 请求携带 `expected_parent_version`；
-2. 状态服务原子检查 version 与 `F >= amount`；
-3. 更新时把 version 推进，并把分配事件写入同一事务；
-4. 冲突请求返回明确 `REJECT_STATE` 和当前版本，调用方必须刷新后重新评估；
-5. 证明中绑定 `allocation_state_commit` 或 `state_version`，使 stale proof 不能自动适配新状态。
+-- 必须检查 changed == 1；否则 ROLLBACK 并返回 REJECT_STATE。
 
-缺少任一条都不能声称解决并发超额分配。
+INSERT INTO allocation_accounts (
+  allocation_id, parent_allocation_id, root_allocation_id,
+  agent_id_commit, credential_commit,
+  A, C, D, L, Q, F, R, version, epoch, status, state_commit
+) VALUES (
+  :child, :parent, :root,
+  :child_agent_commit, :credential_commit,
+  :amount, 0, 0, 0, :amount, 0, 0, 1, :epoch, 'PENDING', :child_pending_commit
+);
 
----
+INSERT INTO allocation_edges (...) VALUES (...);
+INSERT INTO allocation_events (...) VALUES (...);
 
-## 5. 机制比较与选择
-
-| 方案 | 实际优点 | 限制 | 本阶段判断 |
-|---|---|---|---|
-| 中心化原子分配服务 | 语义直接；可复用现有 SQLite `BEGIN IMMEDIATE` 与主键唯一约束；容易审计 | 单点可用性与信任；多服务扩展复杂 | **作为基础层选择** |
-| 版本号 CAS / 乐观并发 | 适合多请求竞争；冲突可检测；与 D11.3 `cas_commit` 同构 | 调用方必须处理冲突和重试；stale proof 需显式拒绝 | **与中心化服务组合选择** |
-| 追加式 Allocation Ledger | 历史分配可重放；事件链可审计 | 仅追加本身不阻止并发写入；需要 CAS/锁保证顺序 | **作为审计层选择** |
-| 承诺状态 + ZKP | 可隐藏具体额度/路径；可证明局部守恒关系 | 不提供当前版本、原子写入或新鲜度；仍需状态服务 | 作为隐私扩展，不作为并发解决方案 |
-| 两阶段预留 + TTL | 可处理跨服务协调；超时可回收 | 实现复杂；悬挂预留与时钟依赖带来新状态 | P2.5.1-B 评估，不进入最小版 |
-| 分布式共识 / 工具端 fencing | 可扩展到多状态服务或执行资源 | 当前仓库未实现；复杂度高 | 未来路线，不选入最小版 |
-
-最终最小设计不是五选一，而是分层组合：
-
-```text
-原子服务（顺序与互斥）
-  + 版本 CAS（拒绝 stale 更新）
-  + Allocation Ledger（历史可审计）
-  + ZKP 承诺绑定（局部关系可验证）
+COMMIT;
 ```
 
+`AND F >= :amount` 是必须的，不可只靠版本 CAS。
+
+### 8.3 修正后的消费 CAS
+
+```sql
+BEGIN IMMEDIATE;
+
+UPDATE allocation_accounts
+SET F = F - :amount,
+    C = C + :amount,
+    D = D + :amount,
+    version = version + 1,
+    state_commit = :new_consumer_commit
+WHERE allocation_id = :consumer
+  AND version = :expected_consumer_version
+  AND status = 'ACTIVE'
+  AND F >= :amount;
+
+-- changed == 1，否则 ROLLBACK。
+
+-- 对每个 ancestor_id 按 depth 从近到远执行：
+UPDATE allocation_accounts
+SET D = D + :amount,
+    L = L - :amount,
+    version = version + 1,
+    state_commit = :new_ancestor_commit
+WHERE allocation_id = :ancestor
+  AND version = :expected_ancestor_version
+  AND L >= :amount;
+
+-- 每个 ancestor 的 changed 都必须为 1。
+
+INSERT INTO consumption_records (...) VALUES (...);
+INSERT INTO allocation_events (...) VALUES (...);
+
+COMMIT;
+```
+
+注意：祖先账户扣的是 `L`，条件为 `AND L >= :amount`；消费账户扣的是 `F`，条件为 `AND F >= :amount`。二者不能混用。
+
+### 8.4 修正后的回收 CAS
+
+```sql
+BEGIN IMMEDIATE;
+
+-- 先冻结可消费余额，防止冻结与消费交错。
+UPDATE allocation_accounts
+SET F = 0,
+    Q = Q + F,
+    version = version + 1,
+    state_commit = :new_frozen_commit
+WHERE allocation_id = :child
+  AND version = :expected_child_version
+  AND status = 'ACTIVE'
+  AND F >= 0;
+
+UPDATE allocation_accounts
+SET L = L - :r,
+    F = F + :r,
+    version = version + 1,
+    state_commit = :new_parent_commit
+WHERE allocation_id = :parent
+  AND version = :expected_parent_version
+  AND status = 'ACTIVE'
+  AND L >= :r;
+
+UPDATE allocation_accounts
+SET Q = Q - :r,
+    R = R + :r,
+    version = version + 1,
+    status = 'CLOSED',
+    state_commit = :new_child_commit
+WHERE allocation_id = :child
+  AND version = :frozen_child_version
+  AND status = 'FROZEN'
+  AND Q >= :r;
+
+INSERT INTO allocation_events (...) VALUES (...);
+COMMIT;
+```
+
+若回收来自 `PENDING`，`r=amount`；若来自已消费账户，`r=A_child-D_child-R_child` 且要求 `L_child=0`。从 `F` 扣减时必须写 `AND F >= :amount`；从 `Q` 回收时必须写 `AND Q >= :r`。所有 UPDATE 均检查 `changed == 1`。
+
+### 8.5 事务通用门禁
+
+1. 同一事务覆盖账户更新、子账户创建/关闭、边状态、消费记录、事件追加；
+2. 所有 expected version 必须一次校验，任一失败整体回滚；
+3. `operation_id`、`consumption_id`、`event_id`、`edge_id` 均使用唯一约束；
+4. 冲突重试必须重读 `state_commit` 并重新生成或失效旧 proof；
+5. 事件签名不能替代 CAS；CAS 也不能替代事件链审计。
+
 ---
 
-## 6. 谁维护状态、怎样验证历史
-
-### 6.1 状态维护者
-
-- 由可信 Allocation Ledger Service 维护 `AllocationAccount` 与事件链；
-- 当前仓库没有 Allocation Ledger；可参考但不得直接冒充复用：
-  - `src/online_budget/coordinator.py:410-500`：D10 消费路径以 `BEGIN IMMEDIATE`、quota 检查和 CAS 式 `used_count` 更新提交；
-  - `experiments/d11_3_c_coordinator/src/state_store.rs:610-666`：`cas_commit` 比较 `C_old`、检查 nullifier、版本 `checked_add(1)`、条件 UPDATE 并校验 `changed == 1`；
-  - `src/online_budget/execution_store.py:31-35,92-138`：`operation_id` 主键与内容敏感冲突检测。
-- 这些机制证明“当前代码库具备可借鉴的并发控制原语”，但不证明“多 Agent 分配已经实现”。
-
-### 6.2 历史验证
-
-独立审计者可以：
-
-1. 从 genesis 事件开始重放 `AllocationEvent`；
-2. 验证 `prev_event_digest` 链与 `ledger_signature`；
-3. 验证每个事件的 `expected_parent_version` 与重放出的当前版本一致；
-4. 验证 `A = U + L + F` 不变量；
-5. 验证每条 `CONSUME` 关联的 `operation_id` 唯一且对应 Receipt/Journal 记录存在。
-
-没有外部单调锚点时，管理员级数据库与密钥联合回滚仍无法检测；当前 E0 明确不提供抗回滚保证，见 `docs/E0_TRUST_ASSUMPTIONS_FREEZE.md:303-311`。外部 checkpoint 是未来增强，不在本阶段声称具备。
-
----
-
-## 7. ZKP 与状态服务的责任边界
+## 9. ZKP 与状态服务的责任边界
 
 | 责任 | ZKP 可承担 | 状态服务必须承担 |
 |---|---|---|
-| Scope 四维非扩张 | 是，约束集合承诺/位向量关系 | 否 |
-| 深度/expiry/policy/cost cap 转换 | 是，约束字段关系 | 提供可信 epoch 与撤销状态 |
-| 委托凭证承诺一致性 | 是，约束 `credential_commit` 与字段 | 验签父签名与 Issuer attestation |
-| `sum(child_allocations) <= parent_available_at_version` | 可证明局部关系相对于某个承诺状态成立 | 证明该 version 是当前版本，并原子写入 |
+| Scope 四维非扩张 | 是 | 否 |
+| DelegationState 深度/expiry/policy/cost cap 转换 | 是 | 提供可信 epoch 与撤销状态 |
+| 凭据承诺一致性 | 是 | 验签父签名与 Issuer attestation |
+| 相对于某 `state_commit` 的 `Σ child_allocations <= F_parent` | 是 | 证明该 commit 为当前值并原子写入 |
+| 子树消费传播 `D/L` | 可证明给定两个 commit 之间的局部更新关系 | 必须原子执行祖先传播与版本推进 |
 | 并发冲突处理 | 否 | 是，CAS / 锁 / 冲突响应 |
-| nullifier 唯一消费 | 可证明 witness 中 nullifier 与请求绑定 | 在共享状态中原子登记；当前仅本地边界 |
-| 历史分配记录 | 可证明某事件摘要被绑定 | 维护追加式 ledger 与签名链 |
-| 执行真实性 | 否 | 也不由 Journal/Receipt 证明 |
+| `F >= amount` 余额充足 | 可证明相对于承诺状态成立 | 必须在 UPDATE 中显式检查 |
+| 撤销/过期后可消费性 | 可证明字段关系 | 提供可信 epoch 与状态发布 |
+| 历史分配/消费/回收可重放 | 可证明事件摘要被绑定 | 维护追加事件链与签名 |
+| 外部工具执行真实性 | 否 | 否，Receipt 也不是执行证明 |
+
+不得把“证明通过”表述为“当前账本状态正确”；不得把 Allocation Ledger 原子性归因于 ZKP。
 
 ---
 
-## 8. 错误与重试策略
+## 10. 审计复核：如何回答每一单位预算去了哪里
 
-| 错误 | 触发 | 处理 |
-|---|---|---|
-| `REJECT_RELATION` | Scope/深度/状态转换不满足 | 不重试，修改委托语义后重新签发 |
-| `REJECT_BINDING` | credential/task/allocation 承诺不匹配 | 不重试，重新构建请求 |
-| `REJECT_TRUST` | 父签名、Issuer attestation、PoP 验签失败 | 不重试，进入审计 |
-| `REJECT_STATE` | version 冲突、预算不足、过期/撤销/已回收 | 刷新状态；仅预算不足或版本冲突可重新评估 |
-| `INCONCLUSIVE` | epoch/状态服务不可得或链不可验证 | 停止执行，等待可信服务恢复 |
+独立审计者按以下顺序重放：
+
+1. 从 `ROOT_INIT` 找到初始 `A_root`；
+2. 按 `event_id`/`prev_event_digest` 顺序重放所有 `AllocationEvent`；
+3. 每个事件验证所有 expected version 与重放出的当前版本一致；
+4. 每步验证受影响账户满足 `A = D + L + Q + F + R`；
+5. 每个 `CONSUME` 验证 `operation_id` 唯一、`consumption_id` 存在且祖先传播完整；
+6. 每个 `CLOSE_RECLAIM` 验证子账户 `L=0` 且 `r=A-D-R`；
+7. 全局验证：
+   ```text
+   A_root = D_root + Σ_v (F_v + Q_v)
+   ```
+   且 `R_v` 只作为祖先 `F` 的来源，不重复计入；
+8. 对任意 `allocation_id`，输出其原始 `A`、自身/后代消费 `D`、仍在外层子树的净额 `L`、冻结 `Q`、自由 `F`、已回收 `R`。
+
+若以上任一步失败，账本不得被称为“层级守恒”。
 
 ---
 
-## 9. 待 P2.5.1-B 明确
+## 11. 待 P2.5.1-B 明确
 
-1. `AllocationAccount` 的精确字段编码与 `state_commit` 域分隔；
-2. 单一父账户 CAS 与多账户 joint lock 的 schema；
-3. `PENDING` 的 TTL、超时释放与幂等键；
-4. 事件链签名密钥与 checkpoint 策略；
-5. 证明中公开 `state_version` 还是 `state_commit`，以及隐私代价；
-6. 与 O2 nullifier 本地消费的组合顺序；
-7. 冲突重试是否重新生成 proof，以及 stale proof 的失效标记；
-8. 撤销/回收与已提交 Journal 事件的对账规则。
+1. `state_commit`/`allocation_state_commit` 的 Poseidon 域分隔与字段顺序；
+2. `D`/`L` 祖先传播的电路内可证明粒度：全路径承诺还是增量证明；
+3. `Q` 与 `R` 是否需要独立公开承诺以平衡隐私与审计；
+4. `allocation_closure` 的维护责任与深度上限；
+5. `operation_id`、`consumption_id`、Receipt、Journal 事件的精确绑定字段；
+6. 冻结级联在多父 Joint Action 扩展下的语义；
+7. 事件链 checkpoint 与抗回滚策略；当前 E0 仍不提供抗回滚全局防重放。
+
+---
+
+## 12. 本阶段结论
+
+```text
+P2_5_1_A_1_BUDGET_MODEL = CORRECTED (design only)
+
+成立范围：
+- 任意深度账户树；
+- 分配、COMMIT、消费、再委托、冻结、过期、撤销、回收；
+- B/C 并发分配与“B 已消费 30 / A 回收剩余”并发冲突；
+- 手工可复核的账本不变量与审计重放。
+
+不声称：
+- 已实现 Allocation Ledger；
+- 已实现电路或状态服务事务；
+- ZKP 提供当前版本、原子性、全局防重放或外部执行真实性；
+- 方案三单位级 provenance 已被采用；
+- 形式化 soundness/ZK/匿名性或性能结论。
+```

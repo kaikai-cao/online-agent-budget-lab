@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 阶段 | P2.5.1-A — 最小多 Agent 授权关系与信任边界设计 |
-| 基线 | `f4c795a37d30abf99b4efd18171dbca77f879667` |
+| 阶段 | P2.5.1-A / A.1 预算层级守恒修正 |
+| 基线 | P2.5.1-A: `f4c795a37d30abf99b4efd18171dbca77f879667`；A.1: `11f09acbc695f63a360c45425790b31b846cd0b` |
 | 状态 | 研究设计，未实现电路、协议或业务代码 |
 | 主题 | Joint Action 与 Partitioned Subtask 的形式化定义与差异 |
 
@@ -74,7 +74,7 @@ single_op_cost ≤ min(single_op_cost_cap_i)
 
 两种可选模式：
 
-1. **单一付款方**：`P` 中指定一个 Agent 承担全部成本；其余参与者只做权限批准。需证明付款方 allocation 足够，且该付款方在 `P` 中。
+1. **单一付款方**：`P` 中指定一个 Agent 承担全部成本；其余参与者只做权限批准。需证明付款方当前 `F` 足够、绑定 `allocation_state_commit`，且该付款方在 `P` 中。
 2. **多方分摊**：每个参与者或指定子集各自锁定份额；所有锁必须在同一 Allocation Ledger 事务中成功，任一失败全部回滚。
 
 最小实现不支持多方分摊；保留 `participant_set`、批准摘要集合和 `allocation_lock_set` 作为扩展接口。
@@ -151,17 +151,17 @@ decomposition_commit 绑定 τ 与 assignment f
 ### 2.3 预算约束
 
 ```text
-Σ allocation(sub_k) <= F_parent_at_version
+Σ allocation(sub_k) <= F_parent_at_state_commit
 ```
 
 每个子任务执行时：
 
 ```text
 cost(sub_k) <= single_op_cost_cap_{f(k)}
-cost(sub_k) <= allocation(sub_k) 的可用余额
+cost(sub_k) <= F_{f(k)}
 ```
 
-子任务的实际消费记录在各自子节点账户；父节点只负责分配守恒，不为所有子任务的并发消费提供隐式原子性。
+子任务的实际消费在对应子账户扣 `F`、增 `C/D`，并沿所有祖先同步 `D += cost`、`L -= cost`；父节点净 lien 因此减少，但父节点不为并发消费提供隐式原子性。撤销/过期后的回收必须自底向上，见 `BUDGET_ALLOCATION_AND_CONCURRENCY.md`。
 
 ### 2.4 证明关系
 
@@ -199,7 +199,7 @@ Partitioned Subtask 的新关系需要证明：
 | 批准 | 所有参与者批准同一动作 | 父凭证 + 子凭证 + 子任务分配绑定 |
 | PoP | 每个参与者/执行者都需要 | 每个实际执行子任务的 Agent 需要 |
 | 成本 | 单次成本取 cap 最小值；分摊需多账户锁 | 各子任务分别受 cap 与 allocation 约束 |
-| 预算 | 多账户原子锁或单一付款方 | 兄弟分配总和 ≤ 父剩余预算 |
+| 预算 | 多账户原子锁或单一付款方 `F` | 兄弟分配总和 ≤ 父 `F`；消费沿祖先传播 `D/L`，回收自底向上 |
 | 证明重点 | 交集 + 完整参与者集合 + 批准摘要 | 分解覆盖 + 角色匹配 + 子任务绑定 |
 | 主要串谋风险 | 替换参与者/任务、cap 相加 | 互换角色、兄弟超额分配 |
 | 当前实现契合度 | 低：需要多方批准与多账户锁 | 高：契合委托树与单 Agent 执行链 |
@@ -214,7 +214,7 @@ Partitioned Subtask 的新关系需要证明：
 
 1. 它与 R1 的树形委托模型、Scope 非扩张、DelegationState 转换天然一致；
 2. 每个子任务沿用现有 `operation_id`、`binding_digest`、`ExecutorAuthorization` 和 Receipt/Journal 的单次执行模式；
-3. 预算守恒可落到父节点的兄弟分配约束和版本化 CAS；
+3. 预算守恒落到父节点的兄弟分配约束、版本化 CAS、消费时祖先 `D/L` 传播和自底向上回收；
 4. 参与者 PoP 是单主体检查，不需要多方批准签名聚合或多账户锁；
 5. 避免为了 Joint Action 提前引入复杂电路与跨服务事务。
 
@@ -239,6 +239,7 @@ multi_party_allocation_lock_commit
 | “每个 Agent 合法，所以组合合法” | Joint 需交集；Partition 需完整分解与角色匹配；串通场景不能假设组合自动合法 |
 | “总预算等于各 cap 之和” | `single_op_cost_cap` 是单次上限；预算守恒由 allocation ledger 与 State.used 决定 |
 | “子任务都成功所以整体原子成功” | 当前 Journal/ExecutionStore 不提供跨库原子性，只能记录事件与证据 |
+| “子节点消费不影响父节点账本” | 消费必须沿祖先传播 `D/L`；父节点净 lien 减少，消费归属不丢失 |
 | “Joint 与 Partition 都是权限交集” | 只有 Joint 用交集；Partition 用子任务级 Scope 覆盖与 decomposition 绑定 |
 
 ---
