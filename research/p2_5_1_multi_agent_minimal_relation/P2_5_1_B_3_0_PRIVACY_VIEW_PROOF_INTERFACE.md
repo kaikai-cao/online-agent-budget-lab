@@ -18,7 +18,15 @@
 >
 > 不新增其他文件，不修改 B.1、B.2.2.1、`CANON-B22-V1` 或任何实现代码。
 >
-> 最终状态：`P2_5_1_B_3_0 = READY_FOR_INDEPENDENT_REVIEW`（已包含 B.3.0.1 窄范围修正）
+> B.3.0.2 修正基线：`1be3257835cff583c54b401a1300316fe0c54f37`
+>
+> B.3.0.2 分支：`p2-5-1-b-3-0-2-path-edge-membership-binding`
+>
+> B.3.0.2 worktree：`D:\Research\online-agent-budget-lab-p2-5-1-b-3-0-2-path-edge-membership-binding`
+>
+> B.3.0.2 修改范围：仅更新同一文档，补充路径边成员索引、全字段相等、同源边数组与 E1–E8 设计级负例。
+>
+> 最终状态：`P2_5_1_B_3_0_2 = READY_FOR_INDEPENDENT_REVIEW`（B.3.0 继续等待独立审查）
 
 ---
 
@@ -44,7 +52,8 @@
 | B3-F7 | 关系范围 | 单个 `CONSUME(v,x)` 的局部状态转换；不覆盖历史账本正确性、新鲜度、抗回滚、原子提交 |
 | B3-F8 | 隐私结论 | 只冻结“字段不直接披露（witness-only）”的接口策略；不宣称零知识、匿名性、不可推断性或抗关联性 |
 | B3-F9 | 两类摘要 | `message_digest` 为 32 字节 SHA-256 摘要，仅用于 Ed25519 签名；`anchor_digest` 为 `Fr::from_le_bytes_mod_order(SHA256(anchor_preimage))`；两者均为 Host-only，不进入 `x_pub` 或 `w_priv` |
-| B3-F10 | 路径边绑定 | 路径中的父子边必须复用父账户已承诺 `edge_set` 中的同一条边记录；不得存在与 `edge_set_commit` 分离的第二套边 witness |
+| B3-F10 | 路径边绑定 | 路径中的父子边必须来自父账户参与 `edge_set_commit` 重算的完整 `edge_set`；不得存在与 `edge_set_commit` 分离的第二套边 witness |
+| B3-F11 | 路径边成员关系 | 对每条路径边冻结成员索引 `j_i`、`0 <= j_i < count`、全字段逐项相等与 one-hot 选择器约束；成员关系必须使用 `Cmt-2` 重算 `edge_set_commit` 的同一份边数组 |
 
 关键判断：
 
@@ -327,9 +336,18 @@ leaf_i = H_leaf(...)
 Updates = { (key_i, old_leaf_i, new_leaf_i,
              old_asc_i, new_asc_i,
              old_version_i, new_version_i) | u_i ∈ P }
+
+对 i = 1..h：
+  ES_{i-1} = 父账户 u_{i-1} 的完整规范子边数组，长度 m_{i-1} = count
+  e_j = (edge_id_j, parent_id_j, child_id_j, status_j, version_j,
+         closed_present_j, closed_version_j), j = 0..m_{i-1}-1
+  j_i = 路径边 edge_record_i 在 ES_{i-1} 中的成员索引 witness
+  sel_{i,j} = one-hot 成员选择器，sel_{i,j}=1 当且仅当 j = j_i
 ```
 
 `x_pub` 是 Groth16 公开输入；`w_priv` 是证明者私有 witness；`Host-only` 表示宿主验证器可见并在电路外处理，不进入 Groth16 proof 的 witness 或公开输入。
+
+边记录符号说明：B.1 的 `edge_set_commit_i` 在 Poseidon 输入中把父账户 `parent_id` 作为整个边数组的一个字段，而不是在每条边元组中重复编码。B.3.0.2 的逻辑记录 `e_j = (... parent_id_j ...)` 中的 `parent_id_j` 等式，绑定对象是该数组的 B.1 父账户字段与路径父账户 `ID_Fr(u_{i-1})`。这是接口描述，不修改 B.1 编码。
 
 ### 3.2 全局与锚点字段
 
@@ -380,8 +398,10 @@ Updates = { (key_i, old_leaf_i, new_leaf_i,
 | `Q_i` | B.1/A.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 采用方案 A；仍进入 B.1 15 输入承诺 |
 | `R_i` | B.1/A.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 采用方案 A；仍进入 B.1 15 输入承诺 |
 | `version_i` / `epoch_i` / `status_i` | B.1 | `u64` / enum | 否 | 是 | 否 | 不直接公开 | 不适用 | B.1 承诺分量；状态枚举不得未知接受 |
-| 父/子边与完整子边数组 | B.1/B.2.1 | 数组 | 否 | 是 | 否 | 不直接公开 | 不适用 | `edge_set_commit_i` 重算需要；不公开拓扑全貌 |
-| 路径边记录 `edge_record_i` | B.1/B.2.1/B.3.0.1 | 元组：`edge_id`, `parent_id`, `child_id`, `status`, `version`, `closed_present`, `closed_version` | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须是父账户 `edge_set` 中参与 `edge_set_commit` 重算的同一条记录，不得另设独立边 witness |
+| `ES_{i-1}^old` / `ES_{i-1}^new` | B.1/B.2/B.3.0.2 | 完整规范边数组，长度 `m_{i-1}=count`，按 `edge_id` UTF-8 字节升序、无重复 | 否 | 是 | 否 | 不直接公开 | 不适用 | 唯一一份边数组；同时供 `Cmt-2` 重算 `edge_set_commit` 与 `PathRelation` 成员关系使用；`CONSUME` 下新旧数组逐字段相等 |
+| 路径边记录 `edge_record_i` | B.1/B.2.1/B.3.0.1/B.3.0.2 | 逻辑元组：`edge_id`, `parent_id`, `child_id`, `status`, `version`, `closed_present`, `closed_version` | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须通过 `j_i` 与全字段相等约束证明是 `ES_{i-1}` 的元素，不得另设独立边 witness |
+| 成员索引 `j_i` | B.3.0.2 | 整数；电路内 limb/range 检查 | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须满足 `0 <= j_i < m_{i-1}`；不是宿主未约束数组下标 |
+| 成员选择器 `sel_{i,j}` / `is_real_j` | B.3.0.2 | bool；one-hot 与真实行标记 | 否 | 是 | 否 | 不直接公开 | 不适用 | `sel_{i,j}=1` 当且仅当 `j=j_i`；`sel_{i,j} <= is_real_j`；padding 行不得被选中 |
 | `x` 消费金额 | B.2.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 隐私策略冻结为私有；仍受范围和下界约束 |
 | SMT 路径节点与 sibling 哈希 | B.2.2 | `Fr` 数组 | 否 | 是 | 否 | 不直接公开 | 不适用 | 私有 membership / batch update witness |
 | 空子树哈希 `E_d` | B.2.2.1 | 规范常量 | 否 | 作为常量检查 | 否 | 无 | 不适用 | 深度标签固定为 `H_node(d,...)` |
@@ -528,7 +548,10 @@ w_priv = (
   old/new state_commit_i,
   old/new edge_set_commit_i,
   old/new allocation_state_commit_i,
-  parent/child edges and full child edge arrays,
+  ES_{i-1}^old / ES_{i-1}^new (same canonical edge array reused by Cmt-2 and PathRelation),
+  edge_record_i for i = 1..h,
+  membership index j_i,
+  one-hot selectors sel_{i,j} and real-row flags is_real_j,
   old/new leaf_i,
   SMT old/new subtree witnesses and sibling hashes,
   canonical empty subtree constants E_d,
@@ -553,12 +576,14 @@ update_commit_witness == x_pub.update_commit
 
 这是本阶段解决“签名摘要 ≠ 自动等于电路更新集合”的核心闭合点。
 
+边数组 witness 纪律：对每个父账户状态版本只允许一份 `ES_{i-1}^old` / `ES_{i-1}^new`。`Cmt-2` 与 `PathRelation` 必须引用同一对象；不得为承诺重算与路径成员关系分别提供数组 A/B。
+
 ### 4.4 子关系总览
 
 | 子关系 | 作用 | 是否电路内 | 当前状态 |
 |---|---|---|---|
-| `CommitmentRelation` | B.1 承诺重算与公开承诺匹配 | 是 | 规格冻结，未实现 |
-| `PathRelation` | 路径、父子边、ID 唯一、深度域绑定 | 是 | 规格冻结，未实现 |
+| `CommitmentRelation` | B.1 承诺重算、路径边成员关系与公开承诺匹配 | 是 | 规格冻结，未实现 |
+| `PathRelation` | 路径、父子边成员索引、ID 唯一、深度域绑定 | 是 | 规格冻结，未实现 |
 | `BudgetTransitionRelation` | `CONSUME(v,x)` 局部预算更新与守恒 | 是 | 规格冻结，未实现 |
 | `IntegerRangeRelation` | `u64` 范围、正值、下界、无回绕 | 是 | 规格冻结，未实现 |
 | `SMTMembershipRelation` | 旧/新叶对旧/新根的成员关系 | 是 | 规格冻结，未实现 |
@@ -579,7 +604,9 @@ Inputs:
   x_pub.old_consumer_asc, x_pub.new_consumer_asc,
   x_pub.old_root_asc, x_pub.new_root_asc,
   w_priv.S_i, w_priv.T_i,
-  w_priv.edge_set_i, w_priv.edge_record_i,
+  w_priv.ES_i^old, w_priv.ES_i^new,
+  w_priv.edge_record_i, w_priv.j_i,
+  w_priv.sel_{i,j}, w_priv.is_real_j,
   w_priv.state_commit_i, w_priv.allocation_state_commit_i
 
 Constraints:
@@ -587,8 +614,15 @@ Constraints:
          state_commit_i^old = Poseidon_15(B.1 fields of S_i)
          state_commit_i^new = Poseidon_15(B.1 fields of T_i)
 
-  Cmt-2  edge_set_commit_i^old / new 按 B.1 编码重算；
-         顺序、count、status、version、closed_version 均进入承诺。
+  Cmt-2  对每个 u_i，使用唯一一份 ES_i^old / ES_i^new 按 B.1 编码重算
+         edge_set_commit_i^old / new；排序按 edge_id 原始 UTF-8 字节升序，
+         重复 edge_id / 重复记录拒绝，count 与父账户 parent_id 字段进入承诺；
+         status / version / closed_present / closed_version 按 B.1 元组顺序进入承诺。
+         closed_present=0 时 closed_version 必须为 0；
+         status=CLOSED_RECLAIMED 时按 A.1 冻结规则要求
+         closed_present=1 且 closed_version=version；
+         其他状态的 closed 语义由 A.1 状态机决定，不得在本关系中被替换。
+         本关系不另创排序、padding 或字段编码。
 
   Cmt-3  allocation_state_commit_i^old/new 按 B.1 由
          allocation_id_i、state_commit_i、edge_set_commit_i 重算。
@@ -601,50 +635,92 @@ Constraints:
 
   Cmt-6  B.1 TV1–TV9 编码规则保持不变。
 
-  Cmt-7  对每条路径边 e_i = (edge_id_i, parent_id_i, child_id_i,
-         status_i, version_i, closed_present_i, closed_version_i)：
-         e_i 必须是 w_priv.edge_set(parent(u_i)) 中参与 Cmt-2
-         重算 edge_set_commit(parent(u_i)) 的同一条记录；
-         PathRelation 使用的边记录不得是另一套独立 witness。
+  Cmt-7  对 i = 1..h，令 ER_i = edge_record_i，
+         ES = Cmt-2 重算 edge_set_commit(u_{i-1}) 所使用的同一份 ES_{i-1}：
+         Cmt-7a 0 <= j_i < m_{i-1} = count(ES)，j_i 为电路 witness；
+         Cmt-7b sel_{i,j} ∈ {0,1} 且 Σ_j sel_{i,j} = 1；
+         Cmt-7b1 Σ_j (j * sel_{i,j}) = j_i，
+                将索引 witness 与 one-hot 位置绑定，防止 j_i 与选择器脱钩；
+         Cmt-7c is_real_j = 1 当且仅当 j < count(ES)，否则为 0；
+                sel_{i,j} <= is_real_j，padding 行不得被选中；
+         Cmt-7d 对全部 j，sel_{i,j} 将以下七项逐字段绑定到 ES[j]：
+                ER_i.edge_id        = ES[j].edge_id
+                ER_i.parent_id      = ES[j].parent_id
+                ER_i.child_id       = ES[j].child_id
+                ER_i.status         = ES[j].status
+                ER_i.version        = ES[j].version
+                ER_i.closed_present = ES[j].closed_present
+                ER_i.closed_version = ES[j].closed_version；
+         上述等式对 Fr/u64/bool/enum 字段均实现为
+         sel_{i,j} * (ER_i.field - ES[j].field) = 0；
+         u64 字段按 limb/range 约束，bool 字段按 0/1 约束，
+         enum 字段另受 Cmt-7g 白名单约束；
+         Cmt-7e ES[j].parent_id 与 B.1 edge_set_commit 的父账户字段相等，
+                且等于 ID_Fr(u_{i-1})；
+         Cmt-7f ER_i.child_id = ID_Fr(u_i)；
+         Cmt-7g ER_i.status 必须属于 B.1 edge status 枚举，未知值拒绝；
+         Cmt-7h 不存在独立于 ES 的 ER_i 来源或第二套边数组。
+
+  Cmt-8  CONSUME 不修改边集合：
+         对每个 u_{i-1}，ES_{i-1}^new = ES_{i-1}^old，
+         count、顺序与全部七类字段逐项相等，
+         j_i^new = j_i^old，edge_set_commit_i^new = edge_set_commit_i^old；
+         路径边在旧、新状态中必须使用同一成员记录与同一 j_i。
 ```
 
 边界：
 
 - 本关系是设计规格，不表示 gadget 已实现；
 - `Q/R` 不可见不代表低熵状态不能被枚举推断；
-- 公开承诺不是零知识承诺。
+- 公开承诺不是零知识承诺；
+- `Cmt-7` 与 `Cmt-8` 的字段相等、one-hot、range 与数组相等都属于后续电路实现必须强制的关系，本阶段不声称已约束或已测试。
 
 ### 5.2 `PathRelation`
 
 ```text
 Relation: PathRelation
 Inputs:
-  w_priv.PathAccounts, key_i, w_priv.edge_record_i,
-  w_priv.edge_set(parent(u_i)), exact h,
-  x_pub.h_max, x_pub.padding_domain, x_pub.κ
+  w_priv.PathAccounts, key_i,
+  w_priv.edge_record_i, w_priv.j_i,
+  与 Cmt-2 同源的 w_priv.ES_{i-1},
+  w_priv.sel_{i,j}, w_priv.is_real_j,
+  exact h, x_pub.h_max, x_pub.padding_domain, x_pub.κ
 
 Constraints:
   Path-1 u_0 是根账户，parent_present_0 = 0；
-  Path-2 对 i = 1..h，子账户 u_i 的 parent_id = ID_Fr(u_{i-1})；
-         对应 edge_record_i 必须属于 w_priv.edge_set(parent(u_i))，
-         且参与父账户 edge_set_commit 重算；
-  Path-2a edge_record_i.child_id = ID_Fr(u_i)，
-          且 edge_id / status / version / closed_present / closed_version
-          与 CommitmentRelation Cmt-7 使用的是同一条记录；
+  Path-2 对 i = 1..h，父账户为 u_{i-1}，子账户为 u_i：
+         ER_i.parent_id = ID_Fr(u_{i-1}) = ES_{i-1}.parent_id_field；
+  Path-2a ER_i.child_id = ID_Fr(u_i)；
+  Path-2b 成员索引 j_i 满足 Cmt-7a..Cmt-7h，
+          且 ER_i = ES_{i-1}[j_i] 展开为七项字段逐项相等；
+  Path-2c sel_{i,j} one-hot、sel_{i,j} <= is_real_j，
+          padding 行不得作为 j_i 指向的成员；
   Path-3 ∀i≠j, ID(u_i) ≠ ID(u_j)；
-  Path-4 exact h ≤ h_max，padding 行不得伪装为真实路径账户；
+  Path-4 exact h ≤ h_max，padding 路径行不得伪装为真实路径账户；
   Path-5 leaf_i.key = key_i = ID_Fr(u_i)，路径位与 key_i 一致；
   Path-6 所有路径账户使用同一个 x_pub.κ；
   Path-7 路径外账户不得进入 Updates（由 UpdateSetEqualityRelation 联合强制）；
-  Path-8 禁止构造不参与父账户 edge_set_commit 的独立路径边 witness。
+  Path-8 ES_{i-1} 必须是 Cmt-2 重算 edge_set_commit(u_{i-1}) 的同一数组；
+          禁止独立于该数组的第二套路径边 witness 或未约束选择器；
+  Path-9 旧、新路径边按 Cmt-8 使用同一 ER_i、同一 j_i 与同一 ES_{i-1}。
 ```
 
 边界：
 
 - 深度递增不能替代 ID 两两不同；
 - 精确深度 `h` 私有，公开只暴露深度域；
-- 路径边与父账户 `edge_set_commit` 的同一性由 `Cmt-7`、`Path-2a` 与 `Path-8` 联合保证；
+- 路径边与父账户 `edge_set_commit` 的同一性由 `Cmt-7a..h`、`Path-2b/2c/8/9` 联合保证；
 - 本关系不公开账户身份。
+
+后续电路实现注意事项：
+
+- B.1 的 `edge_set_commit` 是排序后整数组的 Poseidon，不是 Merkle 承诺；电路必须重算父账户完整边数组，不能只提供一条边的“成员哈希”；
+- `j_i` 必须是受 range 约束的 circuit witness；宿主代码中的数组下标不能替代电路内约束；
+- `sel_{i,j}` 必须 one-hot，且不能选中 padding 行；padding 行不得进入 B.1 `edge_set_commit` 的 Poseidon 输入，除非 B.4 另有版本化 schema；
+- 七项字段相等中的 `Fr`/`u64`/bool/enum 必须按 B.1 编码逐字段约束，未知 enum 值必须拒绝；
+- 旧、新边数组在 `CONSUME` 下按 `Cmt-8` 相等，不能为旧承诺和新承诺提供两个不同数组；
+- B.2 明确 `CONSUME` 不修改 `edge_set_commit`；若未来 schema 增加边级剩余额，必须先版本化升级 B.1，不得在本阶段暗中添加；
+- 路径边的 `ACTIVE` 业务前置条件仍由宿主状态机负责；本规格只保证路径边来自已承诺边集合且字段不被替换，不声称电路已证明宿主授权策略。
 
 ### 5.3 `BudgetTransitionRelation`
 
@@ -687,7 +763,9 @@ Constraints:
 
   Bud-5 非路径账户状态在该次 CONSUME 中保持不变。
 
-  Bud-6 version_i' = checked_u64_add(version_i, 1)。
+  Bud-6 version_i' = checked_u64_add(version_i, 1)；
+  Bud-7 CONSUME 不修改边集合：按 Cmt-8，ES_i^new = ES_i^old，
+        路径边记录、j_i 与 edge_set_commit_i 均保持不变。
 ```
 
 边界：
@@ -994,13 +1072,28 @@ B.3.0 采用 U1：update_commit 进入公开输入。
 | P1 | 证明者掌握账户状态并尝试隐藏 `Q/R` 后逃避预算约束 | 只把 `Q/R` 从公开视图移除，但不把它们纳入 B.1 承诺重算和电路约束 | `CommitmentRelation Cmt-5`、`BudgetTransitionRelation Bud-3` | `CommitmentRelation`、`BudgetTransitionRelation` | 验证者仍看不到具体 `Q/R`；只能依赖承诺与电路约束；低熵枚举推断不在本阶段解决 |
 | P2 | 观察者收集多次 proof 的公开输入 | 公开 `update_commit`、`κ`、连续根，并宣称系统抗关联 | 关系层面不会拒绝证明；若声称抗关联，则在 `PrivacyViewRelation Priv-6/Priv-10` 的接口审查中拒绝该声明 | `PrivacyViewRelation` | 当前 B.3.0 不提供抗关联；公开字段仍可链接 |
 | P3 | 证明者给出正确 `R_state`，但把 `R_state'` 设为任意值 | 跳过 `BatchUpdateRoot` 重算，只声明新根来自某个更新 | `BatchUpdateRelation Batch-4/Batch-5`；公开 `R_state'` 与重算不等 | `BatchUpdateRelation`、`SMTMembershipRelation` | 若状态服务签发了错误新根，宿主验签仍可能通过；历史正确性不在本关系内 |
-| P4 | 证明者只提交消费节点，遗漏祖先账户，或使用不在父账户承诺边集中的父子边 | `Updates` 缺少必要祖先；路径边与 `edge_set_commit` 分离 | `UpdateSetEqualityRelation Eq-5`；`BudgetTransitionRelation Bud-2`；`PathRelation Path-2a/Path-8`；`CommitmentRelation Cmt-7` | `UpdateSetEqualityRelation`、`BudgetTransitionRelation`、`PathRelation`、`CommitmentRelation` | 不证明未路径账户的全局账本状态 |
-| P5 | 证明者把路径外账户加入 `Updates` 并修改其 leaf，或把路径外边记录塞入路径 witness | 更新集合大于路径账户集合；边记录不属于父账户已承诺集合 | `UpdateSetEqualityRelation Eq-4`；`update_commit` 与路径集合不闭合；`PathRelation Path-8` | `UpdateSetEqualityRelation`、`BatchUpdateRelation`、`PathRelation` | 若签名锚点也包含该恶意集合，仍需宿主策略判断是否接受该状态服务行为 |
+| P4 | 证明者只提交消费节点，遗漏祖先账户，或使用不在父账户承诺边集中的父子边 | `Updates` 缺少必要祖先；`j_i` 越界、选中 padding 行或 `ER_i` 字段不等于 `ES_{i-1}[j_i]` | `UpdateSetEqualityRelation Eq-5`；`BudgetTransitionRelation Bud-2`；`CommitmentRelation Cmt-7a..h`；`PathRelation Path-2b/2c/8/9` | `UpdateSetEqualityRelation`、`BudgetTransitionRelation`、`PathRelation`、`CommitmentRelation` | 不证明未路径账户的全局账本状态 |
+| P5 | 证明者把路径外账户加入 `Updates` 并修改其 leaf，或为路径边提供另一份独立边数组 | 更新集合大于路径账户集合；`Cmt-2` 使用数组 A、`PathRelation` 使用数组 B | `UpdateSetEqualityRelation Eq-4`；`update_commit` 与路径集合不闭合；`PathRelation Path-8`；`CommitmentRelation Cmt-7h` | `UpdateSetEqualityRelation`、`BatchUpdateRelation`、`PathRelation`、`CommitmentRelation` | 若签名锚点也包含该恶意集合，仍需宿主策略判断是否接受该状态服务行为 |
 | P6 | 证明者重放/拼接不同快照字段，或把 `message_digest` 当作 `anchor_digest` 使用 | 公开输入 version/epoch/root 与已验签锚点不一致；两类摘要混用；把 Host-only 摘要塞入 `x_pub` | `HostAnchorAcceptance Host-8..Host-19`；`PrivacyViewRelation Priv-8` | `AnchorBindingRelation` 外部前提、`PrivacyViewRelation` | Groth16 verifier 自身不会发现锚点错配或摘要类型错误；必须由宿主拒绝 |
 | P7 | 服务方或观察者用相同账户的多次 `update_commit` 做跟踪 | 公开摘要稳定且可跨请求比较，或误以为 Host-only 摘要进入公开输入后仍匿名 | 无 soundness 拒绝点；接口审查记录残余泄漏 | `PrivacyViewRelation` | 当前公开输入结构不抗关联；摘要为 Host-only 不等于公共不可关联；需未来阶段重写锚点/承诺结构 |
 | P8 | 证明者隐藏 `x`，但仍试图让余额变化非法通过 | 只隐藏 `x`，不约束 `F_v - x`、`L_a - x` 和 u64 下界 | `IntegerRangeRelation Int-1..Int-3`、`BudgetTransitionRelation Bud-1/Bud-2` | `IntegerRangeRelation`、`BudgetTransitionRelation` | 验证者不学习 `x` 的数值；只验证关系成立 |
 | P9 | 实现者把“宿主验签成功”误写成“电路已证明” | 只有签名锚点与 Host-only 摘要，没有合法 Groth16 proof | 宿主应在缺少/无效 proof 时拒绝；Groth16 verifier 对缺失 proof 不输出通过 | `AnchorBindingRelation` 外部前提 + `CircuitRelation_B3` | 签名有效不等于预算合法；本阶段不把验签移入电路 |
 | P10 | 证明者修改 witness 中 `Q/R`，试图让旧状态承诺仍匹配 | 用自造 `Q'/R'` 替换旧状态分量 | `CommitmentRelation Cmt-1/Cmt-4/Cmt-5`；公开 consumer/root asc 不匹配 | `CommitmentRelation`、`AnchorBindingRelation` | 若旧状态本身被状态服务错误签名，G1–G3 前提被破坏；本阶段不证明历史审计 |
+
+### 7.1 E1–E8：路径边成员关系设计级负例
+
+> 以下 E1–E8 全部是**设计级审查场景**，不表示已经执行电路测试、已经实现 gadget 或已经完成形式化证明。
+
+| 编号 | 设计级攻击/错误方案 | 被破坏的关系约束 | 预期拒绝位置 | 标签 |
+|---|---|---|---|---|
+| E1 | `edge_record_i.parent_id` 与父账户 `ID_Fr(u_{i-1})` 不一致 | `Cmt-7e`、`Path-2` 父子账户绑定 | `CommitmentRelation Cmt-7e`；`PathRelation Path-2` | 设计级审查场景，未执行测试 |
+| E2 | `edge_record_i.child_id` 与路径子账户 `ID_Fr(u_i)` 不一致 | `Cmt-7f`、`Path-2a` | `CommitmentRelation Cmt-7f`；`PathRelation Path-2a` | 设计级审查场景，未执行测试 |
+| E3 | 路径边记录不属于参与 `edge_set_commit` 重算的 `ES_{i-1}` | `Cmt-7a..d`、`Path-2b/Path-8` | 成员索引/选择器与七项字段相等失败 | 设计级审查场景，未执行测试 |
+| E4 | `Cmt-2` 使用数组 A，`PathRelation` 使用字段相同但独立的数组 B | 同源边数组唯一性：`Cmt-7h`、`Path-8` | `CommitmentRelation Cmt-7h`；`PathRelation Path-8` | 设计级审查场景，未执行测试 |
+| E5 | `j_i` 越界或指向 padding 行 | `Cmt-7a`、`Cmt-7c`、`Path-2c` | range 检查、`sel <= is_real` 或 one-hot 检查失败 | 设计级审查场景，未执行测试 |
+| E6 | `CONSUME` 中旧、新边数组发生未经允许的变化 | `Cmt-8`、`Bud-7`、`Path-9` | 新旧数组逐字段相等失败；`edge_set_commit` 变化 | 设计级审查场景，未执行测试 |
+| E7 | `status` / `version` / `closed_present` / `closed_version` 任一字段被替换后仍试图通过成员关系 | `Cmt-7d`、`Cmt-7g`、`Cmt-8` | 七项字段相等、enum 白名单或新旧数组相等失败 | 设计级审查场景，未执行测试 |
+| E8 | 重复 `edge_id` 或重复记录违反 B.1 冻结规则仍被接受 | `Cmt-2` 的 B.1 排序与去重复规则 | `edge_set_commit` 重算阶段拒绝 | 设计级审查场景，未执行测试 |
 
 ---
 
@@ -1010,7 +1103,7 @@ B.3.0 采用 U1：update_commit 进入公开输入。
 |---|---|---|
 | 状态服务 | 维护 SMT 唯一键、CLOSED tombstone、CAS、事务原子性、事件持久化、发布 `R_state/R_state'`、签发锚点 | 不把“我签发了状态”包装成电路 soundness |
 | 宿主验证器 | 固定公钥与 `key_id_bytes`、按 `CANON-B22-V1` 重算、分别重算 `message_digest`（32B）与 `anchor_digest`（`Fr`）、Ed25519 验签、检查 schema/tree/hash suite、检查版本/epoch 策略、对齐公开输入与已验证锚点 | 不证明预算关系；不替代 Groth16 verifier；不把 Host-only 摘要塞入 `x_pub` |
-| Groth16 电路 | 证明 B.1 承诺重算、路径关系及其与父账户 `edge_set_commit` 的边记录同一性、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不验证 Ed25519；不重算 SHA-256 锚点消息；不读取 `message_digest`/`anchor_digest`；不读数据库 |
+| Groth16 电路 | 证明 B.1 承诺重算、路径边成员索引/one-hot/七项字段相等、路径关系与父账户 `edge_set_commit` 的同源数组绑定、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不验证 Ed25519；不重算 SHA-256 锚点消息；不读取 `message_digest`/`anchor_digest`；不读数据库；不替宿主证明 `ACTIVE` 业务前置条件 |
 | Groth16 verifier | 验证 proof 相对于 `x_pub` 成立 | 不验证签名；不读取两种摘要；不证明当前状态新鲜度；不保证账本已原子提交 |
 | 未来 B.6/B.7 | checkpoint、抗回滚、密钥轮换、跨服务新鲜度、审计披露 | 本阶段未实现，不得提前宣称 |
 
@@ -1039,7 +1132,7 @@ AND 宿主策略检查通过
 | B.2.2.1 两类摘要 | `message_digest` 为 32B，`anchor_digest` 为 `Fr`；B.3.0.1 仅最终确定其为 Host-only | 否，仅接口最终化 |
 | B.2.2.1 §4.2 摘要占位名 | `anchor_old_digest/new_digest` 从 `x_pub` 移除；不修改 B.2.2.1 正文 | 否，B.3 接口决策 |
 | `Set(Updates)=Set(PathAccounts)` | 在 `UpdateSetEqualityRelation` 中冻结为强制关系 | 否，仅细化 |
-| 路径父子边与 B.1 边承诺 | 通过 `Cmt-7`、`Path-2a`、`Path-8` 绑定到父账户 `edge_set_commit` | 否，仅细化 |
+| 路径父子边与 B.1 边承诺 | 通过 `j_i`、one-hot 选择器、七项字段相等、`Cmt-7a..h`、`Cmt-8`、`Path-2b/2c/8/9` 绑定到 `Cmt-2` 实际重算的同一边数组 | 否，仅细化 |
 | `update_commit` 公开性 | 由“待 B.3 分析”冻结为“公开输入” | 是，按任务要求完成 |
 | O2 / PLONK / Halo2 冻结实验 | 不修改、不引用为 B.3 证据 | 否 |
 
@@ -1049,13 +1142,16 @@ AND 宿主策略检查通过
 
 | 自检项 | 结果 |
 |---|---|
-| 仅修改一个允许文件（B.3.0.1） | 是 |
+| 仅修改一个允许文件（B.3.0.2） | 是 |
 | 未修改 B.1 报告、TV1–TV9 | 是 |
 | 未修改 B.2.2.1 深度、空子树、`CANON-B22-V1` | 是 |
 | 区分 `message_digest`（32B）与 `anchor_digest`（`Fr`） | 是，见 §1.3 |
 | 两类摘要均为 Host-only，不进入 `x_pub`/`w_priv` | 是 |
 | 所有 Groth16 公开输入都有明确类型和编码 | 是，见 §3.2、§4.2 |
-| 路径边绑定到父账户 `edge_set_commit` 的同一条记录 | 是，见 `Cmt-7`、`Path-2a`、`Path-8` |
+| 路径边具有 `j_i`、one-hot 选择器与七项字段相等约束 | 是，见 `Cmt-7a..h`、`Path-2b/2c` |
+| 路径边绑定到 `Cmt-2` 实际重算的同一边数组 | 是，见 `Cmt-7h`、`Path-8` |
+| `CONSUME` 下旧、新边集合逐字段相等 | 是，见 `Cmt-8`、`Bud-7`、`Path-9` |
+| E1–E8 均为设计级负例并标明拒绝位置 | 是，见 §7.1 |
 | 比较了 A/B/C/D 四种 Q/R 隐私方案 | 是 |
 | 明确“独立承诺不等于零知识” | 是 |
 | 明确“聚合承诺不自动证明预算守恒” | 是 |
@@ -1088,7 +1184,8 @@ AND 宿主策略检查通过
 5. 低熵状态在公开承诺下的枚举推断风险未量化；
 6. 分角色披露与随机化绑定需要另立阶段；
 7. 若未来要把 `message_digest` 或 `anchor_digest` 作为 Groth16 公开输入，必须另立阶段定义电路友好编码与约束；
-8. 本阶段不提供实际 proof、soundness 或零知识结论。
+8. 路径边 `ACTIVE` 业务前置条件仍由宿主状态机负责；若要求电路内证明，必须另立接口决定；
+9. 本阶段不提供实际 proof、soundness 或零知识结论。
 
 这些不是本阶段失败项，而是明确标注的后续边界。
 
@@ -1097,7 +1194,7 @@ AND 宿主策略检查通过
 ## 12. 最终状态
 
 ```text
-P2_5_1_B_3_0 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_3_0_2 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-本文件已包含 B.3.0.1 的窄范围修正，等待再次独立审查。完成后停止：不进入 B.3.1，不写电路，不做性能实验。
+本文件已包含 B.3.0.1 与 B.3.0.2 的窄范围修正，等待再次独立审查。完成后停止：不进入 B.3.1，不写电路，不做性能实验。
