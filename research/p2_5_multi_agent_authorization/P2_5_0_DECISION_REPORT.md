@@ -6,6 +6,7 @@
 |---|---|
 | 阶段 | P2.5.0 Multi-Agent Authorization Model and Research Problem Definition |
 | 基线 | `e38f037eb86adbf9dadf7c6eb4e83762de314326` |
+| R1 修正基线 | `ebd97c47c2a711cad01849d5cd2ae9aa2701a313` |
 | 交付 | 六份研究文档，仅新增于 `research/p2_5_multi_agent_authorization/` |
 | 实现 | 未实现协议、电路或业务代码 |
 | 实验 | 未运行 benchmark、未生成新实验数据 |
@@ -19,13 +20,20 @@
 ### 1.1 委托权限是否会扩张？
 
 当前 O2 没有委托维度，因此无法回答。
-在 P2.5.0 模型中，该问题被定义为 **Delegation Non-Amplification**：
+在 P2.5.0-R1 模型中，该问题被拆为两层：
 
 ```text
+Scope 层：
 ∀ edge(parent → child): Scope_child ⊆ Scope_parent
+
+DelegationState 层：
+path_depth_child = path_depth_parent + 1
+remaining_delegation_depth_child = remaining_delegation_depth_parent - 1
+expiry_child ≤ expiry_parent
+policy_version_child = policy_version_parent
 ```
 
-可验证判据是：父权限的 op、target、resource、budget、role、depth、expiry 任一维度被扩张的样本必须被拒绝。
+Scope 只比较 `op_set`、`target_set`、`resource_set`、`role_set`；深度、有效期、预算和策略版本属于委托状态，不再写入 Scope 子集关系。可验证判据还包括委托边必须绑定 parent/child/scope 承诺、nonce、issuer/signer，并能通过电路内签名验证或可信签发方 attestation 验证。伪造或字段不匹配的委托边必须拒绝。
 这是多 Agent 授权最基础的问题，应作为 P2.5.1 的第一研究对象。
 
 ### 1.2 协作权限如何组合？
@@ -36,7 +44,7 @@ P2.5.0 明确区分两种模式：
 - joint action：动作必须属于所有参与方 scope 的交集；
 - partitioned subtask：每个子任务必须由具备相应 scope/role 的 Agent 执行，且任务分解完整绑定。
 
-不能把 union 默认当成合法组合，也不能把所有协作场景都压成交集。
+不能把 union 默认当成合法组合，也不能把所有协作场景都压成交集。R1 进一步明确：`single_op_cost ≤ min(single_op_cost_cap_i)` 只约束单次操作成本；委托树预算分配需满足 `sum(child_allocations) <= parent_remaining_budget`；共享预算的实际并发消费属于 E3 状态模块。逐边 `child_budget <= parent_budget` 不足以声明全局预算守恒。
 
 ### 1.3 独立验证者究竟需要看到什么？
 
@@ -57,24 +65,27 @@ P2.5.0 不声称形式化隐私。可操作的最小证据集应围绕：
 
 ### 2.1 推荐问题
 
-**优先验证“委托不扩张 + 权限交集/任务分解约束”的最小可验证关系。**
+**优先验证“Scope 非扩张 + 委托状态转换 + 权限交集/任务分解约束 + 委托凭据真实性”的最小可验证关系。**
 
 即：
 
 ```text
 root authorization
-→ bounded delegation chain with non-amplification
+→ bounded delegation chain with Scope non-amplification
+  and DelegationState transitions
+→ verified delegation credential / attestation binding
 → joint action intersection or partitioned subtask binding
+  with single-op cost cap and sibling allocation checks
 → execution binding digest
 ```
 
-暂不把完整并发状态、撤销状态机或大规模累加器塞入同一关系。
+暂不把完整共享预算消费状态、撤销状态机或大规模累加器塞入同一关系。委托树分配约束进入最小关系；实际并发消费仍归 E3 状态模块。
 
 ### 2.2 理由
 
 1. 这两个问题直接对应 P2.5 的三个核心关注点中的前两个，并且是第三个问题“最小审计视图”的前提。
 2. 它们与现有 O2 的距离最近：O2 已有单值授权范围、Poseidon 绑定和公开输入最小化经验。
-3. 它们可以通过明确的负例语料验证：扩张、深度绕过、union 冒充 intersection、角色错配都能构造成可复现攻击样本。
+3. 它们可以通过明确的负例语料验证：Scope 扩张、depth/remaining 伪造、凭据伪造、兄弟预算分配超额、union 冒充 intersection、串通角色互换都能构造成可复现攻击样本。
 4. 并发与撤销需要状态新鲜度假设，若过早合并，会混淆密码学约束与系统假设。
 5. 不把全部目标塞进一个巨大电路，符合当前研究节奏与可审查性要求。
 
@@ -87,7 +98,7 @@ root authorization
 - 一套可复现的攻击样本与合法样本语料，用于区分单 Agent 合法性与组合合法性；
 - 一个把 verifier 可见信息最小化与审计充分性同时评估的实验方法。
 
-以上仅为候选贡献，不声称新颖性、形式化安全或论文可发表性。
+以上仅为候选贡献。已有 macaroon、匿名凭据与 nullifier 协议分别覆盖委托衰减、隐私凭据与防重放的部分问题；本阶段只把它们作为可核验参照，不声称新颖性、形式化安全、优于已有方案或论文可发表性。
 
 ---
 
@@ -111,8 +122,8 @@ root authorization
 
 | 机制 | P2.5.1 角色 |
 |---|---|
-| A 授权链证明 | 进入最小核心，作为 non-amplification 与 depth/expiry 的主要候选 |
-| B 权限交集/约束传递 | 进入最小核心，作为协作组合判据的主要候选 |
+| A 授权链证明 | 进入最小核心，作为 Scope non-amplification、DelegationState 转换、委托凭据真实性与兄弟预算分配的主要候选 |
+| B 权限交集/约束传递 | 进入最小核心，作为协作组合判据与 `single_op_cost_cap` 约束的主要候选 |
 | C 共享状态/承诺/累加器 | 保留为独立模块候选；E3 先行设计，但不阻塞 A+B 的最小验证 |
 | Journal / Receipt | 作为执行证据绑定层；不得升级为执行真实性证明 |
 | Groth16 / Arkworks | 可作为第一版原型后端候选，但关系扩展必须定义新 relation id，不得复用 O2 VK |

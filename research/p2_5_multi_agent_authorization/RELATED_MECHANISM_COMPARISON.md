@@ -29,7 +29,8 @@ S --e1--> A --e2--> B --e3--> C
 ### 1.2 能解决的问题
 
 - Delegation Non-Amplification：逐边约束 `Scope_child ⊆ Scope_parent`；
-- 委托深度：`depth_child = depth_parent + 1` 且 `depth ≤ D_max`；
+- 委托深度：`path_depth_child = path_depth_parent + 1`、`remaining_delegation_depth_child = remaining_delegation_depth_parent - 1`，且 `path_depth_child ≤ max_depth`；
+- 预算分配：可约束 `sum(child_allocations) <= parent_remaining_budget`，防止委托树分配超额；
 - 委托来源：路径末端绑定到执行 Agent；
 - 撤销：若撤销状态根或 epoch 被纳入边有效性检查，可拒绝已撤销路径上的新执行；
 - 审计：可只公开路径承诺或聚合摘要，而非完整路径。
@@ -89,7 +90,8 @@ Partition mode:
 ### 2.2 能解决的问题
 
 - Scope Confinement：联合动作必须在所有参与方允许范围内；
-- 协作越权检测：单个 Agent 合法但组合非法的样本可被拒绝；
+- 单次成本上限：可在明确语义下检查 `single_op_cost ≤ min(single_op_cost_cap_i)`，但这不是共享预算消费；
+- 协作越权检测：单个 Agent 合法但组合非法的样本可被拒绝，包括串通 Agent 交换角色或拆分任务；
 - 子任务角色约束：可把任务分解和角色绑定纳入证明；
 - 与委托链结合后，可表达“委托链给出的最终 scope 再参与交集”。
 
@@ -210,7 +212,22 @@ state_root = Commit(σ)
 
 ---
 
-## 5. 衔接 O2、Journal 与 Receipt 的共同约束
+## 5. 有文献证据的相关工作比较
+
+前面的 §1–§4 是**机制类别比较**：按能力、隐私面、成本与集成方式比较抽象机制。本节是**有文献证据的相关工作比较**：只列可核验原始论文或正式项目规范，并说明它们实际解决的问题、机制、限制与本研究目标的差异。两类比较不能互相替代。
+
+| 来源 | 类别 | 实际解决的问题与机制 | 限制 | 与 P2.5 目标的差异 |
+|---|---|---|---|---|
+| Birgisson et al., *Macaroons: Cookies with Contextual Caveats for Decentralized Authorization in the Cloud*, NDSS 2014, DOI `10.14722/ndss.2014.23212`（[NDSS 页面](https://www.ndss-symposium.org/ndss2014/ndss-2014-programme/macaroons-cookies-contextual-caveats-decentralized-authorization-cloud/)） | 委托授权链 / 能力衰减 | 使用 chained-HMAC 承载 bearer credential；caveats 对权限做 attenuation 与 contextual confinement，支持去中心化委托。论文给出授权逻辑形式化与原型评估。 | 依赖服务方检查 caveats；HMAC 凭据本身不提供 ZK 隐私；bearer 模型需要防窃取；不定义多 Agent 权限交集、共享预算或委托路径隐私证明；新鲜度是 caveat/检查上下文问题，不是 ZK 时间证明。 | P2.5 目标是隐藏完整委托路径的同时证明 Scope 非扩张与协作约束，并绑定执行证据；macaroon 提供委托/衰减语义参照，但不能直接回答我们的隐私与审计问题。 |
+| Camenisch & Lysyanskaya, *A Signature Scheme with Efficient Protocols*, SCN 2002, LNCS 2576, pp. 268–289, DOI `10.1007/3-540-36413-7_20`（[Springer 原始条目](https://link.springer.com/chapter/10.1007/3-540-36413-7_20)） | 隐私保护授权 / 匿名凭据 | 提出可对承诺值签发签名、并证明知道承诺值上签名的协议；是电子现金、群签名、匿名凭据系统的构造块；安全性基于 Strong RSA。 | 原文本身不是多 Agent 委托协议；不定义权限子集、任务交集、预算树或状态重放；Strong RSA 与具体效率口径不同于我们的 BLS12-381/Poseidon/Groth16 原型。 | 可借鉴“承诺属性 + 证明持有签名/凭据”的隐私模式来隐藏 scope 细节，但仍需为委托非扩张、权限交集与执行绑定定义新关系，不能把其匿名凭据结论外推为我们的系统结论。 |
+| *Zcash Protocol Specification*（Sapling/NU6，§3.9 Nullifier Sets；[NU6 规范](https://zips.z.cash/protocol/nu6.pdf)） | 共享状态防重放 / nullifier 协议 | note commitment 表示可花费对象；每个 note 关联唯一 nullifier；共识规则要求 nullifier 在交易内与有效链上不得重复，从而阻止双花；nullifier 是否已出现是在 zk-SNARK 外检查。 | 面向支付 UTXO/notes 与共识状态；不处理 Agent 委托、任务角色或权限交集；traceability set 与隐私性质来自特定协议设计，不等于我们的授权隐私；部分版本涉及 trusted setup。 | 可为 E3 提供“承诺 + 唯一 nullifier + 链/状态服务检查”的参照，但我们的共享预算与撤销状态服务需要独立信任假设；不能把 Zcash 的双花防护表述为 P2.5 的并发授权一致性已经成立。 |
+| 本地项目规范 `docs/D11.3_A_PRIVATE_BUDGET_STATE_PROTOCOL.md` | 内部项目规范，非外部论文 | 定义私有预算状态、nullifier 登记与状态指针更新的原子边界，记录 CAS/事务与崩溃一致性要求。 | 属于本项目内部设计文档，不是同行评审论文；其 Poseidon 参数与 O2 的 BLS12-381/Poseidon 配置不同，不得混用；不解决委托链或权限交集。 | 可用于 E3 状态模块的工程约束参照；与 A+B 关系并列，不应提前并入最小授权关系。 |
+
+这些工作说明相关机制已有可核验基础，但不构成本研究“已有解决方案”的结论。P2.5 的差异在于：同时处理委托非扩张、协作权限组合、最小审计视图，并明确哪些性质来自密码学关系、哪些来自状态服务与信任根。本阶段不声称新颖性或贡献优先级已经成立。
+
+---
+
+## 6. 衔接 O2、Journal 与 Receipt 的共同约束
 
 无论选择哪类机制，都必须遵守：
 
@@ -225,7 +242,7 @@ state_root = Commit(σ)
 
 ---
 
-## 6. 初步研究判断（非最终决策）
+## 7. 初步研究判断（非最终决策）
 
 - 机制 A 直接命中“委托权限是否扩张”，是最基础的问题；
 - 机制 B 直接命中“多个 Agent 各自合法不代表组合合法”，是协作场景的核心问题；

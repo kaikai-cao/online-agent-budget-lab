@@ -145,7 +145,7 @@ Scalar::from_le_bytes_mod_order(SHA256(domain_bytes || 0x00 || value_utf8))
 
 显式边界：
 
-- `docs/E1_9_FINAL_ACCEPTANCE.md:142`：Receipt 由 Executor 自签，验签只证明签名来源与字段绑定；
+- `docs/E1.9_FINAL_ACCEPTANCE.md:142`：Receipt 由 Executor 自签，验签只证明签名来源与字段绑定；
 - `README.md:143`：签名 receipt 证明预算准入与请求绑定，不证明外部工具已执行；
 - `docs/E0_TRUST_ASSUMPTIONS_FREEZE.md:290`：Receipt 不能表述为执行真实性证明。
 
@@ -158,7 +158,7 @@ seq, prev_digest, operation_id, phase ∈ {INTENT, RESULT},
 executor_id, envelope, payload_digest, entry_digest, entry_signature
 ```
 
-`docs/E1_9_FINAL_ACCEPTANCE.md:142`：Journal 是可信记录者，不是执行证明者。
+`docs/E1.9_FINAL_ACCEPTANCE.md:142`：Journal 是可信记录者，不是执行证明者。
 
 Journal 提供全局 seq、prev_digest、checkpoint 与内容敏感幂等，但不证明外部副作用已经发生。
 
@@ -185,7 +185,7 @@ Journal 提供全局 seq、prev_digest、checkpoint 与内容敏感幂等，但�
 | ExecutionStore | `operation_id` + `binding_digest` | `src/online_budget/execution_store.py:78-138` |
 | Journal | `(operation_id, phase)` + payload digest | `src/online_budget/journal_idempotency.py:68-73` |
 
-`docs/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md:34-61` 明确：独立库双实例会重复 dispatch；SQLite 回滚后重复执行不可由签名识别。
+`tests/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md:34-61` 明确：独立库双实例会重复 dispatch；SQLite 回滚后重复执行不可由签名识别。
 
 ---
 
@@ -209,11 +209,14 @@ Journal 提供全局 seq、prev_digest、checkpoint 与内容敏感幂等，但�
 |---|---|---|
 | 委托身份 | `ToolCallBinding` 14 字段无 agent_id、delegator、parent、depth、scope | `tool_binding.py:76-92` |
 | 委托语义 | `ExecutorAuthorization` 与 Receipt v2 均无委托链字段 | `executor_authorization.py:25-40`；`execution_receipts.py:11-18` |
+| 委托凭据真实性 | 现有凭据不绑定 parent/child/scope 承诺、depth、expiry、nonce 与 issuer/signer；不能验证伪造委托边 | `tool_binding.py:76-92`；`executor_authorization.py:25-40` |
+| 预算分配守恒 | 现有预算消费有 `operation_id` 与 request_digest 绑定，但没有委托树 `sum(child_allocations) <= parent_remaining_budget` | `coordinator.py:405-430`；`docs/D11.3_A_PRIVATE_BUDGET_STATE_PROTOCOL.md` |
+| Agent 串通 | 现有威胁边界未建模多个 Agent 共享授权材料、交换角色或拆分任务清单 | 仓库未发现 multi-agent/delegation/collaboration 研究文档 |
 | 多主体并发主键 | `operation_id` 主键与 `(operation_id, phase)` 幂等键无 agent 维度 | `execution_store.py:31-35`；`journal_idempotency.py:68-73` |
 | 全局防重放 | 仅本地 SQLite 消费，不是跨系统全局机制 | `TRUST_BOUNDARY.md:75-84` |
 | 撤销 | O2 明确排除撤销/Merkle；E0 记录密钥轮换/撤销未实现 | `O2_RELATION_SPEC.md:195-206`；`E0_TRUST_ASSUMPTIONS_FREEZE.md:226,310` |
 | G1a/G1b/exactly-once | E0 明确不保证完整 G1a、G1b 或外部 exactly-once | `E0_TRUST_ASSUMPTIONS_FREEZE.md:303-309` |
-| 执行真实性 | Receipt/Journal 不证明外部工具实际执行 | `E1_9_FINAL_ACCEPTANCE.md:142` |
+| 执行真实性 | Receipt/Journal 不证明外部工具实际执行 | `docs/E1.9_FINAL_ACCEPTANCE.md:142` |
 | 隐私形式化 | O2 随机化行为不是匿名性或不可关联性证明 | `O2_RELATION_SPEC.md:181-193` |
 | 性能外推 | P2.4.5 禁止性能冠军、显著性或普遍优势结论 | `experiments/unified_release_benchmark_p2_4_5/BENCHMARK_REPORT.md:167-181` |
 
@@ -262,8 +265,8 @@ Journal 提供全局 seq、prev_digest、checkpoint 与内容敏感幂等，但�
 - `experiments/cross_system_comparison/COMPARISON_REPORT.md`
 - `experiments/unified_release_benchmark_p2_4_5/BENCHMARK_REPORT.md`
 - `docs/E0_TRUST_ASSUMPTIONS_FREEZE.md`
-- `docs/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md`
-- `docs/E1_9_FINAL_ACCEPTANCE.md`
+- `tests/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md`
+- `docs/E1.9_FINAL_ACCEPTANCE.md`
 
 ---
 
@@ -273,3 +276,23 @@ Journal 提供全局 seq、prev_digest、checkpoint 与内容敏感幂等，但�
 - 本审计不声称 O2 已具备 soundness、ZK、匿名性或生产安全。
 - P2.5.0 的多 Agent 模型是新研究对象，现有仓库中没有可直接引用的 multi-agent/delegation/collaboration 研究文档或实验。
 - 现有并发与撤销证据均属单节点或单主体协调边界，不能替代多 Agent 委托机制证据。
+
+---
+
+## 8. R1-F：基线 Git tree 引用路径核验
+
+以基线提交 `ebd97c47c2a711cad01849d5cd2ae9aa2701a313` 的 `git ls-tree -r --name-only` 为唯一路径口径，核验本文件引用的关键证据路径。核验结果：
+
+| 原引用 | 基线 tree 中是否存在 | R1 修正后 |
+|---|---|---|
+| `docs/E1_9_FINAL_ACCEPTANCE.md` | 否 | `docs/E1.9_FINAL_ACCEPTANCE.md` |
+| `docs/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md` | 否 | `tests/E1_7_EXECUTOR_IDEMPOTENCY_BOUNDARY.md` |
+| `docs/E1_9_A_JOURNAL_FOUNDATION.md` | 是 | 保持不变 |
+| `experiments/cross_proof_system_spec/O2_RELATION_SPEC.md` | 是 | 保持不变 |
+| `experiments/cross_proof_system_spec/TRUST_BOUNDARY.md` | 是 | 保持不变 |
+| `experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs` | 是 | 保持不变 |
+| `src/online_budget/execution_receipts.py` | 是 | 保持不变 |
+| `src/online_budget/journal.py` | 是 | 保持不变 |
+| `src/online_budget/journal_idempotency.py` | 是 | 保持不变 |
+
+R1 修正后再次扫描六份研究文档中形如 `.md/.rs/.py/.json/.csv/.txt/.sha256` 的路径，未发现无法在基线 Git tree 中定位的关键引用。`THREAT_MODEL_AND_SECURITY_GOALS.md` 中的两处简写路径也改为完整 tree 路径：`experiments/d11_3_c_coordinator/src/state_store.rs` 与 `experiments/o2_agent_iam_integration/src/tags.rs`。

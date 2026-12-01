@@ -57,22 +57,25 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 
 | 变量 | 取值 |
 |---|---|
-| 链深度 | `D = 0, 1, 2, 3, 5`；设 `D_max = 3` |
-| 权限变化 | equal、strict-narrow、widen-op、widen-target、widen-resource、widen-budget、widen-role |
+| `path_depth` | `0, 1, 2, 3, 5`；根 `max_depth = 3`，`remaining_delegation_depth` 随路径递减 |
+| Scope 权限变化 | equal、strict-narrow、widen-op、widen-target、widen-resource、widen-role |
+| DelegationState 变化 | path_depth 重置、remaining 增大、expiry 逆序、policy_version 不一致、single_op_cost_cap 扩张 |
+| 预算分配 | `sum(child_allocations) <= parent_remaining_budget` 合法/超额；嵌套 `remaining_budget` 传递正确/错误 |
 | 委托关系 | 单一链、跨分支、跳过父节点 |
-| 时间 | expiry 合法、child expiry 晚于 parent |
-| 撤销 | 无撤销、祖先被撤销、仅末端被撤销 |
+| 时间来源 | 可信时钟/可信 epoch 合法；无可信时钟或陈旧 epoch 不可判定 |
+| 凭据 | 合法签名/attestation、伪造签名、parent/child/scope 承诺不匹配、nonce 重用 |
+| 撤销 | 无撤销、祖先被撤销、仅末端被撤销；撤销 epoch 新鲜/陈旧 |
 
 ### 2.3 对照组
 
-- 控制组：深度 0，root authorization 直接执行；
-- 合法组：每条边严格缩小或等于父 scope，深度不超过 `D_max`；
-- 攻击组：单字段扩张、depth 绕过、expiry 扩大、撤销祖先仍在路径中。
+- 控制组：`path_depth=0`，root authorization 直接执行；
+- 合法组：每条边 Scope 严格缩小或等于父 Scope，`path_depth ≤ max_depth`、`remaining_delegation_depth ≥ 0`、expiry/预算分配正确、凭据可验证；
+- 攻击组：Scope 扩张、path_depth 重置或 remaining 增大、expiry 扩大、policy_version 不一致、兄弟预算分配超额、凭据伪造或 nonce 重用、撤销祖先仍在路径中。
 
 ### 2.4 输入规模与生成
 
 - Agent 数：`2..6`；
-- scope 维度：先固定 `op_set`、`target_set`、`resource_set`、`budget_cap`、`role_set` 五维；
+- Scope 维度固定为 `op_set`、`target_set`、`resource_set`、`role_set`；DelegationState 另列 `path_depth`、`remaining_delegation_depth`、`expiry`、`policy_version`、`single_op_cost_cap`、`allocation`、`remaining_budget` 与凭据字段；
 - 每个变量组合生成至少 3 个 fixture 变体，改变 blinding/nonce 但不改变语义；
 - 合法与攻击样本数量在后续实现时固定写入清单。
 
@@ -80,7 +83,7 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 
 - 成功：完整合法委托链执行；
 - 失败：root 不存在、路径断裂、签名/VK 错误；
-- 攻击：子节点 scope 扩张、深度超标、expiry 逆序、祖先撤销、跳过父节点继承。
+- 攻击：子节点 Scope 扩张、path_depth 重置或 remaining 增大、expiry 逆序、策略版本不一致、single_op_cost_cap 扩张、兄弟分配超额、伪造凭据/nonce 重用、祖先撤销、跳过父节点继承。
 
 ### 2.6 预期输出
 
@@ -112,13 +115,15 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 | scope 组合 | intersection 合法、union 合法但 intersection 非法、单方合法多方非法 |
 | 任务结构 | 单动作、2 子任务、5 子任务 |
 | 参与方集合 | 固定、缺失一方、替换一方、增加未授权方 |
+| 串通行为 | 无串通、共享授权材料、交换角色/凭据、拆分或替换任务清单、组合合法权限执行未授权动作 |
+| 成本语义 | `single_op_cost` 合法/超过 `min(single_op_cost_cap_i)`；不将其计为共享预算消费 |
 
 ### 3.3 对照组
 
 - 单 Agent 基线：仅一个 Agent 执行同一动作；
 - 合法交集组：最终动作属于所有参与方 scope；
 - 合法分解组：每个子任务由具备对应角色的 Agent 执行；
-- 攻击组：用 union 冒充 intersection、替换子任务列表、缺失必需参与方。
+- 攻击组：用 union 冒充 intersection、替换子任务列表、缺失必需参与方、串通交换角色/凭据、把多个合法权限组合成未授权动作。
 
 ### 3.4 输入规模与生成
 
@@ -131,7 +136,7 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 
 - 成功：joint 或 partition 模式下合法任务执行；
 - 失败：任务摘要不匹配、参与方签名错误；
-- 攻击：某 Agent 使用其他 Agent 的角色、最终动作仅在 union 中、子任务列表被替换。
+- 攻击：某 Agent 使用其他 Agent 的角色、最终动作仅在 union 中、子任务列表被替换、串通共享授权材料或组合合法权限执行未授权动作。
 
 ### 3.6 预期输出
 
@@ -159,7 +164,8 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 | 变量 | 取值 |
 |---|---|
 | 并发请求数 | `K = 2, 4, 8, 16` |
-| 预算上限 | `limit = 10`，成本 `cost ∈ {1,2,5}` |
+| 预算上限 | `limit = 10`，成本 `cost ∈ {1,2,5}`；区分 `single_op_cost_cap`、委托树 `allocation` 与共享状态 `used` |
+| 委托树分配 | `sum(child_allocations) <= parent_remaining_budget` 合法/超额；嵌套 `remaining_budget` 正确/错误 |
 | 状态 | 当前 version、旧 version、回滚快照 |
 | nullifier | 全新、同 nullifier 同 binding、同 nullifier 不同 binding |
 | 存储 | 同库、独立库、模拟回滚库 |
@@ -183,13 +189,14 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 
 - 成功：预算内请求成功，状态版本单调递增；
 - 失败：预算不足、binding 错误；
-- 攻击：双花、同 nullifier 不同 binding、旧 state root、回滚快照后重放。
+- 攻击：双花、同 nullifier 不同 binding、旧 state root、回滚快照后重放、兄弟节点分配总额超过父剩余预算。
 
 ### 4.6 预期输出
 
 - 成功请求总成本不超过 `limit`；
 - 同 nullifier 不同 binding 至多一个成功；
 - 独立库或回滚场景不得被标为全局防重放通过；
+- 委托树分配超额在委托阶段拒绝；若分配合法但并发消费超额，则归因于状态模块而非 A+B 关系；
 - 输出 accepted transitions、冲突拒绝数、版本单调性和延迟分布。
 
 ### 4.7 能支持或否定什么
@@ -227,7 +234,7 @@ P2.5.0 不运行实验、不实现电路、不创建 benchmark 数据。
 - Agent 数 `3..8`；
 - 每个 Agent 生成稳定标识与随机化视图；
 - 构造多次执行轨迹，包含重复 Agent、重复 scope 与不同 blinding；
-- 攻击者模拟只使用公开视图与显式给定的背景知识。
+- 攻击者模拟只使用公开视图与显式给定的背景知识；可额外给定串通 Agent 集合合并后的观察视图。
 
 ### 5.5 成功 / 失败 / 攻击样本
 
