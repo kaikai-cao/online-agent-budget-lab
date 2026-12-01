@@ -1,7 +1,8 @@
-//! Minimal Arkworks R1CS gadgets for the P2.5.1-B.3.1.1 spike.
+//! Minimal Arkworks R1CS gadgets for the P2.5.1-B.3.1.x spikes.
 //!
-//! Scope: Poseidon commitment conformance, u64 range/checked subtraction, and
-//! a small edge-membership circuit. Nothing here is a complete P2.5.1 circuit.
+//! Scope: Poseidon commitment conformance, u64 range/checked arithmetic over
+//! private FpVar witnesses, and a small edge-membership circuit. Nothing here
+//! is a complete P2.5.1 circuit.
 
 use ark_crypto_primitives::sponge::constraints::CryptographicSpongeVar;
 use ark_crypto_primitives::sponge::poseidon::constraints::PoseidonSpongeVar;
@@ -202,6 +203,136 @@ pub fn sub_with_borrow_gadget(
 
     let array: [Boolean<Scalar>; 64] = diff_vars.try_into().expect("64 bits");
     Ok((array, borrow_vars[64].clone()))
+}
+
+fn scalar_u64_value(value: Scalar) -> u64 {
+    value.into_bigint().as_ref()[0]
+}
+
+fn fp_var_u64_value(value: &FpVar<Scalar>) -> u64 {
+    value.value().map(scalar_u64_value).unwrap_or_else(|_| 0u64)
+}
+
+fn carry_bits(a: u64, b: u64) -> [bool; 65] {
+    let mut carries = [false; 65];
+    let mut carry = 0u128;
+    for i in 0..64 {
+        carries[i] = carry == 1;
+        let a_bit = ((a >> i) & 1u64) as u128;
+        let b_bit = ((b >> i) & 1u64) as u128;
+        carry = (a_bit + b_bit + carry) >> 1;
+    }
+    carries[64] = carry == 1;
+    carries
+}
+
+fn allocate_65_bool_witnesses(
+    cs: ConstraintSystemRef<Scalar>,
+    bits: [bool; 65],
+) -> Result<Vec<Boolean<Scalar>>, SynthesisError> {
+    let mut vars = Vec::with_capacity(65);
+    for bit in bits {
+        vars.push(Boolean::new_witness(cs.clone(), || Ok(bit))?);
+    }
+    Ok(vars)
+}
+
+/// Generic checked u64 subtraction over private FpVar operands.
+///
+/// Both operands and the returned difference are range-constrained to canonical
+/// u64 values. The borrow chain starts and ends at zero, so underflow and field
+/// wraparound are rejected by R1CS rather than by host pre-checks.
+pub fn sub_u64_var(
+    cs: ConstraintSystemRef<Scalar>,
+    a: FpVar<Scalar>,
+    b: FpVar<Scalar>,
+    diff_override: Option<u64>,
+    borrow_override: Option<[bool; 65]>,
+) -> Result<FpVar<Scalar>, SynthesisError> {
+    let a_value = fp_var_u64_value(&a);
+    let b_value = fp_var_u64_value(&b);
+    let diff_value = diff_override.unwrap_or_else(|| a_value.wrapping_sub(b_value));
+    let borrows = borrow_override.unwrap_or_else(|| borrow_bits(a_value, b_value));
+
+    let a_bits = enforce_u64_range_for_var(cs.clone(), a, None)?;
+    let b_bits = enforce_u64_range_for_var(cs.clone(), b, None)?;
+    let diff_var = FpVar::new_witness(cs.clone(), || Ok(Scalar::from(diff_value)))?;
+    let diff_bits = enforce_u64_range_for_var(cs.clone(), diff_var.clone(), None)?;
+    let borrow_vars = allocate_65_bool_witnesses(cs.clone(), borrows)?;
+
+    borrow_vars[0].enforce_equal(&Boolean::constant(false))?;
+    borrow_vars[64].enforce_equal(&Boolean::constant(false))?;
+
+    let zero = FpVar::constant(Scalar::from(0u64));
+    let two = FpVar::constant(Scalar::from(2u64));
+    for i in 0..64 {
+        // a_i + 2*borrow_out = b_i + borrow_in + diff_i
+        let lhs =
+            FpVar::from(a_bits[i].clone()) + FpVar::from(borrow_vars[i + 1].clone()) * two.clone();
+        let rhs = FpVar::from(b_bits[i].clone())
+            + FpVar::from(borrow_vars[i].clone())
+            + FpVar::from(diff_bits[i].clone());
+        (lhs - rhs).enforce_equal(&zero)?;
+    }
+
+    Ok(diff_var)
+}
+
+/// Generic checked u64 addition over private FpVar operands.
+///
+/// Both operands and the returned sum are range-constrained to canonical u64
+/// values. The carry chain starts and ends at zero, so u64 overflow and field
+/// wraparound are rejected by R1CS.
+pub fn add_u64_var(
+    cs: ConstraintSystemRef<Scalar>,
+    a: FpVar<Scalar>,
+    b: FpVar<Scalar>,
+    sum_override: Option<u64>,
+    carry_override: Option<[bool; 65]>,
+) -> Result<FpVar<Scalar>, SynthesisError> {
+    let a_value = fp_var_u64_value(&a);
+    let b_value = fp_var_u64_value(&b);
+    let sum_value = sum_override.unwrap_or_else(|| a_value.wrapping_add(b_value));
+    let carries = carry_override.unwrap_or_else(|| carry_bits(a_value, b_value));
+
+    let a_bits = enforce_u64_range_for_var(cs.clone(), a, None)?;
+    let b_bits = enforce_u64_range_for_var(cs.clone(), b, None)?;
+    let sum_var = FpVar::new_witness(cs.clone(), || Ok(Scalar::from(sum_value)))?;
+    let sum_bits = enforce_u64_range_for_var(cs.clone(), sum_var.clone(), None)?;
+    let carry_vars = allocate_65_bool_witnesses(cs.clone(), carries)?;
+
+    carry_vars[0].enforce_equal(&Boolean::constant(false))?;
+    carry_vars[64].enforce_equal(&Boolean::constant(false))?;
+
+    let zero = FpVar::constant(Scalar::from(0u64));
+    let two = FpVar::constant(Scalar::from(2u64));
+    for i in 0..64 {
+        // a_i + b_i + carry_in = sum_i + 2*carry_out
+        let lhs = FpVar::from(a_bits[i].clone())
+            + FpVar::from(b_bits[i].clone())
+            + FpVar::from(carry_vars[i].clone());
+        let rhs =
+            FpVar::from(sum_bits[i].clone()) + FpVar::from(carry_vars[i + 1].clone()) * two.clone();
+        (lhs - rhs).enforce_equal(&zero)?;
+    }
+
+    Ok(sum_var)
+}
+
+/// Reusable x > 0 gadget for private u64 witness values.
+///
+/// The value is range-constrained first; a nonzero inverse witness then forces
+/// x != 0 in R1CS. Host-side positivity checks are not sufficient here.
+pub fn enforce_positive_u64_var(
+    cs: ConstraintSystemRef<Scalar>,
+    x: FpVar<Scalar>,
+) -> Result<(), SynthesisError> {
+    let x_value = x.value().unwrap_or_else(|_| Scalar::from(0u64));
+    let inverse_value = x_value.inverse().unwrap_or_else(|| Scalar::from(0u64));
+    let inverse = FpVar::new_witness(cs.clone(), || Ok(inverse_value))?;
+    let _ = enforce_u64_range_for_var(cs.clone(), x.clone(), None)?;
+    (x * inverse).enforce_equal(&FpVar::constant(Scalar::from(1u64)))?;
+    Ok(())
 }
 
 /// One B.1 six-field edge, already mapped to Fr by the host.
