@@ -18,7 +18,9 @@ use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisE
 
 use crate::native::{
     allocation_state_commit, domain_fr, fr_dec, hash_to_fr, poseidon_hash_native,
-    poseidon_parameters, AccountState, EdgeSet, Scalar, DOMAIN_EDGE_SET, EDGE_STATUS_ACTIVE,
+    poseidon_parameters, AccountState, EdgeSet, Scalar, ACCOUNT_STATUS_ACTIVE,
+    ACCOUNT_STATUS_CLOSED, ACCOUNT_STATUS_FROZEN, DOMAIN_EDGE_SET, DOMAIN_STATE_ACCOUNT,
+    EDGE_STATUS_ACTIVE,
 };
 
 /// Same PoseidonSpongeVar call pattern as the frozen Groth16/Arkworks line:
@@ -56,10 +58,126 @@ impl ConstraintSynthesizer<Scalar> for CommitmentCircuit {
     }
 }
 
-pub fn state_commitment_circuit(account: &AccountState, expected: Scalar) -> CommitmentCircuit {
-    CommitmentCircuit {
-        inputs: account.poseidon_inputs(),
-        expected,
+/// Dedicated typed witness for the B.1 15-input account state commitment.
+///
+/// Unlike `CommitmentCircuit`, this circuit does not accept a pre-built array
+/// of native Fr values. Every semantic field is allocated as its own R1CS
+/// witness and is reused directly in the Poseidon input list.
+#[derive(Clone, Debug)]
+pub struct AccountStateCommitmentCircuit {
+    pub allocation_id_fr: Scalar,
+    pub parent_present: bool,
+    pub parent_allocation_id_fr: Scalar,
+
+    pub a: Scalar,
+    pub c: Scalar,
+    pub d: Scalar,
+    pub l: Scalar,
+    pub q: Scalar,
+    pub f: Scalar,
+    pub r: Scalar,
+
+    pub version: Scalar,
+    pub epoch: Scalar,
+    pub status: Scalar,
+
+    pub expected_commit: Scalar,
+}
+
+impl ConstraintSynthesizer<Scalar> for AccountStateCommitmentCircuit {
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        let expected = FpVar::new_input(cs.clone(), || Ok(self.expected_commit))?;
+        let zero = FpVar::constant(Scalar::from(0u64));
+        let one = FpVar::constant(Scalar::from(1u64));
+
+        let allocation_id = FpVar::new_witness(cs.clone(), || Ok(self.allocation_id_fr))?;
+        let parent_present = Boolean::new_witness(cs.clone(), || Ok(self.parent_present))?;
+        let parent_id = FpVar::new_witness(cs.clone(), || Ok(self.parent_allocation_id_fr))?;
+
+        // B.1 optional parent encoding: (1 - parent_present) * parent_id = 0.
+        let not_parent_present = one.clone() - FpVar::from(parent_present.clone());
+        (not_parent_present * parent_id.clone()).enforce_equal(&zero)?;
+
+        let a = FpVar::new_witness(cs.clone(), || Ok(self.a))?;
+        let c = FpVar::new_witness(cs.clone(), || Ok(self.c))?;
+        let d = FpVar::new_witness(cs.clone(), || Ok(self.d))?;
+        let l = FpVar::new_witness(cs.clone(), || Ok(self.l))?;
+        let q = FpVar::new_witness(cs.clone(), || Ok(self.q))?;
+        let f = FpVar::new_witness(cs.clone(), || Ok(self.f))?;
+        let r = FpVar::new_witness(cs.clone(), || Ok(self.r))?;
+        let version = FpVar::new_witness(cs.clone(), || Ok(self.version))?;
+        let epoch = FpVar::new_witness(cs.clone(), || Ok(self.epoch))?;
+        let status = FpVar::new_witness(cs.clone(), || Ok(self.status))?;
+
+        // Each range check operates on a clone of the same FpVar that is later
+        // passed to Poseidon. There is no second witness array for semantics.
+        let _ = enforce_u64_range_for_var(cs.clone(), a.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), c.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), d.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), l.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), q.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), f.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), r.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), version.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), epoch.clone(), None)?;
+
+        // Account status enum: status ∈ {ACTIVE, FROZEN, CLOSED}.
+        let status_product = (status.clone()
+            - FpVar::constant(Scalar::from(ACCOUNT_STATUS_ACTIVE)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_FROZEN)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_CLOSED)));
+        status_product.enforce_equal(&zero)?;
+
+        // B.1 §3.1: exact 15-input order. Domain and schema are fixed constants;
+        // every remaining field is the constrained witness defined above.
+        let poseidon_inputs = vec![
+            FpVar::constant(domain_fr(DOMAIN_STATE_ACCOUNT)),
+            one,
+            allocation_id,
+            FpVar::from(parent_present),
+            parent_id,
+            a,
+            c,
+            d,
+            l,
+            q,
+            f,
+            r,
+            version,
+            epoch,
+            status,
+        ];
+        let computed = poseidon_hash_var(cs, &poseidon_parameters(), &poseidon_inputs)?;
+        computed.enforce_equal(&expected)?;
+        Ok(())
+    }
+}
+
+pub fn state_commitment_circuit(
+    account: &AccountState,
+    expected: Scalar,
+) -> AccountStateCommitmentCircuit {
+    let parent_present = account.parent_id.is_some();
+    let parent_allocation_id_fr = account
+        .parent_id
+        .as_ref()
+        .map(|id| hash_to_fr(crate::native::DOMAIN_ID, id))
+        .unwrap_or_else(|| Scalar::from(0u64));
+    AccountStateCommitmentCircuit {
+        allocation_id_fr: hash_to_fr(crate::native::DOMAIN_ID, &account.allocation_id),
+        parent_present,
+        parent_allocation_id_fr,
+        a: Scalar::from(account.a),
+        c: Scalar::from(account.c),
+        d: Scalar::from(account.d),
+        l: Scalar::from(account.l),
+        q: Scalar::from(account.q),
+        f: Scalar::from(account.f),
+        r: Scalar::from(account.r),
+        version: Scalar::from(account.version),
+        epoch: Scalar::from(account.epoch),
+        status: Scalar::from(account.status),
+        expected_commit: expected,
     }
 }
 
