@@ -52,6 +52,12 @@ def git_blob(commit: str, path: str) -> bytes:
     )
 
 
+def git_index_blob(path: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "-C", str(REPO), "show", f":{path}"]
+    )
+
+
 def check_entry(entry: dict) -> None:
     assert isinstance(entry, dict), entry
     for key in ("path", "commit", "bytes", "sha256"):
@@ -159,6 +165,7 @@ def check_timing(rows: list[dict[str, str]]) -> None:
     by_pair = {(row["system"], row["metric"]): row for row in rows}
     for key in (
         ("Groth16 O2", "circuit_build"),
+        ("Groth16 O2", "circuit_build_probe"),
         ("Groth16 O2", "setup"),
         ("Groth16 O2", "prove_api"),
         ("Groth16 O2", "verify_api"),
@@ -180,6 +187,16 @@ def check_timing(rows: list[dict[str, str]]) -> None:
     assert "generate_constraints" in g_prove["includes"]
     assert "ark-groth16 0.5.0 prover.rs" in g_prove["notes"]
     assert g_prove["classification"] == "NOT_DIRECTLY_COMPARABLE"
+
+    g_build = by_pair[("Groth16 O2", "circuit_build")]
+    assert "Only one real timing" in g_build["notes"]
+    assert "same o2_build_ms value is reused in all five" in g_build["notes"]
+
+    g_probe = by_pair[("Groth16 O2", "circuit_build_probe")]
+    assert g_probe["classification"] == "NOT_MEASURED"
+    assert g_probe["source_commit"].startswith("NOT_YET_PINNED")
+    assert "five independent process-level runs planned" in g_probe["includes"]
+    assert "never overwrite" in g_probe["notes"]
 
     g_setup = by_pair[("Groth16 O2", "independent_setup")]
     assert g_setup["source_commit"] == GROTH16_SETUP_COMMIT
@@ -203,6 +220,10 @@ def check_documents() -> None:
         "n-1",
         "Groth16 prove 重新执行约束综合",
         "NOT_DIRECTLY_COMPARABLE",
+        "正式 proof/verify driver 调用总数为 3",
+        "Groth16 → PLONK → Halo2-derived",
+        "不代表逐样本交错",
+        "circuit_build_probe",
     ):
         assert token in protocol, f"protocol token missing: {token}"
 
@@ -213,24 +234,43 @@ def check_documents() -> None:
         "FORMAL_BENCHMARK=NOT_RUN",
         "BYTE_IDENTICAL_SHARED_SOURCE_FOR_V0",
         "ark-groth16-0.5.0/src/prover.rs",
+        "A.1 闭合后的唯一采样模型",
+        "五次独立进程级运行",
+        "CONDITIONAL_GO-7",
     ):
         assert token in preflight, f"preflight token missing: {token}"
 
 
 def check_checksum_list() -> None:
-    lines = [
-        line for line in (HERE / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    assert len(lines) == 5, len(lines)
-    paths = [line.split("  ", 1)[1] for line in lines]
-    assert set(paths) == {
+    expected_paths = {
         "experiments/unified_release_benchmark_p2_4_5/BENCHMARK_PROTOCOL.md",
         "experiments/unified_release_benchmark_p2_4_5/SOURCE_PIN_MANIFEST.json",
         "experiments/unified_release_benchmark_p2_4_5/TIMING_BOUNDARIES.csv",
         "experiments/unified_release_benchmark_p2_4_5/P2_4_5_A_PREFLIGHT.md",
         "experiments/unified_release_benchmark_p2_4_5/test_protocol.py",
     }
+    lines = [
+        line for line in (HERE / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(lines) == len(expected_paths), len(lines)
+
+    recorded: dict[str, str] = {}
+    for line in lines:
+        parts = line.split("  ", 1)
+        assert len(parts) == 2, line
+        digest, relative_path = parts
+        digest = digest.lower()
+        assert len(digest) == 64, line
+        assert all(char in "0123456789abcdef" for char in digest), line
+        assert relative_path in expected_paths, relative_path
+        assert relative_path not in recorded, relative_path
+        recorded[relative_path] = digest
+
+    assert set(recorded) == expected_paths, set(recorded) ^ expected_paths
+    for relative_path, digest in recorded.items():
+        actual = hashlib.sha256(git_index_blob(relative_path)).hexdigest()
+        assert actual == digest, (relative_path, digest, actual)
 
 
 def main() -> None:

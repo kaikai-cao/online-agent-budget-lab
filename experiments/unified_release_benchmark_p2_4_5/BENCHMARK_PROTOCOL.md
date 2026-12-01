@@ -93,6 +93,7 @@ cargo config: crates-io replaced by sparse+https://mirrors.ustc.edu.cn/crates.io
 3. **Halo2 `prove_total` 包含 create_proof 内部的 circuit synthesis。** 另外保留 `prove_excluding_synthesis` 作为派生字段；transcript finalization 与 proof 字节长度统计在计时区间外。
 4. 不得把三套系统的 `prove_ms` 合并为同一字段后排序。统一输出必须保留 `prove_api`、`prove_total`、`prove_excluding_synthesis` 等来源字段原名的派生列，并在分类表中写明 `NOT_DIRECTLY_COMPARABLE` 或 `COMPARABLE_WITH_CAVEAT`。
 5. proof、VK、PK、SRS 序列化只记录字节数，不把大小统计时间伪装成 API 时间。
+6. Groth16 冻结 driver 的 `circuit_build` 只真实计时一次，并把同一值复制到五行 `benchmark.csv`。B 阶段若需要五项独立结构准备样本，只能在新增目录中实现 `circuit_build_probe`：五次独立进程级运行，每次重新创建 `ConstraintSystem` 并执行同逻辑边界的 witnessless synthesis；报告必须使用 `circuit_build_probe` 名称，不得覆盖或冒充原 `circuit_build`。本 A.1 阶段仅设计该指标，不实现、不测量。
 
 ## 5. 预热、独立样本与执行顺序
 
@@ -103,20 +104,16 @@ cargo config: crates-io replaced by sparse+https://mirrors.ustc.edu.cn/crates.io
 - PLONK `plonk_o2_measure.rs`：固定 `iterations=5`；无 warmup 参数。
 - Halo2 `halo2_o2_measure.rs`：固定 `0..5`；无 warmup 参数。
 
-正式阶段只能在新增实验目录中建立 wrapper，不得修改旧 driver。wrapper 规则：
+正式阶段只能在新增实验目录中建立 wrapper，不得修改旧 driver。唯一采样模型如下：
 
 1. 每个系统先执行一次完整 untimed warmup，输出写到单独的 `warmup/` 目录并排除统计。
-2. warmup 后，每个系统执行一次正式 driver 调用，使用 driver 内置五个不同 seed 作为五个独立样本。不得把 warmup 输出计入样本。
-3. Groth16 Setup 必须使用 B.1.1 型纯 Setup driver 的五个独立 seed；不得使用 B `benchmark.csv` 中复制五次的一次 setup 值。
-4. 三个系统的正式 driver 调用按固定轮换顺序执行，降低温度和负载漂移影响。建议顺序表：
-   - Round 1: Groth16 → PLONK → Halo2-derived
-   - Round 2: PLONK → Halo2-derived → Groth16
-   - Round 3: Halo2-derived → Groth16 → PLONK
-   - Round 4: Groth16 → Halo2-derived → PLONK
-   - Round 5: PLONK → Groth16 → Halo2-derived
-5. 每次调用之间采用固定且预注册的冷却间隔（建议 10 秒），记录实际时间戳。进程串行执行，禁止并行跑三套系统。
-6. 现有 driver 不支持逐样本种子覆盖。wrapper 只做进程级轮换，不得声称已做到逐样本交错；若独立审查要求逐样本交错，必须在 B 阶段另行设计并重新审查 wrapper /library 调用路径，不能悄悄改写计时边界。
-7. 所有样本必须 proof verify 成功；失败样本不得静默删除，必须记录失败原因并判定该轮无效。
+2. warmup 后，每个系统**只执行一次**正式 proof/verify driver 调用；五个有效样本来自该次 driver 调用内部的五次迭代。正式 proof/verify driver 调用总数为 3（Groth16、PLONK、Halo2-derived 各一次），不是 15 次，也不是五轮轮换。
+3. Groth16 Setup 是独立的 Setup 层：使用 B.1.1 型纯 Setup driver 的五个独立 seed；不得使用 B `benchmark.csv` 中复制五次的一次 setup 值。该 Setup driver 调用单独记录，不计入上述 3 次 proof/verify driver 调用。
+4. 预注册的跨系统进程级顺序固定为：Groth16 → PLONK → Halo2-derived。每个系统内部按“untimed warmup → 正式 proof/verify driver 调用”执行；Groth16 的 Setup driver 在其 proof/verify 调用之前执行。该顺序只约束进程/驱动调用，不代表逐样本交错。
+5. 每次进程调用之间采用固定且预注册的冷却间隔（建议 10 秒），记录实际时间戳。进程串行执行，禁止并行跑三套系统。
+6. 现有 driver 不支持逐样本种子覆盖。wrapper 只固定进程级顺序，不得声称已做到逐样本交错；若独立审查要求逐样本交错，必须在 B 阶段另行设计并重新审查 wrapper /library 调用路径，不能悄悄改写计时边界。
+7. 所有样本必须 proof verify 成功；失败样本不得静默删除，必须记录失败原因并判定该次正式调用无效。
+8. Groth16 `circuit_build_probe` 是结构准备层的独立指标，见 `TIMING_BOUNDARIES.csv`；它不增加 proof/verify driver 调用次数，也不得在报告中冒充原 `benchmark.csv` 中五行复用的 `circuit_build` 值。
 
 ## 6. 统计与输出
 
