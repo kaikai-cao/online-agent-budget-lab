@@ -397,7 +397,7 @@ WHERE allocation_id = :child
 ## 11. 未解决问题
 
 1. `state_commit` / `allocation_state_commit` 的具体 Poseidon 域分隔与字段顺序：`B.1_CONTRACT_FROZEN`，见 `P2_5_1_B_1_STATE_COMMITMENT_CONTRACT.md`；本项仅冻结编码契约，真实数据库列与 Groth16 gadget 实现仍待后续阶段；
-2. 祖先 `D/L` 传播在新 Groth16 关系中是全路径约束还是增量承诺约束；
+2. 祖先 `D/L` 传播在新 Groth16 关系中的粒度：`B.2_GRANULARITY_FROZEN`，采用 `R_h = 全路径私有 witness + 逐边局部关系约束`，见 `P2_5_1_B_2_ANCESTOR_PROPAGATION_PROOF_GRANULARITY.md`；本项仅冻结设计级关系形态，不表示电路、账本事务、CAS 或最终公开输入集合已实现；
 3. `Q`/`R` 是否进入公开承诺视图及相应隐私代价；
 4. `allocation_closure` 的深度上限与维护责任；
 5. `operation_id` / `consumption_id` / Receipt / Journal 的精确字段绑定；
