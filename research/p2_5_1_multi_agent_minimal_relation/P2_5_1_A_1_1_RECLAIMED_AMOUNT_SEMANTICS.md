@@ -50,7 +50,7 @@ R_i = 账户 i 自身已经返还给其直接父账户的累计金额
 必须同时满足：
 
 - `R_i` 只统计账户 i 向直接父账户的实际回收流出；
-- 子账户向 i 回收的金额是 i 的 `child_reclaim_inflow`，体现在 `F_i`；
+- 子账户向 i 回收的金额是 i 的 `child_reclaim_inflow`，父账户入账动作先体现在 `F_i`；若 i 原本已 `FROZEN`，同事务再转入 `Q_i`，但绝不累计进 `R_i`；
 - `R_child` 不得自动累计进 `R_parent`；
 - 同一笔回收在接收方 `F` 中出现后，不得再次作为接收方的 `R`；
 - 历史回收事件金额是 `reclaim_event_amount`，与账户当前余额字段 `R_i` 区分；
@@ -349,7 +349,7 @@ A.1 现有 `allocation_events` 已足以无歧义重放：
 |---|---|---|
 | `reclaim_event_amount` | 单次 `CLOSE_RECLAIM` 事件金额 `r` | `allocation_events.amount` |
 | `account_reclaimed_outflow` | 付款账户自身 `R` 的增量，等于 `r` | 付款账户 `R` |
-| `child_reclaim_inflow` | 接收账户 `F` 的增量，等于 `r`；接收账户 `R` 不变 | 接收账户 `F` |
+| `child_reclaim_inflow` | 父账户入账动作使接收账户 `F` 增加 `r`；`R` 不变；若接收账户原本 `FROZEN`，同事务 `FREEZE_RECLAIM_INFLOW` 将这笔 `F` 转入 `Q` | 接收账户 `F`，冻结路径下事务后落在 `Q` |
 
 累计历史事件金额只能由事件表求和得出，不得写回账户 `R` 或覆盖状态快照。
 
@@ -360,19 +360,36 @@ payer = affected_accounts[0]
 receiver = affected_accounts[1]
 r = amount
 
+payer.before.status == 'FROZEN'
+payer.before.F == 0
+payer.before.Q == r
 payer.after.R  - payer.before.R    == r
-receiver.after.F - receiver.before.F == r
-receiver.after.R - receiver.before.R == 0
 payer.after.L == 0
 payer.after.Q == 0
 payer.after.F == 0
 payer.after.A == payer.after.D + payer.after.R
+payer.after.version == payer.before.version + 1
+receiver.after.R - receiver.before.R == 0
+
+if receiver.before.status == 'ACTIVE':
+  receiver.after.F - receiver.before.F == r
+  receiver.after.version == receiver.before.version + 1
+
+if receiver.before.status == 'FROZEN':
+  # CLOSE_RECLAIM 先使 F+=r，同事务 FREEZE_RECLAIM_INFLOW 再使 F-=r,Q+=r。
+  receiver.after.F == receiver.before.F == 0
+  receiver.after.Q - receiver.before.Q == r
+  receiver.after.version == receiver.before.version + 2
+  同一事务存在 event_type='FREEZE_RECLAIM_INFLOW'、amount=r 的事件
 ```
 
 ### 5.4 幂等与重复回收
 
 - 同一 `event_id` 只能成功一次；
 - `allocation_edges.status = CLOSED_RECLAIMED` 后不得再次发起该边的回收；
+- 已 `FROZEN` 账户重复冻结只有在存在匹配 freeze event 时是 no-op，否则拒绝，不重复执行 `F→Q`；
+- `CLOSE_RECLAIM` 必须使用冻结后版本 `v+1`；冻结前版本不能驱动关闭；
+- 若接收账户原本 `FROZEN`，它向更上层回收必须使用 `FREEZE_RECLAIM_INFLOW` 后的版本，而不是父账户入账后的中间版本；
 - 版本 CAS 防止旧快照重复提交；
 - 重试返回原结果或 `REJECT_STATE`，不得再次增加接收方 `F`；
 - 这些是数据库事务与幂等保证，不是数学不变量本身，也不是 ZKP 已证明的性质。
@@ -390,6 +407,8 @@ payer.after.A == payer.after.D + payer.after.R
 | `P2_5_1_A_1_1_RECLAIMED_AMOUNT_SEMANTICS.md`（428 行） | 新增本报告 |
 
 未修改 `MINIMAL_AUTHORIZATION_RELATION.md`、`TRUST_BOUNDARY_AND_HOLDER_BINDING.md`、`JOINT_ACTION_AND_PARTITIONED_SUBTASK.md`：全量检索确认三者没有 `R_i` 冲突定义或回收累计公式，只有一般性“自底向上回收”表述，与本报告一致。
+
+A.1.1.1 仅进一步收紧 `CLOSE_RECLAIM` 的事务状态链：接收账户为 `FROZEN` 时增加同事务 `FREEZE_RECLAIM_INFLOW`，`R_i` 语义不变；详见 `P2_5_1_A_1_1_1_RECLAIM_SQL_STATE_TRANSITION.md`。
 
 ---
 

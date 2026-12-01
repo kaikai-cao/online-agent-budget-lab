@@ -160,10 +160,10 @@ reclaimable_i = Q_i + F_i，仅当 L_i=0 且边已 EXPIRED/REVOKED
 | `CANCEL_PENDING(c)` | 未 COMMIT | `Q_c-=a,R_c+=a`；父 `L-=a,F+=a` | 祖先不变 | `CLOSED_RECLAIMED` |
 | `CONSUME(c,x)` | `F_c>=x`，版本当前，operation_id 唯一 | `F_c-=x,C_c+=x,D_c+=x` | 每个祖先 `D+=x,L-=x` | 写唯一消费记录 |
 | `REDELEGATE(c→g,a)` | `F_c>=a` | `F_c-=a,L_c+=a` | 祖先不变 | g=`PENDING` |
-| `FREEZE(c)` | ACTIVE，可信挂起 | `F_c→Q_c`，后代级联冻结 | 祖先 D/L 不变 | `FROZEN/SUSPENDED` |
+| `FREEZE(c)` | ACTIVE，可信挂起；已 FROZEN 需匹配 freeze event 才幂等跳过 | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`，后代级联冻结 | 祖先 D/L 不变 | `FROZEN/SUSPENDED` |
 | `EXPIRE(c)` | `epoch>expiry` | 同 FREEZE | 祖先 D/L 不变 | `EXPIRED` |
 | `REVOKE(c)` | 撤销生效 | 同 FREEZE | 祖先 D/L 不变 | `REVOKED` |
-| `CLOSE_RECLAIM(c→p)` | `L_c=0`，r=`Q_c+F_c` | `Q/F-=r,R+=r` | 父 `L-=r,F+=r`；祖先不变 | `CLOSED_RECLAIMED` |
+| `CLOSE_RECLAIM(c→p)` | 付款账户已 FROZEN，`L_c=0,F_c=0,Q_c=A_c-D_c-R_c=r`，接收账户 ACTIVE/FROZEN，边未关闭 | 使用冻结后版本 `Q_c-=r,R_c+=r,status=CLOSED,v_c++` | 接收方先 `L-=r,F+=r`；若原本 FROZEN，同事务 `F-=r,Q+=r`；祖先不变 | `CLOSED_RECLAIMED` |
 | `REJECT_STALE` | 版本冲突 | 无状态变化 | 无 | 记录拒绝事件 |
 
 核心区别：`CONSUME` 传播 `D/L`；`FREEZE/EXPIRE/REVOKE` 只改变可消费性；`CLOSE_RECLAIM` 把净额 lien 转回父节点 `F`。三者不能合并为一次“扣 L”。
@@ -340,16 +340,29 @@ WHERE allocation_id = :ancestor
 ### 9.3 回收
 
 ```sql
--- 父账户：F 增加、L 减少
+-- 前置：child 已在同一事务由 ACTIVE 冻结到 FROZEN，版本 v_c → v_c+1；
+-- frozen_child_version 必须来自冻结 UPDATE 的 RETURNING，不能复用冻结前版本。
+
+-- 接收账户：先 F 增加、L 减少；接收方可为 ACTIVE 或 FROZEN，不能为 CLOSED。
 UPDATE allocation_accounts
 SET L = L - :r, F = F + :r,
-    version = version + 1, state_commit = :new_parent_commit
+    version = version + 1, state_commit = :new_parent_credit_commit
 WHERE allocation_id = :parent
   AND version = :expected_parent_version
-  AND status = 'ACTIVE'
-  AND L >= :r;
+  AND status IN ('ACTIVE', 'FROZEN')
+  AND L >= :r
+RETURNING version AS parent_credit_version, status AS parent_status;
 
--- 子账户：Q/F 转为 R
+-- 若接收方原本 FROZEN，同事务把流入 F 再转入 Q，避免冻结账户出现可消费余额。
+UPDATE allocation_accounts
+SET F = F - :r, Q = Q + :r,
+    version = version + 1, state_commit = :new_parent_refrozen_commit
+WHERE allocation_id = :parent
+  AND version = :parent_credit_version
+  AND status = 'FROZEN'
+  AND F = :r;
+
+-- 子账户：仅完整回收时 Q 转为 R 并 CLOSED
 UPDATE allocation_accounts
 SET Q = Q - :r, R = R + :r,
     version = version + 1, status = 'CLOSED',
@@ -357,10 +370,13 @@ SET Q = Q - :r, R = R + :r,
 WHERE allocation_id = :child
   AND version = :frozen_child_version
   AND status = 'FROZEN'
-  AND Q >= :r;
+  AND L = 0
+  AND F = 0
+  AND Q = :r
+  AND A - D - R = :r;
 ```
 
-所有从 `F` 扣减的语句必须带 `AND F >= :amount`；从 `L` 扣减带 `AND L >= :amount`；从 `Q` 回收带 `AND Q >= :r`。只做版本 CAS 不够。回收事件中，付款账户 `R += r`，接收账户 `F += r` 且 `R` 不变；接收账户 `R` 只在其自己向直接父账户回收时增加。
+所有从 `F` 扣减的语句必须带 `AND F >= :amount`；从 `L` 扣减带 `AND L >= :amount`；从 `Q` 回收带 `AND Q = :r` 以保证完整回收。只做版本 CAS 不够。回收事件中，付款账户 `R += r`，接收账户入账动作使 `F += r` 且 `R` 不变；若接收账户原本 `FROZEN`，同事务 `FREEZE_RECLAIM_INFLOW` 再使 `F -= r,Q += r`，接收账户 `R` 仍不变。接收账户 `R` 只在其自己向直接父账户回收时增加；它向更上层回收必须使用冻结流入后的版本。冻结、回收、父账户入账、边状态与事件必须同事务提交或整体回滚。
 
 ---
 
