@@ -429,11 +429,14 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
         // Padding slots are selector placeholders; they do not enter the
         // Poseidon commitment and must not be interpreted as status=0 edges.
         for j in 0..COUNT {
-            let not_present = one.clone() - FpVar::from(present_vars[j].clone());
-            (not_present * closed_version_vars[j].clone()).enforce_equal(&zero)?;
+            let present = FpVar::from(present_vars[j].clone());
+            let not_present = one.clone() - present.clone();
+            (not_present.clone() * closed_version_vars[j].clone()).enforce_equal(&zero)?;
             let is_closed_reclaimed = closed_reclaim_indicator(&status_vars[j])?;
-            (is_closed_reclaimed.clone() * (one.clone() - FpVar::from(present_vars[j].clone())))
-                .enforce_equal(&zero)?;
+            (is_closed_reclaimed.clone() * not_present).enforce_equal(&zero)?;
+            // Complete the B.1 optional-field binding in both directions:
+            // a non-CLOSED_RECLAIMED real edge must not carry closed fields.
+            ((one.clone() - is_closed_reclaimed.clone()) * present).enforce_equal(&zero)?;
             (is_closed_reclaimed * (closed_version_vars[j].clone() - version_vars[j].clone()))
                 .enforce_equal(&zero)?;
         }

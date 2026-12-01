@@ -1,7 +1,8 @@
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use p2_5_1_b3_groth16_spike::circuit::EdgeMembershipCircuit;
 use p2_5_1_b3_groth16_spike::native::{
-    hash_to_fr, tv1_edge_set, tv1_edge_set_two, EdgeSet, DOMAIN_ID,
+    hash_to_fr, tv1_edge_set, tv1_edge_set_two, EdgeSet, DOMAIN_ID, EDGE_STATUS_ACTIVE,
+    EDGE_STATUS_EXPIRED, EDGE_STATUS_PENDING, EDGE_STATUS_REVOKED, EDGE_STATUS_SUSPENDED,
 };
 
 fn satisfied<const SLOTS: usize, const COUNT: usize>(
@@ -139,6 +140,50 @@ fn membership_rejects_unselected_real_edge_with_invalid_closed_fields() {
         !ok,
         "invalid optional-field semantics on an unselected real edge must be rejected"
     );
+}
+
+#[test]
+fn membership_rejects_non_closed_status_carrying_closed_fields() {
+    for status in [
+        EDGE_STATUS_ACTIVE,
+        EDGE_STATUS_PENDING,
+        EDGE_STATUS_SUSPENDED,
+        EDGE_STATUS_EXPIRED,
+        EDGE_STATUS_REVOKED,
+    ] {
+        // Control: the same non-closed status without closed fields is legal.
+        let mut legal_edge_set = tv1_edge_set_two();
+        legal_edge_set.edges[1].status = status;
+        legal_edge_set.edges[1].closed_present = false;
+        legal_edge_set.edges[1].closed_version = 0;
+        let legal_circuit = EdgeMembershipCircuit::<2, 2>::from_edge_set(
+            &legal_edge_set,
+            0,
+            "root/agent-A/child-B",
+        );
+        assert_eq!(legal_circuit.expected_commit, legal_edge_set.commit());
+        let (legal_ok, _) = satisfied(legal_circuit);
+        assert!(
+            legal_ok,
+            "non-closed status {status} without closed fields must remain legal"
+        );
+
+        // The only change is the illegal closed field on the unselected real
+        // edge. The commitment is recomputed, so failure is attributable to
+        // the closed-status binding rather than a stale commitment.
+        let mut edge_set = tv1_edge_set_two();
+        edge_set.edges[1].status = status;
+        edge_set.edges[1].closed_present = true;
+        edge_set.edges[1].closed_version = edge_set.edges[1].version;
+        let circuit =
+            EdgeMembershipCircuit::<2, 2>::from_edge_set(&edge_set, 0, "root/agent-A/child-B");
+        assert_eq!(circuit.expected_commit, edge_set.commit());
+        let (ok, _) = satisfied(circuit);
+        assert!(
+            !ok,
+            "non-closed status {status} must not carry closed fields"
+        );
+    }
 }
 
 #[test]

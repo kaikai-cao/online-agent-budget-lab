@@ -16,8 +16,11 @@
 | R3 基线提交 | `a6ea08207074f818ed6433d7bc7dad16dacb2d03` |
 | R3 分支 | `p2-5-1-b-3-1-1-review-fixes-r3` |
 | R3 worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-3-1-1-review-fixes-r3` |
+| R4 基线提交 | `3bbb3b84c09b54ac99957ae093c74b2b7bddf12d` |
+| R4 分支 | `p2-5-1-b-3-1-1-review-fixes-r4` |
+| R4 worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-3-1-1-review-fixes-r4` |
 | 实验 crate | `experiments/p2_5_1_b3_groth16_spike/` |
-| 状态 | `P2_5_1_B_3_1_1_R3 = READY_FOR_INDEPENDENT_REVIEW` |
+| 状态 | `P2_5_1_B_3_1_1_R4 = READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | Arkworks 0.5 下 Poseidon 承诺、u64 范围、路径边成员关系、变长边数组与 SMT 成本拆解的可行性 spike |
 | 不包含 | 完整 255 层 SMT 电路、完整批量更新电路、Groth16 setup/prove/verify 实测、递归 SNARK、生产替换 |
 
@@ -50,6 +53,17 @@ R3 只分离真实边与 padding 行的字段语义约束：
 3. 本地诊断确认 Arkworks 0.5 会把常量-only 的 `enforce_equal` 优化掉（实测 `num_constraints=0`）。因此此前 count=1 正向测试虽然通过，但 padding 行上的预期语义并未真正进入 R1CS；R3 不再依赖这一优化行为。
 
 成员电路约束数保持 `1853 / 3221`：被移除的 padding 行约束原本都是常量-only，未计入实际 R1CS 约束数。
+
+### R4 修正摘要（第四轮独立审查后）
+
+R4 只补齐真实边 `closed_present` 与 `CLOSED_RECLAIMED` 状态之间的双向绑定：
+
+1. 在 `0..COUNT` 真实边循环中新增反向约束：`status != CLOSED_RECLAIMED => closed_present = 0`。与原有 `CLOSED_RECLAIMED => closed_present = 1` 合并后，电路约束的是 `closed_present == 1 iff status == CLOSED_RECLAIMED`。
+2. 保留 `closed_present = 0 => closed_version = 0` 与 `CLOSED_RECLAIMED => closed_version = version`；padding 行仍不参与任何 B.1 边字段语义。
+3. 新增负例覆盖 `ACTIVE(1)`、`PENDING(2)`、`SUSPENDED(3)`、`EXPIRED(4)`、`REVOKED(5)`：未选中的真实边携带 `closed_present=1`、`closed_version=version` 时，即使 `expected_commit` 按修改后数组重算，也必须被拒绝。
+4. 每个非关闭状态另设正向控制：同一状态不带 closed 字段时必须通过，排除负例仅因测试配置本身不成立而失败。
+
+实测成员电路约束数由 R3 的 `1853 / 3221` 更新为 `1855 / 3225`（每条真实边新增 2 个 R1CS 约束）。
 
 ---
 
@@ -254,12 +268,12 @@ Cmt-7d  ER 六字段由选择器从 ES 行展开，parent_id 使用数组级字�
 Cmt-7e  array_parent_id == expected_parent_id
 Cmt-7f  selected_child_id == expected_child_id
 Cmt-2   对 0..COUNT 每条真实边约束 status ∈ {1..6}
-Cmt-2   closed_present / closed_version / CLOSED_RECLAIMED 语义仅约束 0..COUNT 真实边；padding 行不参与
+Cmt-2   closed_present == 1 iff status == CLOSED_RECLAIMED，仅约束 0..COUNT 真实边；padding 行不参与
 Cmt-7g  selected_status ∈ {1..6}（由完整数组检查蕴含，保留为显式冗余）
 Cmt-2   用同一前 COUNT 行重算 edge_set_commit
 ```
 
-另实现 B.1 可选字段规则：`closed_present=0 => closed_version=0`；`status=CLOSED_RECLAIMED(6)` 时要求 `closed_present=1` 且 `closed_version=version`。
+另实现 B.1 可选字段规则：`closed_present=0 => closed_version=0`；`status=CLOSED_RECLAIMED(6)` 时要求 `closed_present=1` 且 `closed_version=version`；`status != CLOSED_RECLAIMED(6)` 时强制 `closed_present=0`，因此非关闭真实边不能携带 closed 字段。
 
 ### 4.2 正向与负向测试
 
@@ -277,12 +291,15 @@ Cmt-2   用同一前 COUNT 行重算 edge_set_commit
 | 使用另一份边数组的承诺 | 拒绝 |
 | 未选中边 `status=7`，承诺按修改后数组重算 | 拒绝 |
 | 未选中真实边 `CLOSED_RECLAIMED` 且 `closed_version != version`，承诺重算 | 拒绝 |
+| 未选中真实边为非关闭状态但携带 `closed_present=1`、`closed_version=version`，承诺重算（覆盖 `ACTIVE/PENDING/SUSPENDED/EXPIRED/REVOKED`） | 拒绝 |
 
 R1 修正说明：初版实现虽然从同一个 Rust `Edge` 对象赋值，却在 R1CS 中为成员选择和 Poseidon 承诺重算各分配了一组独立 witness；正常测试无法暴露该缺口，因为两组值相同。R1 已删除第二组 witness 分配，承诺输入直接复用成员阶段的 `FpVar` / `Boolean`。这一修复是结构性约束绑定，不是仅靠测试夹具保证；该结论仅适用于本实验电路，不等价于完整 P2.5.1 电路已排除所有双数组问题。
 
 R2 修正说明：第二轮审查发现状态枚举白名单原先只作用于 `selected_status`，未覆盖未选中但同样进入 `edge_set_commit` 的真实边。R2 已对 `0..COUNT` 每条真实边施加白名单；新增负例使用修改后数组重算承诺，因此失败只能归因于完整数组枚举约束，而不是 stale commitment。
 
 R3 修正说明：第三轮审查指出可选字段语义循环原先用 `0..SLOTS`，会把 padding 行当作 `status=0` 的真实边解释。R3 已将该循环限制为 `0..COUNT`，padding 行仅保留为固定 selector 占位。由于原 padding 约束在 Arkworks 0.5 下是常量-only、未进入 R1CS，实测约束数不变；但显式分离后不再依赖常量约束优化行为。count=1 与 count=2 合法成员测试均通过。
+
+R4 修正说明：第四轮审查指出 R3 只约束了 `CLOSED_RECLAIMED => closed_present=1`，缺少反向关系。R4 已在真实边循环中新增 `(1 - is_closed_reclaimed) * closed_present = 0`，从而约束 `status != CLOSED_RECLAIMED => closed_present=0`。新增负例使用修改后数组重算承诺，并为每个非关闭状态设置不带 closed 字段的正向控制；失败只能归因于 closed 字段双向绑定。
 
 ### 4.3 公开输入接口边界（spike 测试接口）
 
@@ -325,8 +342,8 @@ Groth16 R1CS 需要在 setup 时固定形状。本阶段比较结果：
 实测：
 
 ```text
-MEMBERSHIP_COUNT_1_CONSTRAINTS=1853
-MEMBERSHIP_COUNT_2_CONSTRAINTS=3221
+MEMBERSHIP_COUNT_1_CONSTRAINTS=1855
+MEMBERSHIP_COUNT_2_CONSTRAINTS=3225
 ```
 
 含义：
@@ -454,13 +471,13 @@ h=5 → 15 输入 → 实测 3236 约束
 
 ```text
 cargo fmt --check                    OK
-cargo test --offline -- --nocapture  27 passed / 0 failed
+cargo test --offline -- --nocapture  28 passed / 0 failed
 ```
 
 分项：
 
 ```text
-edge_membership.rs      12 passed / 0 failed
+edge_membership.rs      13 passed / 0 failed
 poseidon_conformance.rs  7 passed / 0 failed
 range_constraints.rs     8 passed / 0 failed
 ```
@@ -474,7 +491,7 @@ Arkworks 在 `is_satisfied()` 时输出 `Constraint trace requires enabling Cons
 | A 依赖与 Poseidon 兼容性审计 | 通过；TV1 可复现，无需改 B.1 |
 | B Poseidon 承诺 Gadget | 通过；state/edge/allocation TV1 与错误公开输入均验证 |
 | C u64 范围约束 | 通过；边界值、越界、错误分解、下溢、域回绕与伪造初始借位均已测试；固定操作数原型边界已注明 |
-| D 路径边成员关系 | 通过；正向与全部负向测试（含未选中边非法枚举、可选字段非法）均符合预期；承诺与成员数组复用同一组 R1CS witness；完整数组 status 白名单与真实边/padding 语义分离均已约束 |
+| D 路径边成员关系 | 通过；正向与全部负向测试（含未选中边非法枚举、可选字段非法、非关闭状态携带 closed 字段）均符合预期；承诺与成员数组复用同一组 R1CS witness；完整数组 status 白名单、真实边/padding 语义分离与 closed 字段双向绑定均已约束 |
 | E count=1/2 变长边数组 | 已验证；padding 未进入 Poseidon；shape 仍按 count 分实例 |
 | F SMT/批量更新拆解与成本模型 | 已给出；未实测完整 SMT，未伪造性能结果 |
 
@@ -516,7 +533,7 @@ Groth16 proof 已生成或验证成功
 ## 8. 最终状态
 
 ```text
-P2_5_1_B_3_1_1_R3 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_3_1_1_R4 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
 提交后停止，等待独立审查；不自动进入下一阶段。
