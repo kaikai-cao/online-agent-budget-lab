@@ -464,6 +464,7 @@ P2_5_1_B_2 = READY_FOR_INDEPENDENT_REVIEW
 1. 255 位 key-indexed SMT：路径由账户 ID Fr 唯一决定，leaf 绑定完整 key、`allocation_state_commit` 与版本；
 2. `R_state' = BatchUpdateRoot(R_state, Updates)` 的递归算法：sibling 仅在其子树更新集为空时可复用，含更新的共享子树必须自底向上重算；
 3. `Updates` 必须恰好等于 `CONSUME(v,x)` 的路径账户集合，路径外账户不得在本证明中变化；
-4. `update_commit`、锚点摘要、`ledger_version`、`epoch` 与 Groth16 公开输入的宿主绑定规则。
+4. `update_commit`、锚点摘要、`ledger_version`、`epoch` 与 Groth16 公开输入的宿主绑定规则；
+5. B.2.2.1 修正空子树递归深度标签，并冻结 `CANON-B22-V1` 锚点字节编码、pure Ed25519 over SHA-256 签名算法；`Set(Updates)=Set(PathAccounts)` 明确列为 B.3 强制电路约束，`update_commit` 公开性待 B.3 隐私分析。
 
-B.2 的三方案比较、S1–S10 与 B.2.1 的 C1–C8 全部保留；B.2.2 没有实现电路、状态树、账本或签名验证。
+B.2 的三方案比较、S1–S10 与 B.2.1 的 C1–C8 全部保留；B.2.2/B.2.2.1 没有实现电路、状态树、账本或签名验证。

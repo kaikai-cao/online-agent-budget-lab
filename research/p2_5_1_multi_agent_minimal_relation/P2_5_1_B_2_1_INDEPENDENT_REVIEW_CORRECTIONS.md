@@ -474,6 +474,7 @@ P2_5_1_B_2_1 = READY_FOR_INDEPENDENT_REVIEW
 `P2_5_1_B_2_2_AUTHENTICATED_STATE_ROOT_UPDATE.md` 不推翻本报告的 `R_h^+`，只收紧两个后续边界：
 
 1. B.2.1 中“ID 两两不同后不重复更新同一树位置”继续成立；但 sibling witness 不再无条件复用，只有更新集为空的子树可沿用旧哈希；
-2. 中间祖先状态认证从“属于 `R_state`/`R_state'` 的语义要求”细化为 key-indexed SMT 与 `BatchUpdateRoot(R_state, Updates)` 的确定性关系，并增加 `update_commit`、签名锚点和公开输入的绑定规则。
+2. 中间祖先状态认证从“属于 `R_state`/`R_state'` 的语义要求”细化为 key-indexed SMT 与 `BatchUpdateRoot(R_state, Updates)` 的确定性关系，并增加 `update_commit`、签名锚点和公开输入的绑定规则；
+3. B.2.2.1 修正空子树递归深度标签与 `CANON-B22-V1` 锚点编码，并把 `Set(Updates)=Set(PathAccounts)` 标为 B.3 强制电路约束；未改变本报告的 `R_h^+`、ID 两两不同、整数语义或归纳前提。
 
 本报告的 C1–C8、路线比较和整数/归纳前提全部保留。

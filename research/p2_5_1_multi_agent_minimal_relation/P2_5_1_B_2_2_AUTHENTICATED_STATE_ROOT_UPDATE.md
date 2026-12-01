@@ -10,6 +10,10 @@
 | worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-2-2-authenticated-state-root-update` |
 | 状态 | `READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | 冻结认证状态树唯一键语义、多账户旧根到新根的批量更新关系、状态服务签名与 Groth16 公开输入绑定 |
+| B.2.2.1 基线 | `66c89658d4365d70957d0d4d987605b47476326d` |
+| B.2.2.1 分支 | `p2-5-1-b-2-2-1-smt-anchor-canonical-fix` |
+| B.2.2.1 worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-2-2-1-smt-anchor-canonical-fix` |
+| 修订状态 | `READY_FOR_INDEPENDENT_REVIEW` |
 | 提交 SHA | 见最终 Git 记录；本报告不内嵌自身提交 SHA，避免自引用 |
 
 B.2.2 承接 B.2 与 B.2.1，只解决独立审查发现的两个阻断问题：
@@ -32,7 +36,7 @@ B.2.2 承接 B.2 与 B.2.1，只解决独立审查发现的两个阻断问题：
   4. 插入/更新必须执行 key 与版本 CAS，重复 key 或 ID 映射碰撞必须拒绝；
 - 冻结 `R_state' = BatchUpdateRoot(R_state, Updates)` 的递归算法：按更新键路径分组自底向上重建；仅当某个子树更新集为空时，旧子树哈希可作为新子树哈希复用；兄弟子树若含更新账户，必须递归重算，不得直接复用旧 sibling；
 - `Updates` 必须严格等于本次 `CONSUME(v,x)` 路径账户集合：`{ (ID(u_i), old_leaf_i, new_leaf_i) | i=0..h }`。路径外的账户不得在本证明中变化；若状态服务把多个独立事件合成一个根转移，必须使用显式事件批次关系，不能复用本证明；
-- 状态服务签名的旧锚点绑定 `R_state`、版本、epoch、tree identifier、hash-suite identifier；新锚点绑定 `R_state'`、`R_state`、`ledger_version'`、`update_commit` 与 `κ`。宿主验证器在电路外校验签名并把已验证字段与 Groth16 公开输入对齐；Groth16 电路不验证 Ed25519，也不证明当前状态新鲜度；
+- 状态服务签名的旧锚点绑定 `R_state`、版本、epoch、tree identifier、hash-suite identifier；新锚点绑定 `R_state'`、`R_state`、`ledger_version'`、`update_commit` 与 `κ`。`update_commit` 的公开性待 B.3 隐私分析最终确认，不声称它天然隐藏账户身份；宿主验证器在电路外校验签名并把已验证字段与 Groth16 公开输入对齐；Groth16 电路不验证 Ed25519，也不证明当前状态新鲜度；
 - 本阶段产出的是可审查的算法/关系规范，不是已实现、已运行或已证明的结论。
 
 ---
@@ -200,23 +204,37 @@ leaf_i = Poseidon(
 )
 ```
 
-节点哈希带深度标签：
+节点哈希带父节点深度标签：
 
 ```text
 node_d = Poseidon(DOMAIN_TREE_NODE, d, left_child, right_child)
+-- d = 0 为根，d = D 为叶层；内部父节点深度 d ∈ [0, D-1]
 ```
 
 空叶与空子树：
 
 ```text
-empty_D = Poseidon(DOMAIN_TREE_EMPTY, tree_id, hash_suite_id, schema_version)
-empty_d = node_{d+1}(empty_{d+1}, empty_{d+1})   -- 从 D-1 递归到 0
+E_D = Poseidon(DOMAIN_TREE_EMPTY, tree_id, hash_suite_id, schema_version)
+
+for d = D-1 down to 0:
+    E_d = H_node(d, E_{d+1}, E_{d+1})
+
+R_empty = E_0
 ```
+
+即：
+
+```text
+E_D = H_empty(...)
+E_d = H_node(d, E_{d+1}, E_{d+1})    -- 使用父节点自己的深度标签 d
+```
+
+递归方向是从叶层 `D` 向根层 `0`。任何实现若写成 `E_d = H_node(d+1, E_{d+1}, E_{d+1})`，空子树哈希的深度标签将与同层真实节点不一致，必须拒绝。
 
 空值与 CLOSED tombstone 严格区分：
 
 ```text
-empty path            -> empty_D
+empty path            -> E_D
 CLOSED account path   -> leaf_i，其 asc_i 内 status=CLOSED
 ```
 
@@ -237,7 +255,10 @@ DUPLICATE_KEY:
   同一更新集合或同一快照中出现两个相同 key；拒绝。
 
 EMPTY_LEAF_FORGED:
-  证明者提供的空叶哈希不等于规范 empty_D 或对应深度 empty_d；拒绝。
+  证明者提供的空叶哈希不等于规范 E_D 或对应深度 E_d；拒绝。
+
+EMPTY_SUBTREE_DEPTH_MISMATCH:
+  空子树哈希使用 H_node(d+1,...) 或与 prefix 长度 d 不一致；拒绝。
 
 CLOSED_ID_REUSE:
   已关闭 key 的 leaf 被重新初始化为 ACTIVE/PENDING；拒绝。
@@ -321,7 +342,7 @@ update_commit = Poseidon(
 )
 ```
 
-`update_commit` 绑定准确更新集合，但不公开账户 ID 或路径；其是否进入最终公开输入集合由 §4 与后续 B.3/B.5 隐私决策共同约束。
+`update_commit` 是更新集合的密码学摘要，不等于账户 ID 或路径明文；但它不天然隐藏账户身份，作为可链接摘要仍可能造成跨请求关联。其是否进入最终公开输入集合由 B.3 隐私分析最终确认；在本阶段只冻结计算规则，不冻结为必然公开，也不声称已具备隐私属性。
 
 ### 3.3 `BatchUpdateRoot` 算法伪代码
 
@@ -354,6 +375,8 @@ function Rebuild(d, prefix, U_d, W):
 
     if len(U_d) == 0:
         h_old = W.old_subtree_hash(prefix)
+        if W.is_empty_subtree(prefix):
+            assert h_old == E_d        -- prefix length d, empty subtree hash at depth d
         return (h_old, h_old)          -- no update: new subtree == old subtree
 
     if d == D:
@@ -424,15 +447,19 @@ A 的 sibling 子树中包含 B
 电路不“调用”上述递归函数；witness 提供被触及前缀的旧节点、旧叶、新叶和必要 sibling，约束逐层复现该递归。冻结关系为：
 
 ```text
-B22-C1  Updates 非空，key 两两不同，且恰好等于路径账户集合；
+B22-C1  Updates 非空且 key 两两不同；
+        Set(Updates) = Set(PathAccounts) 是 B.3 强制电路约束，
+        不得由 update_commit 或"两个集合各自无重复"自动替代；
 B22-C2  每个 old_leaf / new_leaf 由 H_leaf 正确重算；
 B22-C3  每个 touched prefix 的旧子树哈希逐层由 H_node 重算到 R_state；
 B22-C4  每个 touched prefix 的新子树哈希逐层由 H_node 重算到 R_state'；
 B22-C5  更新集为空的 sibling 子树满足 new_hash == old_hash；
 B22-C6  更新集非空的 sibling 子树必须递归重算，禁止直接复用旧 sibling；
 B22-C7  update_commit 与 sorted Updates 一致；
-B22-C8  R_state / R_state' / update_commit / κ 与公开输入一致；
-B22-C9  B.2.1 的 C1–C12 与整数语义继续成立。
+B22-C8  R_state / R_state' / update_commit / κ 与公开输入一致（公开性见 §4.2）；
+B22-C9  B.2.1 的 C1–C12 与整数语义继续成立；
+B22-C10 锚点消息按 §4.1.1 的 CANON-B22-V1 逐字节生成，
+        签名为 Ed25519.Sign(sk_service, SHA256(canonical_bytes))。
 ```
 
 状态服务仍负责把 `R_state'` 真正写入账本、执行 CAS、维护事务原子性和事件持久化；上述关系只证明相对于 `R_state` 的批量更新结果等于 `R_state'`。
@@ -446,7 +473,7 @@ B22-C9  B.2.1 的 C1–C12 与整数语义继续成立。
 旧快照锚点：
 
 ```text
-A_old_msg = CANONICAL(
+A_old_msg = CANON_B22_V1(
   DOMAIN_STATE_ANCHOR,
   tree_id,
   hash_suite_id,
@@ -457,13 +484,14 @@ A_old_msg = CANONICAL(
   epoch,
   R_state
 )
-sig_old = Sign_sk_service(A_old_msg)
+message_digest_old = SHA256(A_old_msg)
+sig_old = Ed25519.Sign(sk_service, message_digest_old)
 ```
 
 新快照/转移锚点：
 
 ```text
-A_new_msg = CANONICAL(
+A_new_msg = CANON_B22_V1(
   DOMAIN_STATE_ANCHOR,
   tree_id,
   hash_suite_id,
@@ -478,19 +506,66 @@ A_new_msg = CANONICAL(
   R_state',
   update_commit
 )
-sig_new = Sign_sk_service(A_new_msg)
+message_digest_new = SHA256(A_new_msg)
+sig_new = Ed25519.Sign(sk_service, message_digest_new)
 ```
 
-`CANONICAL` 采用无 BOM、无尾随换行、UTF-8、字段名与数值固定顺序的规范编码。`κ` 的最终字段由 B.5 冻结；B.2.2 只要求新锚点中的 `transition_id` 与 Groth16 公开输入中的 `κ` 表示逐字节一致，或其采用统一的规范摘要表示，不得让两者各自独立解释。
+### 4.1.1 CANON-B22-V1 无歧义字节编码
 
-锚点摘要：
+锚点消息冻结为 `CANON-B22-V1`。字段名本身不进入编码；字段顺序固定为 §4.1 所列顺序，类型标签和长度前缀提供边界，禁止把各字段直接字符串拼接。
+
+每个字段编码为 `FIELD = tag || payload`：
+
+| tag | 类型 | payload |
+|---|---|---|
+| `0x01` | `BYTES` | `u32be(length) || raw_bytes` |
+| `0x02` | `UTF8` | `u32be(byte_length) || strict_utf8_bytes` |
+| `0x03` | `U64` | 8 字节大端无符号整数 |
+| `0x04` | `U32` | 4 字节大端无符号整数 |
+| `0x05` | `FR32` | 32 字节大端规范 `Fr`，必须 `< modulus`；非规范表示拒绝 |
+| `0x06` | `DIGEST32` | 32 字节原始 SHA-256 摘要 |
+| `0x07` | `SEQ` | `u32be(count) || concat(FIELD(element_i))` |
+
+规则：
 
 ```text
-anchor_old_digest = hash_to_fr(DOMAIN_STATE_ANCHOR, key_id || A_old_msg)
-anchor_new_digest = hash_to_fr(DOMAIN_STATE_ANCHOR, key_id || A_new_msg)
+CANON_B22_V1(fields) = concat(FIELD(f_i))，按 fields 给定顺序
+UTF8 不做 Unicode normalization、不转义、不补 NUL；长度按 UTF-8 字节数
+所有 JSON 十进制整数必须先转为 U64/FR32 再编码；不得编码 JSON 文本表示
+snapshot_id / prev_snapshot_id 使用 DIGEST32
+tree_id / hash_suite_id / R_state / R_state' / κ / update_commit 使用 FR32
+schema_version / ledger_version / epoch 使用 U64
+DOMAIN_STATE_ANCHOR 与 "OLD"/"NEW" 使用 UTF8
+未知字段、缺失字段、额外字段、错误 tag、非规范 FR32 一律拒绝
 ```
 
-签名本身不进入 Groth16 电路。宿主验证器用固定 `key_id` 对应的公钥验签，并把已验证锚点字段与公开输入对齐。
+`κ` 的具体语义与字段仍由 B.5 冻结，但其在锚点编码中的**表示**固定为 `FR32`；`transition_id` 与 Groth16 公开输入必须使用同一 `FR32` 字节串，不得让两侧各自解释。
+
+签名与锚点摘要：
+
+```text
+canonical_bytes = CANON_B22_V1(A_old_msg 或 A_new_msg 的有序字段)
+message_digest  = SHA256(canonical_bytes)                 -- 32 bytes
+
+sig_service = Ed25519.Sign(sk_service, message_digest)    -- pure Ed25519，不是 Ed25519ph
+
+key_id_bytes = CANON_B22_V1([
+  UTF8("p2_5_1_state_svc"),
+  U32(key_version)
+])
+
+anchor_preimage = CANON_B22_V1([
+  UTF8(DOMAIN_STATE_ANCHOR),
+  BYTES(key_id_bytes),
+  BYTES(canonical_bytes)
+])
+
+anchor_digest = Fr::from_le_bytes_mod_order(SHA256(anchor_preimage))
+```
+
+`key_id || A_*_msg` 这种裸拼接已废止：它无法区分 `("ab","c")` 与 `("a","bc")`。现在 `key_id_bytes` 与 `canonical_bytes` 都作为 `BYTES` 字段进入 `CANON_B22_V1`，边界无歧义。
+
+签名本身不进入 Groth16 电路。宿主验证器固定 `key_id_bytes` 与对应 Ed25519 公钥；验签时从结构化锚点字段重新计算 `canonical_bytes`、`message_digest` 与 `anchor_digest`，任何字段顺序、长度或表示差异都会导致拒绝。
 
 ### 4.2 Groth16 推荐公开输入
 
@@ -507,7 +582,7 @@ epoch
 epoch'
 R_state
 R_state'
-update_commit
+update_commit  -- 是否公开待 B.3 隐私分析最终确认，不天然视为匿名
 old/new consumer allocation_state_commit
 old/new root allocation_state_commit
 depth domain (h_max / padding，来自 B.4)
@@ -528,8 +603,9 @@ x 与精确深度 h
 ### 4.3 宿主验证器必须执行的绑定检查
 
 ```text
-assert sig_old 在固定 key_id 下验证通过
-assert sig_new 在固定 key_id 下验证通过
+assert canonical_old/new_bytes 按 CANON-B22-V1 重算成功，无未知/缺失/额外字段
+assert sig_old = Ed25519.Verify(pinned_pk_for_key_id, SHA256(canonical_old_bytes), sig_old)
+assert sig_new = Ed25519.Verify(pinned_pk_for_key_id, SHA256(canonical_new_bytes), sig_new)
 assert tree_id / hash_suite_id / schema_version 在允许集合内
 assert public.R_state  == verified_A_old.R_state
 assert public.R_state' == verified_A_new.R_state'
@@ -539,7 +615,8 @@ assert public.epoch  == verified_A_old.epoch
 assert public.epoch' == verified_A_new.epoch'
 assert verified_A_new.prev_snapshot_id == verified_A_old.snapshot_id
 assert verified_A_new.transition_id     == public.κ
-assert verified_A_new.update_commit     == public.update_commit
+assert 若 B.3 选择公开 update_commit，则 verified_A_new.update_commit == public.update_commit；
+       若 B.3 选择隐藏，则必须有等价的宿主可见绑定，不能凭空丢弃该字段
 assert ledger_version' = ledger_version + 1 且无 u64 回绕
 assert anchor_old_digest / anchor_new_digest 与已验证锚点消息一致
 assert epoch / version 满足部署方的新鲜度与授权策略
@@ -553,7 +630,7 @@ assert epoch / version 满足部署方的新鲜度与授权策略
 |---|---|
 | 状态服务 | 维护 key 唯一性、CLOSED tombstone、事务 CAS、发布 `R_state/R_state'`、签发锚点、持久化事件与锚点连续性 |
 | 宿主验证器 | 固定签名 key、验签、检查 schema/tree/hash suite、对齐公开输入与已验证锚点、执行版本/epoch 策略 |
-| Groth16 电路 | 证明路径关系、B.1 承诺重算、SMT 批量根更新、`update_commit`、整数语义、`R_h^+` 约束 |
+| Groth16 电路 | 证明路径关系、B.1 承诺重算、SMT 批量根更新、`update_commit`、整数语义、`R_h^+` 约束；B.3 必须实现 `Set(Updates)=Set(PathAccounts)`，不由 `update_commit` 自动替代 |
 | Groth16 verifier | 验证 proof 与公开输入；不验证签名、不证明当前性、不保证账本已原子提交 |
 | B.7（未做） | checkpoint、抗回滚、密钥轮换、跨服务新鲜度策略 |
 
@@ -570,6 +647,8 @@ R_h^{++} = R_h^+
          + key-indexed SMT 的唯一键语义
          + BatchUpdateRoot(R_state, Updates) 的新根确定性
          + update_commit 与路径更新集合闭合
+         + Set(Updates)=Set(PathAccounts) 的 B.3 强制电路约束
+         + CANON-B22-V1 锚点消息编码与签名算法绑定
          + 签名锚点摘要、版本、epoch 与公开输入绑定
 ```
 
@@ -581,7 +660,7 @@ anchor_old_digest, anchor_new_digest
 tree_id, hash_suite_id, schema_version
 ledger_version, ledger_version', epoch, epoch'
 R_state, R_state'
-update_commit
+update_commit  -- 公开性待 B.3 隐私分析最终确认
 old/new consumer allocation_state_commit
 old/new root allocation_state_commit
 depth domain (h_max / padding, from B.4)
@@ -606,9 +685,10 @@ B.2.1 C1–C12：
   锚点策略、旧/新 leaf membership、公开承诺匹配、路径边关系、
   ID 两两不同、同一 κ/x、整数下界、B.1 承诺重算、旧状态归纳前提等。
 
-B.2.2 B22-C1–C9：
+B.2.2 B22-C1–C10：
   唯一键、批量重算、条件 sibling 复用、update_commit、
-  更新集合闭合、公开输入锚点绑定。
+  更新集合与路径集合相等（B.3 强制电路约束）、公开输入锚点绑定、
+  CANON-B22-V1 签名消息编码。
 ```
 
 ---
@@ -633,6 +713,10 @@ B.2.2 B22-C1–C9：
 | U12 | 公开 `R_state'`/version 与已验签锚点不一致 | 宿主拒绝；即使 Groth16 proof 验证通过也不得接受 |
 | U13 | 两个不同消费共用同一 `κ` | B.2.1 唯一性前提继续保持；状态服务/宿主拒绝重放 |
 | U14 | `ledger_version'` 不等于 `ledger_version + 1` | 宿主拒绝；若需事件批次转移必须另立显式关系 |
+| U15 | 空树初始化 | 叶层空哈希为 `E_D`，逐层按 `E_d=H_node(d,E_{d+1},E_{d+1})` 计算，空树根必须等于 `E_0` |
+| U16 | 单账户树 | 该账户 leaf 沿 255 位路径向上，所有未触及 sibling 必须使用对应深度的 `E_d`，所得根与全量重建一致 |
+| U17 | 空 sibling 使用错误深度标签，例如把 `E_d` 写成 `H_node(d+1,E_{d+1},E_{d+1})` | 父节点旧哈希重算失败；`EMPTY_SUBTREE_DEPTH_MISMATCH` 拒绝 |
+| U18 | CLOSED tombstone 被当作空叶 `E_D` | `CLOSED_ID_REUSE` / `EMPTY_LEAF_FORGED` 拒绝；CLOSED leaf 必须继续参与非空子树哈希 |
 
 ---
 
@@ -656,10 +740,27 @@ B.2.2 B22-C1–C9：
 7. 若未来改变 schema、树深度、leaf hash、node hash 或 ID 映射，必须提升版本并重新冻结测试向量；
 8. 本阶段只冻结设计关系，不把设计级伪代码表述为已实现或已验证的协议。
 
+---
+
+## 9. B.2.2.1 修正索引
+
+B.2.2.1 只做独立审查要求的最小修正，不重做 B.2.2：
+
+1. 修正空子树递归：根深度为 `0`，叶深度为 `D=255`；`E_D=H_empty(...)`，从 `d=D-1` 到 `0` 按 `E_d=H_node(d,E_{d+1},E_{d+1})` 计算，空树根为 `E_0`；
+2. 新增设计级场景 U15–U18，覆盖空树、单账户树、空 sibling 深度标签错误和 CLOSED tombstone 不得当空叶；
+3. 锚点消息冻结为 `CANON-B22-V1`：类型标签、长度前缀、固定大端整数、`FR32`/`DIGEST32` 表示、严格字段顺序、无额外/缺失字段；
+4. 裸 `key_id || A_*_msg` 拼接废止，改为把 `key_id_bytes` 与 `canonical_bytes` 作为 `BYTES` 字段再进 `CANON_B22_V1`；
+5. 签名算法冻结为 pure Ed25519 over `SHA256(canonical_bytes)`；宿主验证器固定 `key_id_bytes` 与公钥，并重新计算编码和锚点摘要；
+6. `Set(Updates)=Set(PathAccounts)` 明确为 B.3 强制电路约束，不能由 `update_commit` 或两个集合各自无重复自动替代；
+7. `update_commit` 公开性待 B.3 隐私分析最终确认；它不天然隐藏账户 ID 或路径，也不得被预先宣称匿名。
+
+B.2.2 的 SMT 唯一键模型、`BatchUpdateRoot` 共享路径重算和签名/ZKP 职责分离全部保留；没有实现电路、状态树、账本或签名服务。
+
 最终状态：
 
 ```text
 P2_5_1_B_2_2 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_2_2_1 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-本阶段完成后停止，等待独立审查；不进入 B.3，不实现电路、状态树或账本，不擅自开始 B.2.3。
+完成后停止，等待独立审查；不进入 B.3，不实现电路、状态树或账本，不擅自开始 B.2.3。
