@@ -7,12 +7,24 @@
 | 基线分支 | `p2-5-1-b-3-0-4-edge-id-fr-collision-guard` |
 | 新分支 | `p2-5-1-b-3-1-1-groth16-feasibility-spike` |
 | worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-3-1-1-groth16-feasibility-spike` |
+| R1 基线提交 | `1a6d8c043b5a4a1b9041f4727cff33400e08f6f4` |
+| R1 分支 | `p2-5-1-b-3-1-1-review-fixes` |
+| R1 worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-3-1-1-review-fixes` |
 | 实验 crate | `experiments/p2_5_1_b3_groth16_spike/` |
-| 状态 | `READY_FOR_INDEPENDENT_REVIEW` |
+| 状态 | `P2_5_1_B_3_1_1_R1 = READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | Arkworks 0.5 下 Poseidon 承诺、u64 范围、路径边成员关系、变长边数组与 SMT 成本拆解的可行性 spike |
 | 不包含 | 完整 255 层 SMT 电路、完整批量更新电路、Groth16 setup/prove/verify 实测、递归 SNARK、生产替换 |
 
 本阶段把 B.3.0 冻结接口往前推进到**可执行 R1CS 原型**：从冻结的 B.1 编码与 B.3.0 成员关系出发，验证 Arkworks 0.5 下的 Poseidon native/gadget 一致性、u64 范围与 checked subtraction、路径边成员关系，并采集真实约束数。本阶段不实现完整业务电路，不声称完整 P2.5.1 soundness、ZK 隐私或性能优势。
+
+### R1 修正摘要（独立审查后）
+
+本次 R1 只修复两项 R1CS 约束缺口并收紧报告表述：
+
+1. `sub_with_borrow_gadget` 显式约束 `borrow_vars[0] = false`，并新增 `5 - 3 = 1` 伪造借位链负例；修复后 checked subtraction 约束数由 194 变为 195。
+2. `EdgeMembershipCircuit` 的每个边字段只分配一次 R1CS witness；Poseidon `edge_set_commit` 重算直接复用成员选择阶段的同一组 `FpVar` / `Boolean`，删除原先从 `self.edges` 重新分配的第二组 witness，从结构上绑定 Cmt-2 与 Path-8。
+
+同时明确：checked subtraction 是固定 u64 操作数原型，不是通用预算算术 gadget；allocation-state 的 1211 约束是外层五输入 Poseidon 一致性测试，不是完整组合承诺证明。
 
 ---
 
@@ -116,6 +128,8 @@ tests/edge_membership.rs
 
 `CommitmentCircuit` 将期望承诺作为公开输入，将 Poseidon 原像作为私有 witness，电路中重算承诺并 `enforce_equal`。测试通过 `ConstraintSystem::is_satisfied()` 真实检查 R1CS 可满足性，而不是只测试 native 哈希函数。
 
+边界说明：`allocation_state_commitment_circuit()` 先用 native 函数计算 `account.commit()` 与 `edge_set.commit()`，再把结果作为 witness 传入外层五输入 Poseidon。因此 1211 约束只说明外层承诺 gadget 与预期值一致，不代表 R1CS 已经证明这两个中间值分别来自账户状态与边数组。完整组合约束留待后续关系集成阶段。
+
 ### 2.2 TV1 结果
 
 | 承诺 | native 与 B.1 | gadget 正例 | 错误公开承诺 |
@@ -166,7 +180,9 @@ TV1_ALLOCATION_STATE_COMMIT_CONSTRAINTS=1211
 a_i + 2 * borrow_{i+1} = b_i + borrow_i + diff_i
 ```
 
-最终 borrow 必须为 0 才算 checked subtraction；没有依赖域上的 wraparound。
+最终 borrow 必须为 0 才算 checked subtraction；没有依赖域上的 wraparound。R1 修正后还显式约束 `borrow_vars[0] = false`，排除伪造初始借位链使错误差值满足逐位方程的情况。
+
+适用范围：本原型的 `a`、`b` 是 Rust `u64` 固定操作数，并通过 `Boolean::new_constant` 进入电路；它不是两个受范围约束的私有 `FpVar` 输入之间的通用减法 gadget，尚不能直接作为预算 witness 算术使用。通用变量操作数版本留待后续整数 gadget 阶段。
 
 ### 3.2 测试与约束数
 
@@ -177,14 +193,15 @@ a_i + 2 * borrow_{i+1} = b_i + borrow_i + diff_i
 | 范围 `u64::MAX` | 通过 | 65 |
 | 超出 u64 的域元素 | 拒绝 | — |
 | 错误 bit decomposition | 拒绝 | — |
-| checked `10 - 3` | 通过 | 194 |
-| checked `0 - 0` | 通过 | 194 |
-| checked `u64::MAX - u64::MAX` | 通过 | 194 |
-| checked `u64::MAX - 1` | 通过 | 194 |
+| checked `10 - 3` | 通过 | 195 |
+| checked `0 - 0` | 通过 | 195 |
+| checked `u64::MAX - u64::MAX` | 通过 | 195 |
+| checked `u64::MAX - 1` | 通过 | 195 |
 | checked `0 - 1` 下溢 | 拒绝 | — |
 | 声称 `0 - 1 = u64::MAX` 的域回绕 | 拒绝 | — |
+| 伪造 `borrow[0..3]=[1,1,1]` 声称 `5 - 3 = 1` | 拒绝 | — |
 
-结论：本 spike 的 u64 gadget 能区分合法 u64 编码、非法域元素、错误分解和 checked subtraction 下溢；没有声称通用大整数算术或溢出安全证明。
+结论：本 spike 的 u64 range gadget 能区分合法 u64 编码、非法域元素与错误分解；固定操作数 checked subtraction 原型能区分非负差值、下溢、域回绕声称与伪造初始借位链。没有声称通用变量操作数减法、通用大整数算术或溢出安全证明。
 
 ---
 
@@ -199,7 +216,7 @@ a_i + 2 * borrow_{i+1} = b_i + borrow_i + diff_i
 - 每个 `(SLOTS, COUNT)` 是独立 R1CS 形状；
 - 逻辑七字段中的 `parent_id` 是 B.1 数组级父账户字段，不加入每条边的六项 Poseidon 输入；
 - 路径边字段不是独立 witness，而是由 `sel_{i,j} * ES[j].field` 在所选行上展开；
-- 同一电路同时重算 `edge_set_commit` 并证明成员关系，因此承诺重算与成员关系共用同一数组 witness。
+- 每个边字段只分配一次 R1CS witness；Poseidon `edge_set_commit` 重算直接复用成员选择阶段已有的 `FpVar` / `Boolean`，不再从 `self.edges` 重新分配第二组 witness。因此 Cmt-2 与 Path-8 在 R1CS 结构上引用同一份 ES 数组。
 
 实现的约束覆盖：
 
@@ -232,7 +249,7 @@ Cmt-2   用同一前 COUNT 行重算 edge_set_commit
 | selected child ID 不匹配 | 拒绝 |
 | 使用另一份边数组的承诺 | 拒绝 |
 
-本阶段没有构造“承诺用数组 A、成员关系用数组 B”的独立双数组接口；单一数组 witness 是该 spike 的结构性防错方式。该结论仅适用于本实验电路，不等价于完整 P2.5.1 电路已排除所有双数组问题。
+R1 修正说明：初版实现虽然从同一个 Rust `Edge` 对象赋值，却在 R1CS 中为成员选择和 Poseidon 承诺重算各分配了一组独立 witness；正常测试无法暴露该缺口，因为两组值相同。R1 已删除第二组 witness 分配，承诺输入直接复用成员阶段的 `FpVar` / `Boolean`。这一修复是结构性约束绑定，不是仅靠测试夹具保证；该结论仅适用于本实验电路，不等价于完整 P2.5.1 电路已排除所有双数组问题。
 
 ---
 
@@ -385,7 +402,7 @@ h=5 → 15 输入 → 实测 3236 约束
 
 ```text
 cargo fmt --check                    OK
-cargo test --offline -- --nocapture  24 passed / 0 failed
+cargo test --offline -- --nocapture  25 passed / 0 failed
 ```
 
 分项：
@@ -393,7 +410,7 @@ cargo test --offline -- --nocapture  24 passed / 0 failed
 ```text
 edge_membership.rs      10 passed / 0 failed
 poseidon_conformance.rs  7 passed / 0 failed
-range_constraints.rs     7 passed / 0 failed
+range_constraints.rs     8 passed / 0 failed
 ```
 
 Arkworks 在 `is_satisfied()` 时输出 `Constraint trace requires enabling ConstraintLayer` 提示；这是 trace 未启用的提示，不影响断言结果。
@@ -404,8 +421,8 @@ Arkworks 在 `is_satisfied()` 时输出 `Constraint trace requires enabling Cons
 |---|---|
 | A 依赖与 Poseidon 兼容性审计 | 通过；TV1 可复现，无需改 B.1 |
 | B Poseidon 承诺 Gadget | 通过；state/edge/allocation TV1 与错误公开输入均验证 |
-| C u64 范围约束 | 通过；边界值、越界、错误分解、下溢与域回绕均已测试 |
-| D 路径边成员关系 | 通过；正向与七类负向测试均符合预期 |
+| C u64 范围约束 | 通过；边界值、越界、错误分解、下溢、域回绕与伪造初始借位均已测试；固定操作数原型边界已注明 |
+| D 路径边成员关系 | 通过；正向与七类负向测试均符合预期；承诺与成员数组已复用同一组 R1CS witness |
 | E count=1/2 变长边数组 | 已验证；padding 未进入 Poseidon；shape 仍按 count 分实例 |
 | F SMT/批量更新拆解与成本模型 | 已给出；未实测完整 SMT，未伪造性能结果 |
 
@@ -447,7 +464,7 @@ Groth16 proof 已生成或验证成功
 ## 8. 最终状态
 
 ```text
-P2_5_1_B_3_1_1 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_3_1_1_R1 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
 提交后停止，等待独立审查；不自动进入下一阶段。

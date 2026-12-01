@@ -183,6 +183,11 @@ pub fn sub_with_borrow_gadget(
         borrow_vars.push(Boolean::new_witness(cs.clone(), || Ok(bit))?);
     }
 
+    // A checked subtraction starts with borrow_in = 0 at the least
+    // significant limb. Without this constraint a forged borrow chain can
+    // satisfy every per-bit equation while claiming a wrong difference.
+    borrow_vars[0].enforce_equal(&Boolean::constant(false))?;
+
     let zero = FpVar::constant(Scalar::from(0u64));
     let two = FpVar::constant(Scalar::from(2u64));
     for i in 0..64 {
@@ -421,7 +426,10 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
                 .enforce_equal(&zero)?;
         }
 
-        // Cmt-2: recompute B.1 edge_set_commit from the same first COUNT rows.
+        // Cmt-2: recompute B.1 edge_set_commit from the same R1CS variables
+        // used by the membership selectors. There is deliberately no second
+        // witness allocation from `self.edges` here: the commitment array and
+        // the membership array must be the same witness by construction.
         // Padding rows are excluded from the Poseidon input list.
         let params = poseidon_parameters();
         let mut poseidon_inputs = vec![
@@ -431,27 +439,12 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
             FpVar::constant(Scalar::from(COUNT as u64)),
         ];
         for j in 0..COUNT {
-            let edge = self.edges[j]
-                .as_ref()
-                .expect("first COUNT edge slots must be real");
-            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.edge_id))?);
-            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.child_id))?);
-            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.status))?);
-            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || {
-                Ok(Scalar::from(edge.version))
-            })?);
-            poseidon_inputs.push(FpVar::constant(Scalar::from(if edge.closed_present {
-                1u64
-            } else {
-                0u64
-            })));
-            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || {
-                Ok(Scalar::from(if edge.closed_present {
-                    edge.closed_version
-                } else {
-                    0u64
-                }))
-            })?);
+            poseidon_inputs.push(edge_id_vars[j].clone());
+            poseidon_inputs.push(child_id_vars[j].clone());
+            poseidon_inputs.push(status_vars[j].clone());
+            poseidon_inputs.push(version_vars[j].clone());
+            poseidon_inputs.push(FpVar::from(present_vars[j].clone()));
+            poseidon_inputs.push(closed_version_vars[j].clone());
         }
         let computed_commit = poseidon_hash_var(cs, &params, &poseidon_inputs)?;
         computed_commit.enforce_equal(&expected_commit)?;

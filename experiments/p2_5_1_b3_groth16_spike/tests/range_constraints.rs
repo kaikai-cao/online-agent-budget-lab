@@ -121,6 +121,28 @@ fn checked_subtraction_rejects_underflow() {
 }
 
 #[test]
+fn checked_subtraction_rejects_forged_initial_borrow() {
+    // Review regression: without constraining borrow[0] = 0, the equation
+    // a_i + 2*borrow[i+1] = b_i + borrow[i] + diff_i accepts 5 - 3 = 1
+    // with borrow[0..3] = [1, 1, 1] and final borrow 0.
+    let mut borrows = [false; 65];
+    for bit in borrows.iter_mut().take(3) {
+        *bit = true;
+    }
+    let (ok, _) = satisfied(SubCircuit {
+        a: 5,
+        b: 3,
+        diff_override: Some(1),
+        borrow_override: Some(borrows),
+        checked: true,
+    });
+    assert!(
+        !ok,
+        "forged borrow chain must not make 5 - 3 = 1 satisfiable"
+    );
+}
+
+#[test]
 fn checked_subtraction_rejects_field_wraparound_claim() {
     // Claiming 0 - 1 = u64::MAX still leaves final borrow = 1; requiring the
     // borrow to be zero makes the field-like wraparound unsatisfiable.
