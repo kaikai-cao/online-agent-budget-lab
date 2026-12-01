@@ -19,8 +19,8 @@ use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisE
 use crate::native::{
     allocation_state_commit, domain_fr, fr_dec, hash_to_fr, poseidon_hash_native,
     poseidon_parameters, AccountState, EdgeSet, Scalar, ACCOUNT_STATUS_ACTIVE,
-    ACCOUNT_STATUS_CLOSED, ACCOUNT_STATUS_FROZEN, DOMAIN_EDGE_SET, DOMAIN_STATE_ACCOUNT,
-    EDGE_STATUS_ACTIVE,
+    ACCOUNT_STATUS_CLOSED, ACCOUNT_STATUS_FROZEN, DOMAIN_ALLOCATION_STATE, DOMAIN_EDGE_SET,
+    DOMAIN_STATE_ACCOUNT, EDGE_STATUS_ACTIVE,
 };
 
 /// Same PoseidonSpongeVar call pattern as the frozen Groth16/Arkworks line:
@@ -983,6 +983,220 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
         }
         let computed_commit = poseidon_hash_var(cs, &params, &poseidon_inputs)?;
         computed_commit.enforce_equal(&expected_commit)?;
+        Ok(())
+    }
+}
+
+/// Combined B.1 §3.4 relation: account state commitment, edge-set commitment
+/// and derived allocation-state commitment in one R1CS circuit.
+///
+/// The allocation ID is allocated as a single private witness and reused in
+/// all three Poseidon calls. There is deliberately no second edge-parent or
+/// final-allocation ID field: identity binding is structural, not a test-only
+/// equality assertion.
+#[derive(Clone, Debug)]
+pub struct AllocationStateCommitmentCircuit<const SLOTS: usize, const COUNT: usize> {
+    pub allocation_id_fr: Scalar,
+
+    pub parent_present: bool,
+    pub parent_allocation_id_fr: Scalar,
+
+    pub a: Scalar,
+    pub c: Scalar,
+    pub d: Scalar,
+    pub l: Scalar,
+    pub q: Scalar,
+    pub f: Scalar,
+    pub r: Scalar,
+
+    pub version: Scalar,
+    pub epoch: Scalar,
+    pub status: Scalar,
+
+    pub edges: Vec<Option<EdgeSetCircuitEdge>>,
+    pub expected_commit: Scalar,
+}
+
+impl<const SLOTS: usize, const COUNT: usize> AllocationStateCommitmentCircuit<SLOTS, COUNT> {
+    pub fn from_account_and_edge_set(account: &AccountState, edge_set: &EdgeSet) -> Self {
+        assert_eq!(edge_set.edges.len(), COUNT);
+        assert!(COUNT <= SLOTS);
+
+        let parent_present = account.parent_id.is_some();
+        let parent_allocation_id_fr = account
+            .parent_id
+            .as_ref()
+            .map(|id| hash_to_fr(crate::native::DOMAIN_ID, id))
+            .unwrap_or_else(|| Scalar::from(0u64));
+        let edges = (0..SLOTS)
+            .map(|j| edge_set.edges.get(j).map(EdgeSetCircuitEdge::from))
+            .collect();
+
+        // No assertion that edge_set.parent_id == account.allocation_id is
+        // made here. If the host supplies a mismatched edge-set parent, the
+        // native expected commitment differs from the circuit recomputation,
+        // so the proof fails instead of being patched with a second witness.
+        Self {
+            allocation_id_fr: hash_to_fr(crate::native::DOMAIN_ID, &account.allocation_id),
+            parent_present,
+            parent_allocation_id_fr,
+            a: Scalar::from(account.a),
+            c: Scalar::from(account.c),
+            d: Scalar::from(account.d),
+            l: Scalar::from(account.l),
+            q: Scalar::from(account.q),
+            f: Scalar::from(account.f),
+            r: Scalar::from(account.r),
+            version: Scalar::from(account.version),
+            epoch: Scalar::from(account.epoch),
+            status: Scalar::from(account.status),
+            edges,
+            expected_commit: allocation_state_commit(
+                &account.allocation_id,
+                account.commit(),
+                edge_set.commit(),
+            ),
+        }
+    }
+}
+
+impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
+    for AllocationStateCommitmentCircuit<SLOTS, COUNT>
+{
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        assert!(COUNT <= SLOTS);
+        assert_eq!(self.edges.len(), SLOTS);
+
+        let expected_commit = FpVar::new_input(cs.clone(), || Ok(self.expected_commit))?;
+        let zero = FpVar::constant(Scalar::from(0u64));
+        let one = FpVar::constant(Scalar::from(1u64));
+        let params = poseidon_parameters();
+
+        // The single shared allocation ID witness. It is used by the state
+        // commitment, as the edge-set parent, and by the final commitment.
+        let allocation_id = FpVar::new_witness(cs.clone(), || Ok(self.allocation_id_fr))?;
+
+        // Account state fields (B.3.1.3 semantics).
+        let parent_present = Boolean::new_witness(cs.clone(), || Ok(self.parent_present))?;
+        let parent_id = FpVar::new_witness(cs.clone(), || Ok(self.parent_allocation_id_fr))?;
+        let not_parent_present = one.clone() - FpVar::from(parent_present.clone());
+        (not_parent_present * parent_id.clone()).enforce_equal(&zero)?;
+
+        let a = FpVar::new_witness(cs.clone(), || Ok(self.a))?;
+        let c = FpVar::new_witness(cs.clone(), || Ok(self.c))?;
+        let d = FpVar::new_witness(cs.clone(), || Ok(self.d))?;
+        let l = FpVar::new_witness(cs.clone(), || Ok(self.l))?;
+        let q = FpVar::new_witness(cs.clone(), || Ok(self.q))?;
+        let f = FpVar::new_witness(cs.clone(), || Ok(self.f))?;
+        let r = FpVar::new_witness(cs.clone(), || Ok(self.r))?;
+        let version = FpVar::new_witness(cs.clone(), || Ok(self.version))?;
+        let epoch = FpVar::new_witness(cs.clone(), || Ok(self.epoch))?;
+        let status = FpVar::new_witness(cs.clone(), || Ok(self.status))?;
+
+        let _ = enforce_u64_range_for_var(cs.clone(), a.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), c.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), d.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), l.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), q.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), f.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), r.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), version.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), epoch.clone(), None)?;
+
+        let status_product = (status.clone()
+            - FpVar::constant(Scalar::from(ACCOUNT_STATUS_ACTIVE)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_FROZEN)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_CLOSED)));
+        status_product.enforce_equal(&zero)?;
+
+        let state_inputs = vec![
+            FpVar::constant(domain_fr(DOMAIN_STATE_ACCOUNT)),
+            one.clone(),
+            allocation_id.clone(),
+            FpVar::from(parent_present),
+            parent_id,
+            a,
+            c,
+            d,
+            l,
+            q,
+            f,
+            r,
+            version,
+            epoch,
+            status,
+        ];
+        let computed_state_commit = poseidon_hash_var(cs.clone(), &params, &state_inputs)?;
+
+        // Edge-set fields (B.3.1.4 semantics, without membership selectors).
+        let mut edge_id_vars = Vec::with_capacity(SLOTS);
+        let mut child_id_vars = Vec::with_capacity(SLOTS);
+        let mut status_vars = Vec::with_capacity(SLOTS);
+        let mut version_vars = Vec::with_capacity(SLOTS);
+        let mut present_vars = Vec::with_capacity(SLOTS);
+        let mut closed_version_vars = Vec::with_capacity(SLOTS);
+        for j in 0..SLOTS {
+            match &self.edges[j] {
+                Some(edge) => {
+                    edge_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.edge_id))?);
+                    child_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.child_id))?);
+                    status_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.status))?);
+                    version_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.version))?);
+                    present_vars.push(Boolean::new_witness(
+                        cs.clone(),
+                        || Ok(edge.closed_present),
+                    )?);
+                    closed_version_vars
+                        .push(FpVar::new_witness(cs.clone(), || Ok(edge.closed_version))?);
+                }
+                None => {
+                    edge_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    child_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    status_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    present_vars.push(Boolean::constant(false));
+                    closed_version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                }
+            }
+            if j < COUNT {
+                enforce_edge_semantics_for_vars(
+                    cs.clone(),
+                    status_vars[j].clone(),
+                    version_vars[j].clone(),
+                    present_vars[j].clone(),
+                    closed_version_vars[j].clone(),
+                )?;
+            }
+        }
+
+        let mut edge_inputs = vec![
+            FpVar::constant(domain_fr(DOMAIN_EDGE_SET)),
+            one.clone(),
+            allocation_id.clone(),
+            FpVar::constant(Scalar::from(COUNT as u64)),
+        ];
+        for j in 0..COUNT {
+            edge_inputs.push(edge_id_vars[j].clone());
+            edge_inputs.push(child_id_vars[j].clone());
+            edge_inputs.push(status_vars[j].clone());
+            edge_inputs.push(version_vars[j].clone());
+            edge_inputs.push(FpVar::from(present_vars[j].clone()));
+            edge_inputs.push(closed_version_vars[j].clone());
+        }
+        let computed_edge_set_commit = poseidon_hash_var(cs.clone(), &params, &edge_inputs)?;
+
+        // Final B.1 §3.4 commitment. Both intermediate commitments and the
+        // allocation ID are R1CS values computed above, not precomputed
+        // native witnesses.
+        let allocation_inputs = vec![
+            FpVar::constant(domain_fr(DOMAIN_ALLOCATION_STATE)),
+            one,
+            allocation_id,
+            computed_state_commit,
+            computed_edge_set_commit,
+        ];
+        let computed_allocation_state_commit = poseidon_hash_var(cs, &params, &allocation_inputs)?;
+        computed_allocation_state_commit.enforce_equal(&expected_commit)?;
         Ok(())
     }
 }
