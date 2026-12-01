@@ -18,6 +18,8 @@
 
 同时统一续接链 SQL 与 canonical payload 字段路径，重新复核 S1–S26 并新增 S27–S33。预算模型、`R_i`、`A/C/D/L/Q/F/R` 语义、身份、父签名、Issuer、PoP、Scope、DelegationState、O2、Groth16 / PLONK / Halo2、Executor、Journal、Receipt 一律不变。不实现真实 Allocation Ledger，不声称 SQLite / PostgreSQL 实现测试，不声称形式化证明，不跑 benchmark，不进入 P2.5.1-B。
 
+后续 A.1.1.5 独立审查进一步收紧：本报告 §3.2、§3.3、§4 中单 `freeze_event_id` 与 `affected_accounts[0]` 的续接口径存在付款方/接收方冻结锚点混淆，已由 A.1.1.5 的双冻结锚点最终定义。S1–S33 历史断言全部保留，不降低、不静默覆盖；A.1.1.5 在其上新增 S34–S39。
+
 ---
 
 ## 0. 结论摘要
@@ -93,7 +95,7 @@ status_parent 保持 FROZEN, version_parent += 2
 `FREEZE_RECLAIM_INFLOW` canonical payload 至少绑定：
 
 - `event_id`、`event_type = FREEZE_RECLAIM_INFLOW`；
-- `freeze_event_id`、`operation_fields.reclaim_operation_id`；
+- `source_freeze_event_id`、`receiver_freeze_event_id`、`operation_fields.reclaim_operation_id`；A.1.1.5 起两个锚点不得混用，且不得由数组位置推断；
 - `parent_allocation_id`、`child_allocation_id`、`edge_id`；
 - `amount = r`；
 - `expected_versions.accounts[parent]` = 入账后版本；
@@ -107,7 +109,7 @@ status_parent 保持 FROZEN, version_parent += 2
 - 付款账户关闭前后版本；
 - 接收账户最终版本；
 - 边冻结版本与关闭版本、`closed_version`；
-- `freeze_event_id`、`reclaim_operation_id`；
+- `source_freeze_event_id`、FROZEN 分支的 `receiver_freeze_event_id`、`reclaim_operation_id`；
 - FROZEN 分支的 `freeze_reclaim_inflow_event_id` 与 `freeze_reclaim_inflow_event_digest`。
 
 ### 3.3 幂等与并发
@@ -117,7 +119,7 @@ status_parent 保持 FROZEN, version_parent += 2
 - 相同 `event_id` + 不同不可变字段：`REJECT_IDEMPOTENCY`；
 - payload 或 digest 不一致：`STORAGE_INTEGRITY_ERROR`；
 - 并发唯一约束冲突：重读原事件并完整比较，不得直接认定成功；
-- 同一 `freeze_event_id`、同一 `child_allocation_id`、同一 `reclaim_operation_id` 只能有一条有效 `FREEZE_RECLAIM_INFLOW`，通过表达式唯一索引或等价的 `reclaim_operation_claim` 主键声明实现。
+- A.1.1.5 起，同一 `receiver_freeze_event_id`、同一 `receiver_account_id`、同一 `reclaim_operation_id` 只能有一条有效 `FREEZE_RECLAIM_INFLOW`，通过表达式唯一索引或等价的 `reclaim_operation_claim` 主键声明实现。
 
 ---
 
@@ -137,7 +139,7 @@ status_parent 保持 FROZEN, version_parent += 2
 
 - 动态账户 / 边 ID 作为 JSON 对象键，版本号为十进制字符串；
 - 续接链排序先转整数再比较，禁止字符串字典序；
-- 续接链查询先用静态路径 `$.operation_fields.freeze_event_id` 与 `$.affected_accounts[0]` 筛选，再由应用层读取 `new_versions.accounts[<child>]` 排序。
+- A.1.1.5 起，续接链查询按 `$.receiver_freeze_event_id` 与 `$.operation_fields.receiver_account_id` 筛选；每条 inflow 的 `expected_versions.accounts[<receiver>]` 与 `new_versions.accounts[<receiver>]` 均参与整数排序与连续性检查，禁止使用 `$.operation_fields.freeze_event_id` 或 `$.affected_accounts[0]` 筛选接收账户。
 
 ---
 
