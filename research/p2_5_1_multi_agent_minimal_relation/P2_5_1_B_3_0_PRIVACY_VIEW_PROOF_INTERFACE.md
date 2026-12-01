@@ -2,19 +2,23 @@
 
 > 阶段性质：设计冻结。本文只冻结证明接口、隐私视图与关系规格，不写 Rust 电路，不实现 gadget，不运行性能实验，不修改 O2 / PLONK / Halo2 冻结实现。
 >
-> 基线提交：`fa5bd859f17d03376a90d63cdd4e620a139f5be9`
+> B.3.0 原始基线：`fa5bd859f17d03376a90d63cdd4e620a139f5be9`
 >
-> 基线分支：`p2-5-1-b-2-2-1-smt-anchor-canonical-fix`
+> B.3.0 提交：`c2614ee881e21493fb590e23e8a6029019fc9d03`
 >
-> 新分支：`p2-5-1-b-3-0-privacy-view-proof-interface`
+> B.3.0.1 修正基线：`c2614ee881e21493fb590e23e8a6029019fc9d03`
 >
-> 新 worktree：`D:\Research\online-agent-budget-lab-p2-5-1-b-3-0-privacy-view-proof-interface`
+> B.3.0.1 分支：`p2-5-1-b-3-0-1-anchor-digest-path-binding-fix`
 >
-> 本阶段唯一允许新增文件：
+> B.3.0.1 worktree：`D:\Research\online-agent-budget-lab-p2-5-1-b-3-0-1-anchor-digest-path-binding-fix`
+>
+> B.3.0.1 修改范围：仅更新现有文件
 >
 > `research/p2_5_1_multi_agent_minimal_relation/P2_5_1_B_3_0_PRIVACY_VIEW_PROOF_INTERFACE.md`
 >
-> 最终状态：`P2_5_1_B_3_0 = READY_FOR_INDEPENDENT_REVIEW`
+> 不新增其他文件，不修改 B.1、B.2.2.1、`CANON-B22-V1` 或任何实现代码。
+>
+> 最终状态：`P2_5_1_B_3_0 = READY_FOR_INDEPENDENT_REVIEW`（已包含 B.3.0.1 窄范围修正）
 
 ---
 
@@ -31,23 +35,33 @@
 
 | 编号 | 冻结项 | 决策 |
 |---|---|---|
-| B3-F1 | `Q_i` / `R_i` 隐私策略 | 采用 **A：完全隐藏**，即不向独立验证者直接公开 `Q_i`、`R_i` 或独立 `Q/R` 承诺；`Q/R` 仍作为 B.1 `state_commit_i` 的私有分量进入承诺与电路约束 |
+| B3-F1 | `Q_i` / `R_i` 隐私策略 | 采用 **A：不直接披露（witness-only）**，即不向独立验证者直接公开 `Q_i`、`R_i` 或独立 `Q/R` 承诺；`Q/R` 仍作为 B.1 `state_commit_i` 的私有分量进入承诺与电路约束 |
 | B3-F2 | 消费金额 `x` | 私有 witness；不作为 Groth16 公开输入 |
-| B3-F3 | `update_commit` | **公开输入**；电路内部从私有 `Updates` 重算并强制等于公开值，以闭合“签名摘要 ↔ 电路更新集合”的绑定 |
+| B3-F3 | `update_commit` | **公开输入**；电路内部从私有 `Updates` 重算并强制等于公开值，以闭合“已验签锚点中的 `update_commit` ↔ 电路更新集合”的绑定 |
 | B3-F4 | 账户 ID、路径节点、SMT witness、完整 `Updates` | 私有 witness；不直接公开 |
-| B3-F5 | `R_state`、`R_state'`、版本、epoch、锚点摘要、`κ` | 公开输入；其跨请求可链接性作为残余泄漏记录，不宣称抗关联 |
+| B3-F5 | `R_state`、`R_state'`、版本、epoch、`κ` 与已确认的 `update_commit` | 公开输入；其跨请求可链接性作为残余泄漏记录，不宣称抗关联 |
 | B3-F6 | 宿主验签 | 作为 Groth16 验证前的外部前提；不得写成电路已经证明 Ed25519 / SHA-256 / CANON 编码 |
 | B3-F7 | 关系范围 | 单个 `CONSUME(v,x)` 的局部状态转换；不覆盖历史账本正确性、新鲜度、抗回滚、原子提交 |
-| B3-F8 | 隐私结论 | 只冻结“字段不直接公开”的接口策略；不宣称零知识、匿名性、不可推断性或抗关联性 |
+| B3-F8 | 隐私结论 | 只冻结“字段不直接披露（witness-only）”的接口策略；不宣称零知识、匿名性、不可推断性或抗关联性 |
+| B3-F9 | 两类摘要 | `message_digest` 为 32 字节 SHA-256 摘要，仅用于 Ed25519 签名；`anchor_digest` 为 `Fr::from_le_bytes_mod_order(SHA256(anchor_preimage))`；两者均为 Host-only，不进入 `x_pub` 或 `w_priv` |
+| B3-F10 | 路径边绑定 | 路径中的父子边必须复用父账户已承诺 `edge_set` 中的同一条边记录；不得存在与 `edge_set_commit` 分离的第二套边 witness |
 
 关键判断：
 
 ```text
-R_B3 = HostAnchorAcceptance(x_pub, A_old, A_new)  -- 电路外
-       ∧ CircuitRelation_B3(x_pub, w_priv)        -- 电路内规格
+R_B3 = HostAnchorAcceptance(
+         x_pub, A_old, A_new,
+         MD_old, MD_new, AD_old, AD_new
+       )                                   -- 电路外
+       ∧ CircuitRelation_B3(x_pub, w_priv) -- 电路内规格
 ```
 
-其中 `HostAnchorAcceptance` 不是 Groth16 证明的一部分；Groth16 verifier 只验证 proof 相对于公开输入成立。
+其中：
+
+- `MD_old/MD_new` 表示 `message_digest_old/new`，为 32 字节 SHA-256 摘要；
+- `AD_old/AD_new` 表示 `anchor_digest_old/new`，为 BLS12-381 `Fr` 元素；
+- `HostAnchorAcceptance` 不是 Groth16 证明的一部分；Groth16 verifier 只验证 proof 相对于公开输入成立；
+- 两类摘要均不进入 `x_pub` 或 `w_priv`。
 
 ---
 
@@ -143,11 +157,55 @@ Set(Updates) = Set(PathAccounts)   -- B.3 强制电路约束
 
 `update_commit` 的计算规则不变；本阶段只最终确认其公开性。
 
+### 1.3 两类锚点摘要的定义与类型
+
+B.2.2.1 已经区分两类完全不同的摘要。B.3.0.1 必须原样继承，不得混用：
+
+```text
+canonical_bytes = CANON_B22_V1(A_old_msg 或 A_new_msg 的有序字段)
+
+message_digest = SHA256(canonical_bytes)                  -- 32 字节 SHA-256 摘要
+sig_service    = Ed25519.Sign(sk_service, message_digest) -- pure Ed25519
+
+key_id_bytes = CANON_B22_V1([
+  UTF8("p2_5_1_state_svc"),
+  U32(key_version)
+])
+
+anchor_preimage = CANON_B22_V1([
+  UTF8(DOMAIN_STATE_ANCHOR),
+  BYTES(key_id_bytes),
+  BYTES(canonical_bytes)
+])
+
+anchor_digest = Fr::from_le_bytes_mod_order(SHA256(anchor_preimage)) -- Fr 元素
+```
+
+冻结区分：
+
+| 名称 | 类型 | 编码 | 用途 | B.3.0.1 接口位置 |
+|---|---|---|---|---|
+| `message_digest_old/new` | 32 字节 SHA-256 摘要 | `DIGEST32`，原始 32 字节 | Ed25519 签名消息 | Host-only |
+| `anchor_digest_old/new` | BLS12-381 `Fr` | `from_le_bytes_mod_order(SHA256(anchor_preimage))`，电路内为 native `Fr` | 锚点规范表示 | Host-only |
+
+明确禁止：
+
+```text
+禁止把 message_digest 写为 anchor_digest；
+禁止把 anchor_digest 写为 32B SHA-256；
+禁止把 32 字节摘要直接取模后声称与原 256 位摘要等价；
+禁止把两类摘要塞入 Groth16 公开输入而不定义电路约束。
+```
+
+B.2.2.1 §4.2 曾把 `anchor_old_digest` / `anchor_new_digest` 列为推荐公开输入占位名；B.3.0.1 采用独立审查建议的方案 A，将其最终冻结为 Host-only，并从 Groth16 公开输入中移除。这不修改 `CANON-B22-V1`，也不修改 B.2.2.1 的摘要计算规则。
+
+若未来确实要公开摘要，必须另立阶段定义规范 Fr 编码（例如 limb 分解）及其电路约束；本阶段不做。
+
 ---
 
 ## 2. `Q_i` / `R_i` 隐私方案比较
 
-### 2.1 方案 A：完全隐藏
+### 2.1 方案 A：不直接披露（witness-only）
 
 ```text
 公开：不出现 Q_i、R_i，也不出现独立 Q/R 承诺；
@@ -173,7 +231,7 @@ Set(Updates) = Set(PathAccounts)   -- B.3 强制电路约束
 - `Q/R` 字段本身不公开；
 - B.1 承诺没有随机盲因子，若攻击者拥有低熵辅助信息，仍可能对公开 `allocation_state_commit` 做枚举推断；
 - 公开 `R_state`、`R_state'`、`κ`、`update_commit` 仍可能造成跨请求链接；
-- 完全隐藏不等于零知识，也不等于抗关联。
+- 不直接披露（witness-only）不等于零知识，也不等于抗关联。
 
 判定：**采用为主线的接口策略**。原因是它最小化了字段级泄露，同时不修改 B.1 承诺和 TV1–TV9。
 
@@ -225,7 +283,7 @@ Set(Updates) = Set(PathAccounts)   -- B.3 强制电路约束
 
 | 角色 | 能看到 | 能验证 | 不能据此断言 |
 |---|---|---|---|
-| 公共验证者 | `x_pub`、proof、锚点摘要 | proof 相对于公开输入成立；宿主已验签的外部事实 | 不知道 `Q/R` 具体值；不能独立确认账本当前性 |
+| 公共验证者 | `x_pub`、proof | proof 相对于公开输入成立；宿主已验签的外部事实 | 不知道 `Q/R` 具体值；看不到 Host-only 摘要；不能独立确认账本当前性 |
 | 审计方 | 额外披露的 `Q/R` 或 opening | 披露值与承诺/事件一致 | 不能仅凭披露值证明整个历史正确 |
 | 状态服务 | 完整旧/新状态、事件、锚点签发材料 | CAS、事务、账本写入 | 不能把“状态已签名”当成“历史必然正确” |
 | 证明者 | 完整 witness | 构造 proof | 不能把 witness 中自造的 `Q/R` 当成已认证状态 |
@@ -241,7 +299,7 @@ Set(Updates) = Set(PathAccounts)   -- B.3 强制电路约束
 ### 2.5 冻结结论
 
 ```text
-B.3.0 采用方案 A：完全隐藏作为公开接口基线。
+B.3.0 采用方案 A：不直接披露（witness-only）作为公开接口基线。
 方案 B/C/D 仅作为比较对象，不进入 B.3.0 公开输入集合。
 ```
 
@@ -275,36 +333,36 @@ Updates = { (key_i, old_leaf_i, new_leaf_i,
 
 ### 3.2 全局与锚点字段
 
-| 字段 | 来源 | 类型/取值 | `x_pub` | `w_priv` | Host-only | 直接泄漏 | 跨请求关联 | 冻结理由 |
+| 字段 | 来源 | 类型/编码 | `x_pub` | `w_priv` | Host-only | 直接泄漏 | 跨请求关联 | 冻结理由 |
 |---|---|---|---|---|---|---|---|---|
-| `κ` | B.2.1/B.2.2 | `Fr` 或规范域元素 | 是 | 否 | 是，宿主核对 `A_new.transition_id` | 转移标识 | 高：同一 `κ` 可直接链接 | 所有路径账户必须使用同一转移标识 |
-| `anchor_old_digest` | B.2.2.1 | 32B SHA-256 | 是 | 否 | 是 | 旧锚点句柄 | 高 | 宿主验签后作为公共锚点标识；电路不重算 SHA-256 |
-| `anchor_new_digest` | B.2.2.1 | 32B SHA-256 | 是 | 否 | 是 | 新锚点句柄 | 高 | 宿主验签后作为公共锚点标识 |
-| `tree_id` | B.2.2 | `Fr` | 是 | 否 | 是 | 树配置 | 低到中 | 锚点与 SMT 编码固定所需 |
-| `hash_suite_id` | B.2.2 | `Fr` | 是 | 否 | 是 | 哈希套件配置 | 低 | 防止跨套件重放 |
-| `schema_version` | B.1/B.2.2 | `u64` | 是 | 否 | 是 | 编码版本 | 低 | 固定承诺与锚点编码版本 |
-| `ledger_version` | B.2.2 | `u64` | 是 | 否 | 是 | 旧账本版本 | 高：版本序列可排序 | 宿主做版本/新鲜度策略，电路对齐公开值 |
-| `ledger_version'` | B.2.2 | `u64` | 是 | 否 | 是 | 新账本版本 | 高 | 必须等于 `ledger_version + 1` 且无回绕 |
-| `epoch` | B.1/B.2.2 | `u64` | 是 | 否 | 是 | 旧 epoch | 中 | 部署方策略字段 |
-| `epoch'` | B.2.2 | `u64` | 是 | 否 | 是 | 新 epoch | 中 | 部署方策略字段 |
-| `snapshot_id` / `new_snapshot_id` / `prev_snapshot_id` | B.2.2 | 字段值 | 否 | 否 | 是 | 快照句柄 | 中 | 仅宿主验签与锚点连续性使用；不作为电路公开输入 |
-| `sig_old` / `sig_new` | B.2.2.1 | Ed25519 签名 | 否 | 否 | 是 | 无电路可见信息 | 不适用 | 宿主验证，不进入电路 witness |
-| `sk_service` | 状态服务 | Ed25519 私钥 | 否 | 否 | 是，且仅限签名组件 | 绝不进入证明系统 | 不适用 | 私钥永不进入 proof 或公开输入 |
-| `R_state` | B.2.2 | `Fr` 根 | 是 | 否 | 是 | 旧全局根 | 高 | `BatchUpdateRoot` 与锚点公开绑定所需 |
-| `R_state'` | B.2.2 | `Fr` 根 | 是 | 否 | 是 | 新全局根 | 高 | 必须证明由旧根经合法更新得到 |
-| `update_commit` | B.2.2 | `Fr` | 是 | 同时电路内部重算 | 是，宿主核对 `A_new.update_commit` | 更新集合摘要 | 高 | 冻结为公开输入，闭合签名摘要与电路更新集合 |
-| `h_max` / padding domain | B.4 待定 | 公共深度域 | 是 | 否 | 是 | 深度配置 | 低 | 关系接口需要上界；具体值由 B.4 冻结 |
-| `h`（精确深度） | B.2.1 | 整数 | 否 | 是 | 否 | 不直接公开 | 不适用 | 路径大小属于私有 witness |
-| 域分隔常量 `DOMAIN_*` | B.1/B.2.2 | 电路常量 | 否，作为常量 | 否 | 否 | 无 | 不适用 | 不作为变量公开输入 |
+| `κ` | B.2.1/B.2.2 | `Fr`；规范 32 字节大端表示，< modulus；电路内 native `Fr` | 是 | 否 | 是，宿主核对 `A_new.transition_id` | 转移标识 | 高：同一 `κ` 可直接链接 | 所有路径账户必须使用同一转移标识 |
+| `message_digest_old` / `message_digest_new` | B.2.2.1 | 32 字节 SHA-256 摘要，`DIGEST32`，原始字节 | 否 | 否 | 是 | 无电路可见字段 | Host 内部可关联，不进入 Groth16 公开输入 | Ed25519 签名消息摘要；不是 `anchor_digest` |
+| `anchor_digest_old` / `anchor_digest_new` | B.2.2.1 | BLS12-381 `Fr`；`Fr::from_le_bytes_mod_order(SHA256(anchor_preimage))`；规范 32 字节大端表示 | 否 | 否 | 是 | Host 可见锚点句柄 | Host 内部可关联，不进入 Groth16 公开输入 | B.2.2.1 定义的锚点表示；B.3.0.1 冻结为 Host-only |
+| `tree_id` | B.2.2 | `Fr`；规范 32 字节大端，< modulus | 是 | 否 | 是 | 树配置 | 低到中 | 锚点与 SMT 编码固定所需 |
+| `hash_suite_id` | B.2.2 | `Fr`；规范 32 字节大端，< modulus | 是 | 否 | 是 | 哈希套件配置 | 低 | 防止跨套件重放 |
+| `schema_version` | B.1/B.2.2 | `u64`；8 字节大端，电路内 limb/range 检查 | 是 | 否 | 是 | 编码版本 | 低 | 固定承诺与锚点编码版本 |
+| `ledger_version` | B.2.2 | `u64`；8 字节大端，电路内 limb/range 检查 | 是 | 否 | 是 | 旧账本版本 | 高：版本序列可排序 | 宿主做版本/新鲜度策略，电路对齐公开值 |
+| `ledger_version'` | B.2.2 | `u64`；8 字节大端，电路内 limb/range 检查 | 是 | 否 | 是 | 新账本版本 | 高 | 必须等于 `ledger_version + 1` 且无回绕 |
+| `epoch` | B.1/B.2.2 | `u64`；8 字节大端，电路内 limb/range 检查 | 是 | 否 | 是 | 旧 epoch | 中 | 部署方策略字段 |
+| `epoch'` | B.2.2 | `u64`；8 字节大端，电路内 limb/range 检查 | 是 | 否 | 是 | 新 epoch | 中 | 部署方策略字段 |
+| `snapshot_id` / `new_snapshot_id` / `prev_snapshot_id` | B.2.2 | 按 `CANON-B22-V1` 类型标签编码的字段值 | 否 | 否 | 是 | 快照句柄 | 中 | 仅宿主验签与锚点连续性使用；不作为电路公开输入 |
+| `sig_old` / `sig_new` | B.2.2.1 | Ed25519 签名，64 字节 | 否 | 否 | 是 | 无电路可见信息 | 不适用 | 宿主验证，不进入电路 witness |
+| `sk_service` | 状态服务 | Ed25519 私钥种子，32 字节 | 否 | 否 | 是，且仅限签名组件 | 绝不进入证明系统 | 不适用 | 私钥永不进入 proof 或公开输入 |
+| `R_state` | B.2.2 | `Fr` 根；规范 32 字节大端，< modulus | 是 | 否 | 是 | 旧全局根 | 高 | `BatchUpdateRoot` 与锚点公开绑定所需 |
+| `R_state'` | B.2.2 | `Fr` 根；规范 32 字节大端，< modulus | 是 | 否 | 是 | 新全局根 | 高 | 必须证明由旧根经合法更新得到 |
+| `update_commit` | B.2.2 | `Fr`；规范 32 字节大端，< modulus | 是 | 同时电路内部重算 | 是，宿主核对 `A_new.update_commit` | 更新集合摘要 | 高 | 冻结为公开输入，闭合签名摘要与电路更新集合 |
+| `h_max` / `padding_domain` | B.4 待定 | `u64` / `u64`；各 8 字节大端；具体取值由 B.4 冻结 | 是 | 否 | 是 | 深度配置 | 低 | 关系接口需要上界与域标识；本阶段只冻结类型，不冻结取值 |
+| `h`（精确深度） | B.2.1 | 整数；电路内 limb/range 检查 | 否 | 是 | 否 | 不直接公开 | 不适用 | 路径大小属于私有 witness |
+| 域分隔常量 `DOMAIN_*` | B.1/B.2.2 | 电路常量，`Fr::from_le_bytes_mod_order(ASCII bytes)` | 否，作为常量 | 否 | 否 | 无 | 不适用 | 不作为变量公开输入 |
 
 ### 3.3 承诺接口字段
 
 | 字段 | 来源 | 类型/取值 | `x_pub` | `w_priv` | Host-only | 直接泄漏 | 跨请求关联 | 冻结理由 |
 |---|---|---|---|---|---|---|---|---|
-| `old_consumer_asc` | B.2.1 | `Fr` | 是 | 同时由 witness 重算 | 否 | 消费节点旧状态承诺 | 高 | C4 要求消费节点公开承诺匹配叶承诺 |
-| `new_consumer_asc` | B.2.1 | `Fr` | 是 | 同时由 witness 重算 | 否 | 消费节点新状态承诺 | 高 | 证明局部更新结果 |
-| `old_root_asc` | B.2.1 | `Fr` | 是 | 同时由 witness 重算 | 否 | 根账户旧状态承诺 | 中到高 | C4 要求根节点公开承诺匹配叶承诺 |
-| `new_root_asc` | B.2.1 | `Fr` | 是 | 同时由 witness 重算 | 否 | 根账户新状态承诺 | 中到高 | 证明祖先传播结果 |
+| `old_consumer_asc` | B.2.1 | `Fr`；规范 32 字节大端，< modulus | 是 | 同时由 witness 重算 | 否 | 消费节点旧状态承诺 | 高 | C4 要求消费节点公开承诺匹配叶承诺 |
+| `new_consumer_asc` | B.2.1 | `Fr`；规范 32 字节大端，< modulus | 是 | 同时由 witness 重算 | 否 | 消费节点新状态承诺 | 高 | 证明局部更新结果 |
+| `old_root_asc` | B.2.1 | `Fr`；规范 32 字节大端，< modulus | 是 | 同时由 witness 重算 | 否 | 根账户旧状态承诺 | 中到高 | C4 要求根节点公开承诺匹配叶承诺 |
+| `new_root_asc` | B.2.1 | `Fr`；规范 32 字节大端，< modulus | 是 | 同时由 witness 重算 | 否 | 根账户新状态承诺 | 中到高 | 证明祖先传播结果 |
 | 中间祖先 `asc_i` | B.1/B.2.1 | `Fr` | 否 | 是 | 否 | 不直接公开 | 不适用 | 通过 SMT 与私有路径约束闭合 |
 | `old_asc_i` / `new_asc_i`（全体路径账户） | B.1/B.2.2 | `Fr` | 否 | 是 | 否 | 不直接公开 | 不适用 | 进入 leaf 与 `Updates` |
 | `old_leaf_i` / `new_leaf_i` | B.2.2 | `Fr` | 否 | 是 | 否 | 不直接公开 | 不适用 | SMT 成员与批量更新必要 witness |
@@ -323,6 +381,7 @@ Updates = { (key_i, old_leaf_i, new_leaf_i,
 | `R_i` | B.1/A.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 采用方案 A；仍进入 B.1 15 输入承诺 |
 | `version_i` / `epoch_i` / `status_i` | B.1 | `u64` / enum | 否 | 是 | 否 | 不直接公开 | 不适用 | B.1 承诺分量；状态枚举不得未知接受 |
 | 父/子边与完整子边数组 | B.1/B.2.1 | 数组 | 否 | 是 | 否 | 不直接公开 | 不适用 | `edge_set_commit_i` 重算需要；不公开拓扑全貌 |
+| 路径边记录 `edge_record_i` | B.1/B.2.1/B.3.0.1 | 元组：`edge_id`, `parent_id`, `child_id`, `status`, `version`, `closed_present`, `closed_version` | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须是父账户 `edge_set` 中参与 `edge_set_commit` 重算的同一条记录，不得另设独立边 witness |
 | `x` 消费金额 | B.2.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 隐私策略冻结为私有；仍受范围和下界约束 |
 | SMT 路径节点与 sibling 哈希 | B.2.2 | `Fr` 数组 | 否 | 是 | 否 | 不直接公开 | 不适用 | 私有 membership / batch update witness |
 | 空子树哈希 `E_d` | B.2.2.1 | 规范常量 | 否 | 作为常量检查 | 否 | 无 | 不适用 | 深度标签固定为 `H_node(d,...)` |
@@ -342,8 +401,12 @@ old/new leaf_i
 SMT 路径节点与 sibling 哈希
 完整 Updates 元组数组
 完整父/子边数组
+独立于父账户 edge_set_commit 的第二套路径边 witness
 sig_old / sig_new
 sk_service
+message_digest_old / message_digest_new
+anchor_digest_old / anchor_digest_new
+snapshot_id / new_snapshot_id / prev_snapshot_id
 ```
 
 `old/new consumer/root allocation_state_commit` 是例外：它们是 B.2.1 已经冻结的公开承诺接口，不因本阶段隐私策略而移除；但它们不是零知识保证，也不是抗关联保证。
@@ -354,7 +417,6 @@ sk_service
 
 ```text
 κ
-anchor_old_digest / anchor_new_digest
 ledger_version / ledger_version'
 epoch / epoch'
 R_state / R_state'
@@ -363,12 +425,15 @@ old/new consumer allocation_state_commit
 old/new root allocation_state_commit
 ```
 
+`message_digest` 与 `anchor_digest` 已从 Groth16 公开输入移除；宿主验证器内部仍可基于这两类摘要建立本地关联，但这不构成公共验证者的链上/证明层关联。
+
 本阶段的处理原则：
 
 1. 为保证宿主已验证锚点与电路更新集合可绑定，`update_commit` 必须公开；
-2. 为保证验证者检查状态转换，旧根、新根、版本、epoch 与锚点摘要必须公开；
-3. 这些字段的可链接性作为残余泄漏明确记录；
-4. 本阶段不宣称抗关联；若未来要抗关联，必须另立阶段修改锚点与公开输入结构，并重新定义 `CANON` 版本，不得在本阶段偷偷变更 `CANON-B22-V1`。
+2. 为保证验证者检查状态转换，旧根、新根、版本与 epoch 必须公开；
+3. 锚点摘要不作为公开句柄，避免无电路约束的字段进入 `x_pub`；
+4. 这些公开字段的可链接性作为残余泄漏明确记录；
+5. 本阶段不宣称抗关联；若未来要抗关联，必须另立阶段修改锚点与公开输入结构，并重新定义 `CANON` 版本，不得在本阶段偷偷变更 `CANON-B22-V1`。
 
 ---
 
@@ -378,14 +443,21 @@ old/new root allocation_state_commit
 
 ```text
 R_B3(x_pub, w_priv) = 1
-  iff HostAnchorAcceptance(x_pub, A_old, A_new) = 1
+  iff HostAnchorAcceptance(
+        x_pub, A_old, A_new,
+        MD_old, MD_new,
+        AD_old, AD_new
+      ) = 1
   and CircuitRelation_B3(x_pub, w_priv) = 1
 ```
 
 其中：
 
-- `HostAnchorAcceptance`：宿主验证器在电路外执行，检查 CANON 重算、Ed25519 验签、固定公钥、版本/epoch 策略、锚点连续性与公开输入对齐；
-- `CircuitRelation_B3`：后续 Groth16 电路必须强制的关系规格；本阶段不实现、不测试、不声称 soundness 或零知识。
+- `MD_old/MD_new` = `message_digest_old/new`，32 字节 SHA-256 摘要；
+- `AD_old/AD_new` = `anchor_digest_old/new`，BLS12-381 `Fr` 元素；
+- `HostAnchorAcceptance`：宿主验证器在电路外执行，检查 CANON 重算、Ed25519 验签、固定公钥、两类摘要重算、版本/epoch 策略、锚点连续性与公开输入对齐；
+- `CircuitRelation_B3`：后续 Groth16 电路必须强制的关系规格；本阶段不实现、不测试、不声称 soundness 或零知识；
+- 两类摘要均为 Host-only，不进入 `x_pub` 或 `w_priv`。
 
 `A_old` / `A_new` 是宿主已验证的锚点消息，不作为 Groth16 witness：
 
@@ -408,8 +480,6 @@ A_new_msg = CANON_B22_V1(
 ```text
 x_pub = (
   κ,
-  anchor_old_digest,
-  anchor_new_digest,
   tree_id,
   hash_suite_id,
   schema_version,
@@ -424,11 +494,22 @@ x_pub = (
   new_consumer_asc,
   old_root_asc,
   new_root_asc,
-  h_max / padding_domain
+  h_max,
+  padding_domain
 )
 ```
 
-`h_max / padding_domain` 的具体值由 B.4 冻结；本阶段只冻结其作为公开深度域的接口位置。
+公开输入类型与编码：
+
+| 公开字段 | 类型 | 编码 | 电路内表示 |
+|---|---|---|---|
+| `κ`, `tree_id`, `hash_suite_id`, `R_state`, `R_state'`, `update_commit` | `Fr` | 规范 32 字节大端，必须 `< modulus` | native `Fr` |
+| `old/new consumer_asc`, `old/new root_asc` | `Fr` | 规范 32 字节大端，必须 `< modulus` | native `Fr` |
+| `schema_version`, `ledger_version`, `ledger_version'`, `epoch`, `epoch'`, `h_max`, `padding_domain` | `u64` | 8 字节大端 | limb/range 检查后的 u64 语义 |
+
+`h_max` / `padding_domain` 的具体取值由 B.4 冻结；本阶段只冻结其类型、编码与公开接口位置。
+
+B.2.2.1 §4.2 曾把 `anchor_old_digest` / `anchor_new_digest` 列为推荐公开输入占位名；B.3.0.1 采用独立审查建议的方案 A，将其最终冻结为 Host-only，并从上述 `x_pub` 中移除。该决定不修改 B.2.2.1 的 `CANON-B22-V1` 或摘要计算规则。
 
 ### 4.3 私有 witness `w_priv`
 
@@ -498,7 +579,8 @@ Inputs:
   x_pub.old_consumer_asc, x_pub.new_consumer_asc,
   x_pub.old_root_asc, x_pub.new_root_asc,
   w_priv.S_i, w_priv.T_i,
-  w_priv.edge_set_i, w_priv.state_commit_i, w_priv.allocation_state_commit_i
+  w_priv.edge_set_i, w_priv.edge_record_i,
+  w_priv.state_commit_i, w_priv.allocation_state_commit_i
 
 Constraints:
   Cmt-1  对每个 u_i ∈ P：
@@ -518,6 +600,12 @@ Constraints:
          不得从承诺输入中移除，也不得另设未约束副本。
 
   Cmt-6  B.1 TV1–TV9 编码规则保持不变。
+
+  Cmt-7  对每条路径边 e_i = (edge_id_i, parent_id_i, child_id_i,
+         status_i, version_i, closed_present_i, closed_version_i)：
+         e_i 必须是 w_priv.edge_set(parent(u_i)) 中参与 Cmt-2
+         重算 edge_set_commit(parent(u_i)) 的同一条记录；
+         PathRelation 使用的边记录不得是另一套独立 witness。
 ```
 
 边界：
@@ -531,23 +619,31 @@ Constraints:
 ```text
 Relation: PathRelation
 Inputs:
-  w_priv.PathAccounts, key_i, parent/child edges, exact h,
-  x_pub.h_max / padding_domain, x_pub.κ
+  w_priv.PathAccounts, key_i, w_priv.edge_record_i,
+  w_priv.edge_set(parent(u_i)), exact h,
+  x_pub.h_max, x_pub.padding_domain, x_pub.κ
 
 Constraints:
   Path-1 u_0 是根账户，parent_present_0 = 0；
-  Path-2 对 i = 1..h，parent(u_i) = u_{i-1} 且边状态/版本与 B.1 承诺一致；
+  Path-2 对 i = 1..h，子账户 u_i 的 parent_id = ID_Fr(u_{i-1})；
+         对应 edge_record_i 必须属于 w_priv.edge_set(parent(u_i))，
+         且参与父账户 edge_set_commit 重算；
+  Path-2a edge_record_i.child_id = ID_Fr(u_i)，
+          且 edge_id / status / version / closed_present / closed_version
+          与 CommitmentRelation Cmt-7 使用的是同一条记录；
   Path-3 ∀i≠j, ID(u_i) ≠ ID(u_j)；
   Path-4 exact h ≤ h_max，padding 行不得伪装为真实路径账户；
   Path-5 leaf_i.key = key_i = ID_Fr(u_i)，路径位与 key_i 一致；
   Path-6 所有路径账户使用同一个 x_pub.κ；
-  Path-7 路径外账户不得进入 Updates（由 UpdateSetEqualityRelation 联合强制）。
+  Path-7 路径外账户不得进入 Updates（由 UpdateSetEqualityRelation 联合强制）；
+  Path-8 禁止构造不参与父账户 edge_set_commit 的独立路径边 witness。
 ```
 
 边界：
 
 - 深度递增不能替代 ID 两两不同；
 - 精确深度 `h` 私有，公开只暴露深度域；
+- 路径边与父账户 `edge_set_commit` 的同一性由 `Cmt-7`、`Path-2a` 与 `Path-8` 联合保证；
 - 本关系不公开账户身份。
 
 ### 5.3 `BudgetTransitionRelation`
@@ -711,24 +807,36 @@ Constraints:
 该关系分为电路外前提与电路内对齐两部分。
 
 ```text
-External: HostAnchorAcceptance(x_pub, A_old, A_new) = 1
+External: HostAnchorAcceptance(
+  x_pub, A_old, A_new,
+  MD_old, MD_new,
+  AD_old, AD_new
+) = 1
 
-Host-1 canonical_old/new_bytes 按 CANON-B22-V1 重算成功；
-Host-2 无未知、缺失或额外字段；
-Host-3 sig_old = Ed25519.Verify(pinned_pk, SHA256(canonical_old_bytes), sig_old)；
-Host-4 sig_new = Ed25519.Verify(pinned_pk, SHA256(canonical_new_bytes), sig_new)；
-Host-5 tree_id / hash_suite_id / schema_version 在允许集合内；
-Host-6 public.R_state == verified_A_old.R_state；
-Host-7 public.R_state' == verified_A_new.R_state'；
-Host-8 public.ledger_version == verified_A_old.ledger_version；
-Host-9 public.ledger_version' == verified_A_new.ledger_version'；
-Host-10 public.epoch == verified_A_old.epoch；
-Host-11 public.epoch' == verified_A_new.epoch'；
-Host-12 verified_A_new.prev_snapshot_id == verified_A_old.snapshot_id；
-Host-13 verified_A_new.transition_id == public.κ；
-Host-14 verified_A_new.update_commit == public.update_commit；
-Host-15 anchor_old_digest / anchor_new_digest 与已验证规范消息一致；
-Host-16 ledger_version' = ledger_version + 1 且无 u64 回绕。
+Host-1  canonical_old/new_bytes 按 CANON-B22-V1 重算成功；
+Host-2  无未知、缺失或额外字段；
+Host-3  MD_old = SHA256(canonical_old_bytes)，类型为 32 字节 DIGEST32；
+Host-4  sig_old = Ed25519.Verify(pinned_pk_for_key_id, MD_old, sig_old)；
+Host-5  MD_new = SHA256(canonical_new_bytes)，类型为 32 字节 DIGEST32；
+Host-6  sig_new = Ed25519.Verify(pinned_pk_for_key_id, MD_new, sig_new)；
+Host-7  tree_id / hash_suite_id / schema_version 在允许集合内；
+Host-8  public.R_state == verified_A_old.R_state；
+Host-9  public.R_state' == verified_A_new.R_state'；
+Host-10 public.ledger_version == verified_A_old.ledger_version；
+Host-11 public.ledger_version' == verified_A_new.ledger_version'；
+Host-12 public.epoch == verified_A_old.epoch；
+Host-13 public.epoch' == verified_A_new.epoch'；
+Host-14 verified_A_new.prev_snapshot_id == verified_A_old.snapshot_id；
+Host-15 verified_A_new.transition_id == public.κ；
+Host-16 verified_A_new.update_commit == public.update_commit；
+Host-17 key_id_bytes = CANON_B22_V1([UTF8("p2_5_1_state_svc"), U32(key_version)])；
+        anchor_preimage_old/new = CANON_B22_V1([
+          UTF8(DOMAIN_STATE_ANCHOR), BYTES(key_id_bytes), BYTES(canonical_old/new_bytes)
+        ])；
+        AD_old/new = Fr::from_le_bytes_mod_order(SHA256(anchor_preimage_old/new))；
+        重算值必须与宿主保存的 anchor_digest_old/new 逐域一致；
+Host-18 ledger_version' = ledger_version + 1 且无 u64 回绕；
+Host-19 epoch / version 满足部署方的新鲜度与授权策略。
 
 Circuit: AnchorPublicAlignment(x_pub, w_priv) = 1
 
@@ -736,14 +844,17 @@ Anc-1 所有路径账户使用 x_pub.κ；
 Anc-2 witness 重算的 update_commit 等于 x_pub.update_commit；
 Anc-3 witness 重算的 R_state / R_state' 等于公开值；
 Anc-4 witness 重算的 consumer/root asc 等于公开值；
-Anc-5 anchor_old_digest / anchor_new_digest 在电路内只作为公共句柄参与接口一致，
-      电路不验证 Ed25519，也不重算 SHA-256。
+Anc-5 MD_old/MD_new 与 AD_old/AD_new 均不进入 x_pub 或 w_priv；
+      电路不验证 Ed25519、不重算 SHA-256、不把它们当作公共句柄；
+Anc-6 宿主验签结果不是电路 witness，proof 有效性不依赖 HostAnchorAcceptance。
 ```
 
 边界：
 
 - `HostAnchorAcceptance` 不是 Groth16 证明性质；
-- Groth16 verifier 不读签名、不读数据库、不验证当前状态新鲜度；
+- 锚点摘要为 Host-only，不因为出现在宿主日志中就进入 `x_pub`；
+- Groth16 公开输入只保留实际参与电路约束的字段；
+- Groth16 verifier 不读签名、不读摘要、不读数据库、不验证当前状态新鲜度；
 - 若宿主验签失败，即使 proof 数学上验证通过，也必须拒绝整体请求。
 
 ### 5.9 `PrivacyViewRelation`
@@ -760,7 +871,9 @@ Constraints:
   Priv-5 PathAccounts / key_i / leaf_i / SMT nodes / Updates 不得进入 x_pub；
   Priv-6 update_commit 因绑定需要进入 x_pub，并记录跨请求可链接性；
   Priv-7 公开 consumer/root asc 因 B.2.1 C4 保留，并记录可链接性；
-  Priv-8 本关系不宣称零知识、匿名性或抗关联。
+  Priv-8 message_digest / anchor_digest / 签名 / 快照 ID 均为 Host-only；
+  Priv-9 路径边必须复用父账户 edge_set_commit 中的同一条边记录；
+  Priv-10 本关系不宣称零知识、匿名性或抗关联。
 ```
 
 边界：
@@ -809,14 +922,14 @@ Constraints:
 ```text
 update_commit 不进入 x_pub；
 电路内部计算 update_commit_witness；
-公开 anchor_new_digest。
+宿主仍保存 message_digest_new 与 anchor_digest_new，但二者均为 Host-only。
 ```
 
 问题：
 
 - 宿主已验签锚点中的 `update_commit` 没有公开对应物；
 - 证明者可以把 witness 中的 `Updates` 重算成任意 `update_commit_witness`，而验证者无法知道它是否等于签名锚点中的值；
-- `anchor_new_digest` 是 SHA-256 摘要，电路当前不验证 CANON 字节或 SHA-256；
+- `anchor_digest_new` 是 `Fr`，`message_digest_new` 是 32 字节摘要，二者都不进入 `x_pub`，电路也不验证 CANON 字节或 SHA-256；
 - 因此存在“签名摘要 ↔ 电路更新集合”断点。
 
 判定：**拒绝为 B.3.0 主线**。除非另立阶段引入电路友好的、带随机盲因子的公开锚点字段，并由宿主验证该字段。
@@ -824,7 +937,7 @@ update_commit 不进入 x_pub；
 ### 6.3 方案 U3：通过签名锚点间接绑定
 
 ```text
-认为 A_new 已被签名，且 public.anchor_new_digest 已公开，
+认为 A_new 已被签名，且宿主保存 anchor_digest_new，
 因此不必公开 update_commit。
 ```
 
@@ -832,7 +945,8 @@ update_commit 不进入 x_pub；
 
 - 签名的存在只说明状态服务签过某个消息；
 - 不说明电路中的 `Updates` 就是该消息里的 `update_commit`；
-- 这正是任务书禁止的“摘要被签名 ≠ 与电路中更新集合天然相等”；
+- 这正是任务书禁止的“锚点被签名 ≠ 其中 `update_commit` 与电路中更新集合天然相等”；
+- `anchor_digest_new` 为 Host-only，不能替代公开绑定字段；
 - 若额外要求 `verified_A_new.update_commit == public.update_commit`，该方案实际退化为 U1。
 
 判定：**拒绝为独立方案**。
@@ -878,14 +992,14 @@ B.3.0 采用 U1：update_commit 进入公开输入。
 | 编号 | 攻击者能力 | 错误方案 | 预期拒绝位置 | 负责关系 | 尚不能阻止的部分 |
 |---|---|---|---|---|---|
 | P1 | 证明者掌握账户状态并尝试隐藏 `Q/R` 后逃避预算约束 | 只把 `Q/R` 从公开视图移除，但不把它们纳入 B.1 承诺重算和电路约束 | `CommitmentRelation Cmt-5`、`BudgetTransitionRelation Bud-3` | `CommitmentRelation`、`BudgetTransitionRelation` | 验证者仍看不到具体 `Q/R`；只能依赖承诺与电路约束；低熵枚举推断不在本阶段解决 |
-| P2 | 观察者收集多次 proof 的公开输入 | 公开 `update_commit`、`κ`、连续根，并宣称系统抗关联 | 关系层面不会拒绝证明；若声称抗关联，则在 `PrivacyViewRelation Priv-6/Priv-8` 的接口审查中拒绝该声明 | `PrivacyViewRelation` | 当前 B.3.0 不提供抗关联；公开字段仍可链接 |
+| P2 | 观察者收集多次 proof 的公开输入 | 公开 `update_commit`、`κ`、连续根，并宣称系统抗关联 | 关系层面不会拒绝证明；若声称抗关联，则在 `PrivacyViewRelation Priv-6/Priv-10` 的接口审查中拒绝该声明 | `PrivacyViewRelation` | 当前 B.3.0 不提供抗关联；公开字段仍可链接 |
 | P3 | 证明者给出正确 `R_state`，但把 `R_state'` 设为任意值 | 跳过 `BatchUpdateRoot` 重算，只声明新根来自某个更新 | `BatchUpdateRelation Batch-4/Batch-5`；公开 `R_state'` 与重算不等 | `BatchUpdateRelation`、`SMTMembershipRelation` | 若状态服务签发了错误新根，宿主验签仍可能通过；历史正确性不在本关系内 |
-| P4 | 证明者只提交消费节点，遗漏祖先账户 | `Updates` 缺少必要祖先 | `UpdateSetEqualityRelation Eq-5`；同时 `BudgetTransitionRelation Bud-2` 无法闭合 | `UpdateSetEqualityRelation`、`BudgetTransitionRelation` | 不证明未路径账户的全局账本状态 |
-| P5 | 证明者把路径外账户加入 `Updates` 并修改其 leaf | 更新集合大于路径账户集合 | `UpdateSetEqualityRelation Eq-4`；`update_commit` 与路径集合不闭合 | `UpdateSetEqualityRelation`、`BatchUpdateRelation` | 若签名锚点也包含该恶意集合，仍需宿主策略判断是否接受该状态服务行为 |
-| P6 | 证明者重放或拼接不同快照的字段 | 公开输入 version/epoch/root 与已验签锚点不一致 | `HostAnchorAcceptance Host-6..Host-13` | `AnchorBindingRelation` 外部前提 | Groth16 verifier 自身不会发现锚点错配；必须由宿主拒绝 |
-| P7 | 服务方或观察者用相同账户的多次 `update_commit` 做跟踪 | 公开摘要稳定且可跨请求比较 | 无 soundness 拒绝点；接口审查记录残余泄漏 | `PrivacyViewRelation` | 当前公开输入结构不抗关联；需未来阶段重写锚点/承诺结构 |
+| P4 | 证明者只提交消费节点，遗漏祖先账户，或使用不在父账户承诺边集中的父子边 | `Updates` 缺少必要祖先；路径边与 `edge_set_commit` 分离 | `UpdateSetEqualityRelation Eq-5`；`BudgetTransitionRelation Bud-2`；`PathRelation Path-2a/Path-8`；`CommitmentRelation Cmt-7` | `UpdateSetEqualityRelation`、`BudgetTransitionRelation`、`PathRelation`、`CommitmentRelation` | 不证明未路径账户的全局账本状态 |
+| P5 | 证明者把路径外账户加入 `Updates` 并修改其 leaf，或把路径外边记录塞入路径 witness | 更新集合大于路径账户集合；边记录不属于父账户已承诺集合 | `UpdateSetEqualityRelation Eq-4`；`update_commit` 与路径集合不闭合；`PathRelation Path-8` | `UpdateSetEqualityRelation`、`BatchUpdateRelation`、`PathRelation` | 若签名锚点也包含该恶意集合，仍需宿主策略判断是否接受该状态服务行为 |
+| P6 | 证明者重放/拼接不同快照字段，或把 `message_digest` 当作 `anchor_digest` 使用 | 公开输入 version/epoch/root 与已验签锚点不一致；两类摘要混用；把 Host-only 摘要塞入 `x_pub` | `HostAnchorAcceptance Host-8..Host-19`；`PrivacyViewRelation Priv-8` | `AnchorBindingRelation` 外部前提、`PrivacyViewRelation` | Groth16 verifier 自身不会发现锚点错配或摘要类型错误；必须由宿主拒绝 |
+| P7 | 服务方或观察者用相同账户的多次 `update_commit` 做跟踪 | 公开摘要稳定且可跨请求比较，或误以为 Host-only 摘要进入公开输入后仍匿名 | 无 soundness 拒绝点；接口审查记录残余泄漏 | `PrivacyViewRelation` | 当前公开输入结构不抗关联；摘要为 Host-only 不等于公共不可关联；需未来阶段重写锚点/承诺结构 |
 | P8 | 证明者隐藏 `x`，但仍试图让余额变化非法通过 | 只隐藏 `x`，不约束 `F_v - x`、`L_a - x` 和 u64 下界 | `IntegerRangeRelation Int-1..Int-3`、`BudgetTransitionRelation Bud-1/Bud-2` | `IntegerRangeRelation`、`BudgetTransitionRelation` | 验证者不学习 `x` 的数值；只验证关系成立 |
-| P9 | 实现者把“宿主验签成功”误写成“电路已证明” | 只有签名锚点，没有合法 Groth16 proof | 宿主应在缺少/无效 proof 时拒绝；Groth16 verifier 对缺失 proof 不输出通过 | `AnchorBindingRelation` 外部前提 + `CircuitRelation_B3` | 签名有效不等于预算合法；本阶段不把验签移入电路 |
+| P9 | 实现者把“宿主验签成功”误写成“电路已证明” | 只有签名锚点与 Host-only 摘要，没有合法 Groth16 proof | 宿主应在缺少/无效 proof 时拒绝；Groth16 verifier 对缺失 proof 不输出通过 | `AnchorBindingRelation` 外部前提 + `CircuitRelation_B3` | 签名有效不等于预算合法；本阶段不把验签移入电路 |
 | P10 | 证明者修改 witness 中 `Q/R`，试图让旧状态承诺仍匹配 | 用自造 `Q'/R'` 替换旧状态分量 | `CommitmentRelation Cmt-1/Cmt-4/Cmt-5`；公开 consumer/root asc 不匹配 | `CommitmentRelation`、`AnchorBindingRelation` | 若旧状态本身被状态服务错误签名，G1–G3 前提被破坏；本阶段不证明历史审计 |
 
 ---
@@ -895,9 +1009,9 @@ B.3.0 采用 U1：update_commit 进入公开输入。
 | 层 | 责任 | 不做的事 |
 |---|---|---|
 | 状态服务 | 维护 SMT 唯一键、CLOSED tombstone、CAS、事务原子性、事件持久化、发布 `R_state/R_state'`、签发锚点 | 不把“我签发了状态”包装成电路 soundness |
-| 宿主验证器 | 固定公钥、按 `CANON-B22-V1` 重算、Ed25519 验签、检查 schema/tree/hash suite、检查版本/epoch 策略、对齐公开输入与已验证锚点 | 不证明预算关系；不替代 Groth16 verifier |
-| Groth16 电路 | 证明 B.1 承诺重算、路径关系、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不验证 Ed25519；不重算 SHA-256 锚点消息；不读数据库 |
-| Groth16 verifier | 验证 proof 相对于 `x_pub` 成立 | 不验证签名；不证明当前状态新鲜度；不保证账本已原子提交 |
+| 宿主验证器 | 固定公钥与 `key_id_bytes`、按 `CANON-B22-V1` 重算、分别重算 `message_digest`（32B）与 `anchor_digest`（`Fr`）、Ed25519 验签、检查 schema/tree/hash suite、检查版本/epoch 策略、对齐公开输入与已验证锚点 | 不证明预算关系；不替代 Groth16 verifier；不把 Host-only 摘要塞入 `x_pub` |
+| Groth16 电路 | 证明 B.1 承诺重算、路径关系及其与父账户 `edge_set_commit` 的边记录同一性、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不验证 Ed25519；不重算 SHA-256 锚点消息；不读取 `message_digest`/`anchor_digest`；不读数据库 |
+| Groth16 verifier | 验证 proof 相对于 `x_pub` 成立 | 不验证签名；不读取两种摘要；不证明当前状态新鲜度；不保证账本已原子提交 |
 | 未来 B.6/B.7 | checkpoint、抗回滚、密钥轮换、跨服务新鲜度、审计披露 | 本阶段未实现，不得提前宣称 |
 
 整体接受条件必须是：
@@ -922,7 +1036,10 @@ AND 宿主策略检查通过
 | B.2.1 G1–G4 归纳前提 | 继续作为外部前提 | 否 |
 | B.2.2.1 空子树递归 | `E_d = H_node(d, E_{d+1}, E_{d+1})` 不变 | 否 |
 | B.2.2.1 `CANON-B22-V1` | 不变；不为隐私偷偷改编码 | 否 |
+| B.2.2.1 两类摘要 | `message_digest` 为 32B，`anchor_digest` 为 `Fr`；B.3.0.1 仅最终确定其为 Host-only | 否，仅接口最终化 |
+| B.2.2.1 §4.2 摘要占位名 | `anchor_old_digest/new_digest` 从 `x_pub` 移除；不修改 B.2.2.1 正文 | 否，B.3 接口决策 |
 | `Set(Updates)=Set(PathAccounts)` | 在 `UpdateSetEqualityRelation` 中冻结为强制关系 | 否，仅细化 |
+| 路径父子边与 B.1 边承诺 | 通过 `Cmt-7`、`Path-2a`、`Path-8` 绑定到父账户 `edge_set_commit` | 否，仅细化 |
 | `update_commit` 公开性 | 由“待 B.3 分析”冻结为“公开输入” | 是，按任务要求完成 |
 | O2 / PLONK / Halo2 冻结实验 | 不修改、不引用为 B.3 证据 | 否 |
 
@@ -932,9 +1049,13 @@ AND 宿主策略检查通过
 
 | 自检项 | 结果 |
 |---|---|
-| 只新增一个允许文件 | 是 |
+| 仅修改一个允许文件（B.3.0.1） | 是 |
 | 未修改 B.1 报告、TV1–TV9 | 是 |
 | 未修改 B.2.2.1 深度、空子树、`CANON-B22-V1` | 是 |
+| 区分 `message_digest`（32B）与 `anchor_digest`（`Fr`） | 是，见 §1.3 |
+| 两类摘要均为 Host-only，不进入 `x_pub`/`w_priv` | 是 |
+| 所有 Groth16 公开输入都有明确类型和编码 | 是，见 §3.2、§4.2 |
+| 路径边绑定到父账户 `edge_set_commit` 的同一条记录 | 是，见 `Cmt-7`、`Path-2a`、`Path-8` |
 | 比较了 A/B/C/D 四种 Q/R 隐私方案 | 是 |
 | 明确“独立承诺不等于零知识” | 是 |
 | 明确“聚合承诺不自动证明预算守恒” | 是 |
@@ -945,8 +1066,8 @@ AND 宿主策略检查通过
 | 定义 `R_B3(x_pub,w_priv)=1` | 是，见 §4 |
 | 定义九个子关系 | 是，见 §5 |
 | 比较四种 `update_commit` 绑定方案 | 是，见 §6 |
-| 明确签名摘要不自动等于电路更新集合 | 是，见 §6.3 与 `Eq-8` |
-| 给出 P1–P10 负例 | 是，见 §7 |
+| 明确已验签锚点中的 `update_commit` 不自动等于电路更新集合 | 是，见 §6.3 与 `Eq-8` |
+| 给出 P1–P10 负例且锚点相关描述已更新 | 是，见 §7 |
 | 每个负例包含攻击者能力、错误方案、拒绝位置、负责关系、残余限制 | 是 |
 | 区分宿主验签与 Groth16 verifier | 是，见 §8 |
 | 未写 Rust gadget | 是 |
@@ -966,7 +1087,8 @@ AND 宿主策略检查通过
 4. `update_commit` 的跨请求可链接性未消除；
 5. 低熵状态在公开承诺下的枚举推断风险未量化；
 6. 分角色披露与随机化绑定需要另立阶段；
-7. 本阶段不提供实际 proof、soundness 或零知识结论。
+7. 若未来要把 `message_digest` 或 `anchor_digest` 作为 Groth16 公开输入，必须另立阶段定义电路友好编码与约束；
+8. 本阶段不提供实际 proof、soundness 或零知识结论。
 
 这些不是本阶段失败项，而是明确标注的后续边界。
 
@@ -978,4 +1100,4 @@ AND 宿主策略检查通过
 P2_5_1_B_3_0 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-完成后停止：不进入 B.3.1，不写电路，不做性能实验。
+本文件已包含 B.3.0.1 的窄范围修正，等待再次独立审查。完成后停止：不进入 B.3.1，不写电路，不做性能实验。
