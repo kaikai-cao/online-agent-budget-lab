@@ -1,0 +1,40 @@
+   Compiling agent-iam-zkp-ac1-b1 v0.1.0 (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.62s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\deps\agent_iam_zkp_ac1_b1-c586eaa86d55fe15.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\bench_stats.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\deps\bench_stats-4b0f96626a488c65.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\setup_benchmark.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\deps\setup_benchmark-351c1655d1a3d03b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\o2_randomization.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\deps\o2_randomization-7a580f4d8cf63de5.exe)
+
+running 1 test
+O2_RANDOMIZATION identity_blinding: approval_tag_changed=true request_commit_changed=false op_digest_changed=false nullifier_stable=true r1cs=true proof=true verify=true
+O2_RANDOMIZATION rho_tag: approval_tag_changed=true request_commit_changed=false op_digest_changed=false nullifier_stable=true r1cs=true proof=true verify=true
+O2_RANDOMIZATION rho_req: approval_tag_changed=true request_commit_changed=true op_digest_changed=true nullifier_stable=true r1cs=true proof=true verify=true
+O2_IDENTITY_RANDOMIZATION=PASS
+O2_TAG_RANDOMIZATION=PASS
+O2_REQUEST_RANDOMIZATION=PASS
+O2_NULLIFIER_STABILITY=PASS
+O2_REAL_PROOF_VERIFY=PASS
+test o2_randomization_real_proof_verify ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.80s
+
+   Doc-tests agent_iam_zkp_ac1_b1
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

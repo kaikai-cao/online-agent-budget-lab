@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+     Running `D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\setup_benchmark.exe`
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure/experiments/agent_iam_zkp_ac1_b1/results/b1\setup_benchmark.csv

@@ -1,0 +1,21 @@
+{
+  "baseline_benchmark": "D:/Research/online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling/experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark.csv",
+  "setup_benchmark": "D:/Research/online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure/experiments/agent_iam_zkp_ac1_b1/results/b1/setup_benchmark.csv",
+  "setup_disclosure": "B original setup was measured once per variant and copied into five rows; B.1 adds five independent setup measurements per variant with distinct seeds.",
+  "quantile_method": "Tukey median-of-halves",
+  "stddev_method": "sample standard deviation with n-1 denominator",
+  "rows": [
+    {"metric":"prove_ms","variant":"ac1_identity_direct","source":"B_benchmark_original_5_repeats","n":5,"median":1765.000,"min":1762.000,"max":1783.000,"range":21.000,"mean":1771.400,"sample_stddev":10.644,"q1":1763.000,"q3":1783.000,"iqr":20.000},
+    {"metric":"verify_ms","variant":"ac1_identity_direct","source":"B_benchmark_original_5_repeats","n":5,"median":53.000,"min":49.000,"max":56.000,"range":7.000,"mean":52.000,"sample_stddev":3.000,"q1":49.000,"q3":54.500,"iqr":5.500},
+    {"metric":"prove_ms","variant":"ac1_original","source":"B_benchmark_original_5_repeats","n":5,"median":1858.000,"min":1825.000,"max":1923.000,"range":98.000,"mean":1860.200,"sample_stddev":38.700,"q1":1828.500,"q3":1893.000,"iqr":64.500},
+    {"metric":"verify_ms","variant":"ac1_original","source":"B_benchmark_original_5_repeats","n":5,"median":51.000,"min":47.000,"max":54.000,"range":7.000,"mean":51.400,"sample_stddev":2.881,"q1":49.000,"q3":54.000,"iqr":5.000},
+    {"metric":"prove_ms","variant":"ac1_policy_poly","source":"B_benchmark_original_5_repeats","n":5,"median":1814.000,"min":1806.000,"max":1834.000,"range":28.000,"mean":1816.800,"sample_stddev":11.454,"q1":1807.000,"q3":1828.000,"iqr":21.000},
+    {"metric":"verify_ms","variant":"ac1_policy_poly","source":"B_benchmark_original_5_repeats","n":5,"median":53.000,"min":48.000,"max":57.000,"range":9.000,"mean":53.000,"sample_stddev":3.674,"q1":49.500,"q3":56.500,"iqr":7.000},
+    {"metric":"prove_ms","variant":"old_p2_1_1","source":"B_benchmark_original_5_repeats","n":5,"median":902.000,"min":865.000,"max":947.000,"range":82.000,"mean":906.600,"sample_stddev":38.017,"q1":870.000,"q3":945.500,"iqr":75.500},
+    {"metric":"verify_ms","variant":"old_p2_1_1","source":"B_benchmark_original_5_repeats","n":5,"median":58.000,"min":52.000,"max":70.000,"range":18.000,"mean":59.000,"sample_stddev":7.348,"q1":52.500,"q3":66.000,"iqr":13.500},
+    {"metric":"setup_ms","variant":"ac1_identity_direct","source":"B1_setup_independent_5_repeats","n":5,"median":2965.000,"min":2894.000,"max":2974.000,"range":80.000,"mean":2946.800,"sample_stddev":35.323,"q1":2910.500,"q3":2974.000,"iqr":63.500},
+    {"metric":"setup_ms","variant":"ac1_original","source":"B1_setup_independent_5_repeats","n":5,"median":2919.000,"min":2811.000,"max":2962.000,"range":151.000,"mean":2894.200,"sample_stddev":64.967,"q1":2826.000,"q3":2950.000,"iqr":124.000},
+    {"metric":"setup_ms","variant":"ac1_policy_poly","source":"B1_setup_independent_5_repeats","n":5,"median":3022.000,"min":2257.000,"max":3147.000,"range":890.000,"mean":2890.800,"sample_stddev":359.124,"q1":2624.500,"q3":3091.500,"iqr":467.000},
+    {"metric":"setup_ms","variant":"old_p2_1_1","source":"B1_setup_independent_5_repeats","n":5,"median":1308.000,"min":1264.000,"max":1323.000,"range":59.000,"mean":1299.800,"sample_stddev":25.965,"q1":1273.000,"q3":1322.500,"iqr":49.500}
+  ]
+}

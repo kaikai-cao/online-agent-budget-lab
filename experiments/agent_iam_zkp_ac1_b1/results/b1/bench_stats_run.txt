@@ -1,0 +1,5 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.71s
+     Running `D:\Research\online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure\experiments\agent_iam_zkp_ac1_b1\target\debug\bench_stats.exe`
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure/experiments/agent_iam_zkp_ac1_b1/results/b1\performance_stats.csv
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b1-o2-validation-closure/experiments/agent_iam_zkp_ac1_b1/results/b1\performance_stats.json
+STAT_ROWS 12

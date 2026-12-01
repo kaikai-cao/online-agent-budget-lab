@@ -1,0 +1,13 @@
+metric,variant,source,n,median,min,max,range,mean,sample_stddev,q1,q3,iqr
+prove_ms,ac1_identity_direct,B_benchmark_original_5_repeats,5,1765.000,1762.000,1783.000,21.000,1771.400,10.644,1763.000,1783.000,20.000
+verify_ms,ac1_identity_direct,B_benchmark_original_5_repeats,5,53.000,49.000,56.000,7.000,52.000,3.000,49.000,54.500,5.500
+prove_ms,ac1_original,B_benchmark_original_5_repeats,5,1858.000,1825.000,1923.000,98.000,1860.200,38.700,1828.500,1893.000,64.500
+verify_ms,ac1_original,B_benchmark_original_5_repeats,5,51.000,47.000,54.000,7.000,51.400,2.881,49.000,54.000,5.000
+prove_ms,ac1_policy_poly,B_benchmark_original_5_repeats,5,1814.000,1806.000,1834.000,28.000,1816.800,11.454,1807.000,1828.000,21.000
+verify_ms,ac1_policy_poly,B_benchmark_original_5_repeats,5,53.000,48.000,57.000,9.000,53.000,3.674,49.500,56.500,7.000
+prove_ms,old_p2_1_1,B_benchmark_original_5_repeats,5,902.000,865.000,947.000,82.000,906.600,38.017,870.000,945.500,75.500
+verify_ms,old_p2_1_1,B_benchmark_original_5_repeats,5,58.000,52.000,70.000,18.000,59.000,7.348,52.500,66.000,13.500
+setup_ms,ac1_identity_direct,B1_setup_independent_5_repeats,5,2965.000,2894.000,2974.000,80.000,2946.800,35.323,2910.500,2974.000,63.500
+setup_ms,ac1_original,B1_setup_independent_5_repeats,5,2919.000,2811.000,2962.000,151.000,2894.200,64.967,2826.000,2950.000,124.000
+setup_ms,ac1_policy_poly,B1_setup_independent_5_repeats,5,3022.000,2257.000,3147.000,890.000,2890.800,359.124,2624.500,3091.500,467.000
+setup_ms,old_p2_1_1,B1_setup_independent_5_repeats,5,1308.000,1264.000,1323.000,59.000,1299.800,25.965,1273.000,1322.500,49.500
