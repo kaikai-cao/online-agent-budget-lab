@@ -172,7 +172,7 @@ P2_5_1_A_1_BUDGET_MODEL  = CORRECTED (design only)
 - 仅在“研究设计已完成、未实现、未测性能、未证明安全性质”的意义上通过；
 - 不得把父签名/PoP/Issuer attestation/Receipt 验签合并为授权正确性证明；
 - 不得把 Allocation Ledger 的原子性归因于 ZKP；
-- 预算守恒以 `A=D+L+Q+F+R` 与 `A_root=D_root+Σ(F_v+Q_v)` 为准，不再使用原始重载的 `A=U+L+F`；
+- 预算守恒以 `A=D+L+Q+F+R` 与 `A_root=D_root+Σ(F_v+Q_v)` 为准，不再使用原始重载的 `A=U+L+F`；`R` 只统计账户自身向直接父账户的回收流出，子账户回收流入只增加父账户 `F`；
 - 不得复用 O2 VK 或修改冻结 O2 关系；
 - 不得从本设计推导全局防重放、执行真实性、私钥不可共享或形式化隐私结论。
 ```

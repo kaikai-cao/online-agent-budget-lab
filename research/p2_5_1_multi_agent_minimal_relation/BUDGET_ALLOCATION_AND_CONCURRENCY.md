@@ -60,16 +60,16 @@ A_i = U_i + L_i + F_i
 A_i = D_i + L_i + Q_i + F_i + R_i
 ```
 
-其中 `D_i` 是**子树消费**，`L_i` 是**对子节点的净额 lien**，`Q_i` 是冻结待回收，`R_i` 是从该子树回收给父节点的累计额。每一单位预算在任意时刻只处于以下一种最终/当前状态：
+其中 `D_i` 是**子树消费**，`L_i` 是**对子节点的净额 lien**，`Q_i` 是冻结待回收，`R_i` 是**账户 i 自身已经返还给其直接父账户的累计回收流出**。每一单位预算在任意时刻只处于以下一种最终/当前状态：
 
 ```text
 某个节点子树中已消费 D_root
 某节点的自由余额 F_i
 某节点的冻结余额 Q_i
-已回收并成为某个祖先的 F_ancestor
+已由某账户返还给其直接父账户，并成为该直接父账户的 F_parent
 ```
 
-已回收额 `R_i` 不是第五种“消失”的状态；它必然在父节点或更高祖先的 `F` 中再次出现。审计时禁止把 `R_i` 与接收方 `F` 重复计数。
+`R_i` 只统计账户 i 向直接父账户的流出；子账户向 i 回收的金额是 i 的流入，体现在 `F_i`，不累计进 `R_i`。同一笔回收在接收方 `F` 中出现后，不得再次作为接收方的 `R`。历史回收事件金额与账户自身的 `R_i` 必须区分。
 
 ---
 
@@ -81,10 +81,10 @@ A_i = D_i + L_i + Q_i + F_i + R_i
 | 分配本金 | `A_i` | 父节点划入该账户的总额度；根节点为初始授权预算 | 否 |
 | 自身消费 | `C_i` | 节点 i 自己从 `F_i` 消费的部分 | 是，但只是子树消费的一部分 |
 | 子树消费 | `D_i` | `C_i + Σ D_child`，整棵委托子树已实际消费的总量 | 是，递归口径 |
-| 净额 lien | `L_i` | `Σ (A_child - D_child - R_child)`，子节点尚未消费且未回收的剩余本金 | 否 |
+| 净额 lien | `L_i` | `Σ (A_child - D_child - R_child)`，其中 `R_child` 是子账户自身向其直接父账户的回收流出 | 否 |
 | 冻结待回收 | `Q_i` | 因 PENDING / EXPIRED / REVOKED / SUSPENDED 不可再消费的余额 | 否 |
 | 自由余额 | `F_i` | 当前可用于新分配或自身消费的余额 | 否 |
-| 已回收额 | `R_i` | 该子树已返还给父节点的累计额；接收方计入祖先 `F` | 否 |
+| 已回收额 | `R_i` | 账户 i 自身已返还给直接父账户的累计流出；接收方计入 `F_parent`，不计入 `R_parent` | 否 |
 
 补充关系：
 
@@ -134,7 +134,7 @@ state_commit_i = Commit(
 )
 ```
 
-`C_i` 用于审计“谁自己动手消费”，`D_i` 用于守恒。根账户 `R_root = 0`。
+`C_i` 用于审计“谁自己动手消费”，`D_i` 用于守恒。`R_i` 只统计账户 i 自身向直接父账户的回收流出，不聚合任何后代账户的 `R`。根账户 `R_root = 0`。
 
 ### 2.2 递归守恒
 
@@ -156,7 +156,8 @@ A_root = D_root + Σ_{v ∈ V} (F_v + Q_v)
 - `D_root` 是整棵树累计消费；
 - `F_v` 是当前停留在某节点、尚未分配/消费的自由余额；
 - `Q_v` 是当前冻结、等待回收或等待 COMMIT 的余额；
-- `R_v` 不在全局式中重复出现，因为它已成为某个祖先的 `F`。
+- 每个 `R_v` 只对应其直接父账户的一次 `F_parent` 增加；全局式只统计最终停留在各账户的 `F/Q`，不沿祖先链再次累加 `R`；
+- 子账户的 `R_child` 不进入 `R_parent`；`R_parent` 只在 parent 自己向它的直接父账户实际回收时增加。
 
 这就是任意深度的可对账标准。对于任意节点 `i`，同样有：
 
@@ -301,32 +302,34 @@ C:     20 = D 0 + R 20
 全局: 100 = D_root 40 + F_root 20 + F_B 10 + F_D 30
 ```
 
-注意：回收的 20 只作为 `root.F=20` 计入一次；`C.R=20` 是溯源字段，不与 `root.F` 重复求和。
+注意：回收的 20 只作为 `root.F=20` 计入一次；`C.R=20` 记录 C 自身向 root 的回收流出，不与 `root.F` 重复求和。
 
 ### 案例 5：D 撤销回收 30，再由 B 回收 40
+
+继承前面案例状态：B 自身已消费 30，D 已消费 10，C 已回收 20；因此 `B.D=40`、`root.D=40`，B 在 D 回收前有 `F=10`。
 
 ```text
 REVOKE(D): D F 30→Q 30
 CLOSE_RECLAIM(D→B), r=30:
-  D: Q 30→0, R 0→30, CLOSED
-  B: L 30→0, F 10→40
+  付款账户 D: Q 30→0, R 0→30, CLOSED
+  接收账户 B: L 30→0, F 10→40；B.R 不变（仍为 0）
 REVOKE(B): B F 40→Q 40
 CLOSE_RECLAIM(B→root), r=40:
-  B: Q 40→0, R 30→70, CLOSED
-  root: L 40→0, F 20→60
+  付款账户 B: Q 40→0, R 0→40, CLOSED
+  接收账户 root: L 40→0, F 20→60；root.R 恒为 0
 ```
 
 校验：
 
 ```text
-root: 100 = D 40 + L 0 + F 60
-B:     80 = D 40 + R 40
-D:     40 = D 10 + R 30
-C:     20 = R 20
+root: 100 = D 40 + L 0 + F 60 + R 0
+B:     80 = D 40 + L 0 + Q 0 + F 0 + R 40
+D:     40 = D 10 + L 0 + Q 0 + F 0 + R 30
+C:     20 = D 0 + L 0 + Q 0 + F 0 + R 20
 全局: 100 = D_root 40 + F_root 60
 ```
 
-三层委托、两次消费、三次回收后，账本仍能回答：40 被消费，60 回到根节点可再用，子节点中的 `R` 只说明其原始额度流向。
+关键修正：`B.R = 40`，不是 `30→70`。D 向 B 回收的 30 是 B 的 `child_reclaim_inflow`，只增加 `B.F`；它不是 B 向 root 的回收流出，不能累计进 `B.R`。三层委托、两次消费、三次回收后，账本回答为：40 被消费，60 回到根节点可再用，`D.R=30`、`B.R=40` 分别记录各自向直接父账户的回收。
 
 ### 案例 6：B 已消费 30，A 回收剩余额时的并发
 
@@ -498,6 +501,31 @@ CREATE TABLE allocation_events (
 ```
 
 事件链只提供可重放审计，不提供并发顺序保证；顺序由事务与版本 CAS 决定。
+
+对 `CLOSE_RECLAIM`，现有字段已经足以无歧义重放，不增加新的数据库列。约定如下：
+
+- `event_type = CLOSE_RECLAIM` 时，`affected_accounts` 的 canonical JSON 数组顺序固定为 `[payer_account, receiver_account]`，即付款账户在前、接收账户在后；
+- `amount = reclaim_event_amount = r`，是这一次回收事件的金额，不等于任何账户的累计 `R`；
+- `account_reclaimed_outflow` 是重放时付款账户 `R` 的增量，必须等于 `r`；
+- `child_reclaim_inflow` 是接收账户 `F` 的增量，必须等于 `r`，但接收账户 `R` 的增量必须为 `0`；
+- 历史累计事件金额只能由事件表求和得出，不得写回账户 `R` 或覆盖状态快照；
+- `event_id` 是回收幂等键，加上边状态 `CLOSED_RECLAIMED` 与版本 CAS，保证同一回收事件只能成功一次；重试若发现相同 `event_id` 或边已关闭，必须返回原结果或 `REJECT_STATE`，不得再次增加父账户 `F`。
+
+重放校验规则：
+
+```text
+payer = affected_accounts[0]
+receiver = affected_accounts[1]
+r = amount
+
+payer.after.R  - payer.before.R   == r
+receiver.after.F - receiver.before.F == r
+receiver.after.R - receiver.before.R == 0
+payer.after.L == 0, payer.after.Q == 0, payer.after.F == 0
+payer.after.A == payer.after.D + payer.after.R
+```
+
+这套约定明确区分了“账户自身回收流出”和“子账户回收流入”，避免把 `R_child` 聚合进 `R_parent`。
 
 ### 7.5 祖先索引
 
@@ -687,13 +715,13 @@ COMMIT;
 3. 每个事件验证所有 expected version 与重放出的当前版本一致；
 4. 每步验证受影响账户满足 `A = D + L + Q + F + R`；
 5. 每个 `CONSUME` 验证 `operation_id` 唯一、`consumption_id` 存在且祖先传播完整；
-6. 每个 `CLOSE_RECLAIM` 验证子账户 `L=0` 且 `r=A-D-R`；
+6. 每个 `CLOSE_RECLAIM` 验证付款账户 `L=Q=F=0`、`r=A_payer-D_payer-R_payer`，并按 §7.4 校验付款方 `R+=r`、接收方 `F+=r` 且接收方 `R` 不变；
 7. 全局验证：
    ```text
    A_root = D_root + Σ_v (F_v + Q_v)
    ```
-   且 `R_v` 只作为祖先 `F` 的来源，不重复计入；
-8. 对任意 `allocation_id`，输出其原始 `A`、自身/后代消费 `D`、仍在外层子树的净额 `L`、冻结 `Q`、自由 `F`、已回收 `R`。
+   且每个 `R_v` 只对应其直接父账户的一次 `F` 增加，不累计到父账户 `R`，也不在全局式中重复计入；
+8. 对任意 `allocation_id`，输出其原始 `A`、自身/后代消费 `D`、仍在外层子树的净额 `L`、冻结 `Q`、自由 `F`、自身向直接父账户的回收流出 `R`，并单独列示来自子账户的回收流入。
 
 若以上任一步失败，账本不得被称为“层级守恒”。
 

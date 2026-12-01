@@ -80,6 +80,7 @@ subtask_set, role_assignment, participant_set,
 parent_signature_witness, issuer_attestation_witness, pop_signature_witness
 ```
 
+- `reclaimed` 指当前账户自身向直接父账户的回收流出，不聚合子账户的 `R`；子账户回收流入体现在当前账户的 `free`；
 - 签名 witness 只用于承诺/摘要一致性；当前最小关系**不验证**签名有效性。
 - 具体哪些字段需要位分解、范围约束或集合编码，留待 P2.5.1-B。
 
