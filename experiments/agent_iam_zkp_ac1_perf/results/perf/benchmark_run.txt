@@ -1,0 +1,6 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+     Running `D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf\target\debug\perf_benchmark.exe`
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling/experiments/agent_iam_zkp_ac1_perf/results/perf\constraint_profile.csv
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling/experiments/agent_iam_zkp_ac1_perf/results/perf\benchmark.csv
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling/experiments/agent_iam_zkp_ac1_perf/results/perf\benchmark_summary.csv
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling/experiments/agent_iam_zkp_ac1_perf/results/perf\cross_key.csv

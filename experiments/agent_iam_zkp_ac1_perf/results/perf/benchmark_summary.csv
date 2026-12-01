@@ -1,0 +1,5 @@
+variant,constraints,instance_variables,witness_variables,setup_ms_median,prove_ms_median,verify_ms_median,circuit_build_ms,proof_bytes,pk_bytes,vk_bytes,public_inputs,witness_fields
+old_p2_1_1,4038,6,4039,892,902,58,25,192,1167840,632,5,13
+ac1_original,8850,6,8859,1775,1858,51,52,192,2914464,632,5,23
+ac1_policy_poly,8845,6,8855,1718,1814,53,51,192,2913504,632,5,20
+ac1_identity_direct,8455,6,8464,1703,1765,53,46,192,2819664,632,5,23

@@ -1,0 +1,125 @@
+   Compiling agent-iam-zkp-ac1-perf v0.1.0 (D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.33s
+     Running unittests src\lib.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf\target\debug\deps\agent_iam_zkp_ac1_perf-f0e708396c8f7ecc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\perf_benchmark.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf\target\debug\deps\perf_benchmark-8a2fc9bd524e942a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\randomization.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf\target\debug\deps\randomization-023a9c0e0d0e72fc.exe)
+
+running 1 test
+RANDOMIZATION identity_blinding: proof_accepted=true
+RANDOMIZATION rho_tag: proof_accepted=true
+RANDOMIZATION rho_req: proof_accepted=true
+NULLIFIER_STABILITY identity_blinding=true rho_tag=true rho_req=true
+test randomization_outputs_change_and_nullifier_stays_stable ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.27s
+
+     Running tests\security_regression.rs (D:\Research\online-agent-budget-lab-p2-3-2-2-b-ac1-performance-profiling\experiments\agent_iam_zkp_ac1_perf\target\debug\deps\security_regression-b21d4b9f0150092f.exe)
+
+running 2 tests
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+REGRESSION o1_member_id: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_member_id: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o1_clearance: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_clearance: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o1_scope: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_scope: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o1_request_binding: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_request_binding: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_approval_tag: constraint=false prove=false verify_accept=false
+REGRESSION o1_approval_tag: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_operation_binding: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o1_operation_binding: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o2_identity_direct_security_regression' (42852) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o2_nullifier: constraint=false prove=false verify_accept=false
+Constraint trace requires enabling `ConstraintLayer`
+
+thread 'o1_policy_poly_security_regression' (32972) panicked at C:\Users\dell\.cargo\registry\src\mirrors.ustc.edu.cn-38d0e5eb5da2abae\ark-groth16-0.5.0\src\prover.rs:193:9:
+assertion failed: cs.is_satisfied().unwrap()
+REGRESSION o1_nullifier: constraint=false prove=false verify_accept=false
+REGRESSION o2_cross_key=true
+test o2_identity_direct_security_regression ... ok
+REGRESSION o1_cross_key=true
+test o1_policy_poly_security_regression ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.79s
+
+   Doc-tests agent_iam_zkp_ac1_perf
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
