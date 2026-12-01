@@ -162,6 +162,9 @@ def check_summary(all_records: list[dict]) -> dict:
     assert summary["formal_driver_invocations"] == 3
     assert summary["statistical_method"]["quarters"] == "Tukey median-of-halves"
     assert summary["statistical_method"]["sample_stddev_denominator"] == "n-1"
+    probe_summary = summary["metrics"]["Groth16 O2"]["circuit_build_probe"]
+    assert probe_summary["classification"] == "RAW_OBSERVATION"
+    assert "frozen CSV is unchanged" in probe_summary["classification_note"]
 
     grouped: dict[tuple[str, str], list[float]] = {}
     for record in all_records:

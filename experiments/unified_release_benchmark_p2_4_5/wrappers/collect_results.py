@@ -35,6 +35,13 @@ DRIVER_BY_SYSTEM = {
     "Halo2-derived O2": "experiments/halo2_o2_relation/src/bin/halo2_o2_measure.rs",
 }
 U64_MASK = (1 << 64) - 1
+B_CLASSIFICATION_OVERRIDES = {
+    ("Groth16 O2", "circuit_build_probe"): {
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "note": "A.1 TIMING_BOUNDARIES.csv froze this row as NOT_MEASURED because it was only a plan. P2.4.5-B supplies five process-level samples; the frozen CSV is unchanged.",
+    }
+}
 
 
 def load_json(path: Path) -> dict:
@@ -587,6 +594,7 @@ def summarize(records: list[dict]) -> dict:
         values = [item["raw_value_ms"] for item in items]
         stats = tukey(values)
         boundary = BOUNDARIES[(system, metric)]
+        override = B_CLASSIFICATION_OVERRIDES.get((system, metric), {})
         metrics.setdefault(system, {})[metric] = {
             "unit": "ms",
             "source_unit": items[0]["unit"],
@@ -594,8 +602,9 @@ def summarize(records: list[dict]) -> dict:
             "sample_ids": [item["sample_id"] for item in items],
             "raw_values_ms": values,
             "statistics": stats,
-            "classification": boundary["classification"],
-            "comparable_with": boundary["comparable_with"],
+            "classification": override.get("classification", boundary["classification"]),
+            "comparable_with": override.get("comparable_with", boundary["comparable_with"]),
+            "classification_note": override.get("note", ""),
         }
     return metrics
 
@@ -647,17 +656,18 @@ def write_comparability_matrix(summary: dict) -> None:
         )
         for (system, metric), boundary in BOUNDARIES.items():
             measured = summary.get(system, {}).get(metric, {})
+            override = B_CLASSIFICATION_OVERRIDES.get((system, metric), {})
             writer.writerow(
                 [
                     system,
                     metric,
                     "ms" if measured else "NOT_MEASURED",
                     measured.get("statistics", {}).get("n", 0),
-                    boundary["classification"],
-                    boundary["comparable_with"],
+                    measured.get("classification", boundary["classification"]),
+                    measured.get("comparable_with", boundary["comparable_with"]),
                     boundary["timer_start"],
                     boundary["timer_stop"],
-                    boundary["notes"],
+                    override.get("note", boundary["notes"]),
                 ]
             )
 
@@ -774,6 +784,7 @@ def write_report(
             "- 计时边界：从 `ConstraintSystem::new_ref()` 前开始，到 `IdentityDirectCircuit::setup_shape(...).generate_constraints(cs)` 返回后停止。",
             "- 原始 `circuit_build` 仅一次真实计时、复制到五行的事实未被覆盖或重命名。",
             "- 原始 JSON 见 `results/build_probe/s1.json`–`s5.json`；汇总见 `results/build_probe/raw.json`。",
+            "- A.1 冻结的 `TIMING_BOUNDARIES.csv` 中该行仍标为 `NOT_MEASURED`，因为当时只是计划；B 阶段已在汇总与比较矩阵中将其覆盖为 `RAW_OBSERVATION`，未修改冻结 CSV。",
             "",
             "## 6. 统计结果",
             "",

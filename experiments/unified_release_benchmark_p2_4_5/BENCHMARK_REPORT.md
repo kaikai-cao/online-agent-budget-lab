@@ -104,6 +104,7 @@ Setup 时间只作为各自模型内的原始观测，不做跨系统排名。
 - 计时边界：从 `ConstraintSystem::new_ref()` 前开始，到 `IdentityDirectCircuit::setup_shape(...).generate_constraints(cs)` 返回后停止。
 - 原始 `circuit_build` 仅一次真实计时、复制到五行的事实未被覆盖或重命名。
 - 原始 JSON 见 `results/build_probe/s1.json`–`s5.json`；汇总见 `results/build_probe/raw.json`。
+- A.1 冻结的 `TIMING_BOUNDARIES.csv` 中该行仍标为 `NOT_MEASURED`，因为当时只是计划；B 阶段已在汇总与比较矩阵中将其覆盖为 `RAW_OBSERVATION`，未修改冻结 CSV。
 
 ## 6. 统计结果
 
@@ -113,7 +114,7 @@ Setup 时间只作为各自模型内的原始观测，不做跨系统排名。
 
 | metric | n | median | min | max | range | stddev | Q1 | Q3 | IQR | class |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| circuit_build_probe | 5 | 11.124 | 11.005 | 11.899 | 0.893 | 0.370 | 11.021 | 11.533 | 0.512 | NOT_MEASURED |
+| circuit_build_probe | 5 | 11.124 | 11.005 | 11.899 | 0.893 | 0.370 | 11.021 | 11.533 | 0.512 | RAW_OBSERVATION |
 | independent_setup | 5 | 181.000 | 176.000 | 185.000 | 9.000 | 3.391 | 178.000 | 184.000 | 6.000 | COMPARABLE_WITH_CAVEAT |
 | prove_api | 5 | 257.000 | 253.000 | 260.000 | 7.000 | 2.739 | 254.500 | 259.500 | 5.000 | NOT_DIRECTLY_COMPARABLE |
 | verify_api | 5 | 3.000 | 2.000 | 3.000 | 1.000 | 0.548 | 2.000 | 3.000 | 1.000 | RAW_OBSERVATION |

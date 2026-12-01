@@ -84,8 +84,9 @@
           "q3_tukey": 11.532599999999999,
           "iqr_tukey": 0.5117499999999993
         },
-        "classification": "NOT_MEASURED",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": "A.1 TIMING_BOUNDARIES.csv froze this row as NOT_MEASURED because it was only a plan. P2.4.5-B supplies five process-level samples; the frozen CSV is unchanged."
       },
       "independent_setup": {
         "unit": "ms",
@@ -117,7 +118,8 @@
           "iqr_tukey": 6.0
         },
         "classification": "COMPARABLE_WITH_CAVEAT",
-        "comparable_with": "COMPARABLE_WITH_CAVEAT within B.1.1 pure Setup only"
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within B.1.1 pure Setup only",
+        "classification_note": ""
       },
       "prove_api": {
         "unit": "ms",
@@ -149,7 +151,8 @@
           "iqr_tukey": 5.0
         },
         "classification": "NOT_DIRECTLY_COMPARABLE",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": ""
       },
       "verify_api": {
         "unit": "ms",
@@ -181,7 +184,8 @@
           "iqr_tukey": 1.0
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": ""
       }
     },
     "Halo2-derived O2": {
@@ -215,7 +219,8 @@
           "iqr_tukey": 6.879100000000022
         },
         "classification": "COMPARABLE_WITH_CAVEAT",
-        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary"
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary",
+        "classification_note": ""
       },
       "prove_excluding_synthesis": {
         "unit": "ms",
@@ -247,7 +252,8 @@
           "iqr_tukey": 8.56710000000001
         },
         "classification": "COMPARABLE_WITH_CAVEAT",
-        "comparable_with": "COMPARABLE_WITH_CAVEAT as a derived decomposition"
+        "comparable_with": "COMPARABLE_WITH_CAVEAT as a derived decomposition",
+        "classification_note": ""
       },
       "prove_total": {
         "unit": "ms",
@@ -279,7 +285,8 @@
           "iqr_tukey": 9.011050000000012
         },
         "classification": "NOT_DIRECTLY_COMPARABLE",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE with PLONK prove_api and Groth16 prove_api"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with PLONK prove_api and Groth16 prove_api",
+        "classification_note": ""
       },
       "srs_setup": {
         "unit": "ms",
@@ -311,7 +318,8 @@
           "iqr_tukey": 5.699600000000032
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE with trusted ceremony or circuit-specific Setup"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with trusted ceremony or circuit-specific Setup",
+        "classification_note": ""
       },
       "verify_api": {
         "unit": "ms",
@@ -343,7 +351,8 @@
           "iqr_tukey": 0.31765
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": ""
       },
       "vk_generation_total": {
         "unit": "ms",
@@ -375,7 +384,8 @@
           "iqr_tukey": 6.969850000000008
         },
         "classification": "COMPARABLE_WITH_CAVEAT",
-        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary"
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary",
+        "classification_note": ""
       }
     },
     "PLONK O2": {
@@ -409,7 +419,8 @@
           "iqr_tukey": 0.96495
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": ""
       },
       "circuit_specific_preprocess": {
         "unit": "ms",
@@ -441,7 +452,8 @@
           "iqr_tukey": 14.755499999999984
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "COMPARABLE_WITH_CAVEAT only with circuit-specific preprocessing concepts"
+        "comparable_with": "COMPARABLE_WITH_CAVEAT only with circuit-specific preprocessing concepts",
+        "classification_note": ""
       },
       "prove_api": {
         "unit": "ms",
@@ -473,7 +485,8 @@
           "iqr_tukey": 37.02664999999979
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE with Groth16/Halo2 prove_total"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with Groth16/Halo2 prove_total",
+        "classification_note": ""
       },
       "srs_setup": {
         "unit": "ms",
@@ -505,7 +518,8 @@
           "iqr_tukey": 153.6805000000004
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE with circuit-specific Setup"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with circuit-specific Setup",
+        "classification_note": ""
       },
       "verify_api": {
         "unit": "ms",
@@ -537,7 +551,8 @@
           "iqr_tukey": 0.3573500000000003
         },
         "classification": "RAW_OBSERVATION",
-        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems",
+        "classification_note": ""
       }
     }
   },
