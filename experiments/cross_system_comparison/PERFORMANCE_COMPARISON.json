@@ -3,6 +3,50 @@
   "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
   "relation_status": "RELATION_EQUIVALENT",
   "scope": "TESTED_CORPUS_ONLY",
+  "comparison_statistical_method": "Tukey_median_of_halves",
+  "sample_stddev_denominator": "n-1",
+  "statistical_method_note": "P2.4.4.1 recomputes Q1/Q3/IQR from raw samples using the P2.4.1.1 frozen method. Historical PLONK and Halo2 summaries keep their native linear-interpolation IQR; comparison outputs do not assert equality with those historical IQR values.",
+  "setup_metadata": {
+    "groth16": {
+      "proof_system": "Arkworks Groth16 0.5",
+      "polynomial_commitment_scheme": "NOT_APPLICABLE",
+      "setup_model": "circuit-specific setup",
+      "setup_reusability": "same circuit can reuse PK/VK; a different circuit relation requires a new setup",
+      "trusted_setup_assumption": "circuit-specific trusted setup; local generation is not a multi-party ceremony",
+      "srs_source": "NOT_APPLICABLE; local generate_random_parameters_with_reduction",
+      "srs_size_or_degree": "NOT_APPLICABLE",
+      "prover_preprocessing": "NOT_SEPARATELY_MEASURED",
+      "verification_key_generation": "included in circuit-specific setup; not separately measured",
+      "parameter_generation_time": "pure Setup median 2594 ms from B.1.1 o2 five independent runs",
+      "parameter_artifact_size": "PK 2819664 B; VK 632 B (compressed serialization)"
+    },
+    "plonk": {
+      "proof_system": "catmcgee/rust-plonk, Vanilla PLONK",
+      "polynomial_commitment_scheme": "KZG10 over BLS12-381",
+      "setup_model": "universal SRS plus circuit-specific preprocess",
+      "setup_reusability": "SRS reusable within supported degree; PK/VK are circuit-specific",
+      "trusted_setup_assumption": "KZG toxic-waste trusted ceremony assumption; local parameters are research-test only",
+      "srs_source": "local Srs::setup(required_degree, rng)",
+      "srs_size_or_degree": "required_srs_degree=65541",
+      "prover_preprocessing": "preprocess median 1233.7990 ms, includes VK generation",
+      "verification_key_generation": "included in preprocess; NOT_SEPARATELY_MEASURABLE_INCLUDED_IN_PREPROCESS",
+      "parameter_generation_time": "SRS setup median 5253.4303 ms (local research parameter generation)",
+      "parameter_artifact_size": "SRS ceremony text 6357968 B; VK 704 B compressed; PK NOT_MEASURED"
+    },
+    "halo2": {
+      "proof_system": "Midnight Proofs, Halo2-derived (PSE Halo2 v0.3 lineage) PLONK variant",
+      "polynomial_commitment_scheme": "KZG over BLS12-381",
+      "setup_model": "universal SRS plus circuit-specific VK/PK generation",
+      "setup_reusability": "SRS can serve circuits within capacity; VK/PK remain circuit-specific",
+      "trusted_setup_assumption": "local unsafe_setup is research-test only, not a trusted ceremony",
+      "srs_source": "ParamsKZG::<Bls12>::unsafe_setup(K, OsRng)",
+      "srs_size_or_degree": "K=14; domain_size=16384",
+      "prover_preprocessing": "NOT_SEPARATELY_MEASURED",
+      "verification_key_generation": "VK generation median 197.0501 ms, includes circuit synthesis",
+      "parameter_generation_time": "SRS unsafe_setup median 228.4235 ms (local research parameter generation)",
+      "parameter_artifact_size": "SRS RawBytes 3146116 B; VK 3170 B; PK 17304814 B"
+    }
+  },
   "classification_legend": {
     "RAW_OBSERVATION": "Value observed in a pinned source under its native profile and boundary.",
     "COMPARABLE_WITH_CAVEAT": "Comparison is meaningful only with explicit caveats recorded in the reason/note.",
@@ -82,9 +126,9 @@
           "max": 1783.0,
           "range": 21.0,
           "sample_stddev": 10.644247,
-          "q1": 1764.0,
+          "q1": 1763.0,
           "q3": 1783.0,
-          "iqr": 19.0
+          "iqr": 20.0
         },
         "verify_ms": {
           "unit": "ms",
@@ -105,8 +149,8 @@
           "range": 7.0,
           "sample_stddev": 3.0,
           "q1": 49.0,
-          "q3": 53.0,
-          "iqr": 4.0
+          "q3": 54.5,
+          "iqr": 5.5
         },
         "circuit_build_ms": {
           "unit": "ms",
@@ -148,9 +192,9 @@
           "max": 2635.0,
           "range": 90.0,
           "sample_stddev": 34.066112,
-          "q1": 2576.0,
-          "q3": 2610.0,
-          "iqr": 34.0
+          "q1": 2560.5,
+          "q3": 2622.5,
+          "iqr": 62.0
         },
         "setup_ms_repeated_observation": {
           "unit": "ms",
@@ -238,9 +282,9 @@
           "max": 5285.6276,
           "range": 46.4063,
           "sample_stddev": 17.090356,
-          "q1": 5253.4034,
-          "q3": 5254.3131,
-          "iqr": 0.9097
+          "q1": 5246.31235,
+          "q3": 5269.97035,
+          "iqr": 23.658
         },
         "preprocess_ms": {
           "unit": "ms",
@@ -260,9 +304,9 @@
           "max": 1242.3376,
           "range": 23.8421,
           "sample_stddev": 10.84278,
-          "q1": 1222.6178,
-          "q3": 1241.4911,
-          "iqr": 18.8733
+          "q1": 1220.55665,
+          "q3": 1241.91435,
+          "iqr": 21.3577
         },
         "prove_ms": {
           "unit": "ms",
@@ -282,9 +326,9 @@
           "max": 1173.4172,
           "range": 26.9277,
           "sample_stddev": 10.40004,
-          "q1": 1150.1725,
-          "q3": 1158.4458,
-          "iqr": 8.2733
+          "q1": 1148.331,
+          "q3": 1165.9315,
+          "iqr": 17.6005
         },
         "verify_ms": {
           "unit": "ms",
@@ -304,9 +348,9 @@
           "max": 4.581,
           "range": 0.6812,
           "sample_stddev": 0.271784,
-          "q1": 4.1186,
-          "q3": 4.4182,
-          "iqr": 0.2996
+          "q1": 4.0092,
+          "q3": 4.4996,
+          "iqr": 0.4904
         },
         "circuit_build_ms": {
           "unit": "ms",
@@ -326,9 +370,9 @@
           "max": 5.4879,
           "range": 0.4709,
           "sample_stddev": 0.169264,
-          "q1": 5.2337,
-          "q3": 5.3128,
-          "iqr": 0.0791
+          "q1": 5.12535,
+          "q3": 5.40035,
+          "iqr": 0.275
         },
         "proof_bytes": {
           "value": 624,
@@ -401,9 +445,9 @@
           "max": 235.9894,
           "range": 13.0647,
           "sample_stddev": 4.90688,
-          "q1": 226.6318,
-          "q3": 231.1473,
-          "iqr": 4.5155
+          "q1": 224.77825,
+          "q3": 233.56835,
+          "iqr": 8.7901
         },
         "vk_generation_ms": {
           "unit": "ms",
@@ -423,9 +467,9 @@
           "max": 203.5381,
           "range": 13.7625,
           "sample_stddev": 5.183089,
-          "q1": 196.343,
-          "q3": 200.63,
-          "iqr": 4.287
+          "q1": 193.0593,
+          "q3": 202.08405,
+          "iqr": 9.02475
         },
         "pk_generation_ms": {
           "unit": "ms",
@@ -445,9 +489,9 @@
           "max": 186.3076,
           "range": 4.3803,
           "sample_stddev": 1.711677,
-          "q1": 182.4628,
-          "q3": 183.9433,
-          "iqr": 1.4805
+          "q1": 182.19505,
+          "q3": 185.12545,
+          "iqr": 2.9304
         },
         "prove_ms": {
           "unit": "ms",
@@ -467,9 +511,9 @@
           "max": 250.6499,
           "range": 8.8509,
           "sample_stddev": 3.424207,
-          "q1": 247.7297,
-          "q3": 249.5281,
-          "iqr": 1.7984
+          "q1": 244.76435,
+          "q3": 250.089,
+          "iqr": 5.32465
         },
         "verify_ms": {
           "unit": "ms",
@@ -489,9 +533,9 @@
           "max": 2.6547,
           "range": 0.4014,
           "sample_stddev": 0.151124,
-          "q1": 2.3596,
-          "q3": 2.4711,
-          "iqr": 0.1115
+          "q1": 2.30645,
+          "q3": 2.5629,
+          "iqr": 0.25645
         },
         "proof_bytes": {
           "value": 2580,

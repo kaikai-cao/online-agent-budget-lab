@@ -170,6 +170,72 @@
       "sha256": "966120139a324e2b38f25e8c299c64bf64a8a421c4d45c2e99409ea1f4944613"
     },
     {
+      "key": "groth16_f4_report",
+      "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+      "path": "experiments/o2_agent_iam_integration_231/results/e2e/P2_3_2_3_1_REPORT.md",
+      "role": "groth16_f4_execution_recovery_report",
+      "fields": [
+        "E2E-08b",
+        "E2E-08c",
+        "E2E-08d",
+        "real recover() rejection/success",
+        "journal injection limitation"
+      ],
+      "bytes": 5743,
+      "sha256": "7bd8e906c708d713b88e23bebba9dae6c058170dfae6fa441c88e6020a8a20ec"
+    },
+    {
+      "key": "groth16_f4_test_output",
+      "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+      "path": "experiments/o2_agent_iam_integration_231/results/e2e/e2e_tests.txt",
+      "role": "groth16_f4_execution_recovery_output",
+      "fields": [
+        "E2E-08b PASS",
+        "E2E-08c PASS",
+        "E2E-08d PASS"
+      ],
+      "bytes": 1242,
+      "sha256": "5e885aac8753a8b31696bb3801f35a1c4e0aba19e1f2201afdb9f28551323018"
+    },
+    {
+      "key": "groth16_f4_runner",
+      "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+      "path": "experiments/o2_agent_iam_integration_231/run_e2e.py",
+      "role": "groth16_f4_execution_recovery_runner",
+      "fields": [
+        "sign_link_record",
+        "verify_link_record",
+        "journal.client.get_entry replacement",
+        "executor.recover()"
+      ],
+      "bytes": 26486,
+      "sha256": "a77c68d2b28ed03d5b584c7f1b71cc6615c597fcefafa34898bf3329d28f1063"
+    },
+    {
+      "key": "groth16_f4_bridge",
+      "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+      "path": "experiments/o2_agent_iam_integration_231/python/o2_integration_231.py",
+      "role": "groth16_f4_integration_bridge",
+      "fields": [
+        "P2.3.2.3.1 verifier/anchor bridge context"
+      ],
+      "bytes": 3655,
+      "sha256": "c6a645fde5be7a69073d14b23676db4763aa443cf232f5f919756f0c79a9fd7c"
+    },
+    {
+      "key": "groth16_f4_recovery_impl",
+      "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+      "path": "experiments/o2_agent_iam_integration/python/o2_integration.py",
+      "role": "groth16_f4_recovery_implementation",
+      "fields": [
+        "ExecutionLinkRecord",
+        "recover()",
+        "get_entry RESULT path"
+      ],
+      "bytes": 30511,
+      "sha256": "ea978fe58b14728c7b7dd2eadc83b084bf9d3452d24604114ede50b8ca7eadb9"
+    },
+    {
       "key": "spec_CROSS_SYSTEM_ACCEPTANCE.md",
       "commit": "4f9791b847c44a008e02ed7d976fc0e9d1eddd22",
       "path": "experiments/cross_proof_system_spec/CROSS_SYSTEM_ACCEPTANCE.md",

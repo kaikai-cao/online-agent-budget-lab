@@ -1,4 +1,6 @@
-# P2.4.4 — 三套证明后端系统性比较
+# P2.4.4 / P2.4.4.1 — 三套证明后端系统性比较与证据闭合
+
+> P2.4.4.1 只处理独立审查发现的三项闭合：统一 Tukey median-of-halves 统计口径、补齐 Setup/PCS/Trust Model 元数据、补充 Groth16 O2 历史完整执行恢复 F4 证据。没有重跑三套证明系统，没有修改冻结实现，也没有重新设计系统比较。
 
 ## 0. 总体判断
 
@@ -31,8 +33,9 @@ paper_experiment_chapter_performance_ready=NO
 - PLONK：`69fc1943555264b27e4e36ce04d4e99243cf4893`
 - Halo2-derived：`7c3945c9ef1105eb6aa610a4f77701151d7ad371`
 - P2.4.1.1 冻结关系与 Setup 规范：`4f9791b847c44a008e02ed7d976fc0e9d1eddd22`
+- Groth16 F4 历史执行恢复证据：`29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b`
 
-完整路径、blob 大小、SHA256 与字段用途见 `SOURCE_MANIFEST.json`。`rebuild_comparison.py` 可从这些固定 blob 重新生成 `COMPARISON_MATRIX.csv`、`PERFORMANCE_COMPARISON.json`、`SECURITY_TEST_MATRIX.csv` 和 `SOURCE_MANIFEST.json`；`test_comparison.py` 校验引用、样本数、统计值、比较分类与缺失字段处理。
+完整路径、blob 大小、SHA256 与字段用途见 `SOURCE_MANIFEST.json`。P2.4.4.1 新增的 5 个 F4 源文件均来自固定 commit `29b5b08`，并由脚本通过 `git show <commit>:<path>` 读取。`rebuild_comparison.py` 可从这些固定 blob 重新生成 `COMPARISON_MATRIX.csv`、`PERFORMANCE_COMPARISON.json`、`SECURITY_TEST_MATRIX.csv` 和 `SOURCE_MANIFEST.json`；`test_comparison.py` 校验引用、样本数、统计值、比较分类与缺失字段处理。
 
 分类标记严格使用：
 
@@ -113,7 +116,49 @@ Poseidon 是三套电路的共同主要成本来源，但体现方式不同：
 - Halo2-derived 的 SRS 来自 `ParamsKZG::unsafe_setup`，PK 包含电路规模相关的大量数据；本地研究参数不等于生产 ceremony 参数。
 - 序列化格式不同，字节大小可记录，但不能直接换算成“网络成本排名”。
 
+### 4.1 Setup / PCS / Trust Model 元数据
+
+完整机器可读字段见 `PERFORMANCE_COMPARISON.json` 的 `setup_metadata`，CSV 中逐列同步展示。冻结规范的 11 个字段均已填写；不存在的值明确写 `NOT_APPLICABLE` 或 `NOT_MEASURED`。
+
+| 字段 | Groth16 O2 | PLONK O2 | Halo2-derived O2 |
+|---|---|---|---|
+| proof_system | Arkworks Groth16 0.5 | catmcgee/rust-plonk, Vanilla PLONK | Midnight Proofs, Halo2-derived PLONK variant |
+| polynomial_commitment_scheme | NOT_APPLICABLE | KZG10 over BLS12-381 | KZG over BLS12-381 |
+| setup_model | circuit-specific setup | universal SRS + circuit-specific preprocess | universal SRS + circuit-specific VK/PK generation |
+| setup_reusability | 同电路可复用 PK/VK；不同关系需重新 Setup | SRS 在 degree 范围内复用；PK/VK 与电路绑定 | SRS 在容量范围内复用；VK/PK 与电路绑定 |
+| trusted_setup_assumption | 电路专用可信设置；本地生成非多方仪式 | KZG toxic-waste 仪式假设；本地参数仅研究测试 | `unsafe_setup` 仅研究测试，不是可信仪式 |
+| srs_source | NOT_APPLICABLE；本地 `generate_random_parameters_with_reduction` | 本地 `Srs::setup(required_degree, rng)` | `ParamsKZG::<Bls12>::unsafe_setup(K, OsRng)` |
+| srs_size_or_degree | NOT_APPLICABLE | required degree 65,541 | K=14；domain=16,384 |
+| prover_preprocessing | NOT_SEPARATELY_MEASURED | preprocess median 1233.7990 ms，含 VK 生成 | NOT_SEPARATELY_MEASURED |
+| verification_key_generation | 包含在电路专用 Setup，未独立计时 | 包含在 preprocess，不独立暴露 | median 197.0501 ms，含 synthesis |
+| parameter_generation_time | pure Setup median 2594 ms | SRS setup median 5253.4303 ms | SRS `unsafe_setup` median 228.4235 ms |
+| parameter_artifact_size | PK 2,819,664 B；VK 632 B | SRS 6,357,968 B；VK 704 B；PK NOT_MEASURED | SRS 3,146,116 B；VK 3,170 B；PK 17,304,814 B |
+
+这些参数生成时间不能脱离 Setup 模型进行排名。Groth16 生成的是电路专用 PK/VK；PLONK/Halo2 生成的是本地研究用途 KZG SRS，且真正与电路绑定的 preprocessing/VK/PK 成本另列。
+
 ## 5. 问题四：当前性能数据能支持哪些比较，哪些不能？
+
+### 5.0 统一统计口径
+
+P2.4.4.1 按 P2.4.1.1 冻结规范，把统一比较数据的分位数改为 Tukey median-of-halves：
+
+```text
+comparison_statistical_method=Tukey_median_of_halves
+sample_stddev_denominator=n-1
+```
+
+奇数个样本排序后剔除总体中位数，再分别取上下半区中位数作为 Q1/Q3；偶数个样本排序后等分上下半区。标准差仍为样本标准差，分母 `n-1`。Groth16 O2 五次独立 Setup 的正确结果为：
+
+| 指标 | 结果 |
+|---|---:|
+| Median | 2594 |
+| Q1 | 2560.5 |
+| Q3 | 2622.5 |
+| IQR | 62 |
+| sample stddev | 34.066112 |
+| sample_count | 5 |
+
+此前 P2.4.4 的线性插值口径给出 `Q1=2576`、`Q3=2610`、`IQR=34`，本阶段已在统一比较数据中纠正。PLONK/Halo2 的历史报告和汇总文件保留其原生线性插值统计，不作修改；统一比较只从原始样本重新计算 Tukey 统计，不要求历史 IQR 与统一 IQR 相等。
 
 ### 5.1 原始观测值
 
@@ -152,7 +197,7 @@ NOT_MEASURED:
   - 统一 release profile 下的全系统对照数据
 ```
 
-Groth16 的 B 阶段 `benchmark.csv` 中 `setup_ms=1703` 在五行中重复出现，是一次 Setup 计时复制，不是五次独立 Setup。统一比较只采用 B.1.1 中 O2 变体的五次独立纯 Setup：2,610 / 2,576 / 2,545 / 2,635 / 2,594 ms，median 2,594 ms。
+Groth16 的 B 阶段 `benchmark.csv` 中 `setup_ms=1703` 在五行中重复出现，是一次 Setup 计时复制，不是五次独立 Setup。统一比较只采用 B.1.1 中 O2 变体的五次独立纯 Setup：2,610 / 2,576 / 2,545 / 2,635 / 2,594 ms，median 2,594 ms，Tukey Q1=2,560.5、Q3=2,622.5、IQR=62。
 
 ### 5.4 性能比较分类表
 
@@ -175,13 +220,24 @@ Groth16 的 B 阶段 `benchmark.csv` 中 `setup_ms=1703` 在五行中重复出�
 | F1 | PASS，prove-time 约束拒绝 | PASS，13 组约束/prove 拒绝 | PASS，13 组 MockProver 约束拒绝 |
 | F2 | NOT_TRIGGERED | NOT_TRIGGERED | NOT_TRIGGERED |
 | F3 | public input/wrong VK 拒绝 | 5 tamper + wrong VK | 5 tamper + wrong VK |
-| F4 | NOT_MEASURED_IN_FIXED_SOURCE | 接口层 sanity | 接口层 sanity |
+| F4 | `PASS_EXECUTION_RECOVERY_INTEGRATION` | `PASS_INTERFACE_SANITY` | `PASS_INTERFACE_SANITY` |
 | 随机化 | 3 组正向 | 5 组符合冻结规范 | 5 组符合冻结规范 |
+
+`SECURITY_TEST_MATRIX.csv` 新增 `evidence_scope` 字段，避免把三种覆盖深度写成相同：
+
+| 系统 | F4 evidence_scope | 含义 |
+|---|---|---|
+| Groth16 O2 | `full_agent_execution_recovery_integration` | P2.3.2.3.1 的历史完整 Agent 执行恢复集成证据 |
+| PLONK O2 | `interface_layer_binding_sanity` | P2.4.2 的接口层 `execution_link_tag` sanity |
+| Halo2-derived O2 | `interface_layer_binding_sanity` | P2.4.3 的接口层 `execution_link_tag` sanity |
+
+Groth16 F4 的历史证据来自固定 commit `29b5b08`：E2E-08b 篡改 `nullifier`、E2E-08c 篡改 `op_digest`，两者都用真实 Executor 私钥重新签名、通过 `verify_link_record()`，再调用真实 `executor.recover()` 并断言因绑定不一致被拒绝；E2E-08d 正常 LinkRecord 恢复成功。报告、测试输出、runner、P2.3.2.3.1 bridge 与底层 `o2_integration.py` 均已进入 `SOURCE_MANIFEST.json`。限制是：测试通过替换测试环境的 `journal.client.get_entry` 返回篡改后的 RESULT 注入数据，不是直接修改持久化 Journal 字节；因此它证明的是恢复路径绑定检查，不是 Journal 存储层被篡改后的端到端防护。
 
 特别注意：
 
 - Groth16 的 witness 不满足时，`Groth16::prove` 会内部 panic/abort；固定报告用 `catch_unwind` 归类为 prove 拒绝，不能写成“verifier 正常拒绝了一个无效 proof”。
 - PLONK/Halo2 的 F1 主要通过约束不满足或 MockProver 拒绝体现，失败层次与 Groth16 不同。
+- PLONK/Halo2 的 F4 没有重新运行完整 `recover()`，不能与 Groth16 的完整历史集成证据等同。
 - 三套实现都不由此声称形式化 soundness、zero-knowledge 或匿名性。
 
 ## 7. Agent 安全应用场景分析
@@ -304,5 +360,7 @@ PAPER_PERFORMANCE_RANKING_READY=NO
 ## 9. 阶段结论
 
 P2.4.4 完成的是有证据约束的系统比较：它确认三套实现可以作为同一关系的三组工程证据，澄清了架构、产物、测试覆盖与 Setup 模型差异，并明确指出当前性能数据不能形成排行榜。
+
+P2.4.4.1 进一步完成三项闭合：统一统计为 Tukey median-of-halves，补齐 Setup/PCS/Trust Model 元数据，并把 Groth16 F4 更正为有历史源码与测试输出支撑的 `PASS_EXECUTION_RECOVERY_INTEGRATION`。这不推翻 P2.4.4，而是把比较材料收口为统计规范统一、参数信任模型完整、历史系统证据可追溯的研究材料。
 
 本阶段不修改任何冻结实现，不重跑三套证明系统，不评性能冠军，不进入 P2.4.5。提交推送后停止，等待独立审查。

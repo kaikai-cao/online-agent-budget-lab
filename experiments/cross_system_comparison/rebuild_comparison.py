@@ -126,6 +126,41 @@ SOURCES: list[dict[str, Any]] = [
         "role": "halo2_summary",
         "fields": ["metrics", "median", "min", "max", "sample_stddev", "IQR"],
     },
+    {
+        "key": "groth16_f4_report",
+        "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+        "path": "experiments/o2_agent_iam_integration_231/results/e2e/P2_3_2_3_1_REPORT.md",
+        "role": "groth16_f4_execution_recovery_report",
+        "fields": ["E2E-08b", "E2E-08c", "E2E-08d", "real recover() rejection/success", "journal injection limitation"],
+    },
+    {
+        "key": "groth16_f4_test_output",
+        "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+        "path": "experiments/o2_agent_iam_integration_231/results/e2e/e2e_tests.txt",
+        "role": "groth16_f4_execution_recovery_output",
+        "fields": ["E2E-08b PASS", "E2E-08c PASS", "E2E-08d PASS"],
+    },
+    {
+        "key": "groth16_f4_runner",
+        "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+        "path": "experiments/o2_agent_iam_integration_231/run_e2e.py",
+        "role": "groth16_f4_execution_recovery_runner",
+        "fields": ["sign_link_record", "verify_link_record", "journal.client.get_entry replacement", "executor.recover()"],
+    },
+    {
+        "key": "groth16_f4_bridge",
+        "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+        "path": "experiments/o2_agent_iam_integration_231/python/o2_integration_231.py",
+        "role": "groth16_f4_integration_bridge",
+        "fields": ["P2.3.2.3.1 verifier/anchor bridge context"],
+    },
+    {
+        "key": "groth16_f4_recovery_impl",
+        "commit": "29b5b08ee5aea6d173188dc7c101ba4e5b8aa17b",
+        "path": "experiments/o2_agent_iam_integration/python/o2_integration.py",
+        "role": "groth16_f4_recovery_implementation",
+        "fields": ["ExecutionLinkRecord", "recover()", "get_entry RESULT path"],
+    },
 ]
 for _spec_name in SPEC_FILES:
     SOURCES.append(
@@ -139,6 +174,62 @@ for _spec_name in SPEC_FILES:
     )
 
 SOURCE_BY_KEY = {entry["key"]: entry for entry in SOURCES}
+
+SETUP_FIELDS = [
+    "proof_system",
+    "polynomial_commitment_scheme",
+    "setup_model",
+    "setup_reusability",
+    "trusted_setup_assumption",
+    "srs_source",
+    "srs_size_or_degree",
+    "prover_preprocessing",
+    "verification_key_generation",
+    "parameter_generation_time",
+    "parameter_artifact_size",
+]
+
+SETUP_METADATA: dict[str, dict[str, str]] = {
+    "groth16": {
+        "proof_system": "Arkworks Groth16 0.5",
+        "polynomial_commitment_scheme": "NOT_APPLICABLE",
+        "setup_model": "circuit-specific setup",
+        "setup_reusability": "same circuit can reuse PK/VK; a different circuit relation requires a new setup",
+        "trusted_setup_assumption": "circuit-specific trusted setup; local generation is not a multi-party ceremony",
+        "srs_source": "NOT_APPLICABLE; local generate_random_parameters_with_reduction",
+        "srs_size_or_degree": "NOT_APPLICABLE",
+        "prover_preprocessing": "NOT_SEPARATELY_MEASURED",
+        "verification_key_generation": "included in circuit-specific setup; not separately measured",
+        "parameter_generation_time": "pure Setup median 2594 ms from B.1.1 o2 five independent runs",
+        "parameter_artifact_size": "PK 2819664 B; VK 632 B (compressed serialization)",
+    },
+    "plonk": {
+        "proof_system": "catmcgee/rust-plonk, Vanilla PLONK",
+        "polynomial_commitment_scheme": "KZG10 over BLS12-381",
+        "setup_model": "universal SRS plus circuit-specific preprocess",
+        "setup_reusability": "SRS reusable within supported degree; PK/VK are circuit-specific",
+        "trusted_setup_assumption": "KZG toxic-waste trusted ceremony assumption; local parameters are research-test only",
+        "srs_source": "local Srs::setup(required_degree, rng)",
+        "srs_size_or_degree": "required_srs_degree=65541",
+        "prover_preprocessing": "preprocess median 1233.7990 ms, includes VK generation",
+        "verification_key_generation": "included in preprocess; NOT_SEPARATELY_MEASURABLE_INCLUDED_IN_PREPROCESS",
+        "parameter_generation_time": "SRS setup median 5253.4303 ms (local research parameter generation)",
+        "parameter_artifact_size": "SRS ceremony text 6357968 B; VK 704 B compressed; PK NOT_MEASURED",
+    },
+    "halo2": {
+        "proof_system": "Midnight Proofs, Halo2-derived (PSE Halo2 v0.3 lineage) PLONK variant",
+        "polynomial_commitment_scheme": "KZG over BLS12-381",
+        "setup_model": "universal SRS plus circuit-specific VK/PK generation",
+        "setup_reusability": "SRS can serve circuits within capacity; VK/PK remain circuit-specific",
+        "trusted_setup_assumption": "local unsafe_setup is research-test only, not a trusted ceremony",
+        "srs_source": "ParamsKZG::<Bls12>::unsafe_setup(K, OsRng)",
+        "srs_size_or_degree": "K=14; domain_size=16384",
+        "prover_preprocessing": "NOT_SEPARATELY_MEASURED",
+        "verification_key_generation": "VK generation median 197.0501 ms, includes circuit synthesis",
+        "parameter_generation_time": "SRS unsafe_setup median 228.4235 ms (local research parameter generation)",
+        "parameter_artifact_size": "SRS RawBytes 3146116 B; VK 3170 B; PK 17304814 B",
+    },
+}
 
 
 def git_blob(commit: str, path: str) -> bytes:
@@ -156,20 +247,30 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def quantile(values: list[float], q: float) -> float:
+def tukey_quarters(values: list[float]) -> tuple[float, float]:
+    """P2.4.1.1 frozen Tukey median-of-halves.
+
+    Odd sample count: remove the overall median before splitting into halves.
+    Even sample count: split the ordered samples into two equal halves.
+    Q1 and Q3 are the medians of those halves.
+    """
     ordered = sorted(values)
+    if not ordered:
+        raise ValueError("cannot compute Tukey quarters on empty samples")
     if len(ordered) == 1:
-        return float(ordered[0])
-    pos = (len(ordered) - 1) * q
-    low = math.floor(pos)
-    high = math.ceil(pos)
-    if low == high:
-        return float(ordered[low])
-    weight = pos - low
-    return float(ordered[low]) * (1.0 - weight) + float(ordered[high]) * weight
+        return float(ordered[0]), float(ordered[0])
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        lower = ordered[:mid]
+        upper = ordered[mid + 1 :]
+    else:
+        lower = ordered[:mid]
+        upper = ordered[mid:]
+    return float(statistics.median(lower)), float(statistics.median(upper))
 
 
 def summarize(values: list[float]) -> dict[str, Any]:
+    q1, q3 = tukey_quarters(values)
     return {
         "sample_count": len(values),
         "median": round(statistics.median(values), 6),
@@ -177,9 +278,9 @@ def summarize(values: list[float]) -> dict[str, Any]:
         "max": round(max(values), 6),
         "range": round(max(values) - min(values), 6),
         "sample_stddev": round(statistics.stdev(values), 6) if len(values) > 1 else 0.0,
-        "q1": round(quantile(values, 0.25), 6),
-        "q3": round(quantile(values, 0.75), 6),
-        "iqr": round(quantile(values, 0.75) - quantile(values, 0.25), 6),
+        "q1": round(q1, 6),
+        "q3": round(q3, 6),
+        "iqr": round(q3 - q1, 6),
     }
 
 
@@ -415,6 +516,14 @@ def build_performance() -> dict[str, Any]:
         "relation_id": RELATION_ID,
         "relation_status": RELATION_STATUS,
         "scope": SCOPE,
+        "comparison_statistical_method": "Tukey_median_of_halves",
+        "sample_stddev_denominator": "n-1",
+        "statistical_method_note": (
+            "P2.4.4.1 recomputes Q1/Q3/IQR from raw samples using the P2.4.1.1 frozen method. "
+            "Historical PLONK and Halo2 summaries keep their native linear-interpolation IQR; "
+            "comparison outputs do not assert equality with those historical IQR values."
+        ),
+        "setup_metadata": SETUP_METADATA,
         "classification_legend": {
             "RAW_OBSERVATION": "Value observed in a pinned source under its native profile and boundary.",
             "COMPARABLE_WITH_CAVEAT": "Comparison is meaningful only with explicit caveats recorded in the reason/note.",
@@ -441,7 +550,7 @@ def build_comparison_matrix(perf: dict[str, Any]) -> list[dict[str, Any]]:
             return "NOT_MEASURED"
         return f"{entry['median']:.4f}"
 
-    return [
+    rows = [
         {
             "system": "Groth16 O2",
             "relation_id": RELATION_ID,
@@ -515,6 +624,16 @@ def build_comparison_matrix(perf: dict[str, Any]) -> list[dict[str, Any]]:
             "notes": "rows/domain k=14/16384 are not comparable to gates/constraints; unsafe_setup is research-only.",
         },
     ]
+    setup_key_by_system = {
+        "Groth16 O2": "groth16",
+        "PLONK O2": "plonk",
+        "Halo2-derived O2": "halo2",
+    }
+    for row in rows:
+        setup = SETUP_METADATA[setup_key_by_system[row["system"]]]
+        for field in SETUP_FIELDS:
+            row[field] = setup[field]
+    return rows
 
 
 SECURITY_ROWS = [
@@ -553,10 +672,15 @@ SECURITY_ROWS = [
     {
         "system": "Groth16 O2",
         "category": "F4",
-        "status": "NOT_MEASURED_IN_FIXED_SOURCE",
-        "mechanism": "Pinned B/B1.1 evidence does not include P2.4.1 execution_link_tag sanity.",
-        "failure_layer": "N/A",
-        "classification": "NOT_MEASURED",
+        "status": "PASS_EXECUTION_RECOVERY_INTEGRATION",
+        "mechanism": (
+            "P2.3.2.3.1 E2E-08b/08c use validly re-signed LinkRecords with tampered nullifier/op_digest; "
+            "real executor.recover() rejects both. E2E-08d normal recover() succeeds. "
+            "Tampering is injected by replacing journal.client.get_entry in the test environment, "
+            "not by modifying persisted Journal bytes."
+        ),
+        "failure_layer": "full Agent execution recovery integration",
+        "classification": "COMPARABLE_WITH_CAVEAT",
     },
     {
         "system": "Groth16 O2",
@@ -663,6 +787,29 @@ SECURITY_ROWS = [
         "classification": "RAW_OBSERVATION",
     },
 ]
+
+EVIDENCE_SCOPE = {
+    ("Groth16 O2", "V0_V7"): "NOT_MEASURED_UNDER_P2_4_1_LABELS",
+    ("Groth16 O2", "F1"): "backend_circuit_test",
+    ("Groth16 O2", "F2"): "not_triggered",
+    ("Groth16 O2", "F3"): "backend_circuit_test",
+    ("Groth16 O2", "F4"): "full_agent_execution_recovery_integration",
+    ("Groth16 O2", "randomization"): "backend_circuit_test",
+    ("PLONK O2", "V0_V7"): "backend_circuit_test_real_proof",
+    ("PLONK O2", "F1"): "backend_circuit_test",
+    ("PLONK O2", "F2"): "not_triggered",
+    ("PLONK O2", "F3"): "backend_circuit_test_real_proof",
+    ("PLONK O2", "F4"): "interface_layer_binding_sanity",
+    ("PLONK O2", "randomization"): "backend_circuit_test_real_proof",
+    ("Halo2-derived O2", "V0_V7"): "backend_circuit_test_real_proof",
+    ("Halo2-derived O2", "F1"): "backend_circuit_test",
+    ("Halo2-derived O2", "F2"): "not_triggered",
+    ("Halo2-derived O2", "F3"): "backend_circuit_test_real_proof",
+    ("Halo2-derived O2", "F4"): "interface_layer_binding_sanity",
+    ("Halo2-derived O2", "randomization"): "backend_circuit_test_real_proof",
+}
+for _row in SECURITY_ROWS:
+    _row["evidence_scope"] = EVIDENCE_SCOPE[(_row["system"], _row["category"])]
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
