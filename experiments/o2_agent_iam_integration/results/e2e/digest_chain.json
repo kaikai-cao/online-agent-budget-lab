@@ -1,0 +1,23 @@
+{
+  "journal_integrity_entries": 2,
+  "journal_operation_id": "sha256:45231ff3645e400e5a1176d124adf56bb31fb5fd7d12eb68bc7ac1798030cb78",
+  "journal_binding_digest": "sha256:df86c163ff286a361eedc61972e8b7d88f4299135854f625d28f9b9876172eff",
+  "provider_event_digest": "sha256:0d62cd2675e8d9a6ae3c4034d705ff589c693f45c83809db452b5380e332b764",
+  "result_core_digest": "sha256:ae79921074ba0f577c149231b26f1c9e8b7aca07b76d6c6f19afdace95bdc4e7",
+  "execution_link_tag": "sha256:37d0ac3ddb8f5f6fb9be072d08e19b61d77a36158a893094f6417255375a37b3",
+  "link_record_digest": "sha256:ff06598c29e741a8c553c32415a3d2491992f834d882f420064311293ff370b5",
+  "receipt_result_digest": "sha256:f39b1089ce774ad2ab36c0bec46b6b8054c6caacb198097ec6bbc8b48f610c87",
+  "provider_event_request_ref": "req-e2e01",
+  "nullifier_row": {
+    "approval_id": "25110126827331462098071140222005205676487126443490049756922830565230961208086",
+    "binding_digest": "sha256:df86c163ff286a361eedc61972e8b7d88f4299135854f625d28f9b9876172eff",
+    "consume_count": 1,
+    "created_at": 1800000000,
+    "nullifier": "9976641259860180488202153786435126202830286123049774867319289883411030760759",
+    "operation_id": "sha256:45231ff3645e400e5a1176d124adf56bb31fb5fd7d12eb68bc7ac1798030cb78",
+    "status": "CONSUMED"
+  },
+  "nullifier_count": 1,
+  "mutation_count": 1,
+  "dispatch_count": 1
+}

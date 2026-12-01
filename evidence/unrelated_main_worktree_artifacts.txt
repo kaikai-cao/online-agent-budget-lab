@@ -1,0 +1,905 @@
+P2.3.2.3 Gate Evidence — unrelated main worktree artifacts
+generated_from_read_only_inspection=true
+main_worktree=D:/Research/online-agent-budget-lab
+main_branch=research/r2-4-phase2-2-witness-gated-dispatch
+main_head=30f7a338a95b3ff54d945ab199be3ffad7572b14
+note=These directories were not modified, moved, deleted, staged or committed.
+
+### experiments/e2_3_sink_idempotency
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/service.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/service.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/service.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/service.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/crash-point.marker
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/crash-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/retry-result.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/retry-worker.json
+?? experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/service.json
+__pycache__/run_experiment.cpython-314.pyc	34425 bytes
+__pycache__/sink.cpython-314.pyc	14654 bytes
+__pycache__/worker.cpython-314.pyc	12006 bytes
+results/run-001/work/special-concurrency/sink.sqlite3	24576 bytes
+results/run-001/work/special-rollback/sink.sqlite3	24576 bytes
+results/run-001/work/v0-t00/crash-point.marker	83 bytes
+results/run-001/work/v0-t00/crash-worker.json	1982 bytes
+results/run-001/work/v0-t00/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t00/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t00/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t00/retry-result.json	1299 bytes
+results/run-001/work/v0-t00/retry-worker.json	1982 bytes
+results/run-001/work/v0-t00/service.json	711 bytes
+results/run-001/work/v0-t00/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t01/crash-point.marker	83 bytes
+results/run-001/work/v0-t01/crash-worker.json	1982 bytes
+results/run-001/work/v0-t01/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t01/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t01/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t01/retry-result.json	1299 bytes
+results/run-001/work/v0-t01/retry-worker.json	1982 bytes
+results/run-001/work/v0-t01/service.json	711 bytes
+results/run-001/work/v0-t01/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t02/crash-point.marker	84 bytes
+results/run-001/work/v0-t02/crash-worker.json	1982 bytes
+results/run-001/work/v0-t02/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t02/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t02/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t02/retry-result.json	1299 bytes
+results/run-001/work/v0-t02/retry-worker.json	1982 bytes
+results/run-001/work/v0-t02/service.json	711 bytes
+results/run-001/work/v0-t02/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t03/crash-point.marker	84 bytes
+results/run-001/work/v0-t03/crash-worker.json	1982 bytes
+results/run-001/work/v0-t03/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t03/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t03/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t03/retry-result.json	1299 bytes
+results/run-001/work/v0-t03/retry-worker.json	1982 bytes
+results/run-001/work/v0-t03/service.json	711 bytes
+results/run-001/work/v0-t03/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t04/crash-point.marker	83 bytes
+results/run-001/work/v0-t04/crash-worker.json	1982 bytes
+results/run-001/work/v0-t04/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t04/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t04/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t04/retry-result.json	1299 bytes
+results/run-001/work/v0-t04/retry-worker.json	1982 bytes
+results/run-001/work/v0-t04/service.json	711 bytes
+results/run-001/work/v0-t04/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t05/crash-point.marker	83 bytes
+results/run-001/work/v0-t05/crash-worker.json	1982 bytes
+results/run-001/work/v0-t05/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t05/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t05/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t05/retry-result.json	1299 bytes
+results/run-001/work/v0-t05/retry-worker.json	1982 bytes
+results/run-001/work/v0-t05/service.json	711 bytes
+results/run-001/work/v0-t05/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t06/crash-point.marker	82 bytes
+results/run-001/work/v0-t06/crash-worker.json	1982 bytes
+results/run-001/work/v0-t06/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t06/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t06/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t06/retry-result.json	1299 bytes
+results/run-001/work/v0-t06/retry-worker.json	1982 bytes
+results/run-001/work/v0-t06/service.json	711 bytes
+results/run-001/work/v0-t06/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t07/crash-point.marker	84 bytes
+results/run-001/work/v0-t07/crash-worker.json	1982 bytes
+results/run-001/work/v0-t07/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t07/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t07/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t07/retry-result.json	1299 bytes
+results/run-001/work/v0-t07/retry-worker.json	1982 bytes
+results/run-001/work/v0-t07/service.json	711 bytes
+results/run-001/work/v0-t07/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t08/crash-point.marker	82 bytes
+results/run-001/work/v0-t08/crash-worker.json	1982 bytes
+results/run-001/work/v0-t08/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t08/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t08/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t08/retry-result.json	1299 bytes
+results/run-001/work/v0-t08/retry-worker.json	1982 bytes
+results/run-001/work/v0-t08/service.json	711 bytes
+results/run-001/work/v0-t08/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v0-t09/crash-point.marker	83 bytes
+results/run-001/work/v0-t09/crash-worker.json	1982 bytes
+results/run-001/work/v0-t09/exec-store.sqlite3	28672 bytes
+results/run-001/work/v0-t09/idem.sqlite3	12288 bytes
+results/run-001/work/v0-t09/journal.sqlite3	12288 bytes
+results/run-001/work/v0-t09/retry-result.json	1299 bytes
+results/run-001/work/v0-t09/retry-worker.json	1982 bytes
+results/run-001/work/v0-t09/service.json	711 bytes
+results/run-001/work/v0-t09/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t00/crash-point.marker	84 bytes
+results/run-001/work/v1-t00/crash-worker.json	1982 bytes
+results/run-001/work/v1-t00/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t00/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t00/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t00/retry-result.json	1300 bytes
+results/run-001/work/v1-t00/retry-worker.json	1982 bytes
+results/run-001/work/v1-t00/service.json	711 bytes
+results/run-001/work/v1-t00/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t01/crash-point.marker	84 bytes
+results/run-001/work/v1-t01/crash-worker.json	1982 bytes
+results/run-001/work/v1-t01/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t01/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t01/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t01/retry-result.json	1300 bytes
+results/run-001/work/v1-t01/retry-worker.json	1982 bytes
+results/run-001/work/v1-t01/service.json	711 bytes
+results/run-001/work/v1-t01/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t02/crash-point.marker	84 bytes
+results/run-001/work/v1-t02/crash-worker.json	1982 bytes
+results/run-001/work/v1-t02/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t02/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t02/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t02/retry-result.json	1300 bytes
+results/run-001/work/v1-t02/retry-worker.json	1982 bytes
+results/run-001/work/v1-t02/service.json	711 bytes
+results/run-001/work/v1-t02/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t03/crash-point.marker	84 bytes
+results/run-001/work/v1-t03/crash-worker.json	1982 bytes
+results/run-001/work/v1-t03/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t03/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t03/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t03/retry-result.json	1300 bytes
+results/run-001/work/v1-t03/retry-worker.json	1982 bytes
+results/run-001/work/v1-t03/service.json	711 bytes
+results/run-001/work/v1-t03/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t04/crash-point.marker	84 bytes
+results/run-001/work/v1-t04/crash-worker.json	1982 bytes
+results/run-001/work/v1-t04/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t04/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t04/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t04/retry-result.json	1300 bytes
+results/run-001/work/v1-t04/retry-worker.json	1982 bytes
+results/run-001/work/v1-t04/service.json	711 bytes
+results/run-001/work/v1-t04/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t05/crash-point.marker	84 bytes
+results/run-001/work/v1-t05/crash-worker.json	1982 bytes
+results/run-001/work/v1-t05/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t05/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t05/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t05/retry-result.json	1300 bytes
+results/run-001/work/v1-t05/retry-worker.json	1982 bytes
+results/run-001/work/v1-t05/service.json	711 bytes
+results/run-001/work/v1-t05/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t06/crash-point.marker	84 bytes
+results/run-001/work/v1-t06/crash-worker.json	1982 bytes
+results/run-001/work/v1-t06/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t06/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t06/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t06/retry-result.json	1300 bytes
+results/run-001/work/v1-t06/retry-worker.json	1982 bytes
+results/run-001/work/v1-t06/service.json	711 bytes
+results/run-001/work/v1-t06/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t07/crash-point.marker	83 bytes
+results/run-001/work/v1-t07/crash-worker.json	1982 bytes
+results/run-001/work/v1-t07/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t07/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t07/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t07/retry-result.json	1300 bytes
+results/run-001/work/v1-t07/retry-worker.json	1982 bytes
+results/run-001/work/v1-t07/service.json	711 bytes
+results/run-001/work/v1-t07/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t08/crash-point.marker	83 bytes
+results/run-001/work/v1-t08/crash-worker.json	1982 bytes
+results/run-001/work/v1-t08/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t08/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t08/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t08/retry-result.json	1300 bytes
+results/run-001/work/v1-t08/retry-worker.json	1982 bytes
+results/run-001/work/v1-t08/service.json	711 bytes
+results/run-001/work/v1-t08/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v1-t09/crash-point.marker	84 bytes
+results/run-001/work/v1-t09/crash-worker.json	1982 bytes
+results/run-001/work/v1-t09/exec-store.sqlite3	28672 bytes
+results/run-001/work/v1-t09/idem.sqlite3	12288 bytes
+results/run-001/work/v1-t09/journal.sqlite3	12288 bytes
+results/run-001/work/v1-t09/retry-result.json	1300 bytes
+results/run-001/work/v1-t09/retry-worker.json	1982 bytes
+results/run-001/work/v1-t09/service.json	711 bytes
+results/run-001/work/v1-t09/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t00/crash-point.marker	83 bytes
+results/run-001/work/v2-t00/crash-worker.json	1982 bytes
+results/run-001/work/v2-t00/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t00/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t00/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t00/retry-result.json	1306 bytes
+results/run-001/work/v2-t00/retry-worker.json	1982 bytes
+results/run-001/work/v2-t00/service.json	711 bytes
+results/run-001/work/v2-t00/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t01/crash-point.marker	84 bytes
+results/run-001/work/v2-t01/crash-worker.json	1982 bytes
+results/run-001/work/v2-t01/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t01/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t01/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t01/retry-result.json	1306 bytes
+results/run-001/work/v2-t01/retry-worker.json	1982 bytes
+results/run-001/work/v2-t01/service.json	711 bytes
+results/run-001/work/v2-t01/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t02/crash-point.marker	84 bytes
+results/run-001/work/v2-t02/crash-worker.json	1982 bytes
+results/run-001/work/v2-t02/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t02/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t02/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t02/retry-result.json	1306 bytes
+results/run-001/work/v2-t02/retry-worker.json	1982 bytes
+results/run-001/work/v2-t02/service.json	711 bytes
+results/run-001/work/v2-t02/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t03/crash-point.marker	84 bytes
+results/run-001/work/v2-t03/crash-worker.json	1982 bytes
+results/run-001/work/v2-t03/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t03/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t03/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t03/retry-result.json	1306 bytes
+results/run-001/work/v2-t03/retry-worker.json	1982 bytes
+results/run-001/work/v2-t03/service.json	711 bytes
+results/run-001/work/v2-t03/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t04/crash-point.marker	84 bytes
+results/run-001/work/v2-t04/crash-worker.json	1982 bytes
+results/run-001/work/v2-t04/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t04/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t04/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t04/retry-result.json	1306 bytes
+results/run-001/work/v2-t04/retry-worker.json	1982 bytes
+results/run-001/work/v2-t04/service.json	711 bytes
+results/run-001/work/v2-t04/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t05/crash-point.marker	82 bytes
+results/run-001/work/v2-t05/crash-worker.json	1982 bytes
+results/run-001/work/v2-t05/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t05/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t05/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t05/retry-result.json	1306 bytes
+results/run-001/work/v2-t05/retry-worker.json	1982 bytes
+results/run-001/work/v2-t05/service.json	711 bytes
+results/run-001/work/v2-t05/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t06/crash-point.marker	83 bytes
+results/run-001/work/v2-t06/crash-worker.json	1982 bytes
+results/run-001/work/v2-t06/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t06/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t06/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t06/retry-result.json	1306 bytes
+results/run-001/work/v2-t06/retry-worker.json	1982 bytes
+results/run-001/work/v2-t06/service.json	711 bytes
+results/run-001/work/v2-t06/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t07/crash-point.marker	84 bytes
+results/run-001/work/v2-t07/crash-worker.json	1982 bytes
+results/run-001/work/v2-t07/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t07/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t07/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t07/retry-result.json	1306 bytes
+results/run-001/work/v2-t07/retry-worker.json	1982 bytes
+results/run-001/work/v2-t07/service.json	711 bytes
+results/run-001/work/v2-t07/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t08/crash-point.marker	83 bytes
+results/run-001/work/v2-t08/crash-worker.json	1982 bytes
+results/run-001/work/v2-t08/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t08/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t08/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t08/retry-result.json	1306 bytes
+results/run-001/work/v2-t08/retry-worker.json	1982 bytes
+results/run-001/work/v2-t08/service.json	711 bytes
+results/run-001/work/v2-t08/tool-sink.sqlite3	24576 bytes
+results/run-001/work/v2-t09/crash-point.marker	84 bytes
+results/run-001/work/v2-t09/crash-worker.json	1982 bytes
+results/run-001/work/v2-t09/exec-store.sqlite3	28672 bytes
+results/run-001/work/v2-t09/idem.sqlite3	12288 bytes
+results/run-001/work/v2-t09/journal.sqlite3	12288 bytes
+results/run-001/work/v2-t09/retry-result.json	1306 bytes
+results/run-001/work/v2-t09/retry-worker.json	1982 bytes
+results/run-001/work/v2-t09/service.json	711 bytes
+results/run-001/work/v2-t09/tool-sink.sqlite3	24576 bytes
+results/smoke/work/special-concurrency/sink.sqlite3	24576 bytes
+results/smoke/work/special-rollback/sink.sqlite3	24576 bytes
+results/smoke/work/v0-t00/crash-point.marker	84 bytes
+results/smoke/work/v0-t00/crash-worker.json	1972 bytes
+results/smoke/work/v0-t00/exec-store.sqlite3	28672 bytes
+results/smoke/work/v0-t00/idem.sqlite3	12288 bytes
+results/smoke/work/v0-t00/journal.sqlite3	12288 bytes
+results/smoke/work/v0-t00/retry-result.json	1299 bytes
+results/smoke/work/v0-t00/retry-worker.json	1972 bytes
+results/smoke/work/v0-t00/service.json	707 bytes
+results/smoke/work/v0-t00/tool-sink.sqlite3	24576 bytes
+results/smoke/work/v1-t00/crash-point.marker	82 bytes
+results/smoke/work/v1-t00/crash-worker.json	1972 bytes
+results/smoke/work/v1-t00/exec-store.sqlite3	28672 bytes
+results/smoke/work/v1-t00/idem.sqlite3	12288 bytes
+results/smoke/work/v1-t00/journal.sqlite3	12288 bytes
+results/smoke/work/v1-t00/retry-result.json	1300 bytes
+results/smoke/work/v1-t00/retry-worker.json	1972 bytes
+results/smoke/work/v1-t00/service.json	707 bytes
+results/smoke/work/v1-t00/tool-sink.sqlite3	24576 bytes
+results/smoke/work/v2-t00/crash-point.marker	84 bytes
+results/smoke/work/v2-t00/crash-worker.json	1972 bytes
+results/smoke/work/v2-t00/exec-store.sqlite3	28672 bytes
+results/smoke/work/v2-t00/idem.sqlite3	12288 bytes
+results/smoke/work/v2-t00/journal.sqlite3	12288 bytes
+results/smoke/work/v2-t00/retry-result.json	1306 bytes
+results/smoke/work/v2-t00/retry-worker.json	1972 bytes
+results/smoke/work/v2-t00/service.json	707 bytes
+results/smoke/work/v2-t00/tool-sink.sqlite3	24576 bytes
+--- sha256 ---
+451f3e75e6f35a9eaebf289d9b3d4a00548a029b5163bc174a3891d28443619d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/__pycache__/run_experiment.cpython-314.pyc
+e0563256fd64bd9f95f2261acbac4838ccb99d7b2ec2d4012d6c49f4085fac87 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/__pycache__/sink.cpython-314.pyc
+a69a4714f8615a09a7b242860b272cb696c2ca37e6d0f045874659598821a832 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/__pycache__/worker.cpython-314.pyc
+1f8f086e9f2005bc6026819381bbf5fdf7084fe69516b9933749e69b3d75ea35 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/special-concurrency/sink.sqlite3
+09ea5100cc8d1942259b84c66d0d5c4d5c997fb6081b1f0b9078160ea2376e35 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/special-rollback/sink.sqlite3
+c7366245a911807d32b3cb78ed3ab056dc7b312e6d5b7a603f095b4981092bcc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/crash-point.marker
+e72f849e6999095e02ec6bab05eb135ba7ed6f25b39eb2b367f4431057ccd840 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/crash-worker.json
+7090a47991632e6cbe381b8f6bbecf00fe4e9d11111c79b0acab5852f47a39ca *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/exec-store.sqlite3
+6730647e5a0785489ede34eac3b42662c649b1c18f78627cc891e6a13159a916 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/idem.sqlite3
+43c7af43cbf00b5bddf0719ea35242f9450a2890a15a59e3c732de172cc94255 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/journal.sqlite3
+2650fd09c8ab9d7bcb612e9030017fa57bafb2aede34d48bdb0ec9bbcc9b5c24 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/retry-result.json
+58291929a473c25db926f4825342e5e7b1bb24bcedb2829455e612186fab044a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/retry-worker.json
+0a8b384894c104f9c5c6d152b6f99365135f21469112b9692811d7a9dea0e9cd *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/service.json
+6c1564faad920069fd825295bb184247bbbf3df8c02edd22d41b621bf9d9c339 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t00/tool-sink.sqlite3
+b7216242fcdc650ea98d810484bc35ed28117493caf1aec0b6053d33d195821b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/crash-point.marker
+d06e599b4d09ca3f6385cb79fb130098c79d8fc27f4b167af650cfbabf10e8ce *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/crash-worker.json
+e5308b01c8bd46bd5665b8e6258db69dc37bda1d53e8e435e2edb7b81baed09a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/exec-store.sqlite3
+a21f956576297d91b175e1f5d2d3cc74d92d3141c8df289bd03a39cd55da19c9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/idem.sqlite3
+0252c2df2697feb0ce5f0efc4dbe561c30a3ff3d786d72492408de0f80793b6a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/journal.sqlite3
+eee6cc2db603a56cb2cb6c6dd23e45c0b6114a36dd7654a5ab3bf63d4b494c76 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/retry-result.json
+eb428a001351438a3f3c7155a606470f8423db412175be6ebdc1600eec1a5f27 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/retry-worker.json
+31f28497c5e854126314828ff8f67c1c9cb878d2d935908d15327f84d36ff0b8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/service.json
+434cf21ab24e7672d8361be6ba7f3e0ab50bf6e9e83c622303692202d0ccb999 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t01/tool-sink.sqlite3
+f4bdf1e250e7d562b4b083115b37e4124539b53bea479406d5764b94b81951a9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/crash-point.marker
+11c940c944e12da959ecc334d21048ff69a1f0e283fe52aa803f761c853d920a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/crash-worker.json
+59be03c70e1914d8534bb2f3deb55d242bb4c2742e340b4d6d00f2df40d2e5b9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/exec-store.sqlite3
+be9f2947e034d431f36b7f73d4bbe010a14032d9403fcc0d96b5c3b40ab7ad6d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/idem.sqlite3
+0bc0605fbaa54c7dde53ce8ab7be22cd89df197641272543a56f0b6bdf78c044 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/journal.sqlite3
+3156013d9d900f45f2ccd75290d294103eee7448d4c2939bce68c414f0933410 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/retry-result.json
+c30a89b83dbd9f9be9a0e5b908baa99020a9231159f975cc0678bd9c7d35578d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/retry-worker.json
+950da6b1b536ee7da3f710077dc06dedd4ccd3c7e63a463e2bf40ad77cbbf6bc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/service.json
+23b67fc8602380af887d8a52e3ab664d4b66cf36a90d7cdfbefbcd336d0553eb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t02/tool-sink.sqlite3
+63ddc979fd983124ff1c8efd91ddce4fe24591c6f7b7b55b44be23e77e32e847 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/crash-point.marker
+abfcfaf1b7635caaebacd907aae670dfdf1e3c50cf6d2e1a03089b9afe68a78b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/crash-worker.json
+2f4ed13f648e3973bbf94c08e1237d40337edc23442e5e83fae50b0509304e4d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/exec-store.sqlite3
+6a1f4b1afd1afd3a37887f91ecb04578d4c446ed856d330def0990bb556eb1e3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/idem.sqlite3
+a899ba8b5f8fd3481cd7a21dc1aaa19cdc9b8bfca7a9d65c5bccb8e3c93400ee *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/journal.sqlite3
+76ebec30d025e021ea80d47cf833e1e046b9fc217e0725fb8d7a3a014963b6bb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/retry-result.json
+33a69bdc5cecbdbb6610bab4ba63119d21ac3061c784a1a466654ccfb3346957 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/retry-worker.json
+8e6683b20d710059f8d7938559c82a94bac0e951a4db0b59ac3c146d4ff083dc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/service.json
+e3565da37b6311916dcf6e8f7126d8ab2de550258a2329a5e775d9f2abca999f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t03/tool-sink.sqlite3
+7df49070ae3dbb72b9b84761f71b60cbaf51a460aa636571ddf60081c78a584b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/crash-point.marker
+2d9bfb42e11e883a68db399ca3dd239fab41d2f2f049a63c15586dc1bf3358ba *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/crash-worker.json
+2e4a01b5827eb0cda24a38c558b80f103d6c68e92c349b71d9c0de39101d4d1f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/exec-store.sqlite3
+382bb4f651e896d1d997ec1ca2add17d27a9ffe89ca84b0b919e979254b9ab54 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/idem.sqlite3
+3de669bd95a0960b7eec98a59e8f3ad83cbaf721e4a8e1c0f3aad2f57784f6bf *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/journal.sqlite3
+6981a811d9bee1b2f0d516d070efe3f15e93a32878e1f3c0dc9a83a4e5acf033 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/retry-result.json
+3983a990507210cca080300b4a7b7957617043bd9abb780b7b521539c67528c8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/retry-worker.json
+fcc2e7c6c446664fb85c97494631797bfb653f898df0872278103401061374ad *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/service.json
+49a1938885285ad2ea6cde2e99f3e3323ee5abfaf546c2f6da50c58fe2cdecb4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t04/tool-sink.sqlite3
+c54337a00df120207432fc0fa846395581558a767a2fa963f5f00f92e316b0c2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/crash-point.marker
+2056b34964960a8a9c0a62e120496c38d2076d8f692de09a23b0a4daa7355757 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/crash-worker.json
+9f2e7ed4941b62d8166ad029eb5c6d5dc9ebf8a6d6975d76a23c59f6cccbab58 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/exec-store.sqlite3
+0d45f8d99fa0fd7f3ae8409fd0427cbd0c18a708c29451118b0cee482d994f6b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/idem.sqlite3
+66b63598d65ea3046ff272b767178071635a0d79b16cec0dcb6bb9eb0ab3785f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/journal.sqlite3
+29a4d62dfe7dcb79f0282ac53670a22920e956f7c4d6c69c10ae2c00cf15d098 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/retry-result.json
+2936f43f7c7d1f6277437dedd7a1722ab4d6ceb4d913e374906a68eca782bb24 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/retry-worker.json
+71728d6e09fd7014039a9a274bf7f0199bd3a18e49b6f1ff495a7ca83e5e7dd0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/service.json
+a1f07a8e25aac1c98782451dcc70e8635c7812bbdf07150cabfadf937276d5bb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t05/tool-sink.sqlite3
+3fa8c8ef0022e7b16bcce171c8f65e09fedbeaf4abce1f68bcae3995ad48d499 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/crash-point.marker
+441f6065c031c07769cc4ddec637e5fc503aea47e7462de7d0dcf1b9662538d7 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/crash-worker.json
+d6498670633fed73e948bf2143f1f47c2679e1bb7c2a6bd83df9db7ba5ab3f0e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/exec-store.sqlite3
+e0707d20db449467915d521ffd4cec4e3f1bb0bf1db262c5152d67b3497a663f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/idem.sqlite3
+345d79a7e507b1a5fc91ee7d0f1bda74ba2fc520c1950e24651c4bfa4ed6c0bb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/journal.sqlite3
+1af2c070837f46fa28817bfc0eedcf7f7079f57fa39e2fa645a65109e4bf4ac8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/retry-result.json
+8b7c9e1d9e8acae688e933650603a843c7f3f2d8e13c97dc78d9c9b8365213d0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/retry-worker.json
+c4d80b9e731d96a56c242a42c84a3e75c0d5ba1c58c2870f26119b54fd5de967 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/service.json
+5c93a99537e28ee584416e7b82be07cabf54fd0f79884362d855a6141351ca7c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t06/tool-sink.sqlite3
+d6105f2cc5c1f14563869f42061d9d4dce536cac6b224edef6d4ef08b4704134 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/crash-point.marker
+10e7af76dbdfe83c090699d0ab8a61d74c77c07334a87965656609f28fff2b90 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/crash-worker.json
+54f6245797878ff596547cab83b48d481072afbef424bcbb0e791b02d18f30c0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/exec-store.sqlite3
+098ed71ae0e5f42ae64765ac3f61ef2f9713d0656699df52f439c59007642bad *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/idem.sqlite3
+ffd2f44196026e940ba2eb2fe46601e6331f76ca2c8addaca94798521184b301 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/journal.sqlite3
+262c4c374c965fcef67f127cee4d2850d0c29bc4d4bb2f5f0755f00932e50064 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/retry-result.json
+3d260c73e999ea2be7c16be24554c7c1383b163c341c9074118b495473af2177 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/retry-worker.json
+50728a09a21f30f67364d28996b5356d9f06db62a3c4179fe7a66c41be5629bc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/service.json
+dec6fdece952af7e7a9dfa0979d31eb5dcea351d5123c1d17a7afda702503b58 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t07/tool-sink.sqlite3
+ca254b0618edf4d15c4ca104dde1ef23d65feb6a76ba610e8018d6b6d639c810 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/crash-point.marker
+90e31be53dbab74a95c0305d3bef817823fbf990f09104cff6941cb296399a54 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/crash-worker.json
+7e2def0ba5637291e00b46765cfaca1ebb75007add24f7688b700895cb1f63a1 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/exec-store.sqlite3
+5713696e2f4a4a73da7166ec40deca6349f25497fceb55f80fc2c042452bc362 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/idem.sqlite3
+addfb0b2bbc4bac6ac9d90cfb11466cfb5b5ee7a434b8f37cfd1952d557d8f6f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/journal.sqlite3
+ab239745c184a10efe16da1fc9767e3585681070ad70ea26d5ca35783fd0b7c5 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/retry-result.json
+2d4fa937837615555037bc87e87b17a8d9efa6bab121277e8c02262b4eaab130 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/retry-worker.json
+638bb60cd3a8dcf1698b68cec2d75d67552d0c90b9ac359c609cb57494266d29 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/service.json
+bffd4211d68afe0a960731cefcac57e3b7debd7b8c184bb97ae34dfcddcc1534 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t08/tool-sink.sqlite3
+8071dd604f4044e88a20fde71117158c6123362f900e8271f69a23da58f58b5e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/crash-point.marker
+442b74e4561e9410c68de04f73739e34594cf76da3b26657e88a044f06686b80 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/crash-worker.json
+b711e75d48abf03ce67edc1ea92b814f90c7c406e80b81b5ee64a8954753eaa7 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/exec-store.sqlite3
+2738b5d0f51aa22b1ab729f6446825a7a7ed9d7b39cf3ee368db0400fc509a9d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/idem.sqlite3
+1b0ac4f62356b7861a4eba02e25a44db000619cf80ca3a26d31ae7ec62e19a7c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/journal.sqlite3
+2a63e505d204aa60e856cd7af525795098dc270f677a2e762e0115bae6106437 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/retry-result.json
+4c8f91fea40f8e5100a7226fbe8d411841bf0b527d6df36bb2a687f05939e0fa *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/retry-worker.json
+b7294bbea7bf905bd3f4d77cd8248be845e4160be619bf74cbaee95414ca6dc8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/service.json
+fa1897de91d9c9c542862a94fb4639a5514afdf0bb1a167f1a791fcb0cc26d59 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v0-t09/tool-sink.sqlite3
+90d8880a283de99a576976278e6d69c188b01be3ff48cc5997d90c471d3b19b4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/crash-point.marker
+9bfb30080b2e401edd80e3c06dd4532a0a0ffc847db80f3e8fe5883a35cbd949 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/crash-worker.json
+98703e41f0248ba6e341a5777ab29954d62f9435c28eff94c6e0d4edf0c14211 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/exec-store.sqlite3
+3c06b91cb0d92688fcbefeca8d84949f856c9a8c264e9df3213cdc6ba383f007 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/idem.sqlite3
+a927e926406d13aaeab9608de883b829a426dd02c1d337f785d0c8d768097dcf *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/journal.sqlite3
+d803dcae5739ab7419ce05b6bfcdb596e6690af290dbd1137a9b67bf00ab58b3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/retry-result.json
+ba83cd03ad2aaf245b2054307e009f342a4b0bab7de9a43d1cd2e8d60dfa84c3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/retry-worker.json
+5b458d43cbd81fff17af6348625420224ea7d22684d88ff86bcd2b1138b2d5e8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/service.json
+1d4ea94c70ff7b85de4e3a46e1be8cb9082377801e1815b2628c63b146da5861 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t00/tool-sink.sqlite3
+b751d33553befff5b474d1a912a16fb735654c7e539ff230edd71a1581d9d927 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/crash-point.marker
+6441bac0e6b2b890fd96a42a055a604d5f13b208b3ea98e3b798104858976d2d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/crash-worker.json
+8954a478d9c4551b216469c9118b8efb76604298dedf7eff732abc8b66fa7919 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/exec-store.sqlite3
+c1bf83d69c55df029280cd8f7bf16cae94da6d224ab0d8bbcc6c798685e77e47 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/idem.sqlite3
+6df9c2f6dee978d180daae458f13e2b2c03fc765b01863e222cdc3c10d68f900 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/journal.sqlite3
+784271a95e8534646a748e2f9ec44585535ac341b565e423b64252856fb24443 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/retry-result.json
+9d0ac1914c4886b2409837f9d18e9fe3b59d60a186969f01b6950f91c59a6f17 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/retry-worker.json
+7b5af2de6f6bc38c7867ee1eb16a3e656deb1f18761b251cf156bcb19b1a7a65 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/service.json
+25ef8355df3ea57ad40b42da8024e4a0b19f3ebb5990a3d02e1bc2fac60e367a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t01/tool-sink.sqlite3
+669dddbcc5d3c27894ae42509c69262346fdd3d0e245a1af16ce6b5088ad53de *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/crash-point.marker
+005e0b1cbaa81229cfb5c9c662b6e8f7a5f7499cb1e1497590007e6e3f4418cb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/crash-worker.json
+78d2b1c0d2d20074bb696927e77c16893844b39cc2df5ddab497ec11f50535ff *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/exec-store.sqlite3
+d8abd0cdbd6c91df53142c46e72b1568655338a68add9b49eea90ef3fa327381 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/idem.sqlite3
+4410f3c3834de756a1cf0edb33c0a2e6bac9d2f84a15e78678254371e337aef6 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/journal.sqlite3
+d2f50fdff99e71425de84ec56968c8b49bc4951cec5f2f9ce4a5f08497970853 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/retry-result.json
+da5f3d77874ffa9618f2720471a9252cd8e7908c8069f36ea2a611701ba0cf7d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/retry-worker.json
+ebc9e28605802e4d06cc00104fc5e8cc49131783ca02a448a21ef37b82e3b01b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/service.json
+8c44a2bb36e62d3d057bd215e29fe0315cc46f9dd4e6d06a39c81102eb8b4df2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t02/tool-sink.sqlite3
+f5f2896cbd38cdd3397b748c4d9d2ffa8df26bc34866cf726d28d77ad31eb765 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/crash-point.marker
+dda593b9d3a3ca3b94652795399343bfa299b42ca6552d27a48e66f7579bac47 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/crash-worker.json
+84c04bd32f8cf2d6fd95e6c0ca929df4b6d7343285f7953505604b0d399fffc0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/exec-store.sqlite3
+168742eaddebdfda99fff9e2640bfcebe1cf66b6317e571f6e291b29060c91c9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/idem.sqlite3
+7a8e39847a64e6d713364f44d10c17d7ce58366838c4ccf3c65fa0bf5cb31377 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/journal.sqlite3
+9385b98fb68be904b7415655d964368e91601eef2f0080600e05fa2122cd92d7 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/retry-result.json
+c24a8f0c1b861bd04ec1e6a005217693cb87e4baac7a11632b4fa60fb325464d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/retry-worker.json
+00167b61993d2722551a6e3d8f4befbd72759ecb34b5a2159d0547787af90acd *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/service.json
+899b84f038b61b0b9baf8f52b6c6f599612d26d37af22cb6823212b0b21c7f9c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t03/tool-sink.sqlite3
+3a96752468ac1a5147d15872cdb8edc3e88e8d3e8daddd40462b4d0501ecfd40 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/crash-point.marker
+3ddcac66a2c8f94da6296377cd20e76c13bc30baa59da3f08d4dc98f40ae6813 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/crash-worker.json
+598e3a671979b754eb853d77c7bb8c2f844ec56d19137dfe0b53949eaad55d03 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/exec-store.sqlite3
+573b600f19ede5c29c615b6ef23fb9b306034c49ddcdc377c6e90942ba5cbb11 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/idem.sqlite3
+2aa1898752e95456e0c4437ffc9068766b49dd8dea2538b5be373772cc379a05 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/journal.sqlite3
+9ec646bd5da28ed73f3df7da34efbc147551f88a2329a67e535b5d18a97036cb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/retry-result.json
+f939ffa9c8c586e7d2fbe27b5e48235a0e4c2448539d8da75a08ed4c954d4a34 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/retry-worker.json
+8f1ab9e445c3576848525652519f9068ddf458db2059c9c1e16b7481384dc4a0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/service.json
+818da105056c8ee8facfc23b45ec6726b7fb4a0b0d68dd7b1f0791177a0e3d98 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t04/tool-sink.sqlite3
+7163a3154c473e7272a365c8697c066507427f3d1c7b7d137412eba94c2c9235 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/crash-point.marker
+07d9c1bdf352e3b342405fef95886dbbd435d1b94a697b3476a9035477cd79cc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/crash-worker.json
+3dc16f1d86576451d0ef33cd69f7caa4286e2c6596f2a37030ffefbdf06b6bec *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/exec-store.sqlite3
+b147743dd14dc6f3f780e4d116be11ea026f2d0baf4d72c51c23a46e0d211a2e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/idem.sqlite3
+c2b1879975b0bf2b92017cdf30e815b8a552ace676b2671479c4d9767d5a017a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/journal.sqlite3
+e11425408cb4fe5da8475f077c697101167ceeaa5ee474890390a4e283f793e2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/retry-result.json
+356ea1b911575a4f6524de5c0d123f6cc21bcc516b659b4f68d611cc794dbbe1 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/retry-worker.json
+23e35bc2270c24ae2414d49a7626b93a71fabc2eeff16172844997cfd8911101 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/service.json
+ad1689d82445970e187568d39891a162eccd3be05fc820b4e4f99b1567986407 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t05/tool-sink.sqlite3
+0658f6eed527e7bd05f2b4675d548df33dc5bf369e7533765e34107bc85e999b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/crash-point.marker
+f1d783caf5f78930d4415c3145e8481bca4b9f6f9af2d0cfc3d1bcd36939c9d8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/crash-worker.json
+4c23bb4069b7d2238114a1079b53179c26ed4e78f85851091cbfdf83cacfeb99 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/exec-store.sqlite3
+2d7da81b61cbaca642b1caea4838b4ee42d80bac524d42345511aefd2082586d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/idem.sqlite3
+22da8d0b378999d405833e9f9a05f23d32f25e29453bc1e05fcf453a6bee9f96 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/journal.sqlite3
+6fc2b66ac2cb5d58eacd8ecd392c32bf347b9dcd75c643507d2da184452a8a2d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/retry-result.json
+2ae63f38c4233bc0204950b09b2dd10d73926e10f1dcc287520542d96dd5cd4d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/retry-worker.json
+738874a3c1075a945bdc0f341eda081fb5ded78fefaa614a4450029f67252996 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/service.json
+86a192fe2799667963f157ffc676458281485ccc5ffa5771c090bef4962a4be8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t06/tool-sink.sqlite3
+e3da71b5963e0d33180823138256961b170b9c6dafc146b8bd4ec80e05edcde9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/crash-point.marker
+c7d863f04f05eb655746dd4765305dadb7cb85a426a2cbb2f34a161ea623ee18 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/crash-worker.json
+4ab9dfaa8fb8b75428d5d7b69e1b17179fd176584ded0f6152dff043cf865787 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/exec-store.sqlite3
+c780fe29099aca06d2c7f00f566a218db3a9c4f90ed0c980d30d802eac000780 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/idem.sqlite3
+c97dc067408a1f97325ed6afd40dc0a03445aaad33e34eb3ee273d22e90d22f3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/journal.sqlite3
+5dfa5f2dca0565a5a2b9ccfdeeaf1b371385b6567085d9b6fd93a9522373f2f8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/retry-result.json
+8e6d0ab2af94ed7a9ef390a5af57b9e7bcbc2938995e96b29384176d8320d305 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/retry-worker.json
+012b6298a92df6e08bd30124917aa71329354e025d9340ab5023df5ff5230eda *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/service.json
+4115a3387ecfcbd2cc51e6a8a07974a24fda7b15f6f2bae40e0a49c78104c2f6 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t07/tool-sink.sqlite3
+53e845429cd9fb013316c058d4871e0b21467905d2ad5e312aa2f7ac0ff7ad64 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/crash-point.marker
+245218b66f12d562927a80c1bf119ae2549dd187525c769bd3e91789caf24ac8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/crash-worker.json
+ee81dfd09ee5cbcd9d3de79befa3fced36d295027b0d3f6fa96ee35e6991803a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/exec-store.sqlite3
+70c698c231769638ca50d1bb83df57982b9a3b07be1290375526ddca7e8c1a3d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/idem.sqlite3
+f944d0d937647377f036d45cc83ab53614c97373aeb4c9784db186a6920e739f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/journal.sqlite3
+3993672d90b9a0ca6d3c5400fd7cf615f6e64fcfcde03bd218d62bf86fe43c3f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/retry-result.json
+a15a84c667c66001aa279012622fd0a8d59e1a96cea7679a71e194dd8b6ef407 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/retry-worker.json
+3e61a7474ed519d11c37dbb92ad3fd5e429086a68b2d0f313cef9ef322fd41b4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/service.json
+2a32cf2230425305637531a46917ed7f0c488a32c5393db2aa663088ac8f7b5f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t08/tool-sink.sqlite3
+4f57172500ca0e44fafbf07e808e425acc2be61e8ee1b36413aad24cc47fd504 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/crash-point.marker
+9b15622f15a2cbae13274aa4d999b387507712b71892394805c105b71367d6a2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/crash-worker.json
+9feff97bcd8a9ae3cea0bf57d70ae169e1be6a857112837733fba6b136021255 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/exec-store.sqlite3
+528441ee92d5454b1fbbd7692a1c7d25a80d12826ce0835ab5d292dbe11f3206 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/idem.sqlite3
+8d79586c0c1121a901f981064155378072dc5ea367882358278970dd0a155452 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/journal.sqlite3
+c1f3eef01083e141deb40a4d058d5a6f598c184e7e7c0c96646a0b3515fd1dad *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/retry-result.json
+d0d54652bff4f18105a1e729e9d3ba1f0305b0c0db0bed30caa1622ac637c48c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/retry-worker.json
+e17e18e0b17239c3b391865dad71238e3f1e0bc08c3cf885d13a172bf6229698 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/service.json
+8c9b812db5093f12637bdeeb454e526bbca5ac00fec4f1323ab6453c6ee58779 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v1-t09/tool-sink.sqlite3
+033cddfd60d219492b2be5ff1ccd345d616d7cd14e46b3962bdee08711d7ff9e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/crash-point.marker
+98b0a5830dafc9bfca7a8a14eec3236f8f14c4b07680fb560bd6306cda3b08fc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/crash-worker.json
+f2cf2f6b8b75d09106c9050c2557cbe068bdc025fead8b602f1e0d001a9f25b9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/exec-store.sqlite3
+a048a65125b57f7b05e4a874e3db6864080561760b039fe39095e9993bf4a915 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/idem.sqlite3
+9d5527903af7713e813d9d1802223b53218c5f59fdaad010202194e55702dff3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/journal.sqlite3
+79b0a9c17f6857718c21421f063a111b0e04c27003d0677a4564ae64ceeb6846 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/retry-result.json
+1843f6d77dcbd8681bfa8593a45e2675a1af658e78b4111697d6770ea6c032ef *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/retry-worker.json
+3bc24c3a3bf8d3281f9ff0c3424da5149e9cc013195d0200ca7d4dbd307e4293 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/service.json
+60b064970d879d4150b1159d31521fa025957b3a139c1ce7f3196485fade258c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t00/tool-sink.sqlite3
+74ca2941419ed7a371c6fcebeb494606126944b856648afb3fbbd591111e1d3d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/crash-point.marker
+fddd11f3c7d08387f851e3521d483fdeb4dfa4d22d2eb5ce9374fced8a55adeb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/crash-worker.json
+9a3bf9eadb62f25433c1e052563a185c47b3b8ae7a9d5f55a77930012a286773 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/exec-store.sqlite3
+9f87a11570611e5200b696789a0c76778301624396998077c0fcd6396adf57e6 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/idem.sqlite3
+8bc8685b72183a6afd2bc4ecd0c4014f8fcafe4022a97441614c820f9031b194 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/journal.sqlite3
+49b9e26a79ebb80ca382a545114c05dd2ad385b3a645b437d234420a9d0acc51 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/retry-result.json
+9b187bb07e7d77d5bcf11f58706f07c0cb5075aeb4adb5fb2c08a12ac1534dc5 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/retry-worker.json
+00b5107595d3ca8c1ffb7701fcc73e12463058018a8196e1737ce5734619b35c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/service.json
+29a81cdc50cc8cabde062d63bfb4a4aaa58b5c9007772a0423e4e9d2a138823d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t01/tool-sink.sqlite3
+1704ad81dca67e430ad33162e6f5c86cce668d9540e02817601ae3e4eca9b59a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/crash-point.marker
+d1b74ee92ea819b27e4c5fff7db7730780deade40a703fc82d371f27fed011cc *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/crash-worker.json
+8d5bda7c16730469cae45527caf397153fe1fd80e9ec0ff16761381db16507df *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/exec-store.sqlite3
+cf01b0a2daf4a0b4eb031111832edacf1ffe06e749ed51b3ed384355d4726597 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/idem.sqlite3
+0c579d76ea420687079f466d8286efdca7af09ea993f7aff5a26286da57223b0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/journal.sqlite3
+19117ae423ad8bd237376d92ded133a9c8832a0580ba8ce36973da9ac854a8e4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/retry-result.json
+ab8fc7948f875c277931f36436d58dbac33edcc820f3bca7dcfd5b8aa64bf79f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/retry-worker.json
+ef048d5c8e1ffa3b5c4c4074f4735229be2e2b4b9e4408c0f70deeebd8cb870c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/service.json
+188579d9cfba0586f9d155a469278df3665aadc7bb12e0732b5f5f2e8362ff20 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t02/tool-sink.sqlite3
+2a1a1f2c00ed053ecfcc86ce4803fe7f8412c3daf06774a7d3d585b746f0507f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/crash-point.marker
+27a996260797d37d4e6f471c1fe9b09fb87054b53c4d99911f4740e4eb5ae166 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/crash-worker.json
+ffdba0f2e9ab923ec2ba4513b1663a2ff8a04b3526f1c5b0db429e6e1341b59b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/exec-store.sqlite3
+2501aaa6ff95a56cfe825047d0dd7951cb622e6fafee00d968f470c00fc183ba *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/idem.sqlite3
+7871f237d3feaef244e60f45ad9ade3ebc4b967cb111be1cd45db1939b875fcf *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/journal.sqlite3
+112b0f1b859320f7ff29bd107e49c4a6ffa73c8370ea741a80c312a62e18ab82 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/retry-result.json
+9b0a5dfe1067cbb05cf6e8d3427c0485691b0bb93b0b88342b74e55ed85e4018 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/retry-worker.json
+8db293a0dd4ea047f2f7619395c846d8765b4ddc8336ab46010f09e0863995e5 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/service.json
+14cea0b5949c43d3bd299af1c255484148858ee642473745b42055bf51748c33 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t03/tool-sink.sqlite3
+5764a7387ae6cda2e76d005fa9a07ec8d26e387784a91579b1a98eeef8ca7736 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/crash-point.marker
+ae0928183adf979ce7b8d9b5b6031f78894293485a8151ffa57ffea682c1b7d5 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/crash-worker.json
+55e2d61c3fc2285b306e0fe2bcc5f213276af8be7908581f658cb3dda4c5f3af *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/exec-store.sqlite3
+2f46961debabd7c161bf580e55f7aad666bf3343012d2696b38473433e978592 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/idem.sqlite3
+253a8864d9634ed212fed20a9070cf6fece1dc1424927eeba2570f07ca6ddde4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/journal.sqlite3
+481e300bb73fdb678e1667419325e03f7c836de2adba5c64182c3468ab5509b8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/retry-result.json
+5ecd88fbe4586c3d0467d27b5cbb8db93fcccf0253fbb698e0bbfb1e8a8ea7a8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/retry-worker.json
+f26c17f8453405b7b56dbe67a146a4d39aa57cfb756e58751796aaa540e1fe39 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/service.json
+e1e7b7c44e5078a6f0e577ef35bc309bb0370c18790662ad17b39c03e4bd7ccb *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t04/tool-sink.sqlite3
+f3ce68d4b1a2d9d69f56cea1676be80c81984aee46c09522bf13ecb93ec315a7 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/crash-point.marker
+90cf9d0af36ba19101811bd0aa1103551d3d9760d6c7346c957b397e67f91f41 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/crash-worker.json
+198f7c2a406ac6e4769ca5c0d2d56ceffaf33c1d6a3c7d7939c7c66d6e71ed60 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/exec-store.sqlite3
+d2ead8595d6d80883559ac72e7d34d52c77078e8dc29b3af6a0b24ffec867d78 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/idem.sqlite3
+c37cbd169bf8af85cf4b540585233356ead1933d54cfd5a282a3dfac7702dc68 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/journal.sqlite3
+d57c5d634cdc5c680f5d215e96ed06973d46dda907ab5753d2200584f8f1a966 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/retry-result.json
+53fdc104b35deb89458852342382e68d3ff848e87bbbaaf2a484352d6c5bae7d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/retry-worker.json
+6838c549532bd81a10b669ab3be7923ff23b7bba2d18bf5fb4afc1189c292457 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/service.json
+67a03aecdf6050422716366d8d0aa737655226d501ff3f3c3aba1c112d4db517 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t05/tool-sink.sqlite3
+ac707f7c3618795adbaac2d80d5f562d63570758f7e553f7f273425fdeb5a94e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/crash-point.marker
+3f0eaac8babca565ac01175d8332e2fb52b94cd6af789e9ee03e5ff64ce8f237 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/crash-worker.json
+51c39dad46f2824a194ae142935f0721d99a31918f2c273c178b3f915a730fff *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/exec-store.sqlite3
+1bf0f758b99cb25cb94e6a2de0ab191e3d7d7bf3ac2a5aae1b4a3c7875e3e7b1 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/idem.sqlite3
+ef9474e4cb5d3f5a5c53599a962d4721d9b4a36b6a5e594db8abf485c5387917 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/journal.sqlite3
+0a71afc6490cf090d163bcaa36111f26746edd376ec1d9a3c050efa8e3b41640 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/retry-result.json
+edcaff3359ae302299ebb4dd9d56dd51ee2105920a3613a06757d78346a2c914 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/retry-worker.json
+87393c31eb88dfdaef263af63af0b6b0d598dafa38cb610a1f2552b20e1d9484 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/service.json
+596764b044a90d0556a91fda40e3e180e79910debc9754aeccbed9471ec5ef56 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t06/tool-sink.sqlite3
+e410bdbb7e7eaab478794b4acd802337170ea95172280cc685efeda4c6c8bf8e *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/crash-point.marker
+76ff5c50cdd647d751cfda4839da35941d47e47d475c8db8733a8b0f06194329 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/crash-worker.json
+075ff3f6432e1e7289ad6734519a56f6837dddade4c76e25b626c7140d5748ad *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/exec-store.sqlite3
+eb18d72089fdf6d6abbeeb18ad88e2f194fba97d3f6ee8547a9fb825ffa570c2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/idem.sqlite3
+16feee9e4e9bad3360570bcd8231205c79043b8e3460124dd938429938b3f0f6 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/journal.sqlite3
+f7ea3956bdc481f9ed2e1fb1a3eb3b1dd89895335308f4bfe4bdd3f68531cd84 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/retry-result.json
+e3858bcea1ee4699a63714706e0ffab5b20efa67ddd9d6ce799f84b507ff461d *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/retry-worker.json
+25133b63577b51e0c3aecc001f970469d887ad9deab3d4dd5ef92e78fb239e77 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/service.json
+2121b3e5f7402e181af0647551250e1694de9b82debc57d1018904dc04cb4ae2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t07/tool-sink.sqlite3
+6fbb2db07a5942a6061d386496f96cc70f7fd0ebc24f16e609e08686157cba18 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/crash-point.marker
+8bbf4938d264edaec6609b7b755e81e789d3b70c740e3f95290d824c3b7c977c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/crash-worker.json
+02e04cfa47ce32d56263732aa2005bb2c8c0a164708babde7b6849ac312f76e9 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/exec-store.sqlite3
+8a156137566062d6512a6a5046f4e5d5fe37994ac79b0875fc5b727aa0e8c39b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/idem.sqlite3
+f270e37d25b4f476772ddc37ab37278927964418a4b733bb14d9a3a6d039e991 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/journal.sqlite3
+161d896a720b39aac5d7cdf4af9e1343f955723408704503a71aaa28fcaade45 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/retry-result.json
+5c09760396e45b49a0aa5939edce59e41c7bc2b7dd91a57e0ad1ad9279b1ac28 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/retry-worker.json
+a513869e98617a93102f2d420c9de3c8480fae3e78dcce3e21b04bc7f3fb953a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/service.json
+065ceb522f763bda3deed11700a283e1178aa9a6ad67e95cba8cb706a4b0123a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t08/tool-sink.sqlite3
+e17524749530b49d91668823acaf1bf084bfb859631eb359394be13652ba6d59 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/crash-point.marker
+10e17dc1165ab3194139bdb1b7a5989591193c5166992c801cde438183a9541b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/crash-worker.json
+0a40b57a0fff535e3015d0a834524fdbe5fec62bd2ffa9c9aa25b8e7d4bf05e5 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/exec-store.sqlite3
+24a91d6c76e2fb2b7a8dba61a60bc5e64c476c37c36d89dd2189fa33c34cf82f *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/idem.sqlite3
+bc79fd19632bd246f30b5dcb705e9a336552661f7ea7c610c269c941bd5a4858 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/journal.sqlite3
+0036bb2434a1cdfe733310822eae1a9dda509d0ef7de38efde2e649dfd811a0a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/retry-result.json
+64b286a4fb8801244ec4c6d592e95b22661a00021c7b5531ec40313be52d0328 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/retry-worker.json
+8f640698ec3cc481c3acf05e8632b9618b15a3c4e218b5ca036407cb22c8fdfd *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/service.json
+c871daf0e8e87c3c22f45d9004b400801c6dd218b029ebe93927af22df18eb8c *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/run-001/work/v2-t09/tool-sink.sqlite3
+b5c26a4cd1870592652bb160a309443fab7c5550f3aa3c4d3624ef209b5fde69 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/special-concurrency/sink.sqlite3
+b71eb8430cc35560fb3e9895b10541621331721a9d2b3b919ec4f8a098c4ef70 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/special-rollback/sink.sqlite3
+dce49a6ce20bfbc9f73c3a5bcae465483c1d3ff7f278cec59255023d97db0760 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/crash-point.marker
+17ecdbccc8430ca52bd1ba8b45bc6e63275da86aedd23aee38940a77302c6bd3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/crash-worker.json
+6e868f61590054f503e579bd1cdf40a8970bdb515147a2520e0b0ac8526f96e8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/exec-store.sqlite3
+797752f144ad1fdf6b7f9cbfbb27f4a1c01fda4d42824184482419656966605b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/idem.sqlite3
+497ae5a8d767a08351e7a997ef8116c1c1b93e4875e2db4e2beaa3c4d8b835a4 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/journal.sqlite3
+f94b4377ee6d5a0b56c35b09aecd21872defbe3c6ce208e4961d7b02abdbbee1 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/retry-result.json
+c5f91e68de96d3cb7f0e392b91d0a3c1e9cb2c2f5c066fc7d8772b08cca2e599 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/retry-worker.json
+91c5cce1dcbe842a4a4397a5737f0c2b159bedacfed049b798d5ab836ad0ccf3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/service.json
+b0cc214459a2449d044df37e8377295e5c5b43356999dcc04e1118124ead51af *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v0-t00/tool-sink.sqlite3
+c9b6cd6ac9ccd377b883da5f1a326bac48cd123dab5f59a7dd6781db07a0c41a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/crash-point.marker
+184769983682a540873703b80746cc1e92edf1dbbfdd1ace00d8ec2b0bb90eb6 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/crash-worker.json
+f191e828e6b974cb9a4ece69d01de097dd016e67052d9465b39512ed539e4b01 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/exec-store.sqlite3
+e79608994bd2e47107360231f814b0a3c7a2d58fecfb595115f312f1b7032f12 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/idem.sqlite3
+6404f47a9747ab53c9c82d460779fd39bd99f24c3e0ff6e0d693df929f1816f8 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/journal.sqlite3
+f578a69813147e5a1b1534a2237035a43265dbf2204f02d7c9c5b9de570fca58 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/retry-result.json
+a18f0d7db0c8c1e732bc8bf371155a9eada719b11b6d75b9af29414c280d4d28 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/retry-worker.json
+683d2f2a0b1bb92fc669072ea97b541f413721c309ba8a3ede975c7591cbd0ea *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/service.json
+a53d838abe2291b35b3e9e75214e77d0db776265adcfd59eaa4f74db324bc49a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v1-t00/tool-sink.sqlite3
+2e8426459158835742b4bc2c1bd3af8d5c10e9ee69f350116f3132a1b0e53eb7 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/crash-point.marker
+2dfc92a3fa309dfbccfb1334258c9648f2517c9111cf10aaf894c62bccc14cbe *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/crash-worker.json
+6067b495c78f7df54be4f4f4856edc71ccea414c015c348c95a4643b2bd071d0 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/exec-store.sqlite3
+f88d2b9e197767192cc20be3de70e0fa0c58a167e709fd46367f59f30974165a *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/idem.sqlite3
+37c22d07cafeee0b059947c2c0ddfbad539f0ad94979ac757f553277807b18ae *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/journal.sqlite3
+d9b8b006fad1d6735414c83381597da394a7ede297439f318bb8f8bcfc15b4c2 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/retry-result.json
+cb386a870fcc22979999fa7c0aac3796863748f427d732f9493335c2a48c0f8b *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/retry-worker.json
+c8bcf2b2d9352e9fac62052a0c561018c237f869c909a20bef2b0cea47522f38 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/service.json
+2153d94560a122f1608108e97c9cc89de6b52fd73a70c8d5199d7847440f6ab3 *D:/Research/online-agent-budget-lab/experiments/e2_3_sink_idempotency/results/smoke/work/v2-t00/tool-sink.sqlite3
+
+### experiments/r2_4_phase2_1_witness_increment
+?? experiments/r2_4_phase2_1_witness_increment/README.md
+?? experiments/r2_4_phase2_1_witness_increment/configs/experiment.yaml
+?? experiments/r2_4_phase2_1_witness_increment/results/experiment_report.md
+?? experiments/r2_4_phase2_1_witness_increment/results/raw_results.jsonl
+?? experiments/r2_4_phase2_1_witness_increment/results/summary.json
+?? experiments/r2_4_phase2_1_witness_increment/scripts/run_experiments.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/__init__.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/dispatch.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/ground_truth.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/models.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/scenarios.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/verifier.py
+?? experiments/r2_4_phase2_1_witness_increment/src/r24p21/witness.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/_base.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/test_dispatch_commitment.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/test_ground_truth_isolation.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/test_t6_cancel.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/test_t6_missing_evidence.py
+?? experiments/r2_4_phase2_1_witness_increment/tests/test_t6_normal.py
+README.md	6522 bytes
+configs/experiment.yaml	3351 bytes
+results/experiment_report.md	4667 bytes
+results/raw_results.jsonl	76260 bytes
+results/summary.json	2637 bytes
+scripts/run_experiments.py	14096 bytes
+src/r24p21/__init__.py	76 bytes
+src/r24p21/dispatch.py	3089 bytes
+src/r24p21/ground_truth.py	857 bytes
+src/r24p21/models.py	12216 bytes
+src/r24p21/scenarios.py	9248 bytes
+src/r24p21/verifier.py	8920 bytes
+src/r24p21/witness.py	7903 bytes
+tests/_base.py	201 bytes
+tests/test_dispatch_commitment.py	7571 bytes
+tests/test_ground_truth_isolation.py	2638 bytes
+tests/test_t6_cancel.py	1327 bytes
+tests/test_t6_missing_evidence.py	2139 bytes
+tests/test_t6_normal.py	1363 bytes
+--- sha256 ---
+8b26e62881a48b93d027a5c3db451a76dfea7e1b2c9679a0aba4e62b9fde2270 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/README.md
+010d65276aab8011be492cac49a60c8a2c7c063f827d76836aab29a3370f1766 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/configs/experiment.yaml
+ae8e1e367ed8629e4a08005568e43d62f145cae4ee33ca7e47dcd55df7444b82 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/results/experiment_report.md
+4ec12c9901fadbecc023d7e40bc00912e42c8319a42dd89a9c4735c0db6ec36c *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/results/raw_results.jsonl
+4b3d55705ceabf6c3458ec3fdcf8e9518fb2b0b6f7f43d45e97deb3f27ef7154 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/results/summary.json
+dbb70b4df1974aaa9e15c541d11c941d224af8f195227341a8b41b33455a913f *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/scripts/run_experiments.py
+cd8b5f6bee0a4e4f21c2909c9d6f15defa60af6aa63b627af22d9160709724b4 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/__init__.py
+65d3abf05efa9a738fce63fc679c5b41514afabd54f962fdf00ec09f7473f44b *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/dispatch.py
+e3c866ffb8e0a52c777ab2f9b4452c1db157383397bfda7225e4c57db71849fe *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/ground_truth.py
+f4cdbc00da179937bfa5d40bbb0273d23b3d89ca53d30b783ffab352add64da8 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/models.py
+f47d3d555ade0a1fd59854bbb1b99eb6bada3f9837932a2cacc8f43d4b4613d7 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/scenarios.py
+cc02269d04e76b4d58579ea815fa53a4598bdd3f271b8e1b5ee40b940a235b1d *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/verifier.py
+345bea5cefb34d4396ac39a8faad0e325a35f85399fd24058c639ba1adaea58e *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/src/r24p21/witness.py
+d6121b3309f2d8e1c23cbb51f6d4ffccc1e6a5322f3b0149f88bf856e2c46337 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/_base.py
+b7108d9e4c2afe422883e8426248a83d281e6d46a2b10805809e6b741cf96ebd *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/test_dispatch_commitment.py
+7c22269e00356a88449f55717fd3e0eabca5ae404809747d3bfef3dbe06f2195 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/test_ground_truth_isolation.py
+829e3451e59e1b3398c3a04bc75ddae2aa92bc2e62e77cb2643a6ca8be6a059a *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/test_t6_cancel.py
+ef4cb7734e5545ce9d28f05c3802f4b5efd84b7240ae4770a111e972445f8582 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/test_t6_missing_evidence.py
+479c9e9af4b9c2776c0b257693056daad10a6fef7e56c75f9ec5b07603fd1972 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_1_witness_increment/tests/test_t6_normal.py
+
+### experiments/r2_4_phase2_2_witness_gated_dispatch
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/README.md
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/configs/experiment.yaml
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/results/experiment_report.md
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/results/raw_results.jsonl
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/results/summary.json
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/scripts/run_experiments.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/__init__.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/dispatch.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/ingress.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/models.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/scenarios.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/verifier.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/witness.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/_base.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_ground_truth_isolation.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_permit_binding.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_backfill.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_bypass.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_fail_closed.py
+?? experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_replay.py
+README.md	3824 bytes
+configs/experiment.yaml	4224 bytes
+results/experiment_report.md	6223 bytes
+results/raw_results.jsonl	205990 bytes
+results/summary.json	4874 bytes
+scripts/run_experiments.py	17315 bytes
+src/r24p22/__init__.py	564 bytes
+src/r24p22/dispatch.py	2622 bytes
+src/r24p22/ingress.py	9412 bytes
+src/r24p22/models.py	12563 bytes
+src/r24p22/scenarios.py	12935 bytes
+src/r24p22/verifier.py	6427 bytes
+src/r24p22/witness.py	10955 bytes
+tests/_base.py	201 bytes
+tests/test_ground_truth_isolation.py	1761 bytes
+tests/test_permit_binding.py	2443 bytes
+tests/test_t7_backfill.py	1045 bytes
+tests/test_t7_bypass.py	1761 bytes
+tests/test_t7_fail_closed.py	1368 bytes
+tests/test_t7_replay.py	1102 bytes
+--- sha256 ---
+af24675a70b4fec8e911dce60a651274f2b894846b131c7eef749988c42f0cc4 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/README.md
+6f7a6d0f0de8f63c3f218aec7d97aad6fcee8c218a605ec70e2d02ee7ab050e0 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/configs/experiment.yaml
+bb654c3829c1a94dce8a1ab2cd4a3f1489dc4d93b56756b23d950ce44a4eca12 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/results/experiment_report.md
+875a6bf2394552a677604f28f9b4b6e17fe5d51896c96a513116d60902acd215 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/results/raw_results.jsonl
+3c3963d6a6d1ca69d69556b8d8221c4270fbf903cd7e8ee6991204ae616bcf78 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/results/summary.json
+562d1de5edf1bedb6dd319a21376cabdbb0637d3db5d408a547653ddc9f7a027 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/scripts/run_experiments.py
+2bec05c313cf8416c1645230cff487595e51063b3eafbbfbb417069f1a4fad19 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/__init__.py
+d58efe8ceda52552d6ed400ed70a2fb6bf194119b0c0719135ac7e3c3edf637c *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/dispatch.py
+716eb59b753e5904b2c6359cbf6b01dc00aacab6863aa99bf0587572be5ded2d *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/ingress.py
+a2ba8caa6a6eccef71eea8de9d88bd67499a08cab157a3101ec4e419268417aa *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/models.py
+fcb782ef899d5385916cd480c634cd5ee0f3f577f8c7e56ce6bfac07e7284561 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/scenarios.py
+b9770bae853fe8a4515fae44a358684dde9b6c918234454201129e4f1efd8a0c *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/verifier.py
+93462a8bb3a10f3e2227a9ea980ef2459b2fb0c4c3c358d8c02cf49c4e5d9710 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/src/r24p22/witness.py
+d6121b3309f2d8e1c23cbb51f6d4ffccc1e6a5322f3b0149f88bf856e2c46337 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/_base.py
+a52b2062be8f16195c290609f483d05096a410589cc10f05723927517256380b *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_ground_truth_isolation.py
+7706b82d29c642031de07b8d0d8974fc690135812e23e4a2c034dcbe3aca2205 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_permit_binding.py
+0cf3648d02032db4ea27e6090d09dff27077cf89c4b2e78e557d187e72a2eb25 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_backfill.py
+018c7c620c9f8f5f379b47430365b147e10a09a69a3fdf1111567ff4189986bf *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_bypass.py
+55f3ba3b9067c83aa614573a784c01e7f5f8bd82fb2675624b87d9da4d5db061 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_fail_closed.py
+bb2e898461628600a087d83bd623236f6c26a60b366378ed95b94de28a79e322 *D:/Research/online-agent-budget-lab/experiments/r2_4_phase2_2_witness_gated_dispatch/tests/test_t7_replay.py

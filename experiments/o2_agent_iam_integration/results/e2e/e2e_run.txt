@@ -1,0 +1,16 @@
+E2E-01 PASS [NONE] {'attempt': 'SUCCEEDED', 'outcome': 'APPLIED', 'mutation_count': 1, 'journal_integrity': 2}
+E2E-02 PASS [Groth16 Verify] {'rejected': True, 'error': 'o2cli gate error: O2_GROTH16_VERIFY_FAILED'}
+E2E-03a PASS [Groth16 Verify] {'rejected': True, 'error': 'o2cli gate error: O2_GROTH16_VERIFY_FAILED'}
+E2E-03b PASS [Legacy field-binding (pre-Groth16)] {'decision': 'REJECT_FIELD_BINDING', 'proof_valid': False, 'detail': 'submitted public inputs differ from IAM-derived expected: expected=PublicInputsView { approval_id: "45666590438698280572508316142688336796674283210405210075086981024629771060449", approval_commit: "70'}
+E2E-04 PASS [Nullifier/Journal recovery] {'decision': 'RECOVERY_ALLOWED', 'status': 'RECOVERED', 'mutation_count_before': 1, 'mutation_count_after': 1, 'consume_count': 2}
+E2E-05 PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli anchor-issue error: approval trust validation failed: ApprovalContext'}
+E2E-06a PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli gate error: AC1_ANCHOR_SIGNATURE_INVALID'}
+E2E-06b PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli anchor-issue error: credential signature validation failed: SignatureLength'}
+E2E-07 PASS [Provider signature] {'rejected': True, 'error': 'provider event signature invalid'}
+E2E-08a PASS [Executor signature] {'rejected': True, 'error': 'ExecutionLinkRecord signature invalid'}
+E2E-08b PASS [ExecutionLinkRecord binding] {'resigned_signature_valid': True, 'nullifier_mismatch': True}
+E2E-09 PASS [Journal] {'rejected': True, 'error': 'Journal RESULT operation binding mismatch'}
+E2E-10 PASS [Provider/Journal recovery] {'status': 'SUCCEEDED', 'mutation_count': 1, 'dispatch_count': 1}
+E2E-11 PASS [Receipt] {'rejected': True, 'error': 'Receipt final RESULT mismatch'}
+E2E-12 PASS [Verifier view] {'payload_fields': ['anchor', 'binding_digest', 'created_at', 'execution_link_tag', 'operation_id', 'proof_hex', 'submitted_public'], 'forbidden_substrings': [], 'forbidden_keys': [], 'payload_bytes': 2649}
+OVERALL=PASS
