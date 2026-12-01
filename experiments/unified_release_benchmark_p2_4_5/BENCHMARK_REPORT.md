@@ -18,7 +18,7 @@ NEXT_PHASE=STOP_FOR_INDEPENDENT_REVIEW
 - 仓库：`D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark`
 - 父提交：`e270f449299e3e1b16b5d759acd3e5695ec6d742`
 - 新分支：`p2-4-5-b-unified-release-benchmark`
-- B worktree：`D:\Research\online-agent-budget-lab-p2-4-5-b-evidence-metadata-fix`
+- B worktree：`D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark`
 
 | 组件 | 固定提交 | 实测 HEAD |
 |---|---|---|

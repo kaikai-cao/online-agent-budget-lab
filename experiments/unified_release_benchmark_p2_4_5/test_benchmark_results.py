@@ -33,6 +33,14 @@ BUILD_PROBE_DRIVER_SOURCE_COMMIT = (
 BUILD_PROBE_DRIVER_SOURCE_SHA256 = (
     "49ae2b333075ea89ec377826fcce9a3c92f529080c16c45d75f764e505acbd84"
 )
+B_MEASUREMENT_WORKTREE = (
+    r"D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark"
+)
+BUILD_PROBE_ACTUAL_INCLUDES = (
+    "Fresh ConstraintSystem allocation and witnessless constraint synthesis "
+    "at the same logical boundary as original circuit_build; five independent "
+    "process-level measurements completed in P2.4.5-B"
+)
 
 
 def load_json(name: str) -> dict:
@@ -162,6 +170,11 @@ def check_records() -> tuple[list[dict], dict]:
         assert record["driver"] == BUILD_PROBE_DRIVER_PATH, record
         assert record["driver_source_commit"] == BUILD_PROBE_DRIVER_SOURCE_COMMIT
         assert record["driver_source_sha256"] == BUILD_PROBE_DRIVER_SOURCE_SHA256
+        assert record["includes"] == BUILD_PROBE_ACTUAL_INCLUDES, record
+        assert "planned" not in record["includes"].lower(), record
+        assert "five independent process-level measurements completed" in (
+            record["includes"]
+        ), record
         assert int(record["timer_stop_unix_ns"]) > int(record["timer_start_unix_ns"])
 
     for i in range(1, 6):
@@ -244,6 +257,8 @@ def check_summary(all_records: list[dict]) -> dict:
             ), (system, metric, key, entry["statistics"][key], value)
 
     text = (EXP / "BENCHMARK_REPORT.md").read_text(encoding="utf-8")
+    assert f"- B worktree：`{B_MEASUREMENT_WORKTREE}`" in text, text
+    assert "p2-4-5-b-evidence-metadata-fix" not in text, text
     matrix = (EXP / "comparability_matrix.csv").read_text(encoding="utf-8")
     summary_text = json.dumps(summary, ensure_ascii=False)
     for forbidden in ("performance_winner", "fastest_system", "best_system"):

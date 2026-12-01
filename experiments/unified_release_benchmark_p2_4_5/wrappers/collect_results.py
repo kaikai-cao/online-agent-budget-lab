@@ -51,6 +51,11 @@ BUILD_PROBE_DRIVER_SOURCE_COMMIT = (
 BUILD_PROBE_DRIVER_SOURCE_SHA256 = (
     "49ae2b333075ea89ec377826fcce9a3c92f529080c16c45d75f764e505acbd84"
 )
+BUILD_PROBE_ACTUAL_INCLUDES = (
+    "Fresh ConstraintSystem allocation and witnessless constraint synthesis "
+    "at the same logical boundary as original circuit_build; five independent "
+    "process-level measurements completed in P2.4.5-B"
+)
 
 
 def load_json(path: Path) -> dict:
@@ -587,6 +592,7 @@ def collect_build_probe() -> list[dict]:
                 "driver": BUILD_PROBE_DRIVER_PATH,
                 "driver_source_commit": BUILD_PROBE_DRIVER_SOURCE_COMMIT,
                 "driver_source_sha256": BUILD_PROBE_DRIVER_SOURCE_SHA256,
+                "includes": BUILD_PROBE_ACTUAL_INCLUDES,
             }
         )
         records.append(record)
@@ -724,7 +730,7 @@ def write_report(
         f"- 仓库：`{env['repository']}`",
         f"- 父提交：`e270f449299e3e1b16b5d759acd3e5695ec6d742`",
         f"- 新分支：`p2-4-5-b-unified-release-benchmark`",
-        f"- B worktree：`{EXP.parents[1]}`",
+        f"- B worktree：`{env['repository']}`",
         "",
         "| 组件 | 固定提交 | 实测 HEAD |",
         "|---|---|---|",
