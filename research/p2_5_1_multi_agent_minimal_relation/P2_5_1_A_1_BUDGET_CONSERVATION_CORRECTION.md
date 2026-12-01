@@ -160,7 +160,7 @@ reclaimable_i = Q_i + F_i，仅当 L_i=0 且边已 EXPIRED/REVOKED
 | `CANCEL_PENDING(c)` | 边仍 PENDING | `Q_c-=a,R_c+=a`；父 `L-=a,F+=a` | 祖先不变 | `CLOSED_RECLAIMED` |
 | `CONSUME(c,x)` | `F_c>=x`，版本当前，operation_id 唯一 | `F_c-=x,C_c+=x,D_c+=x` | 每个祖先 `D+=x,L-=x` | 写唯一消费记录 |
 | `REDELEGATE(c→g,a)` | `F_c>=a` | `F_c-=a,L_c+=a` | 祖先不变 | g=`PENDING` |
-| `FREEZE(c)` | ACTIVE，可信挂起；已 FROZEN 需匹配 freeze event 才幂等跳过 | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`，后代级联冻结 | 祖先 D/L 不变 | `FROZEN/SUSPENDED` |
+| `FREEZE(c)` | ACTIVE，可信挂起；已 FROZEN 不得再执行 ACTIVE→FROZEN，须按 A.1.1.3 §8.4.2 验证冻结事件 | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`，后代级联冻结 | 祖先 D/L 不变 | `FROZEN/SUSPENDED` |
 | `EXPIRE(c)` | `epoch>expiry` | 同 FREEZE | 祖先 D/L 不变 | `EXPIRED` |
 | `REVOKE(c)` | 撤销生效 | 同 FREEZE | 祖先 D/L 不变 | `REVOKED` |
 | `CLOSE_RECLAIM(c→p)` | 付款账户已 FROZEN，`L_c=0,F_c=0,Q_c=A_c-D_c-R_c=r`，接收账户 ACTIVE/FROZEN，边未关闭 | 使用冻结后版本 `Q_c-=r,R_c+=r,status=CLOSED,v_c++` | 接收方先 `L-=r,F+=r`；若原本 FROZEN，同事务 `F-=r,Q+=r`；祖先不变 | `CLOSED_RECLAIMED` |

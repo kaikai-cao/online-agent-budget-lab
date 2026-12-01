@@ -205,7 +205,7 @@ F_v -= x, C_v += x, D_v += x
 | `CANCEL_PENDING(c)` | 边 `PENDING`，无执行记录；账户版本与边版本匹配 | `Q_c-=a,R_c+=a,v_c++`；父 `L_p-=a,F_p+=a,v_p++` | 祖先不变 | 边 `PENDING→CLOSED_RECLAIMED, edge_v++, closed_version=edge_v` | 已 COMMIT、账户/边版本冲突 |
 | `CONSUME(c,x,operation_id)` | `c.status=ACTIVE`，`F_c>=x`，`x<=single_op_cost_cap_c`，`operation_id` 未用，版本当前 | `F_c-=x,C_c+=x,D_c+=x,v_c++` | 每个祖先 `D_a+=x,L_a-=x,v_a++` 且 `L_a>=x` | 边剩余额减少；写入唯一 `ConsumptionRecord` | `REJECT_STATE` 或 `REJECT_BINDING` |
 | `REDELEGATE(c→g,a)` | 等价于 `RESERVE`，父为 `c` | `F_c-=a,L_c+=a`；创建/扩展 `g` | `c` 的祖先不变，因为 `A_c-D_c-R_c` 未变 | 子节点边 `PENDING` | `F_c<a` 或版本冲突 |
-| `FREEZE(c)` | 账户 `ACTIVE`、边 `ACTIVE`，收到可信挂起；若账户已 `FROZEN`，只有匹配 freeze event 且边已 `SUSPENDED` 才幂等跳过 | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`；边 `ACTIVE→SUSPENDED,edge_v++`；若 `L_c>0`，仍不能 `CLOSE_RECLAIM`，必须先递归处理后代 | 祖先 `D/L` 不变 | 账户 `FROZEN`，边 `SUSPENDED` | 账户或边版本冲突、重复冻结无匹配事件、事件 INSERT 失败均整体回滚 |
+| `FREEZE(c)` | 账户 `ACTIVE`、边 `ACTIVE`，收到可信挂起；已 `FROZEN` 请求必须按 §8.4.2 验证已提交冻结事件，不执行 `ACTIVE→FROZEN` UPDATE | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`；边 `ACTIVE→SUSPENDED,edge_v++`；若 `L_c>0`，仍不能 `CLOSE_RECLAIM`，必须先递归处理后代 | 祖先 `D/L` 不变 | 账户 `FROZEN`，边 `SUSPENDED` | 账户或边版本冲突、冻结事件凭据无效、事件 INSERT 失败均整体回滚 |
 | `EXPIRE(c)` | 账户 `ACTIVE`、边 `ACTIVE`，`epoch>expiry_c` 且可信 epoch | 同 `FREEZE`，边目标为 `EXPIRED`；禁止新 `CONSUME`/`REDELEGATE` | 祖先 `D/L` 不变 | 账户 `FROZEN`，边 `EXPIRED` | epoch 不可信或账户/边 CAS 失败 |
 | `REVOKE(c)` | 账户 `ACTIVE`、边 `ACTIVE`，父/凭证/Issuer 撤销生效 | 同 `FREEZE`，边目标为 `REVOKED` | 祖先 `D/L` 不变 | 账户 `FROZEN`，边 `REVOKED` | 撤销未生效或账户/边 CAS 失败 |
 | `CLOSE_RECLAIM(c→p)` | 付款账户 `FROZEN`，`L_c=0,F_c=0,Q_c=A_c-D_c-R_c=r`；边为 `SUSPENDED/EXPIRED/REVOKED`；账户与边版本均匹配；接收账户为 `ACTIVE` 或 `FROZEN` | 使用冻结后账户版本与冻结后边版本：`Q_c-=r,R_c+=r,status=CLOSED,v_c++`；边 `→CLOSED_RECLAIMED,edge_v++,closed_version=edge_v` | 接收账户先 `L_p-=r,F_p+=r,v_p++`；若接收账户原本 `FROZEN`，同事务 `F_p-=r,Q_p+=r,v_p++`，其 `R_p` 不变 | 账户 `CLOSED`，边 `CLOSED_RECLAIMED` | `L_c>0`、`Q_c≠r`、账户/边版本冲突、重复 event_id、事件 INSERT 失败均整体回滚 |
@@ -513,31 +513,36 @@ CREATE TABLE consumption_records (
 
 ```sql
 CREATE TABLE allocation_events (
-  event_id             TEXT PRIMARY KEY,
-  event_type           TEXT NOT NULL, -- ROOT_INIT/RESERVE/COMMIT/CANCEL_PENDING/
-                                      -- CONSUME/REDELEGATE/FREEZE/EXPIRE/REVOKE/
-                                      -- CLOSE_RECLAIM/FREEZE_RECLAIM_INFLOW/REJECT_STALE
-  payload_digest       TEXT NOT NULL, -- SHA256 over canonical immutable payload
-  affected_accounts    TEXT NOT NULL, -- canonical JSON array
-  amount               INTEGER NOT NULL CHECK (amount >= 0),
-  expected_versions    TEXT NOT NULL, -- canonical JSON map
-  new_versions         TEXT NOT NULL,
-  before_commits       TEXT NOT NULL,
-  after_commits        TEXT NOT NULL,
-  consumption_id       TEXT,
-  operation_id         TEXT,
-  credential_commit    TEXT,
-  reason_code          TEXT,
-  epoch                INTEGER NOT NULL,
-  prev_event_digest    TEXT NOT NULL,
-  event_digest         TEXT NOT NULL,
-  ledger_signature     TEXT NOT NULL
+  event_id                TEXT PRIMARY KEY,
+  schema_version          TEXT NOT NULL, -- payload schema, e.g. p2_5_1_a_1_1_3_event_v1
+  canonicalization_version TEXT NOT NULL, -- e.g. v1
+  canonical_payload       BLOB NOT NULL, -- exact UTF-8 bytes of canonical immutable payload
+  event_type              TEXT NOT NULL, -- ROOT_INIT/RESERVE/COMMIT/CANCEL_PENDING/
+                                         -- CONSUME/REDELEGATE/FREEZE/EXPIRE/REVOKE/
+                                         -- CLOSE_RECLAIM/FREEZE_RECLAIM_INFLOW/REJECT_STALE
+  payload_digest          TEXT NOT NULL, -- SHA256 over canonical_payload bytes
+  affected_accounts       TEXT NOT NULL, -- canonical JSON array
+  amount                  INTEGER NOT NULL CHECK (amount >= 0),
+  expected_versions       TEXT NOT NULL, -- canonical JSON map
+  new_versions            TEXT NOT NULL,
+  before_commits          TEXT NOT NULL,
+  after_commits           TEXT NOT NULL,
+  consumption_id          TEXT,
+  operation_id            TEXT,
+  credential_commit       TEXT,
+  reason_code             TEXT,
+  epoch                   INTEGER NOT NULL,
+  prev_event_digest       TEXT NOT NULL,
+  event_digest            TEXT NOT NULL,
+  ledger_signature        TEXT NOT NULL,
+  CHECK (length(canonical_payload) > 0),
+  CHECK (typeof(canonical_payload) = 'blob')
 );
 ```
 
 事件链只提供可重放审计，不提供并发顺序保证；顺序由事务与版本 CAS 决定。
 
-对 `CLOSE_RECLAIM`，现有字段加上 `payload_digest` 已足以无歧义重放和幂等比较，不再增加按方向命名的派生列。约定如下：
+`canonical_payload` 采用持久化方案 A：保存规范化后的完整不可变 payload 原始 UTF-8 字节，不使用 BOM、不附加尾部换行，也不依赖数据库文本排序规则。`payload_digest` 必须能从这些字节独立重算；仅保存 digest 不足以进行逐字段幂等比较。对 `CLOSE_RECLAIM`，不再增加按方向命名的派生列，完整语义由 `canonical_payload` 承载。约定如下：
 
 - `event_type = CLOSE_RECLAIM` 时，`affected_accounts` 的 canonical JSON 数组顺序固定为 `[payer_account, receiver_account]`，即付款账户在前、接收账户在后；
 - `amount = reclaim_event_amount = r`，是这一次回收事件的金额，不等于任何账户的累计 `R`；
@@ -576,15 +581,17 @@ if receiver.before.status == 'FROZEN':
 
 这套约定明确区分了“账户自身回收流出”和“子账户回收流入”，避免把 `R_child` 聚合进 `R_parent`。
 
-### 7.5 canonical event payload 与幂等比较
+### 7.5 canonical event payload 持久化与幂等比较
 
-幂等比较不得只看 `after_commits`。每个事件在写入前先生成 canonical immutable payload：
+幂等比较不得只看 `after_commits`，也不得只保存 digest。本阶段采用持久化方案 A：`allocation_events.canonical_payload` 保存规范化后的完整不可变 payload 原始 UTF-8 字节，事件重放必须从该字段读取业务字段。
 
 ```json
 {
+  "schema_version": "p2_5_1_a_1_1_3_event_v1",
   "canonicalization_version": "v1",
   "event_id": "...",
   "event_type": "FREEZE|EXPIRE|REVOKE|CLOSE_RECLAIM|FREEZE_RECLAIM_INFLOW|...",
+  "freeze_event_id": null,
   "affected_accounts": ["payer_account", "receiver_account"],
   "amount": "100",
   "expected_versions": {"account_id": "5", "edge_id": "2"},
@@ -595,6 +602,8 @@ if receiver.before.status == 'FROZEN':
   "prev_event_digest": "...",
   "edge": {
     "edge_id": "...",
+    "parent_allocation_id": "...",
+    "child_allocation_id": "...",
     "old_status": "ACTIVE",
     "new_status": "SUSPENDED",
     "expected_edge_version": "2",
@@ -605,41 +614,60 @@ if receiver.before.status == 'FROZEN':
 }
 ```
 
+字段分类：
+
+- **不可变业务/链字段**：上例全部字段，包括 `schema_version`、`canonicalization_version`、`freeze_event_id`、`affected_accounts`、`amount`、`expected_versions`、`new_versions`、`before_commits`、`after_commits`、`prev_event_digest`、`edge` 与 `operation_fields`；`prev_event_digest` 是事件创建时固定的链字段，参与 digest；
+- **派生摘要字段**：`payload_digest`、`event_digest`，由持久化 payload 与链字段重算，不作为请求方输入；
+- **签名字段**：`ledger_signature` 签 `event_digest`，不进入 canonical payload；
+- **展示字段**：不进入 canonical payload；
+- **数据库内部字段**：`rowid`、插入时间、排序规则、物理行号，不进入 payload digest 与幂等比较。
+
 canonicalization 规则：
 
-1. 对象键按 Unicode code point 升序排列；JSON 无多余空白，UTF-8 编码；
+1. 对象键按 Unicode code point 升序排列；JSON 无多余空白，UTF-8 编码，无 BOM、无尾部换行；
 2. 数组顺序保留语义。`affected_accounts` 固定为 `[付款账户, 接收账户]`；不得为了 digest 排序，也不得交换后仍视为等价；
-3. 整数统一编码为十进制字符串且无前导零，`0` 写作 `"0"`；负数不允许出现在金额、版本、epoch 字段；
+3. 金额、版本、epoch 等整数统一编码为十进制字符串且无前导零，`0` 写作 `"0"`；负数不允许出现在这些字段；
 4. 缺失字段与显式 `null` 严格区分。必需不可变字段缺失即 `REJECT_IDEMPOTENCY`；可选字段未出现用省略表示，显式 `null` 只在允许为 null 的字段中使用；
-5. `payload_digest = lowerhex(SHA256("p2_5_1_a_1_1_2_event_payload_v1\0" || canonical_json))`；
+5. `payload_digest = lowerhex(SHA256("p2_5_1_a_1_1_2_event_payload_v1\0" || canonical_payload_bytes))`；
 6. `event_digest = lowerhex(SHA256("p2_5_1_a_1_1_2_event_chain_v1\0" || payload_digest || "\0" || prev_event_digest || "\0" || event_id))`；`ledger_signature` 签 `event_digest`；
-7. `prev_event_digest` 参与不可变 payload；`event_digest`、`ledger_signature`、数据库插入顺序、展示用字段不参与 payload digest；
-8. `FREEZE/EXPIRE/REVOKE` 的 `operation_fields` 至少包含冻结金额 `f` 和可信撤销/过期依据；`CLOSE_RECLAIM` 至少包含 `r`、付款/接收账户、账户与边新旧版本、`closed_version`；`FREEZE_RECLAIM_INFLOW` 至少包含 `r` 与接收账户入账版本、冻结流入后版本。
+7. A.1.1.2 已定义的 SHA-256 域分隔保持不变：编码未发现密码学或编码缺陷，因此不修改域分隔字符串以保持兼容；
+8. `canonicalization_version` 与 `schema_version` 必须显式参与 payload。未知版本必须 `REJECT_CANONICALIZATION_VERSION` 或按该历史版本的显式 normalizer 处理，禁止静默转换；若新增 `v2`，必须使用新的域分隔字符串，不得复用 `v1` 域；
+9. `FREEZE/EXPIRE/REVOKE` 的 `operation_fields` 至少含冻结金额 `f` 和可信触发依据；`CLOSE_RECLAIM` 至少含 `r`、`freeze_event_id`、付款/接收账户与边新旧版本、`closed_version`；`FREEZE_RECLAIM_INFLOW` 至少含 `r`、原 `freeze_event_id`、接收账户入账版本和冻结流入后版本。
 
 写入前的幂等预检查：
 
 ```text
 BEGIN IMMEDIATE;
-SELECT event_id, payload_digest, canonical immutable fields, event_digest, ledger_signature
+SELECT event_id, schema_version, canonicalization_version, canonical_payload,
+       payload_digest, event_digest, ledger_signature
 FROM allocation_events WHERE event_id = :event_id;
 
 若不存在：按正常状态机执行账户 CAS、边 CAS、事件 INSERT。
 若存在：
-  计算请求 payload 的 payload_digest；
-  逐字段比较全部 immutable fields；
-  完全相同：COMMIT(no-op)，返回存储的事件结果与事件链摘要；
-  任意不可变字段不同：ROLLBACK + REJECT_IDEMPOTENCY。
+  1. 校验 stored canonical_payload 为合法 UTF-8 且已规范化；
+  2. 由 stored canonical_payload 重算 payload_digest，与 stored payload_digest 比较；
+  3. 由 payload_digest、prev_event_digest、event_id 重算 event_digest，与 stored event_digest 比较；
+  4. 校验 ledger_signature（若验签密钥可用）；
+  5. 将请求 payload 按相同 canonicalization_version 规范化；
+  6. 逐字段比较全部不可变业务字段，且比较规范化字节是否完全相同；
+  7. 完全相同：COMMIT(no-op)，返回原事件结果与事件链摘要；
+  8. 任意不可变字段不同：ROLLBACK + REJECT_IDEMPOTENCY；
+  9. digest 不一致、payload 损坏或无法重建：ROLLBACK + STORAGE_INTEGRITY_ERROR，禁止降级为普通重试。
 ```
 
-`event_id` 主键唯一约束保证并发插入只能成功一个；规范 payload digest 与逐字段比较共同防止“同 ID 不同金额 / 不同版本 / 不同账户顺序”被误判为重试成功。
+`event_id` 主键唯一约束保证并发插入只能成功一个；唯一约束冲突后必须重新读取已落库事件并执行上述完整比较，不得直接当作幂等成功。
 
 | 情况 | 处理 |
 |---|---|
 | `event_id` 不存在 | 正常执行 |
-| 完整 canonical payload 相同 | 返回原事件结果，不重复执行 |
+| 完整 canonical payload 相同且摘要一致 | 返回原事件结果，不重复执行 |
 | 任意不可变字段不同 | `REJECT_IDEMPOTENCY` |
+| payload_digest / event_digest 与持久化 payload 不一致 | `STORAGE_INTEGRITY_ERROR` |
+| canonicalization_version 不兼容 | `REJECT_CANONICALIZATION_VERSION` 或显式历史 normalizer |
 | 边已 `CLOSED_RECLAIMED` | 返回原结果或 `REJECT_STATE`，不得再次入账 |
 | 账户或边版本过期 | 整体回滚，拒绝执行 |
+
+历史事件升级或 `schema_version` 变化时，必须为旧版本提供显式重建映射，并从旧字段重建完整 payload 后重算摘要；无法重建的事件标记为 `PAYLOAD_MIGRATION_REQUIRED`，不得删除不可变字段，也不得静默用新规范覆盖。
 
 ### 7.6 祖先索引
 
@@ -759,7 +787,9 @@ COMMIT;
 
 ### 8.4 冻结—回收—关闭的原子事务模板
 
-只在第一条 UPDATE 补 `status='FROZEN'` 不够；只修账户版本也不够。账户与分配边必须在同一事务中各自 CAS，事件必须携带两者的新旧版本并由 canonical payload 做幂等比较。
+只在第一条 UPDATE 补 `status='FROZEN'` 不够；只修账户版本也不够。账户与分配边必须在同一事务中各自 CAS，事件必须携带两者的新旧版本并由持久化 canonical payload 做幂等比较。
+
+本节先给出 `COMBINED_FREEZE_THEN_CLOSE` 同事务组合路径；随后 §8.4.1 给出 `FREEZE_FIRST_TIME` 独立冻结路径，§8.4.2 给出 `CLOSE_AFTER_COMMITTED_FREEZE` 冻结后独立关闭路径。三条路径必须按名称分别调用，不得把组合路径中的“冻结后直接关闭”误当成独立事务中无需冻结 UPDATE 的路径。
 
 ```sql
 BEGIN IMMEDIATE;
@@ -770,7 +800,8 @@ BEGIN IMMEDIATE;
 --    event_id 存在但任意不可变字段不同：ROLLBACK + REJECT_IDEMPOTENCY。
 --    若 child.status='CLOSED' 或 edge.status='CLOSED_RECLAIMED'：返回原结果或 REJECT_STATE。
 
--- 1. 账户冻结：仅 ACTIVE 路径执行一次；FROZEN 且匹配 freeze event 时跳过。
+-- 1. 账户冻结：COMBINED_FREEZE_THEN_CLOSE 路径专用，仅 ACTIVE -> FROZEN 执行一次。
+--    独立冻结请使用 §8.4.1；独立关闭请使用 §8.4.2，不得在本模板中执行独立关闭分支。
 UPDATE allocation_accounts
 SET F = F - :expected_freeze_amount,
     Q = Q + :expected_freeze_amount,
@@ -783,9 +814,8 @@ WHERE allocation_id = :child
   AND F = :expected_freeze_amount
 RETURNING version AS frozen_child_version, Q AS frozen_q;
 
--- changed == 1；否则 ROLLBACK。
--- 跳过冻结时：frozen_child_version = 当前 version，frozen_q = 当前 Q，
--- 且 frozen_edge_version 必须来自匹配 freeze event 的 new_versions.edge。
+-- changed == 1；否则 ROLLBACK。RETURNING 得到 frozen_child_version 与 frozen_q，
+-- 供本组合事务后续关闭步骤直接使用；不得依赖未执行的 UPDATE 返回旧版本。
 
 -- 1b. 边冻结：与账户冻结同事务，目标状态由 FREEZE/EXPIRE/REVOKE 决定。
 UPDATE allocation_edges
@@ -884,6 +914,215 @@ COMMIT;
 9. 若接收账户原本 `FROZEN`，它向更上层回收必须使用 `FREEZE_RECLAIM_INFLOW` 后的版本。
 
 若回收来自 `PENDING`，可直接以 `r=amount` 进入关闭路径；若来自已消费账户，`r=A_child-D_child-R_child` 且要求 `L_child=0`。从 `F` 扣减时必须写 `AND F >= :amount`；从 `Q` 回收时必须写 `AND Q = :r`。所有 UPDATE 均检查 `changed == 1`。
+
+#### 8.4.1 FREEZE_FIRST_TIME：独立首次冻结路径
+
+适用状态：账户 `ACTIVE`、边 `ACTIVE`。本事务只冻结，不执行 `CLOSE_RECLAIM`。
+
+```sql
+BEGIN IMMEDIATE;
+
+-- 0. 对 :freeze_event_id 执行 §7.5 的 canonical payload 幂等预检查。
+
+-- 1. 账户冻结 CAS。
+--    原状态 ACTIVE；目标状态 FROZEN；expected version=:expected_child_version；
+--    新 version=:expected_child_version+1；changed 必须为 1。
+UPDATE allocation_accounts
+SET F = F - :f,
+    Q = Q + :f,
+    version = version + 1,
+    status = 'FROZEN',
+    state_commit = :new_frozen_commit
+WHERE allocation_id = :child
+  AND version = :expected_child_version
+  AND status = 'ACTIVE'
+  AND F = :f
+RETURNING version AS frozen_child_version, Q AS frozen_q;
+
+-- 2. 边冻结 CAS。
+--    原状态 ACTIVE；目标状态 SUSPENDED/EXPIRED/REVOKED；
+--    expected version=:expected_edge_version；新 version=:expected_edge_version+1；changed 必须为 1。
+UPDATE allocation_edges
+SET status = :target_frozen_edge_status, -- SUSPENDED / EXPIRED / REVOKED
+    version = version + 1
+WHERE edge_id = :edge_id
+  AND child_allocation_id = :child
+  AND parent_allocation_id = :parent
+  AND version = :expected_edge_version
+  AND status = 'ACTIVE'
+  AND :target_frozen_edge_status IN ('SUSPENDED', 'EXPIRED', 'REVOKED')
+RETURNING version AS frozen_edge_version;
+
+-- 3. 冻结事件 INSERT。canonical_payload 必须包含冻结后 account/edge 版本。
+--    new_versions[child] = frozen_child_version；
+--    edge.new_edge_version = frozen_edge_version；
+--    edge.parent/child_allocation_id 必须与本事务绑定一致。
+INSERT INTO allocation_events (
+  event_id, schema_version, canonicalization_version, canonical_payload,
+  event_type, payload_digest, affected_accounts, amount,
+  expected_versions, new_versions, before_commits, after_commits,
+  epoch, prev_event_digest, event_digest, ledger_signature
+) VALUES (
+  :freeze_event_id, :schema_version, :canonicalization_version, :freeze_canonical_payload_blob,
+  :freeze_event_type, :freeze_payload_digest, :affected_accounts, :f,
+  :expected_versions_json, :new_versions_json, :before_commits_json, :after_commits_json,
+  :epoch, :prev_event_digest, :freeze_event_digest, :freeze_ledger_signature
+);
+
+-- 两条 UPDATE 与事件 INSERT 的 changed/约束全部成功才 COMMIT；任一失败 ROLLBACK。
+COMMIT;
+```
+
+#### 8.4.2 CLOSE_AFTER_COMMITTED_FREEZE：冻结后独立关闭路径
+
+适用状态：账户 `FROZEN`、边 `SUSPENDED/EXPIRED/REVOKED`。冻结已经由独立的 `FREEZE_FIRST_TIME` 事务提交；本事务绝不执行 `ACTIVE→FROZEN` 或 `ACTIVE→SUSPENDED/EXPIRED/REVOKED` UPDATE。
+
+**冻结凭据验证**
+
+```sql
+BEGIN IMMEDIATE;
+
+SELECT schema_version, canonicalization_version, canonical_payload,
+       payload_digest, event_digest, ledger_signature
+FROM allocation_events
+WHERE event_id = :freeze_event_id;
+```
+
+必须逐项验证：
+
+1. 事件存在且 `event_type IN ('FREEZE','EXPIRE','REVOKE')`；
+2. `canonical_payload` 为合法 UTF-8 且符合其 `canonicalization_version` 的规范化格式；
+3. 从 `canonical_payload` 重算 `payload_digest`，与存储值一致；
+4. 从 `payload_digest`、`prev_event_digest`、`event_id` 重算 `event_digest`，与存储值一致；验签密钥可用时验证 `ledger_signature`；
+5. `affected_accounts[0] = :child`；
+6. `edge.edge_id = :edge_id`、`edge.parent_allocation_id = :parent`、`edge.child_allocation_id = :child`；
+7. `edge.new_status IN ('SUSPENDED','EXPIRED','REVOKED')`；
+8. `edge.new_edge_version` 等于当前边 `version`，且 `closed_version IS NULL`；
+9. `new_versions[child]` 等于冻结事件写入时的 account version。
+
+任一步失败：`ROLLBACK + REJECT_FREEZE_CREDENTIAL`。
+
+**冻结后账户版本处理**
+
+冻结事件中的 `new_versions[child]` 不假定永远等于关闭时账户版本。冻结后状态机只允许一种合法续接：
+
+```text
+FREEZE_RECLAIM_INFLOW
+  前提：账户已 FROZEN，事件 operation_fields.freeze_event_id = :freeze_event_id
+  效果：账户 F-=r, Q+=r, version+=1，status 保持 FROZEN，边状态与边版本不变
+  约束：每次续接必须追加 canonical payload、payload_digest、event_digest 均有效的事件
+```
+
+其他更新——`CONSUME`、`RESERVE`、`REDELEGATE`、`CANCEL_PENDING`、第二次 `FREEZE/EXPIRE/REVOKE`、无事件版本推进、直接改写 `state_commit`——均使原冻结凭据失效，关闭必须拒绝。
+
+账户版本选择规则：
+
+```text
+freeze_account_version = freeze_payload.new_versions[child]
+current_account_version = allocation_accounts.version（当前行）
+
+若 current_account_version == freeze_account_version：
+    closing_account_version = freeze_account_version
+否则：
+    必须存在从 freeze_account_version+1 到 current_account_version 的连续
+    FREEZE_RECLAIM_INFLOW 事件链；每条均引用同一 :freeze_event_id、
+    绑定同一 child、摘要有效、account version 恰好 +1、edge version 不变；
+    全部成立则 closing_account_version = current_account_version，
+    否则 ROLLBACK + REJECT_STALE_FREEZE_CREDENTIAL。
+```
+
+对应的续接链检查伪 SQL：
+
+```sql
+SELECT event_id, canonical_payload, payload_digest, event_digest
+FROM allocation_events
+WHERE event_type = 'FREEZE_RECLAIM_INFLOW'
+  AND json_extract(canonical_payload, '$.operation_fields.freeze_event_id') = :freeze_event_id
+  AND json_extract(canonical_payload, '$.affected_accounts[0]') = :child
+ORDER BY CAST(json_extract(canonical_payload, '$.new_versions.account_id') AS INTEGER);
+```
+
+检查结果必须形成从 `freeze_account_version+1` 到 `current_account_version` 的无缺口序列，且每条事件的 `edge.new_edge_version` 都等于 `freeze_payload.edge.new_edge_version`。
+
+**关闭事务**
+
+```sql
+-- 1. 付款账户关闭 CAS。
+--    原状态 FROZEN；目标状态 CLOSED；expected version=:closing_account_version；
+--    新 version=:closing_account_version+1；changed 必须为 1。
+UPDATE allocation_accounts
+SET Q = Q - :r,
+    R = R + :r,
+    version = version + 1,
+    status = 'CLOSED',
+    state_commit = :new_child_closed_commit
+WHERE allocation_id = :child
+  AND version = :closing_account_version
+  AND status = 'FROZEN'
+  AND L = 0
+  AND F = 0
+  AND Q = :r
+  AND A - D - R = :r;
+
+-- 2. 接收账户入账 CAS。原状态 ACTIVE/FROZEN；目标状态保持；
+--    expected version=:expected_parent_version；新 version=+1；changed 必须为 1。
+UPDATE allocation_accounts
+SET L = L - :r,
+    F = F + :r,
+    version = version + 1,
+    state_commit = :new_parent_credit_commit
+WHERE allocation_id = :parent
+  AND version = :expected_parent_version
+  AND status IN ('ACTIVE', 'FROZEN')
+  AND L >= :r
+RETURNING version AS parent_credit_version, status AS parent_status;
+
+-- 2b. FROZEN 接收方：同事务 F->Q；expected version=:parent_credit_version；changed 必须为 1。
+UPDATE allocation_accounts
+SET F = F - :r,
+    Q = Q + :r,
+    version = version + 1,
+    state_commit = :new_parent_refrozen_commit
+WHERE allocation_id = :parent
+  AND version = :parent_credit_version
+  AND status = 'FROZEN'
+  AND F = :r;
+
+-- 3. 边关闭 CAS。原状态 SUSPENDED/EXPIRED/REVOKED；目标 CLOSED_RECLAIMED；
+--    expected version=freeze_payload.edge.new_edge_version；新 version=+1；changed 必须为 1。
+UPDATE allocation_edges
+SET status = 'CLOSED_RECLAIMED',
+    version = version + 1,
+    closed_version = version + 1,
+    closed_epoch = :epoch
+WHERE edge_id = :edge_id
+  AND child_allocation_id = :child
+  AND parent_allocation_id = :parent
+  AND version = :frozen_edge_version
+  AND status IN ('SUSPENDED', 'EXPIRED', 'REVOKED')
+  AND closed_version IS NULL
+RETURNING version AS closed_edge_version, closed_version AS returned_closed_version;
+
+-- 4. 关闭事件 INSERT。canonical_payload 必须含 freeze_event_id、
+--    本次关闭使用的 account/edge 新旧版本与 closed_version。
+INSERT INTO allocation_events (
+  event_id, schema_version, canonicalization_version, canonical_payload,
+  event_type, payload_digest, affected_accounts, amount,
+  expected_versions, new_versions, before_commits, after_commits,
+  epoch, prev_event_digest, event_digest, ledger_signature
+) VALUES (
+  :close_event_id, :schema_version, :canonicalization_version, :close_canonical_payload_blob,
+  'CLOSE_RECLAIM', :close_payload_digest, :affected_accounts, :r,
+  :close_expected_versions_json, :close_new_versions_json,
+  :close_before_commits_json, :close_after_commits_json,
+  :epoch, :close_prev_event_digest, :close_event_digest, :close_ledger_signature
+);
+
+-- 所有 changed == 1、摘要校验与唯一约束成功才 COMMIT；任一失败 ROLLBACK。
+COMMIT;
+```
+
+旧冻结事件不能重放关闭另一个版本：边版本绑定冻结事件、账户版本必须匹配或具备连续续接链、`freeze_event_id` 写入关闭事件、`edge.closed_version IS NULL` 与账户 `FROZEN` 状态共同构成防线。冻结事件缺失、摘要不匹配、对象绑定不匹配、版本不匹配或状态不允许时，一律拒绝关闭并整体回滚。
 
 ### 8.5 事务通用门禁
 

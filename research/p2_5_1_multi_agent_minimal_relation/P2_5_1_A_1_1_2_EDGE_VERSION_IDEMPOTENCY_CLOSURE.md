@@ -19,6 +19,8 @@
 
 预算模型、`R_i` 定义、`A/C/D/L/Q/F/R` 字段语义、身份、父签名、Issuer、PoP、Scope、DelegationState、O2、证明系统、Executor、Journal、Receipt 一律不变。
 
+后续 A.1.1.3 独立审查进一步收紧：`BUDGET_ALLOCATION_AND_CONCURRENCY.md` §8.4 的组合模板只适用于同事务 `COMBINED_FREEZE_THEN_CLOSE`；已经提交的 `FREEZE/EXPIRE/REVOKE` 必须通过独立的 `CLOSE_AFTER_COMMITTED_FREEZE` 路径关闭，详细 SQL、冻结凭据验证与 canonical payload 持久化见 A.1.1.3 报告。本报告其余结论不变。
+
 ---
 
 ## 0. 结论摘要

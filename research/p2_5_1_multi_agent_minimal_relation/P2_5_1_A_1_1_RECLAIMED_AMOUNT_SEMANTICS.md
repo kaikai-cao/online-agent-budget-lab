@@ -330,9 +330,9 @@ D:    40 = D10 + R30
 
 ## 5. 事件与账本语义
 
-### 5.1 无需新增数据库列
+### 5.1 不新增按方向命名的派生列
 
-A.1 现有 `allocation_events` 已足以无歧义重放：
+A.1.1 阶段确认回收语义可由以下字段重放：
 
 - `event_type = CLOSE_RECLAIM`；
 - `affected_accounts` 固定为 `[payer_account, receiver_account]`；
@@ -341,7 +341,7 @@ A.1 现有 `allocation_events` 已足以无歧义重放：
 - `event_id` 是回收幂等键；
 - `prev_event_digest` / `event_digest` 维护事件链。
 
-因此本阶段不新增 `account_reclaimed_outflow`、`child_reclaim_inflow` 等数据库列；它们是重放推导量，而不是独立存储字段。
+因此不新增 `account_reclaimed_outflow`、`child_reclaim_inflow` 等按方向命名的派生列；它们是重放推导量，而不是独立存储字段。A.1.1.3 进一步要求持久化完整 `canonical_payload` 并新增 `schema_version` / `canonicalization_version`，以支持逐字段幂等比较；这不改变本节的回收语义。
 
 ### 5.2 三个金额口径
 
@@ -387,7 +387,7 @@ if receiver.before.status == 'FROZEN':
 
 - 同一 `event_id` 只能成功一次；
 - `allocation_edges.status = CLOSED_RECLAIMED` 后不得再次发起该边的回收；
-- 已 `FROZEN` 账户重复冻结只有在存在匹配 freeze event 时是 no-op，否则拒绝，不重复执行 `F→Q`；
+- 已 `FROZEN` 账户不得再次执行 `F→Q`；重复冻结请求必须按 A.1.1.3 §8.4.2 验证已提交冻结事件，凭据无效则拒绝，不产生重复回收；
 - `CLOSE_RECLAIM` 必须使用冻结后版本 `v+1`；冻结前版本不能驱动关闭；
 - 若接收账户原本 `FROZEN`，它向更上层回收必须使用 `FREEZE_RECLAIM_INFLOW` 后的版本，而不是父账户入账后的中间版本；
 - 版本 CAS 防止旧快照重复提交；

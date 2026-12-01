@@ -108,7 +108,7 @@ RETURNING version AS frozen_child_version, Q AS frozen_q;
 
 - `changed == 1`；
 - `frozen_child_version` 与 `frozen_q` 由 `RETURNING` 取得，不由应用层猜测；
-- 已 `FROZEN` 账户重复冻结只有在存在匹配 freeze event 且 `after_commits` 一致时才 no-op；无匹配事件则 `REJECT_STATE`；
+- 已 `FROZEN` 账户不得再次执行 `ACTIVE→FROZEN` UPDATE；重复冻结请求必须按 A.1.1.3 §8.4.2 验证已提交冻结事件的 canonical payload、摘要、对象绑定与版本绑定，凭据无效则 `REJECT_STATE`；
 - 冻结后禁止新的 `CONSUME` 与 `REDELEGATE`；
 - 若 `L_child>0`，账户虽为 `FROZEN` 但不能进入 `CLOSE_RECLAIM`，必须先递归处理后代。
 
