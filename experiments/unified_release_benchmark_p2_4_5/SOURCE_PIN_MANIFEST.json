@@ -1,0 +1,852 @@
+{
+  "schema": "P2_4_5_A_SOURCE_PIN_MANIFEST_V1",
+  "phase": "P2.4.5-A",
+  "baseline_commit": "e7dea9f805cb5e8033eca881f6bb38664529f8a1",
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "scope": "SOURCE_AUDIT_AND_PROTOCOL_DESIGN_ONLY_NO_FORMAL_BENCHMARK",
+  "read_method": "git show <commit>:<path>; no default-branch content is used",
+  "systems": {
+    "groth16": {
+      "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+      "crate_path": "experiments/agent_iam_zkp_ac1_perf/",
+      "historical_profile": "dev",
+      "historical_command": "cargo run --bin perf_benchmark (no --release)",
+      "required_unified_profile": "release",
+      "cargo_lock_present": true,
+      "pinned_files": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/.gitignore",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 9,
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/Cargo.lock",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 20679,
+          "sha256": "c3a6152ce04506bd14cd6c8522066067c58590b0c1ec5501db22a054fe2224b5",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/Cargo.toml",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 445,
+          "sha256": "f3771a5f0e37f75f8896587d5bcca3c76dc99873d2c38bd735876181950a33ff",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/OPTIMIZATION_CANDIDATES.md",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 1682,
+          "sha256": "01676b8caf682f38184276972788bb2436a388a3752c6b7409a4ec2442b18cd6",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/P2_3_2_2_B_REPORT.md",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 8105,
+          "sha256": "964c9ba1d40c03bd56d98b726395a64315cbcfe615c90c219dc41ee7cc186d16",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/SHA256SUMS.txt",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 3308,
+          "sha256": "7f10ae7e014454510df83ee996f377dc7b2004ef910743620f0268cb5a121eeb",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark.csv",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 1593,
+          "sha256": "a61dcbba543ab3be70bc60a6f538f16600f2a57a9e43d5581c5ff6033414aa05",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark_run.txt",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 808,
+          "sha256": "51f9404291612576f023fa10015e856033b6c40c0f13d97199f6b75fa6cc3461",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark_summary.csv",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 436,
+          "sha256": "6a726a8ac2207bbbe8ea1da746cd0cebcafbcb4febcd54ead0622c80b665c027",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/constraint_profile.csv",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 348,
+          "sha256": "4a5e10fdad08dfe9d3b6c2fa52c66110a8049bb985a2367f6ecf0284d7339099",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/cross_key.csv",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 145,
+          "sha256": "f4cf6fa6641d27a3fd434d6353fda48903c97bab58c69910659a8e8234bdf128",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-identity-direct-v1-params.json",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 401,
+          "sha256": "e1e571beeba3358b933a9eb9cfd9dafdb1cfeb7189097bb1e5c2c7ce99ba16d0",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-identity-direct-v1-pk.bin",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 2819664,
+          "sha256": "e8b3d66c0573df06c685241022d3125cc5f666afd8b5b1d1bf372582b3112d85",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-identity-direct-v1-vk.bin",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 632,
+          "sha256": "195216dbbfbc1a90d89f2d5647851e0538e7f21b5d892a0043af8a994bca43cd",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-policy-poly-v1-params.json",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 389,
+          "sha256": "2ee9733677cee199d6d8b15396c9f5d9aa1d7a9dc1e40ec8b74ea5823107cf8c",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-policy-poly-v1-pk.bin",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 2913504,
+          "sha256": "72a2bdc0992e0b3d9ccf908443e83fc3fdf0ee29ead1537ab8740eaf50fab3b1",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/p2-3-2-2-b-ac1-policy-poly-v1-vk.bin",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 632,
+          "sha256": "f92d39e8dd7ef50af217c00c9918fc6d8a62ef852ee7b7c218789677b299fe24",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/test_output.txt",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 7819,
+          "sha256": "c85f9d2d9ee2b2cd8e75f74d975d69ca65fe48d38f6d4ffdff4f95a492091337",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/bench.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 1591,
+          "sha256": "c0cd3e7aaff86c7f4b29cf76939b08461be06fb44cfb5917c7c75fbb8e8be81f",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/bin/perf_benchmark.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 16299,
+          "sha256": "e7596cbdcf78d1a0dd19a57a597b073663ec07a349434a77f657ee771086b9bf",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/lib.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 360,
+          "sha256": "50026cf87dd30636914b8baf7259cc4cca6501f18f0d071982e4146889424dfb",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 13001,
+          "sha256": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_policy_poly.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 11304,
+          "sha256": "5f35acfef66a82b98290db59243151738a50e45de9d1a07616fb9b888887dea7",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/profiling.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 14527,
+          "sha256": "e3b24f0040d65173a6169a126bb7a814424df29a04bfe2d6704e4f8003359803",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/tests/randomization.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 3136,
+          "sha256": "343a6d759c1ff303598e000fd561e0748c6d933039a513c3914fa6da32fe907f",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/tests/security_regression.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 8717,
+          "sha256": "82a95fd222abe55c9d4fa85519a23f5efd96ebdd61cf5599c085f687ddcf4034",
+          "role": "crate_tracked_file"
+        }
+      ],
+      "git_dependencies": [],
+      "registry_pins": [
+        {
+          "name": "ark-groth16",
+          "version": "0.5.0",
+          "checksum": "88f1d0f3a534bb54188b8dcc104307db6c56cdae574ddc3212aec0625740fc7e"
+        }
+      ],
+      "benchmark_drivers": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/bin/perf_benchmark.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 16299,
+          "sha256": "e7596cbdcf78d1a0dd19a57a597b073663ec07a349434a77f657ee771086b9bf",
+          "role": "groth16_perf_driver"
+        }
+      ],
+      "setup_driver": {
+        "path": "experiments/agent_iam_zkp_ac1_b1_1/src/bin/setup_benchmark.rs",
+        "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+        "bytes": 4735,
+        "sha256": "1ade1364c322476247f79b5133b301bdef64f1f678e18e4b6e65c3fbe4d65329",
+        "role": "groth16_b11_independent_setup_driver"
+      },
+      "setup_driver_commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+      "setup_driver_crate_files": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/.gitignore",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 9,
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/Cargo.lock",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 20892,
+          "sha256": "b6ed0983dfec4484af3cacbafe795ed7e6dad00be050bcafaa83368d55362140",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/Cargo.toml",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 358,
+          "sha256": "ba9ff6ae047fd075d89b17bd60e2608cc46f034874ed3b13a05ca516a04a016f",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/P2_3_2_2_B1_1_REPORT.md",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 5064,
+          "sha256": "b1f49395c0acb07b5fd1fcdc7fb82f86d5350013d133897ffb3df21b9de6a89d",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/SHA256SUMS.txt",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 1746,
+          "sha256": "a90c1920b6c947ce34949593b2182dd55f90ec8e115487d0a9fb5d6708a29e1b",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_benchmark.csv",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 762,
+          "sha256": "fbf92aa9c7c2c139f754c77d5d218885b874dda8cf99ede145d7ab8185b5ed22",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_benchmark_run.txt",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 531,
+          "sha256": "1e3fe897460181aadca47c3729ace4f6d08ecd2873d3558197bd95c4475e3416",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_stats.csv",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 555,
+          "sha256": "ea064f3a631ef53402749f6ddc1f394b19f1668ebb4965f1aef7a6aca2a365b2",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_stats_run.txt",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 523,
+          "sha256": "66dd9cba5301fb65344a61da0e538de1135c4fcc767ac35e28226b4c3f682766",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/test_output.txt",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 1785,
+          "sha256": "944b86be3144e34879dc684490c2ff45aebb120cadc91db0da40bdc9e634646b",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/src/bin/setup_benchmark.rs",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 4735,
+          "sha256": "1ade1364c322476247f79b5133b301bdef64f1f678e18e4b6e65c3fbe4d65329",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/src/bin/setup_stats.rs",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 1569,
+          "sha256": "b079724210e6619895571be0132f0fcef0cf99de964a8d6ef233521dc6b9e897",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/src/lib.rs",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 15,
+          "sha256": "c6a8ccf92e32baca55c3fe51a315b4dc23375cebf66e7a9ae77b38bd43428d53",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/src/stats.rs",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 3036,
+          "sha256": "c2d7a2000f6636a024c0c48c7d2aaaa33908ca0cf4ed3d848b252ad7ccc313c8",
+          "role": "groth16_b11_setup_crate_file"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/tests/stats_consistency.rs",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 3224,
+          "sha256": "af8ec03eeef2ee618c47fc1ec9cc309e510d91044c07135f1c34c5444b89c710",
+          "role": "groth16_b11_setup_crate_file"
+        }
+      ],
+      "vector_sources": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_witness.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 5726,
+          "sha256": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_public_inputs.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 1094,
+          "sha256": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 13001,
+          "sha256": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp/src/relation.rs",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 6882,
+          "sha256": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9",
+          "role": "shared_vector_or_public_input_source"
+        }
+      ],
+      "environment_evidence": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/P2_3_2_2_B_REPORT.md",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 8105,
+          "sha256": "964c9ba1d40c03bd56d98b726395a64315cbcfe615c90c219dc41ee7cc186d16",
+          "role": "historical_report"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/results/perf/benchmark_run.txt",
+          "commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+          "bytes": 808,
+          "sha256": "51f9404291612576f023fa10015e856033b6c40c0f13d97199f6b75fa6cc3461",
+          "role": "historical_run_log"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/P2_3_2_2_B1_1_REPORT.md",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 5064,
+          "sha256": "b1f49395c0acb07b5fd1fcdc7fb82f86d5350013d133897ffb3df21b9de6a89d",
+          "role": "setup_report"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_b1_1/results/b1_1/setup_benchmark_run.txt",
+          "commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+          "bytes": 531,
+          "sha256": "1e3fe897460181aadca47c3729ace4f6d08ecd2873d3558197bd95c4475e3416",
+          "role": "setup_run_log"
+        }
+      ]
+    },
+    "plonk": {
+      "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+      "crate_path": "experiments/plonk_o2_relation/",
+      "historical_profile": "release",
+      "historical_command": "cargo test --offline --release ...; cargo run --offline --release --bin plonk_o2_measure",
+      "required_unified_profile": "release",
+      "cargo_lock_present": true,
+      "pinned_files": [
+        {
+          "path": "experiments/plonk_o2_relation/.gitignore",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 9,
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/Cargo.lock",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 30246,
+          "sha256": "82cb7931298241fe6e5b67fa73a6ac57c0ffd73877f454bb6527a9fa209991d0",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/Cargo.toml",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 691,
+          "sha256": "e31c2f2a1831adff61185b1ffd7ae9e9c9245611409b05e7bd374b3419c74b02",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/BACKEND_FEASIBILITY.md",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 4476,
+          "sha256": "8cc3a0716cc08623e27841400a5c46ee3909dbe9819b8e4e585167bd25973e93",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/P2_4_2_REPORT.md",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 12463,
+          "sha256": "ecdbff2056a6668cbe4603a959ed06902603ae147cb2ad3e425bd07e38d0a2d5",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/SHA256SUMS.txt",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 1850,
+          "sha256": "38c8941a6a9eb8237dce7b94e0e6d425446d89cd17b0b5e90de20e5ad94e9aa6",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/build_times_raw.csv",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 83,
+          "sha256": "b9f6800dc5e8ed60dd6eb9d3105bc6138abccc3754ca02ea96cbca1fb49b2948",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/environment.json",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 644,
+          "sha256": "07c98d19c37faef5f53f8ba326d154201ea97dc6f93880ab235a4920df08d971",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/performance_raw.json",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 4888,
+          "sha256": "8f41133c89257fce92a07d50f3b44b737f8764dc8c8dd8a086a5b19fdd64f426",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/performance_summary.csv",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 1281,
+          "sha256": "7b330d7dc67e92fcccebae191064f86888a01701455eecc943b3600f13589796",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/performance_summary.json",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 3719,
+          "sha256": "70a0903e09302d12400963ba0369c9f4c2a5bcd2eb4632b10c2b9e251f45da8d",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/summarize_performance.py",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 4013,
+          "sha256": "5275be80681de3af947dc34cd9d6f71355b6e246f27d287a8cf60a50ae979b61",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/test_output.txt",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 1523,
+          "sha256": "9dc899659e2c56386a67fea59dd06498717ae96dde45f394f33ac02cf92bc663",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/src/bin/plonk_o2_measure.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 6139,
+          "sha256": "86dfd59f474e722d5d0d30ac0b87d66ee729cfcf900155b2192a6ddad48bbbb8",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/src/lib.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 10158,
+          "sha256": "a6fffe778f16cbe95de489ffaacd791ac2138bcec9f052a9041e2ead07751bf4",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/tests/o2_equivalence.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 9139,
+          "sha256": "f3ab4d5971bf07a267efadca49e1dfa2b0b30a4d5e638b32ce215df60202ec19",
+          "role": "crate_tracked_file"
+        }
+      ],
+      "git_dependencies": [
+        {
+          "name": "plonk",
+          "url": "https://github.com/catmcgee/rust-plonk.git",
+          "rev": "b4a219942e904b56d617b42720f19a3adf48f943",
+          "lock_entry": "git+https://github.com/catmcgee/rust-plonk.git?rev=b4a219942e904b56d617b42720f19a3adf48f943#b4a219942e904b56d617b42720f19a3adf48f943"
+        }
+      ],
+      "registry_pins": [],
+      "benchmark_drivers": [
+        {
+          "path": "experiments/plonk_o2_relation/src/bin/plonk_o2_measure.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 6139,
+          "sha256": "86dfd59f474e722d5d0d30ac0b87d66ee729cfcf900155b2192a6ddad48bbbb8",
+          "role": "plonk_perf_driver"
+        }
+      ],
+      "setup_driver": null,
+      "setup_driver_commit": null,
+      "setup_driver_crate_files": [],
+      "vector_sources": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_witness.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 5726,
+          "sha256": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_public_inputs.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 1094,
+          "sha256": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 13001,
+          "sha256": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp/src/relation.rs",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 6882,
+          "sha256": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9",
+          "role": "shared_vector_or_public_input_source"
+        }
+      ],
+      "environment_evidence": [
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/P2_4_2_REPORT.md",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 12463,
+          "sha256": "ecdbff2056a6668cbe4603a959ed06902603ae147cb2ad3e425bd07e38d0a2d5",
+          "role": "historical_report"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/environment.json",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 644,
+          "sha256": "07c98d19c37faef5f53f8ba326d154201ea97dc6f93880ab235a4920df08d971",
+          "role": "historical_environment"
+        },
+        {
+          "path": "experiments/plonk_o2_relation/results/plonk/performance_raw.json",
+          "commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+          "bytes": 4888,
+          "sha256": "8f41133c89257fce92a07d50f3b44b737f8764dc8c8dd8a086a5b19fdd64f426",
+          "role": "historical_raw_data"
+        }
+      ]
+    },
+    "halo2": {
+      "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+      "crate_path": "experiments/halo2_o2_relation/",
+      "historical_profile": "release",
+      "historical_command": "cargo build --release --bin halo2_o2_measure --offline; run halo2_o2_measure <output.json>",
+      "required_unified_profile": "release",
+      "cargo_lock_present": true,
+      "pinned_files": [
+        {
+          "path": "experiments/halo2_o2_relation/.gitignore",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 9,
+          "sha256": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/Cargo.lock",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 38271,
+          "sha256": "37c86b3c91fc6f41fa4ab77e8ab190d4822c0a879a2f387795061a2acae67741",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/Cargo.toml",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1191,
+          "sha256": "d2223c91ba1b79d8901cf5b3bfb84d12814556c19f9199528015782a31a47db1",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/BACKEND_FEASIBILITY.md",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 3555,
+          "sha256": "e63ca2faf9da067927f854a605a0b476779c92b7159358acc3b8a8f808c37c88",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/HALO2_BACKEND_CLASSIFICATION.md",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1845,
+          "sha256": "08797260f215782c943691ff78df29a5bbb39bf901b345182bb968b9398a2823",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/P2_4_3_REPORT.md",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 6737,
+          "sha256": "8b0fcb1b3087ba40bb9c599bf37d32ec546395ab8e362bb33cb94b5b256c2950",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/SHA256SUMS.txt",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1987,
+          "sha256": "c90f5fe6b1ffacd4632cf91e745d23c80a243a1ee7da056a41134a03088a1b24",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/environment.json",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 2077,
+          "sha256": "4c1b3b8c679b6afbf401546ec2a2a73ce9216d850a4d5a5f534d5525a110336d",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/performance_raw.json",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1857,
+          "sha256": "eef214eec1792307cb6a31ad06b11fc918e177fabfffd694f0f67a3f0b7088f5",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/performance_summary.csv",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1652,
+          "sha256": "173535b9b036677faf63ab1b8049d8da682983569df592941e2f64dd5790a387",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/performance_summary.json",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 4424,
+          "sha256": "966120139a324e2b38f25e8c299c64bf64a8a421c4d45c2e99409ea1f4944613",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/summarize_performance.py",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 2693,
+          "sha256": "cbd0c863658562b3535015842bc31c44dd40865fae0111441932c6d3368c4bf5",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/test_output.txt",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 2361,
+          "sha256": "076737b60c8556e19d3f0b45b3778bfea30c49be4d390fd12933478f8fd04ce8",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/src/bin/halo2_o2_measure.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 6464,
+          "sha256": "f3639b8c6c225a86c511917313d2d5fdf745f8ba8777523a58fcf782f1cf9987",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/src/lib.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 36868,
+          "sha256": "a57006d9ab6e7f1dccddb79d971d8682227f4cc76d6379ac7330585c03aaf70e",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/tests/backend_feasibility.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 4679,
+          "sha256": "daf022aeea9b2b8f75e9c6bb91b6a7869b23b4ef2fde49c7536325d945359793",
+          "role": "crate_tracked_file"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/tests/o2_equivalence.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 10035,
+          "sha256": "6dbd9f252bddce5ad275556f5a56331414ef6bc6081884bb988b724f93963d2a",
+          "role": "crate_tracked_file"
+        }
+      ],
+      "git_dependencies": [
+        {
+          "name": "midnight-curves",
+          "url": "https://github.com/midnightntwrk/midnight-zk.git",
+          "rev": "4575056ad96a2e70321f0bd8577dea2cd8d8b2e3",
+          "lock_entry": "git+https://github.com/midnightntwrk/midnight-zk.git?rev=4575056ad96a2e70321f0bd8577dea2cd8d8b2e3#4575056ad96a2e70321f0bd8577dea2cd8d8b2e3"
+        },
+        {
+          "name": "midnight-proofs",
+          "url": "https://github.com/midnightntwrk/midnight-zk.git",
+          "rev": "4575056ad96a2e70321f0bd8577dea2cd8d8b2e3",
+          "lock_entry": "git+https://github.com/midnightntwrk/midnight-zk.git?rev=4575056ad96a2e70321f0bd8577dea2cd8d8b2e3#4575056ad96a2e70321f0bd8577dea2cd8d8b2e3"
+        }
+      ],
+      "registry_pins": [],
+      "benchmark_drivers": [
+        {
+          "path": "experiments/halo2_o2_relation/src/bin/halo2_o2_measure.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 6464,
+          "sha256": "f3639b8c6c225a86c511917313d2d5fdf745f8ba8777523a58fcf782f1cf9987",
+          "role": "halo2_perf_driver"
+        }
+      ],
+      "setup_driver": null,
+      "setup_driver_commit": null,
+      "setup_driver_crate_files": [],
+      "vector_sources": [
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_witness.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 5726,
+          "sha256": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1/src/ac1_public_inputs.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1094,
+          "sha256": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 13001,
+          "sha256": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+          "role": "shared_vector_or_public_input_source"
+        },
+        {
+          "path": "experiments/agent_iam_zkp/src/relation.rs",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 6882,
+          "sha256": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9",
+          "role": "shared_vector_or_public_input_source"
+        }
+      ],
+      "environment_evidence": [
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/P2_4_3_REPORT.md",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 6737,
+          "sha256": "8b0fcb1b3087ba40bb9c599bf37d32ec546395ab8e362bb33cb94b5b256c2950",
+          "role": "historical_report"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/environment.json",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 2077,
+          "sha256": "4c1b3b8c679b6afbf401546ec2a2a73ce9216d850a4d5a5f534d5525a110336d",
+          "role": "historical_environment"
+        },
+        {
+          "path": "experiments/halo2_o2_relation/results/halo2/performance_raw.json",
+          "commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+          "bytes": 1857,
+          "sha256": "eef214eec1792307cb6a31ad06b11fc918e177fabfffd694f0f67a3f0b7088f5",
+          "role": "historical_raw_data"
+        }
+      ]
+    }
+  },
+  "shared_vector_source_comparison": [
+    {
+      "path": "experiments/agent_iam_zkp_ac1/src/ac1_witness.rs",
+      "sha256_by_system": {
+        "groth16": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd",
+        "plonk": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd",
+        "halo2": "72f1b5432213d0539fea932420e0f45ff100bff370588a32025d9ab1d320cecd"
+      },
+      "identical_across_all_three": true
+    },
+    {
+      "path": "experiments/agent_iam_zkp_ac1/src/ac1_public_inputs.rs",
+      "sha256_by_system": {
+        "groth16": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d",
+        "plonk": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d",
+        "halo2": "4837e62b102a456a11272e92472dd4644213211b65392f359f81b7b9e0bfd29d"
+      },
+      "identical_across_all_three": true
+    },
+    {
+      "path": "experiments/agent_iam_zkp_ac1_perf/src/opt_identity_direct.rs",
+      "sha256_by_system": {
+        "groth16": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+        "plonk": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416",
+        "halo2": "e1c276470d17939e380feb3daa6b59858d9bb822366a7b485b9a4ddb36115416"
+      },
+      "identical_across_all_three": true
+    },
+    {
+      "path": "experiments/agent_iam_zkp/src/relation.rs",
+      "sha256_by_system": {
+        "groth16": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9",
+        "plonk": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9",
+        "halo2": "ceb6ad26cd44d3d38620348fbf39cab044ee51f693e933f84ec071e1b594e9e9"
+      },
+      "identical_across_all_three": true
+    }
+  ],
+  "shared_vector_conclusion": "V0 uses the same valid_witness() value and O2 public_inputs_from_witness() derivation across all three pinned commits; the four compared source files are byte-identical.",
+  "preflight_environment": {
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+    "os": "Microsoft Windows 11 家庭版 Insider Preview 中文版 10.0.26320 26320",
+    "cpu": "Intel(R) Core(TM) i7-14700",
+    "logical_processors": 28,
+    "total_memory_bytes": 34031325184,
+    "uname": "MINGW64_NT-10.0-26320 DESKTOP-GMELEIR 3.6.9-b4195d69.x86_64 2026-06-06 17:49 UTC x86_64 Msys",
+    "RUSTFLAGS": null,
+    "CARGO_BUILD_RUSTFLAGS": null,
+    "CARGO_TARGET_DIR": null,
+    "cargo_config": "C:/Users/dell/.cargo/config.toml replaces crates-io with sparse+https://mirrors.ustc.edu.cn/crates.io-index/ and sets git-fetch-with-cli=true; no rustflags section",
+    "profile_overrides": "PLONK/Halo2 crates contain [profile.dev.package.*] opt-level=3 only; no [profile.release] override; Groth16 crates have no profile override"
+  }
+}
