@@ -8,7 +8,7 @@
 | 前置状态 | 按任务包，B.1 已通过独立审查；本阶段只读核验 Git 与冻结 refs |
 | 新分支 | `p2-5-1-b-2-ancestor-proof` |
 | worktree | `D:\Research\online-agent-budget-lab-p2-5-1-b-2-ancestor-proof` |
-| 状态 | `READY_FOR_INDEPENDENT_REVIEW` |
+| 状态 | `B.2.1_CORRECTIONS_APPLIED / READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | 设计冻结：比较并确定 `D/L` 祖先传播的可证明粒度 |
 | 提交 SHA | 见最终 Git 记录；本报告不内嵌自身提交 SHA，避免自引用 |
 
@@ -24,7 +24,9 @@ B.2 承接 B.1 已冻结的 `state_commit` / `allocation_state_commit`，不修�
 - 推荐采用 **方案 A 的主关系形态**：`全路径私有 witness + 逐边局部关系约束`；完整路径不作为公开输入；
 - 方案 B 保留为深度较大时的可改进路线，但必须引入跨证明的 `PropagationToken` 接口，并由状态服务强制唯一传播，不能只靠局部电路；
 - 方案 C 不作为当前主线：本仓库 Groth16 主线没有递归/聚合基础设施，且 B.4 深度上限尚未确定，无法证明引入递归的工程收益；
-- 推荐关系族写成 `R_h`，`h` 为祖先数量，不给 `h` 固定常数；B.4 之后才能冻结 `h_max` / padding 策略；
+- 推荐关系族写成 `R_h`，经 B.2.1 收紧为 `R_h^+`；`h` 为祖先数量，不给 `h` 固定常数；B.4 之后才能冻结 `h_max` / padding 策略；
+- 独立审查后由 B.2.1 补足认证锚点与整数语义：中间祖先状态必须绑定到经认证的状态快照，路径账户 ID 必须两两不同，`x>0`、`F_v>=x`、祖先 `L_a>=x` 与 u64 无回绕成为关系前提；
+- 推荐路线为全局 `AllocationStateRoot` + 私有 Merkle membership witness，状态根由状态服务签名/checkpoint；可信快照逐账户认证保留为退化方案；
 - 本阶段不声称数据库已原子更新、不证明当前状态新鲜度、不声称 ZK soundness 或隐私强度结论。
 
 ---
@@ -110,7 +112,7 @@ T_i.Q = S_i.Q, T_i.R = S_i.R
 S_i.L >= x
 ```
 
-守恒成立的原因：消费节点 `D+x, F-x`，祖先 `D+x, L-x`，因此每个受影响节点仍满足 `A = D + L + Q + F + R`。电路必须约束无域回绕，u64 范围约束属于后续实现要求，B.1 尚未实现。
+守恒成立的原因：消费节点 `D+x, F-x`，祖先 `D+x, L-x`，因此每个受影响节点仍满足 `A = D + L + Q + F + R`。B.2.1 明确把整数语义写入关系前提：`x>0`、`F_v>=x`、每个祖先 `L_a>=x`，所有金额与余额为 u64，`C_v+x`、`D_v+x`、`D_a+x` 不得上溢，`F_v-x`、`L_a-x` 不得下溢，不得借助 BLS12-381 `Fr` 的模回绕表达负余额。具体 range/comparison gadget 仍属于后续电路实现。
 
 ### 2.2 路径关系
 
@@ -119,7 +121,7 @@ S_i.L >= x
 1. `u_{i+1}` 是 `u_i` 的直接父账户；
 2. 边 `(u_{i+1}, u_i)` 属于 `E_{i+1}`；
 3. 所有节点使用同一个 `x`；
-4. 深度严格递增，不允许重复节点；
+4. 强制满足 `∀i≠j, ID(u_i)≠ID(u_j)`；深度递增只能表达路径位置，不能替代账户 ID 两两不同；
 5. `u_h` 的父账户为空或与可信 root 锚点一致。
 
 由于 B.1 的 `edge_set_commit` 是排序后整数组的 Poseidon，不是 Merkle 承诺，电路要证明 membership 必须把父账户的完整子边数组作为私有 witness 并重算 `E_{i+1}`。这不会被公开，但会影响约束规模。
@@ -152,12 +154,14 @@ B.2 推荐的**最小公开视图**：
 
 ```text
 κ
+已认证状态快照锚点 A_snap（含 R_state / ledger_version / epoch / 签名或 checkpoint）
+R_state 与强化路线中的 R_state'
 旧/新消费节点 allocation_state_commit（或其承诺摘要）
 旧/新根账户 allocation_state_commit（或其承诺摘要）
 深度域参数 h_max / padding 域（最终由 B.4 决定）
 ```
 
-完整路径、账户 ID、父账户 ID、子边数组、逐节点旧/新余额和精确深度都应作为私有 witness。若后续因审计必须公开其中任何字段，必须单独说明必要性与隐私代价；本阶段的推荐是不公开。
+中间祖先状态必须通过私有 Merkle membership witness 绑定到 `A_snap` 中的 `R_state`，不能再由证明者自由提供而无需外部锚定；强化路线还绑定到更新后的 `R_state'`。完整路径、账户 ID、父账户 ID、子边数组、逐节点旧/新余额、Merkle witness 和精确深度都应作为私有 witness。若后续因审计必须公开其中任何字段，必须单独说明必要性与隐私代价；本阶段的推荐是不公开。
 
 最终公开输入集合仍由 B.3 / B.5 决策，本阶段不冻结。
 
@@ -180,7 +184,7 @@ B.2 推荐的**最小公开视图**：
 
 - 路径连续：相邻节点的 parent_id / child_id 与边集合一致；
 - 无跳过：若跳过中间祖先，边 membership 与深度递推必然失败；
-- 无重复：深度严格递增，或在 `h` 较小时做两两不等约束；
+- 无重复：强制 `∀i≠j, ID(u_i)≠ID(u_j)`；深度递增仅是辅助结构关系，两两不等是强制关系；
 - 到根：最后节点父账户为空或其状态锚点等于公开 root 锚点。
 
 **全路径私有 witness ≠ 公开完整路径**
@@ -266,11 +270,11 @@ output token for next edge
 
 ### 4.1 正确性
 
-所有祖先的 `D/L` 更新由 §2.1 的等式约束；每个账户新旧状态必须用 B.1 编码重算承诺。预算守恒不变量由局部等式保持，电路不需要证明数据库当前值。
+所有祖先的 `D/L` 更新由 §2.1 的等式约束；每个账户新旧状态必须用 B.1 编码重算承诺。预算守恒的旧状态前提是 Genesis 满足 `I_tree`、从 Genesis 到当前快照的每一步有效状态转移都保持 `I_tree`；局部等式只证明一步保持不变量，不能推出历史账本正确。电路不需要证明数据库当前值。
 
 ### 4.2 完整性
 
-方案 A 用边 membership、深度递推与 root 锚点保证路径连续、无跳过、无重复。方案 B 用 token 链保证局部连续，但“没有分叉/重复”必须由状态服务唯一性约束兜底。方案 C 继承 B 的问题。
+方案 A 用边 membership、深度递推、认证快照中的 root 锚点与 ID 两两不等保证路径连续、无跳过、无重复。中间祖先必须属于认证 root，不能由证明者自由构造。方案 B 用 token 链保证局部连续，但“没有分叉/重复”必须由状态服务唯一性约束和 ID 两两不等共同兜底。方案 C 继承 B 的问题。
 
 ### 4.3 唯一性
 
@@ -310,13 +314,15 @@ B.2 只规定 `PropagationAnchor` 接口：必须绑定消费 ID、操作绑定�
 
 ## 5. ZKP 与状态服务责任边界
 
-| ZKP 证明 | 状态服务 |
+| ZKP 证明 | 状态服务 / 验证者 |
 |---|---|
-| 相对于旧承诺的局部状态转换正确 | 读取当前账本状态 |
+| 相对于已认证快照的局部状态转换正确 | 读取当前账本状态 |
+| 路径账户承诺属于 `R_state` / `R_state'` | 发布并签名/checkpoint 状态根 |
 | 同一笔消费的传播关系一致 | 校验唯一消费记录 |
-| 路径关系与父子承诺一致 | 检查当前版本及 CAS |
+| 路径关系、父子承诺与 ID 两两不等 | 检查当前版本及 CAS |
 | 新旧承诺满足规定更新关系 | 原子更新所有祖先账户 |
-| 证明没有违反电路约束 | 事务提交、事件持久化、失败回滚 |
+| 整数下界、u64 范围与无回绕 | 事务提交、事件持久化、失败回滚 |
+| 证明没有违反电路约束 | 验证固定签名策略、epoch/version 新鲜度与快照授权 |
 
 不得把“证明所有祖先的更新关系正确”写成“证明数据库已经原子更新”。
 
@@ -389,18 +395,21 @@ R_h = 全路径私有 witness + 逐边局部关系约束
 3. `Q/R` 是否独立公开承诺属于 B.3；
 4. 祖先账户的 `status` 是否必须参与传播允许条件尚未冻结。A 阶段 SQL 只要求祖先 `L>=x` 并做版本 CAS；若后续要求祖先必须 `ACTIVE`，需作为显式策略变更处理，本阶段不擅自修改；
 5. B.1 的 `edge_set_commit` 不提交边级剩余额；若 `CONSUME` 必须改变边承诺，需要 B.4/B.5 先做 schema 版本升级；
-6. u64 范围约束、Poseidon gadget 与 `R_h` 的 Groth16 实现不在本阶段；
-7. 本阶段不声称 soundness、ZK、匿名性或性能结论。
+6. `x>0`、`F_v>=x`、`L_a>=x`、u64 范围与无回绕已由 B.2.1 写成关系前提；具体 range/comparison gadget 与 `R_h^+` 的 Groth16 实现不在本阶段；
+7. 中间祖先状态的认证锚点已由 B.2.1 推荐为全局 `AllocationStateRoot` + 私有 Merkle membership witness；Merkle 参数、leaf hash、树深度和签名/checkpoint 的精确编码留待后续阶段；
+8. 本阶段不声称 soundness、ZK、匿名性或性能结论。
 
 ### 8.1 后续实现接口
 
 ```text
-Relation family: R_h
-Public view:     κ, old/new consumer allocation_state_commit,
+Relation family: R_h^+
+Public view:     κ, authenticated state anchor (R_state / R_state'),
+                 old/new consumer allocation_state_commit,
                  old/new root allocation_state_commit,
                  depth domain (h_max / padding, from B.4)
-Private witness: path nodes, parent/child edges, full edge arrays,
-                 old/new states, x, exact depth
+Private witness: path nodes and IDs, parent/child edges, full edge arrays,
+                 old/new states, old/new per-node commitments,
+                 Merkle membership/update witnesses, x, exact depth
 State service:   consume record unique(κ), propagation claim unique(κ),
                  CAS all nodes by expected versions, L>=x,
                  atomic transaction and event append
@@ -431,3 +440,16 @@ State service:   consume record unique(κ), propagation claim unique(κ),
 ```text
 P2_5_1_B_2 = READY_FOR_INDEPENDENT_REVIEW
 ```
+
+---
+
+## 10. B.2.1 修正索引
+
+独立审查发现的四个边界问题已由 `P2_5_1_B_2_1_INDEPENDENT_REVIEW_CORRECTIONS.md` 修正：
+
+1. 中间祖先状态绑定到已认证状态快照，推荐路线为全局 `AllocationStateRoot` + 私有 Merkle membership witness，状态根由状态服务签名/checkpoint；可信快照逐账户认证保留为退化方案；
+2. 路径账户 ID 两两不同 `∀i≠j, ID(u_i)≠ID(u_j)` 成为强制关系；
+3. `x>0`、`F_v>=x`、祖先 `L_a>=x`、u64 范围与无整数/域回绕成为关系前提；
+4. 旧状态预算不变量的归纳前提明确为：Genesis 满足 `I_tree`，后续每一步有效状态转移保持 `I_tree`，当前路径状态来自该历史并绑定到认证快照。
+
+原有三方案比较与 S1–S10 场景全部保留；本阶段没有实现电路、账本、CAS、签名验证或全局状态树。
