@@ -23,6 +23,16 @@ REPO = Path(
     ).strip()
 )
 REL_EXP = "experiments/unified_release_benchmark_p2_4_5"
+PARENT_COMMIT = "dc01dd4027158abb451325b40661f4a9ae25fd7b"
+BUILD_PROBE_DRIVER_PATH = (
+    "experiments/unified_release_benchmark_p2_4_5/build_probe/src/main.rs"
+)
+BUILD_PROBE_DRIVER_SOURCE_COMMIT = (
+    "5ee8f39166477df12f57608fcce3577e7a543f8d"
+)
+BUILD_PROBE_DRIVER_SOURCE_SHA256 = (
+    "49ae2b333075ea89ec377826fcce9a3c92f529080c16c45d75f764e505acbd84"
+)
 
 
 def load_json(name: str) -> dict:
@@ -31,6 +41,12 @@ def load_json(name: str) -> dict:
 
 def load_result_json(name: str) -> dict:
     return json.loads((RESULTS / name).read_text(encoding="utf-8"))
+
+
+def git_show(commit: str, path: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "-C", str(REPO), "show", f"{commit}:{path}"]
+    )
 
 
 def tukey(values: list[float]) -> dict:
@@ -135,10 +151,38 @@ def check_records() -> tuple[list[dict], dict]:
         assert record["process_order"] > 0
         assert record["timestamp"]
 
+    driver_blob = git_show(BUILD_PROBE_DRIVER_SOURCE_COMMIT, BUILD_PROBE_DRIVER_PATH)
+    assert hashlib.sha256(driver_blob).hexdigest() == BUILD_PROBE_DRIVER_SOURCE_SHA256
     for record in probe:
         assert record["metric"] == "circuit_build_probe"
         assert record["commit"] == "cf4e271534ad334643079fcfaf6983772e87e2ad"
+        assert record["classification"] == "RAW_OBSERVATION", record
+        assert record["comparable_with"] == "NOT_DIRECTLY_COMPARABLE across systems"
+        assert "frozen CSV is unchanged" in record["classification_note"]
+        assert record["driver"] == BUILD_PROBE_DRIVER_PATH, record
+        assert record["driver_source_commit"] == BUILD_PROBE_DRIVER_SOURCE_COMMIT
+        assert record["driver_source_sha256"] == BUILD_PROBE_DRIVER_SOURCE_SHA256
         assert int(record["timer_stop_unix_ns"]) > int(record["timer_start_unix_ns"])
+
+    for i in range(1, 6):
+        sample_id = f"s{i}"
+        parent_record = json.loads(
+            git_show(
+                PARENT_COMMIT,
+                f"{REL_EXP}/results/build_probe/{sample_id}.json",
+            )
+        )
+        expected_ns = int(parent_record["elapsed_ns"])
+        matching = [
+            record
+            for record in probe
+            if record["sample_id"] == f"groth16_build_probe_{sample_id}"
+        ]
+        assert len(matching) == 1, sample_id
+        assert int(matching[0]["raw_value"]) == expected_ns, sample_id
+        assert math.isclose(
+            matching[0]["raw_value_ms"], expected_ns / 1_000_000.0, rel_tol=1e-12
+        ), sample_id
 
     with (RESULTS / "groth16" / "setup_raw.csv").open(newline="", encoding="utf-8") as handle:
         setup_rows = list(csv.DictReader(handle))
@@ -165,6 +209,22 @@ def check_summary(all_records: list[dict]) -> dict:
     probe_summary = summary["metrics"]["Groth16 O2"]["circuit_build_probe"]
     assert probe_summary["classification"] == "RAW_OBSERVATION"
     assert "frozen CSV is unchanged" in probe_summary["classification_note"]
+
+    boundary_path = f"{REL_EXP}/TIMING_BOUNDARIES.csv"
+    assert subprocess.check_output(
+        ["git", "-C", str(REPO), "show", f":{boundary_path}"]
+    ) == git_show(PARENT_COMMIT, boundary_path)
+
+    with (EXP / "comparability_matrix.csv").open(newline="", encoding="utf-8") as handle:
+        matrix_rows = list(csv.DictReader(handle))
+    matrix_probe = [
+        row
+        for row in matrix_rows
+        if row["system"] == "Groth16 O2" and row["metric"] == "circuit_build_probe"
+    ]
+    assert len(matrix_probe) == 1
+    assert matrix_probe[0]["classification"] == "RAW_OBSERVATION"
+    assert int(matrix_probe[0]["measured_samples"]) == 5
 
     grouped: dict[tuple[str, str], list[float]] = {}
     for record in all_records:

@@ -18,7 +18,7 @@ NEXT_PHASE=STOP_FOR_INDEPENDENT_REVIEW
 - 仓库：`D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark`
 - 父提交：`e270f449299e3e1b16b5d759acd3e5695ec6d742`
 - 新分支：`p2-4-5-b-unified-release-benchmark`
-- B worktree：`D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark`
+- B worktree：`D:\Research\online-agent-budget-lab-p2-4-5-b-evidence-metadata-fix`
 
 | 组件 | 固定提交 | 实测 HEAD |
 |---|---|---|
@@ -105,6 +105,7 @@ Setup 时间只作为各自模型内的原始观测，不做跨系统排名。
 - 原始 `circuit_build` 仅一次真实计时、复制到五行的事实未被覆盖或重命名。
 - 原始 JSON 见 `results/build_probe/s1.json`–`s5.json`；汇总见 `results/build_probe/raw.json`。
 - A.1 冻结的 `TIMING_BOUNDARIES.csv` 中该行仍标为 `NOT_MEASURED`，因为当时只是计划；B 阶段已在汇总与比较矩阵中将其覆盖为 `RAW_OBSERVATION`，未修改冻结 CSV。
+- B.1 已把同一覆盖同步到 `results/build_probe/raw.json` 五条原始记录，并把 driver 修正为真实的 `build_probe/src/main.rs`；源码提交与 SHA256 独立记录，不混淆 Groth16 O2 关系实现来源。
 
 ## 6. 统计结果
 

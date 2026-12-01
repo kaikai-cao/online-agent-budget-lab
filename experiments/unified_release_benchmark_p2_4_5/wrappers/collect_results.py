@@ -42,6 +42,15 @@ B_CLASSIFICATION_OVERRIDES = {
         "note": "A.1 TIMING_BOUNDARIES.csv froze this row as NOT_MEASURED because it was only a plan. P2.4.5-B supplies five process-level samples; the frozen CSV is unchanged.",
     }
 }
+BUILD_PROBE_DRIVER_PATH = (
+    "experiments/unified_release_benchmark_p2_4_5/build_probe/src/main.rs"
+)
+BUILD_PROBE_DRIVER_SOURCE_COMMIT = (
+    "5ee8f39166477df12f57608fcce3577e7a543f8d"
+)
+BUILD_PROBE_DRIVER_SOURCE_SHA256 = (
+    "49ae2b333075ea89ec377826fcce9a3c92f529080c16c45d75f764e505acbd84"
+)
 
 
 def load_json(path: Path) -> dict:
@@ -550,27 +559,37 @@ def collect_build_probe() -> list[dict]:
         probe = load_json(path)
         assert probe["sample_id"] == sample_id, probe
         assert int(probe["elapsed_ns"]) > 0, probe
-        records.append(
-            make_record(
-                "Groth16 O2",
-                "circuit_build_probe",
-                float(probe["elapsed_ns"]),
-                "ns",
-                f"groth16_build_probe_{sample_id}",
-                f"groth16_build_probe_{sample_id}",
-                None,
-                "NONE_DETERMINISTIC_V0",
-                "NOT_APPLICABLE_BUILD_PROBE",
-                {
-                    "constraints": int(probe["constraints"]),
-                    "instance_variables": int(probe["instance_variables"]),
-                    "witness_variables": int(probe["witness_variables"]),
-                    "timer_start_unix_ns": int(probe["timer_start_unix_ns"]),
-                    "timer_stop_unix_ns": int(probe["timer_stop_unix_ns"]),
-                    "source_file": f"build_probe/{sample_id}.json",
-                },
-            )
+        record = make_record(
+            "Groth16 O2",
+            "circuit_build_probe",
+            float(probe["elapsed_ns"]),
+            "ns",
+            f"groth16_build_probe_{sample_id}",
+            f"groth16_build_probe_{sample_id}",
+            None,
+            "NONE_DETERMINISTIC_V0",
+            "NOT_APPLICABLE_BUILD_PROBE",
+            {
+                "constraints": int(probe["constraints"]),
+                "instance_variables": int(probe["instance_variables"]),
+                "witness_variables": int(probe["witness_variables"]),
+                "timer_start_unix_ns": int(probe["timer_start_unix_ns"]),
+                "timer_stop_unix_ns": int(probe["timer_stop_unix_ns"]),
+                "source_file": f"build_probe/{sample_id}.json",
+            },
         )
+        record.update(
+            {
+                "classification": "RAW_OBSERVATION",
+                "classification_note": B_CLASSIFICATION_OVERRIDES[
+                    ("Groth16 O2", "circuit_build_probe")
+                ]["note"],
+                "driver": BUILD_PROBE_DRIVER_PATH,
+                "driver_source_commit": BUILD_PROBE_DRIVER_SOURCE_COMMIT,
+                "driver_source_sha256": BUILD_PROBE_DRIVER_SOURCE_SHA256,
+            }
+        )
+        records.append(record)
     write_json(
         RESULTS / "build_probe" / "raw.json",
         {
@@ -785,6 +804,7 @@ def write_report(
             "- 原始 `circuit_build` 仅一次真实计时、复制到五行的事实未被覆盖或重命名。",
             "- 原始 JSON 见 `results/build_probe/s1.json`–`s5.json`；汇总见 `results/build_probe/raw.json`。",
             "- A.1 冻结的 `TIMING_BOUNDARIES.csv` 中该行仍标为 `NOT_MEASURED`，因为当时只是计划；B 阶段已在汇总与比较矩阵中将其覆盖为 `RAW_OBSERVATION`，未修改冻结 CSV。",
+            "- B.1 已把同一覆盖同步到 `results/build_probe/raw.json` 五条原始记录，并把 driver 修正为真实的 `build_probe/src/main.rs`；源码提交与 SHA256 独立记录，不混淆 Groth16 O2 关系实现来源。",
             "",
             "## 6. 统计结果",
             "",
