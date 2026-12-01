@@ -1,0 +1,119 @@
+# P2.4.1 — 跨证明系统信任边界规范
+
+## 1. 适用范围
+
+本文件固定 O2 / AC-1 跨证明系统比较中的信任边界。它不增加新电路功能，不把执行链语义塞进证明关系，也不把任何一阶段的工程测试升级为形式化安全结论。
+
+P2.4.2 / P2.4.3 必须分别声明本证明系统的 trusted setup / universal setup / transparent 模型，并与 Groth16 O2 的 circuit-specific setup 区分记录。
+
+## 2. 分层模型
+
+| 层 | 名称 | 负责什么 | 不负责什么 |
+|---|---|---|---|
+| L1 | O2 电路关系 | 固定字段上的 Poseidon 关系、policy v1、public input 一致性 | 输入来源真实性、签名、Provider 执行 |
+| L2 | Attribute Authority / Credential | 签发并验证私有属性与 holder 绑定 | Groth16 proof 生成、Provider mutation |
+| L3 | Approval Anchor Issuer | 验证原始 IAM Approval、Credential 与实例一致性，签发 Anchor | 证明 SHA256 原像，证明 Provider 已执行 |
+| L4 | Verifier 配置与 Gate | 固定 relation_id / Anchor issuer / VK / digest，拒绝错误信任根 | 重新判断私有 witness 真伪 |
+| L5 | Nullifier / Replay State | 本地消费审批实例标签，阻止重复消费 | 分布式全局防重放、跨系统状态共享 |
+| L6 | Provider / Journal / Receipt / ExecutionLinkRecord | 记录实际 mutation、恢复与结果证据 | 被 Groth16 proof 直接证明 |
+
+## 3. O2 电路实际证明的内容
+
+O2 proof 只证明：存在一组私有 witness，使得冻结的 23 字段满足：
+
+- `request_commit` 的 Poseidon 关系；
+- `attribute_commit` / `holder_commit` 的 Poseidon 关系；
+- 身份字段直接吸收进 `ad` 的 O2 关系；
+- `approval_tag` 与 `ad`、`rho_tag` 的 Poseidon 关系；
+- `op_digest` 与 `op`、`target`、`request_commit`、`anchor_tag` 的 Poseidon 关系；
+- `nullifier` 与 `approval_nonce`、`holder_secret` 的 Poseidon 关系；
+- policy v1 的 clearance / op / target / policy_version 约束；
+- 公开输入与电路计算值逐项相等。
+
+## 4. O2 电路不证明的内容
+
+必须明确不声称：
+
+1. 不证明原始 IAM Approval 的 Ed25519 签名有效；
+2. 不证明 Attribute Authority Credential 的签名有效或未被撤销；
+3. 不证明私有字符串字段的 SHA256 原像就是某个真实 IAM 对象；
+4. 不证明 Provider 已经执行了 `AddMember` / `RemoveMember`；
+5. 不证明 Journal / Receipt 与 Provider 事件天然一致；
+6. 不证明全局分布式防重放；
+7. 不证明形式化匿名性、不可关联性、零知识或 soundness；
+8. 不证明跨证明系统性能优劣。
+
+## 5. 可信 Issuer / Anchor 边界
+
+冻结信任链中：
+
+- Attribute Authority 是独立、可信的属性签发方，不是简单 `member_id → clearance` 表；
+- Approval Anchor Issuer 独立验证原始 IAM Approval、Credential 签名和实例一致性；
+- Anchor 绑定 O2 的 5 个 public inputs；
+- Verifier 配置在启动时固定 `relation_id`、Anchor issuer/key、Groth16 VK SHA256 与 config digest；
+- 请求参数不能替换 Verifier 信任根。
+
+P2.3.2.3 的 `Ac1Anchor` 曾含稳定 `credential_id` / `credential_digest`。P2.3.2.3.1 通过 `SanitizedAnchor` 适配层移除这两个 Verifier-facing 字段：
+
+```text
+domain = zk-iam-ac1-o2-anchor-v231
+schema_version = 2
+```
+
+Issuer 内部仍可完整验证 Credential；普通 Verifier 不再接收稳定 Credential 标识。P2.4.2 / P2.4.3 若实现 Anchor 层，必须沿用这一最小化边界；若只实现纯电路关系，必须声明自己不覆盖 L3–L6。
+
+## 6. 执行链标签边界
+
+`execution_link_tag`、`operation_id`、`binding_digest` 由电路外 canonical JSON + SHA256 派生，吸收 O2 public inputs 与 `anchor_tag`。它们用于：
+
+- 让 Verifier-facing 标识不直接使用 `approval_digest`、`request_ref`、`member_id`、`group_id`；
+- 把 proof 实例与 Journal / Receipt / ExecutionLinkRecord 关联；
+- 在恢复路径上检查绑定一致性。
+
+这些标签不由 O2 proof 直接证明。P2.3.2.3.1 的 E2E-08b / 08c 已验证：即使 LinkRecord 签名有效，若 `nullifier` 或 `op_digest` 与授权实例不一致，`Ac1CommandExecutor.recover()` 必须拒绝。跨系统实现不得把“签名字段集合正确”当成“授权实例绑定正确”。
+
+## 7. Nullifier 边界
+
+O2 的 `nullifier = Poseidon(DOMAIN_NULLIFIER, approval_nonce, holder_secret)`：
+
+- 对 `rho_req` / `rho_tag` / `identity_blinding` 稳定；
+- 随 `holder_secret` 改变；
+- 依赖 `approval_nonce`；
+- 由本地 SQLite nullifier store 消费。
+
+不声称这是分布式、全局、跨提供者的防重放机制。P2.4 比较若只跑纯电路，不得报告“重放防护完成”；若接入消费层，必须说明存储边界。
+
+## 8. Setup 与密钥边界
+
+Groth16 O2 是 circuit-specific setup：
+
+- R1CS 改变必须重新 setup；
+- 旧 VK 不能验新 proof；
+- 新 VK 不能验旧 proof；
+- B / B.1 / B.1.1 三组 setup 计时口径不可混用；
+- B.1.1 的正式纯 setup 计时只包括 `generate_random_parameters_with_reduction`，序列化在计时外。
+
+P2.4.2 / P2.4.3 必须记录：
+
+| 项 | 要求 |
+|---|---|
+| 证明系统 | Groth16 / PLONK / Halo2 |
+| setup 模型 | circuit-specific / universal / transparent / 其他 |
+| 可信方 | 谁生成参数，是否可复用 |
+| VK / PK 来源 | 生成命令、seed / transcript、哈希 |
+| 电路变更 | 是否导致重新 setup |
+| 跨版本测试 | 旧 VK 与新 proof、新 VK 与旧 proof 是否双向拒绝 |
+
+不得把 universal / transparent 系统的 setup 成本直接与 Groth16 circuit-specific setup 比较后得出“普遍更优”结论，除非同时记录模型差异。
+
+## 9. 跨系统比较的诚信边界
+
+P2.4.4 的统一比较表必须允许以下标签：
+
+- `RELATION_EQUIVALENT`：通过 `CROSS_SYSTEM_ACCEPTANCE.md` 全部关系一致性测试；
+- `NON_EQUIVALENT_HASH`：哈希或编码不一致；
+- `NON_EQUIVALENT_CONSTRAINT`：约束被删减或替换；
+- `NON_EQUIVALENT_SETUP`：信任模型不一致且未单独说明；
+- `NOT_MEASURED`：没有可靠测量。
+
+只有 `RELATION_EQUIVALENT` 的实现可以进入同一张性能比较表。否则必须分表，并明确差异原因。
