@@ -1,0 +1,252 @@
+{
+  "status": "PASS",
+  "tests": [
+    {
+      "id": "E2E-01",
+      "scenario": "合法 O2 授权与 IAM mutation",
+      "expected": "真实证明验证通过并执行",
+      "actual": {
+        "attempt": "SUCCEEDED",
+        "outcome": "APPLIED",
+        "mutation_count": 1,
+        "journal_integrity": 2
+      },
+      "failure_layer": "NONE",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-02",
+      "scenario": "篡改公共输入/替换证明",
+      "expected": "Groth16 Verify 拒绝",
+      "actual": {
+        "rejected": true,
+        "error": "o2cli gate error: O2_GROTH16_VERIFY_FAILED"
+      },
+      "failure_layer": "Groth16 Verify",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-03a",
+      "scenario": "旧关系证明提交 O2 验证器",
+      "expected": "O2 验证器拒绝",
+      "actual": {
+        "rejected": true,
+        "error": "o2cli gate error: O2_GROTH16_VERIFY_FAILED"
+      },
+      "failure_layer": "Groth16 Verify",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-03b",
+      "scenario": "O2 证明提交旧关系验证器",
+      "expected": "旧验证器链拒绝",
+      "actual": {
+        "decision": "REJECT_FIELD_BINDING",
+        "proof_valid": false,
+        "detail": "submitted public inputs differ from IAM-derived expected: expected=PublicInputsView { approval_id: \"32856216157878366513704867875457507148696071892589212380831487885014053756063\", approval_commit: \"42"
+      },
+      "failure_layer": "Legacy field-binding (pre-Groth16)",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-04",
+      "scenario": "重放相同 nullifier",
+      "expected": "不发生第二次 mutation",
+      "actual": {
+        "decision": "RECOVERY_ALLOWED",
+        "status": "RECOVERED",
+        "mutation_count_before": 1,
+        "mutation_count_after": 1,
+        "consume_count": 2
+      },
+      "failure_layer": "Nullifier/Journal recovery",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-05",
+      "scenario": "修改 operation/target",
+      "expected": "授权关系不匹配，Anchor Issuer 拒绝",
+      "actual": {
+        "rejected": true,
+        "error": "o2cli anchor-issue-sanitized error: approval trust validation failed: ApprovalContext"
+      },
+      "failure_layer": "Anchor Issuer trust validation",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-06a",
+      "scenario": "替换/篡改 Anchor",
+      "expected": "Issuer 信任验证拒绝",
+      "actual": {
+        "rejected": true,
+        "error": "o2cli gate error: AC1_ANCHOR_SIGNATURE_INVALID"
+      },
+      "failure_layer": "Anchor Issuer trust validation",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-06b",
+      "scenario": "替换/篡改 Credential",
+      "expected": "AA Credential 验证拒绝",
+      "actual": {
+        "rejected": true,
+        "error": "o2cli anchor-issue-sanitized error: credential signature validation failed: SignatureLength"
+      },
+      "failure_layer": "Anchor Issuer trust validation",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-07",
+      "scenario": "篡改 ProviderEvent",
+      "expected": "Provider 签名或摘要校验失败",
+      "actual": {
+        "rejected": true,
+        "error": "provider event signature invalid"
+      },
+      "failure_layer": "Provider signature",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-08a",
+      "scenario": "篡改 ExecutionLinkRecord 签名",
+      "expected": "Executor 签名校验失败",
+      "actual": {
+        "rejected": true,
+        "error": "ExecutionLinkRecord signature invalid"
+      },
+      "failure_layer": "Executor signature",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-08b",
+      "scenario": "合法签名但 nullifier 被重签篡改",
+      "expected": "recover() 因授权绑定不匹配拒绝",
+      "actual": {
+        "resigned_signature_valid": true,
+        "recover_rejected": true,
+        "error": "ExecutionLinkRecord nullifier mismatch"
+      },
+      "failure_layer": "ExecutionLinkRecord binding",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-08c",
+      "scenario": "合法签名但 op_digest 被重签篡改",
+      "expected": "recover() 因授权绑定不匹配拒绝",
+      "actual": {
+        "resigned_signature_valid": true,
+        "recover_rejected": true,
+        "error": "ExecutionLinkRecord op_digest mismatch"
+      },
+      "failure_layer": "ExecutionLinkRecord binding",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-08d",
+      "scenario": "正常 ExecutionLinkRecord 恢复",
+      "expected": "recover() 成功",
+      "actual": {
+        "outcome": "APPLIED",
+        "provider_event_digest": "sha256:28ea5306c52c80a0d65399610b5acb55654ae0a696b2222d6826726349b010d7",
+        "link_tag": "sha256:2f5d04b28ddb8db544e729f67d606a65c18d53b5a5631460dbd699ee554c3f7b"
+      },
+      "failure_layer": "ExecutionLinkRecord binding",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-09",
+      "scenario": "篡改 Journal RESULT",
+      "expected": "Journal 一致性校验失败",
+      "actual": {
+        "rejected": true,
+        "error": "Journal RESULT operation binding mismatch"
+      },
+      "failure_layer": "Journal",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-10",
+      "scenario": "Provider 执行后响应丢失",
+      "expected": "恢复不重复执行",
+      "actual": {
+        "status": "SUCCEEDED",
+        "mutation_count": 1,
+        "dispatch_count": 1
+      },
+      "failure_layer": "Provider/Journal recovery",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-11",
+      "scenario": "篡改最终 RESULT 对应 Receipt",
+      "expected": "Receipt 验证失败",
+      "actual": {
+        "rejected": true,
+        "error": "Receipt final RESULT mismatch"
+      },
+      "failure_layer": "Receipt",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-12",
+      "scenario": "Verifier-view 隐私检查",
+      "expected": "不泄漏完整身份、Credential、稳定 Credential 标识和私有 witness",
+      "actual": {
+        "payload_fields": [
+          "anchor",
+          "binding_digest",
+          "created_at",
+          "execution_link_tag",
+          "operation_id",
+          "proof_hex",
+          "submitted_public"
+        ],
+        "forbidden_substrings": [],
+        "forbidden_keys": [],
+        "payload_bytes": 2465
+      },
+      "failure_layer": "Verifier view",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-12a",
+      "scenario": "同一 Credential 不同随机化材料签发多 Anchor",
+      "expected": "Verifier-facing Anchor 无稳定 Credential 标识且标签随机化",
+      "actual": {
+        "approval_tags_distinct": true,
+        "anchor_tags_distinct": true,
+        "forbidden_keys": [],
+        "forbidden_substrings": []
+      },
+      "failure_layer": "Verifier view",
+      "status": "PASS"
+    },
+    {
+      "id": "E2E-12b",
+      "scenario": "旧 Credential 元数据漏检回归",
+      "expected": "检查机制识别原 P2.3.2.3 漏掉的两个稳定字段",
+      "actual": {
+        "detected_keys": [
+          "credential_digest",
+          "credential_id"
+        ],
+        "detected_value_count": 3
+      },
+      "failure_layer": "Verifier view",
+      "status": "PASS"
+    }
+  ],
+  "performance": {
+    "e2e01": {
+      "authorization_ms": 1455.7959999656305,
+      "execution_ms": 55.55699998512864,
+      "prover_ms": 239,
+      "verifier_ms": 3,
+      "proof_bytes": 192
+    },
+    "e2e03": {
+      "legacy_prove_ms": 624.3306000251323,
+      "o2_prove_ms": 241
+    }
+  }
+}

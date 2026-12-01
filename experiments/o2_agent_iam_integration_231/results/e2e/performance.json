@@ -1,0 +1,13 @@
+{
+  "e2e01": {
+    "authorization_ms": 1455.7959999656305,
+    "execution_ms": 55.55699998512864,
+    "prover_ms": 239,
+    "verifier_ms": 3,
+    "proof_bytes": 192
+  },
+  "e2e03": {
+    "legacy_prove_ms": 624.3306000251323,
+    "o2_prove_ms": 241
+  }
+}

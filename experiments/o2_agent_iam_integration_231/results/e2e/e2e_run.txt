@@ -1,0 +1,20 @@
+E2E-01 PASS [NONE] {'attempt': 'SUCCEEDED', 'outcome': 'APPLIED', 'mutation_count': 1, 'journal_integrity': 2}
+E2E-02 PASS [Groth16 Verify] {'rejected': True, 'error': 'o2cli gate error: O2_GROTH16_VERIFY_FAILED'}
+E2E-03a PASS [Groth16 Verify] {'rejected': True, 'error': 'o2cli gate error: O2_GROTH16_VERIFY_FAILED'}
+E2E-03b PASS [Legacy field-binding (pre-Groth16)] {'decision': 'REJECT_FIELD_BINDING', 'proof_valid': False, 'detail': 'submitted public inputs differ from IAM-derived expected: expected=PublicInputsView { approval_id: "32856216157878366513704867875457507148696071892589212380831487885014053756063", approval_commit: "42'}
+E2E-04 PASS [Nullifier/Journal recovery] {'decision': 'RECOVERY_ALLOWED', 'status': 'RECOVERED', 'mutation_count_before': 1, 'mutation_count_after': 1, 'consume_count': 2}
+E2E-05 PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli anchor-issue-sanitized error: approval trust validation failed: ApprovalContext'}
+E2E-06a PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli gate error: AC1_ANCHOR_SIGNATURE_INVALID'}
+E2E-06b PASS [Anchor Issuer trust validation] {'rejected': True, 'error': 'o2cli anchor-issue-sanitized error: credential signature validation failed: SignatureLength'}
+E2E-07 PASS [Provider signature] {'rejected': True, 'error': 'provider event signature invalid'}
+E2E-08a PASS [Executor signature] {'rejected': True, 'error': 'ExecutionLinkRecord signature invalid'}
+E2E-08b PASS [ExecutionLinkRecord binding] {'resigned_signature_valid': True, 'recover_rejected': True, 'error': 'ExecutionLinkRecord nullifier mismatch'}
+E2E-08c PASS [ExecutionLinkRecord binding] {'resigned_signature_valid': True, 'recover_rejected': True, 'error': 'ExecutionLinkRecord op_digest mismatch'}
+E2E-08d PASS [ExecutionLinkRecord binding] {'outcome': 'APPLIED', 'provider_event_digest': 'sha256:28ea5306c52c80a0d65399610b5acb55654ae0a696b2222d6826726349b010d7', 'link_tag': 'sha256:2f5d04b28ddb8db544e729f67d606a65c18d53b5a5631460dbd699ee554c3f7b'}
+E2E-09 PASS [Journal] {'rejected': True, 'error': 'Journal RESULT operation binding mismatch'}
+E2E-10 PASS [Provider/Journal recovery] {'status': 'SUCCEEDED', 'mutation_count': 1, 'dispatch_count': 1}
+E2E-11 PASS [Receipt] {'rejected': True, 'error': 'Receipt final RESULT mismatch'}
+E2E-12 PASS [Verifier view] {'payload_fields': ['anchor', 'binding_digest', 'created_at', 'execution_link_tag', 'operation_id', 'proof_hex', 'submitted_public'], 'forbidden_substrings': [], 'forbidden_keys': [], 'payload_bytes': 2465}
+E2E-12a PASS [Verifier view] {'approval_tags_distinct': True, 'anchor_tags_distinct': True, 'forbidden_keys': [], 'forbidden_substrings': []}
+E2E-12b PASS [Verifier view] {'detected_keys': ['credential_digest', 'credential_id'], 'detected_value_count': 3}
+OVERALL=PASS

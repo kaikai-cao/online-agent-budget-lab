@@ -1,0 +1,42 @@
+P2.3.2.3.1 self-check output (Windows x86_64)
+
+[1] cargo build --release
+Exit: 0
+Result: target/release/o2cli231.exe built.
+
+[2] cargo fmt --check
+Exit: 0
+Result: no formatting differences.
+
+[3] python run_e2e.py
+Result lines:
+E2E-01 PASS [NONE]
+E2E-02 PASS [Groth16 Verify]
+E2E-03a PASS [Groth16 Verify]
+E2E-03b PASS [Legacy field-binding (pre-Groth16)]
+E2E-04 PASS [Nullifier/Journal recovery]
+E2E-05 PASS [Anchor Issuer trust validation]
+E2E-06a PASS [Anchor Issuer trust validation]
+E2E-06b PASS [Anchor Issuer trust validation]
+E2E-07 PASS [Provider signature]
+E2E-08a PASS [Executor signature]
+E2E-08b PASS [ExecutionLinkRecord binding]
+E2E-08c PASS [ExecutionLinkRecord binding]
+E2E-08d PASS [ExecutionLinkRecord binding]
+E2E-09 PASS [Journal]
+E2E-10 PASS [Provider/Journal recovery]
+E2E-11 PASS [Receipt]
+E2E-12 PASS [Verifier view]
+E2E-12a PASS [Verifier view]
+E2E-12b PASS [Verifier view]
+OVERALL=PASS
+
+[4] key closure evidence
+E2E-08b error: ExecutionLinkRecord nullifier mismatch
+E2E-08c error: ExecutionLinkRecord op_digest mismatch
+E2E-12 forbidden_substrings=[]
+E2E-12 forbidden_keys=[]
+E2E-12a approval_tags_distinct=true, anchor_tags_distinct=true
+E2E-12b detected_keys=[credential_digest, credential_id]
+
+Full raw output is in e2e_run.txt.

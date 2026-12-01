@@ -1,0 +1,19 @@
+E2E-01	PASS	NONE	合法 O2 授权与 IAM mutation
+E2E-02	PASS	Groth16 Verify	篡改公共输入/替换证明
+E2E-03a	PASS	Groth16 Verify	旧关系证明提交 O2 验证器
+E2E-03b	PASS	Legacy field-binding (pre-Groth16)	O2 证明提交旧关系验证器
+E2E-04	PASS	Nullifier/Journal recovery	重放相同 nullifier
+E2E-05	PASS	Anchor Issuer trust validation	修改 operation/target
+E2E-06a	PASS	Anchor Issuer trust validation	替换/篡改 Anchor
+E2E-06b	PASS	Anchor Issuer trust validation	替换/篡改 Credential
+E2E-07	PASS	Provider signature	篡改 ProviderEvent
+E2E-08a	PASS	Executor signature	篡改 ExecutionLinkRecord 签名
+E2E-08b	PASS	ExecutionLinkRecord binding	合法签名但 nullifier 被重签篡改
+E2E-08c	PASS	ExecutionLinkRecord binding	合法签名但 op_digest 被重签篡改
+E2E-08d	PASS	ExecutionLinkRecord binding	正常 ExecutionLinkRecord 恢复
+E2E-09	PASS	Journal	篡改 Journal RESULT
+E2E-10	PASS	Provider/Journal recovery	Provider 执行后响应丢失
+E2E-11	PASS	Receipt	篡改最终 RESULT 对应 Receipt
+E2E-12	PASS	Verifier view	Verifier-view 隐私检查
+E2E-12a	PASS	Verifier view	同一 Credential 不同随机化材料签发多 Anchor
+E2E-12b	PASS	Verifier view	旧 Credential 元数据漏检回归

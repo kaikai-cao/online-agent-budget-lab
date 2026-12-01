@@ -1,0 +1,13 @@
+{
+  "injected_credential_id": "attrcred:sha256:a3544eada85fbe2d2749893d58d766838d055dfebac96c489c3c0a0c68c3952a",
+  "injected_credential_digest": "sha256:639cbe33fc4a6d70a7b97c5f8e3a888a10a2dcac38cc3fd82b186141db24d008",
+  "detected_keys": [
+    "credential_digest",
+    "credential_id"
+  ],
+  "detected_values": [
+    "attrcred:sha256:a3544eada85fbe2d2749893d58d766838d055dfebac96c489c3c0a0c68c3952a",
+    "sha256:639cbe33fc4a6d70a7b97c5f8e3a888a10a2dcac38cc3fd82b186141db24d008",
+    "sha256:a3544eada85fbe2d2749893d58d766838d055dfebac96c489c3c0a0c68c3952a"
+  ]
+}
