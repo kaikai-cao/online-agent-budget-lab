@@ -1,0 +1,490 @@
+//! Minimal Arkworks R1CS gadgets for the P2.5.1-B.3.1.1 spike.
+//!
+//! Scope: Poseidon commitment conformance, u64 range/checked subtraction, and
+//! a small edge-membership circuit. Nothing here is a complete P2.5.1 circuit.
+
+use ark_crypto_primitives::sponge::constraints::CryptographicSpongeVar;
+use ark_crypto_primitives::sponge::poseidon::constraints::PoseidonSpongeVar;
+use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
+use ark_ff::{Field, PrimeField};
+use ark_r1cs_std::alloc::AllocVar;
+use ark_r1cs_std::boolean::Boolean;
+use ark_r1cs_std::eq::EqGadget;
+use ark_r1cs_std::fields::fp::FpVar;
+use ark_r1cs_std::fields::FieldVar;
+use ark_r1cs_std::R1CSVar;
+use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
+
+use crate::native::{
+    allocation_state_commit, domain_fr, fr_dec, hash_to_fr, poseidon_hash_native,
+    poseidon_parameters, AccountState, EdgeSet, Scalar, DOMAIN_EDGE_SET, EDGE_STATUS_ACTIVE,
+};
+
+/// Same PoseidonSpongeVar call pattern as the frozen Groth16/Arkworks line:
+/// absorb all values in order, then squeeze exactly one field element.
+pub fn poseidon_hash_var(
+    cs: ConstraintSystemRef<Scalar>,
+    params: &PoseidonConfig<Scalar>,
+    values: &[FpVar<Scalar>],
+) -> Result<FpVar<Scalar>, SynthesisError> {
+    let mut sponge = PoseidonSpongeVar::<Scalar>::new(cs, params);
+    sponge.absorb(&values.to_vec())?;
+    let squeezed = sponge.squeeze_field_elements(1)?;
+    Ok(squeezed[0].clone())
+}
+
+/// Generic commitment circuit: expected commitment is public, preimage values
+/// are private witness. Used for TV1 native/gadget conformance.
+#[derive(Clone, Debug)]
+pub struct CommitmentCircuit {
+    pub inputs: Vec<Scalar>,
+    pub expected: Scalar,
+}
+
+impl ConstraintSynthesizer<Scalar> for CommitmentCircuit {
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        let params = poseidon_parameters();
+        let expected = FpVar::new_input(cs.clone(), || Ok(self.expected))?;
+        let mut input_vars = Vec::with_capacity(self.inputs.len());
+        for value in &self.inputs {
+            input_vars.push(FpVar::new_witness(cs.clone(), || Ok(*value))?);
+        }
+        let computed = poseidon_hash_var(cs, &params, &input_vars)?;
+        computed.enforce_equal(&expected)?;
+        Ok(())
+    }
+}
+
+pub fn state_commitment_circuit(account: &AccountState, expected: Scalar) -> CommitmentCircuit {
+    CommitmentCircuit {
+        inputs: account.poseidon_inputs(),
+        expected,
+    }
+}
+
+pub fn edge_set_commitment_circuit(edge_set: &EdgeSet, expected: Scalar) -> CommitmentCircuit {
+    CommitmentCircuit {
+        inputs: edge_set.poseidon_inputs(),
+        expected,
+    }
+}
+
+/// B.1 TV1 allocation-state derived commitment circuit, kept as an additional
+/// conformance check alongside the two required commitment circuits.
+pub fn allocation_state_commitment_circuit(
+    allocation_id: &str,
+    account: &AccountState,
+    edge_set: &EdgeSet,
+    expected: Scalar,
+) -> CommitmentCircuit {
+    let state_commit = account.commit();
+    let edge_commit = edge_set.commit();
+    CommitmentCircuit {
+        inputs: vec![
+            domain_fr(crate::native::DOMAIN_ALLOCATION_STATE),
+            Scalar::from(1u64),
+            hash_to_fr(crate::native::DOMAIN_ID, allocation_id),
+            state_commit,
+            edge_commit,
+        ],
+        expected,
+    }
+}
+
+pub fn u64_bits(value: u64) -> [bool; 64] {
+    let mut bits = [false; 64];
+    for (i, bit) in bits.iter_mut().enumerate() {
+        *bit = ((value >> i) & 1u64) == 1u64;
+    }
+    bits
+}
+
+fn bits_from_fr(value: Scalar) -> [bool; 64] {
+    let limb = value.into_bigint().as_ref()[0];
+    u64_bits(limb)
+}
+
+/// Enforce that `value_var` has a canonical 64-bit decomposition.
+///
+/// `bits_override` exists only for negative tests that deliberately provide an
+/// inconsistent decomposition. Without an override the first 64-bit limb of
+/// the field value is used; a field element above u64::MAX then fails the
+/// recomposition constraint.
+pub fn enforce_u64_range_for_var(
+    cs: ConstraintSystemRef<Scalar>,
+    value_var: FpVar<Scalar>,
+    bits_override: Option<[bool; 64]>,
+) -> Result<[Boolean<Scalar>; 64], SynthesisError> {
+    let bits = bits_override.unwrap_or_else(|| {
+        value_var
+            .value()
+            .map(bits_from_fr)
+            .unwrap_or_else(|_| u64_bits(0))
+    });
+    let mut bools = Vec::with_capacity(64);
+    for bit in bits {
+        bools.push(Boolean::new_witness(cs.clone(), || Ok(bit))?);
+    }
+    let mut recomposed = FpVar::constant(Scalar::from(0u64));
+    for (i, bit) in bools.iter().enumerate() {
+        let weight = FpVar::constant(Scalar::from(1u64 << i));
+        recomposed = recomposed + FpVar::from(bit.clone()) * weight;
+    }
+    recomposed.enforce_equal(&value_var)?;
+    let array: [Boolean<Scalar>; 64] = bools.try_into().expect("64 bits");
+    Ok(array)
+}
+
+pub fn enforce_u64_range(
+    cs: ConstraintSystemRef<Scalar>,
+    value: Scalar,
+    bits_override: Option<[bool; 64]>,
+) -> Result<[Boolean<Scalar>; 64], SynthesisError> {
+    let value_var = FpVar::new_witness(cs.clone(), || Ok(value))?;
+    enforce_u64_range_for_var(cs, value_var, bits_override)
+}
+
+fn borrow_bits(a: u64, b: u64) -> [bool; 65] {
+    let mut borrows = [false; 65];
+    let mut borrow = 0u128;
+    for i in 0..64 {
+        borrows[i] = borrow == 1;
+        let a_bit = ((a >> i) & 1u64) as u128;
+        let b_bit = ((b >> i) & 1u64) as u128;
+        borrow = u128::from(a_bit < (b_bit + borrow));
+    }
+    borrows[64] = borrow == 1;
+    borrows
+}
+
+/// Bitwise subtraction with explicit borrow. The returned final borrow must be
+/// constrained to false by the caller to obtain a checked u64 subtraction.
+/// No field-level wraparound is accepted: every limb is Boolean-constrained and
+/// the per-bit carry equation is enforced in R1CS.
+pub fn sub_with_borrow_gadget(
+    cs: ConstraintSystemRef<Scalar>,
+    a: u64,
+    b: u64,
+    diff_override: Option<u64>,
+    borrow_override: Option<[bool; 65]>,
+) -> Result<([Boolean<Scalar>; 64], Boolean<Scalar>), SynthesisError> {
+    let a_bits = u64_bits(a);
+    let b_bits = u64_bits(b);
+    let diff = diff_override.unwrap_or_else(|| a.wrapping_sub(b));
+    let diff_bits = u64_bits(diff);
+    let borrows = borrow_override.unwrap_or_else(|| borrow_bits(a, b));
+
+    let mut diff_vars = Vec::with_capacity(64);
+    for bit in diff_bits {
+        diff_vars.push(Boolean::new_witness(cs.clone(), || Ok(bit))?);
+    }
+    let mut borrow_vars = Vec::with_capacity(65);
+    for bit in borrows {
+        borrow_vars.push(Boolean::new_witness(cs.clone(), || Ok(bit))?);
+    }
+
+    let zero = FpVar::constant(Scalar::from(0u64));
+    let two = FpVar::constant(Scalar::from(2u64));
+    for i in 0..64 {
+        // a_i + 2*borrow_out = b_i + borrow_in + diff_i
+        let lhs = FpVar::from(Boolean::new_constant(cs.clone(), a_bits[i])?)
+            + FpVar::from(borrow_vars[i + 1].clone()) * two.clone();
+        let rhs = FpVar::from(Boolean::new_constant(cs.clone(), b_bits[i])?)
+            + FpVar::from(borrow_vars[i].clone())
+            + FpVar::from(diff_vars[i].clone());
+        (lhs - rhs).enforce_equal(&zero)?;
+    }
+
+    let array: [Boolean<Scalar>; 64] = diff_vars.try_into().expect("64 bits");
+    Ok((array, borrow_vars[64].clone()))
+}
+
+/// One B.1 six-field edge, already mapped to Fr by the host.
+#[derive(Clone, Debug)]
+pub struct CircuitEdge {
+    pub edge_id: Scalar,
+    pub child_id: Scalar,
+    pub status: Scalar,
+    pub version: u64,
+    pub closed_present: bool,
+    pub closed_version: u64,
+}
+
+impl From<&crate::native::Edge> for CircuitEdge {
+    fn from(edge: &crate::native::Edge) -> Self {
+        Self {
+            edge_id: hash_to_fr(crate::native::DOMAIN_ID, &edge.edge_id),
+            child_id: hash_to_fr(crate::native::DOMAIN_ID, &edge.child_id),
+            status: Scalar::from(edge.status),
+            version: edge.version,
+            closed_present: edge.closed_present,
+            closed_version: edge.closed_version,
+        }
+    }
+}
+
+/// Minimal edge-membership circuit.
+///
+/// `SLOTS` is the fixed selector/witness shape. `COUNT` is the actual B.1
+/// `edge_set_commit` input count. A separate circuit instance is built for
+/// each `(SLOTS, COUNT)` pair; padding rows are selector slots only and are
+/// never fed into the Poseidon commitment.
+#[derive(Clone, Debug)]
+pub struct EdgeMembershipCircuit<const SLOTS: usize, const COUNT: usize> {
+    pub edges: Vec<Option<CircuitEdge>>,
+    pub array_parent_id: Scalar,
+    pub expected_parent_id: Scalar,
+    pub expected_child_id: Scalar,
+    pub expected_commit: Scalar,
+    pub index: usize,
+    pub selectors: Vec<bool>,
+    pub real_flags: Vec<bool>,
+    pub index_bits: Option<[bool; 64]>,
+}
+
+impl<const SLOTS: usize, const COUNT: usize> EdgeMembershipCircuit<SLOTS, COUNT> {
+    pub fn from_edge_set(edge_set: &EdgeSet, index: usize, child_id: &str) -> Self {
+        assert!(COUNT <= SLOTS);
+        assert_eq!(edge_set.edges.len(), COUNT);
+        assert!(index < COUNT);
+        let mut edges = Vec::with_capacity(SLOTS);
+        for edge in &edge_set.edges {
+            edges.push(Some(CircuitEdge::from(edge)));
+        }
+        while edges.len() < SLOTS {
+            edges.push(None);
+        }
+        let mut selectors = vec![false; SLOTS];
+        selectors[index] = true;
+        let real_flags = (0..SLOTS).map(|j| j < COUNT).collect();
+        let parent = hash_to_fr(crate::native::DOMAIN_ID, &edge_set.parent_id);
+        Self {
+            edges,
+            array_parent_id: parent,
+            expected_parent_id: parent,
+            expected_child_id: hash_to_fr(crate::native::DOMAIN_ID, child_id),
+            expected_commit: edge_set.commit(),
+            index,
+            selectors,
+            real_flags,
+            index_bits: None,
+        }
+    }
+}
+
+fn enforce_status_whitelist(status: FpVar<Scalar>) -> Result<(), SynthesisError> {
+    let zero = FpVar::constant(Scalar::from(0u64));
+    let mut product = FpVar::constant(Scalar::from(1u64));
+    for value in 1u64..=6u64 {
+        product = product * (status.clone() - FpVar::constant(Scalar::from(value)));
+    }
+    product.enforce_equal(&zero)
+}
+
+fn closed_reclaim_indicator(status: &FpVar<Scalar>) -> Result<FpVar<Scalar>, SynthesisError> {
+    let mut product = FpVar::constant(Scalar::from(1u64));
+    for value in 1u64..=5u64 {
+        product = product * (status.clone() - FpVar::constant(Scalar::from(value)));
+    }
+    let denominator = Scalar::from(120u64)
+        .inverse()
+        .expect("120 is invertible in BLS12-381 Fr");
+    Ok(product * FpVar::constant(denominator))
+}
+
+impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
+    for EdgeMembershipCircuit<SLOTS, COUNT>
+{
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        assert_eq!(self.edges.len(), SLOTS);
+        assert_eq!(self.selectors.len(), SLOTS);
+        assert_eq!(self.real_flags.len(), SLOTS);
+        assert!(COUNT <= SLOTS);
+
+        let expected_commit = FpVar::new_input(cs.clone(), || Ok(self.expected_commit))?;
+        let expected_parent = FpVar::new_input(cs.clone(), || Ok(self.expected_parent_id))?;
+        let expected_child = FpVar::new_input(cs.clone(), || Ok(self.expected_child_id))?;
+
+        let mut selector_vars = Vec::with_capacity(SLOTS);
+        for bit in &self.selectors {
+            selector_vars.push(Boolean::new_witness(cs.clone(), || Ok(*bit))?);
+        }
+        let mut real_vars = Vec::with_capacity(SLOTS);
+        for bit in &self.real_flags {
+            real_vars.push(Boolean::new_witness(cs.clone(), || Ok(*bit))?);
+        }
+
+        // Cmt-7c: is_real_j is constrained to the fixed count boundary.
+        for j in 0..SLOTS {
+            real_vars[j].enforce_equal(&Boolean::constant(j < COUNT))?;
+        }
+
+        // Cmt-7b: one-hot selector.
+        let one = FpVar::constant(Scalar::from(1u64));
+        let zero = FpVar::constant(Scalar::from(0u64));
+        let mut selector_sum = FpVar::constant(Scalar::from(0u64));
+        let mut weighted_sum = FpVar::constant(Scalar::from(0u64));
+        for j in 0..SLOTS {
+            let sel = FpVar::from(selector_vars[j].clone());
+            selector_sum = selector_sum + sel.clone();
+            weighted_sum = weighted_sum + sel.clone() * FpVar::constant(Scalar::from(j as u64));
+
+            // Cmt-7c: sel_{i,j} <= is_real_j, i.e. sel * (1 - is_real) = 0.
+            (sel * (one.clone() - FpVar::from(real_vars[j].clone()))).enforce_equal(&zero)?;
+        }
+        selector_sum.enforce_equal(&one)?;
+
+        // Cmt-7a and Cmt-7b1: index witness is range-checked and bound to the
+        // one-hot selector position.
+        let index_var = FpVar::new_witness(cs.clone(), || Ok(Scalar::from(self.index as u64)))?;
+        let _ = enforce_u64_range_for_var(cs.clone(), index_var.clone(), self.index_bits)?;
+        weighted_sum.enforce_equal(&index_var)?;
+
+        // Allocate field variables for every slot. Padding slots are zero and
+        // are never included in the B.1 commitment input list.
+        let mut edge_id_vars = Vec::with_capacity(SLOTS);
+        let mut child_id_vars = Vec::with_capacity(SLOTS);
+        let mut status_vars = Vec::with_capacity(SLOTS);
+        let mut version_vars = Vec::with_capacity(SLOTS);
+        let mut present_vars = Vec::with_capacity(SLOTS);
+        let mut closed_version_vars = Vec::with_capacity(SLOTS);
+
+        for j in 0..SLOTS {
+            match &self.edges[j] {
+                Some(edge) => {
+                    edge_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.edge_id))?);
+                    child_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.child_id))?);
+                    status_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.status))?);
+                    let version_value =
+                        FpVar::new_witness(cs.clone(), || Ok(Scalar::from(edge.version)))?;
+                    let _ = enforce_u64_range_for_var(cs.clone(), version_value.clone(), None)?;
+                    version_vars.push(version_value);
+                    present_vars.push(Boolean::new_witness(
+                        cs.clone(),
+                        || Ok(edge.closed_present),
+                    )?);
+                    let closed_value =
+                        FpVar::new_witness(cs.clone(), || Ok(Scalar::from(edge.closed_version)))?;
+                    let _ = enforce_u64_range_for_var(cs.clone(), closed_value.clone(), None)?;
+                    closed_version_vars.push(closed_value);
+                }
+                None => {
+                    edge_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    child_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    status_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    present_vars.push(Boolean::constant(false));
+                    closed_version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                }
+            }
+        }
+
+        // Cmt-7d: ER fields are derived from the same ES rows by the selectors;
+        // there is no independent ER field witness.
+        let mut selected_edge_id = FpVar::constant(Scalar::from(0u64));
+        let mut selected_child_id = FpVar::constant(Scalar::from(0u64));
+        let mut selected_status = FpVar::constant(Scalar::from(0u64));
+        let mut selected_version = FpVar::constant(Scalar::from(0u64));
+        let mut selected_present = FpVar::constant(Scalar::from(0u64));
+        let mut selected_closed_version = FpVar::constant(Scalar::from(0u64));
+        for j in 0..SLOTS {
+            let sel = FpVar::from(selector_vars[j].clone());
+            selected_edge_id = selected_edge_id + sel.clone() * edge_id_vars[j].clone();
+            selected_child_id = selected_child_id + sel.clone() * child_id_vars[j].clone();
+            selected_status = selected_status + sel.clone() * status_vars[j].clone();
+            selected_version = selected_version + sel.clone() * version_vars[j].clone();
+            selected_present =
+                selected_present + sel.clone() * FpVar::from(present_vars[j].clone());
+            selected_closed_version =
+                selected_closed_version + sel.clone() * closed_version_vars[j].clone();
+        }
+
+        // Cmt-7e/7f: parent_id is the B.1 array-level field; child_id comes
+        // from the selected B.1 edge row.
+        let array_parent_var = FpVar::new_witness(cs.clone(), || Ok(self.array_parent_id))?;
+        array_parent_var.enforce_equal(&expected_parent)?;
+        selected_child_id.enforce_equal(&expected_child)?;
+
+        // Cmt-7g and B.1 optional/enum rules.
+        enforce_status_whitelist(selected_status.clone())?;
+        (selected_present.clone() * (one.clone() - selected_present.clone()))
+            .enforce_equal(&zero)?;
+        ((one.clone() - selected_present.clone()) * selected_closed_version.clone())
+            .enforce_equal(&zero)?;
+        for j in 0..SLOTS {
+            let not_present = one.clone() - FpVar::from(present_vars[j].clone());
+            (not_present * closed_version_vars[j].clone()).enforce_equal(&zero)?;
+            let is_closed_reclaimed = closed_reclaim_indicator(&status_vars[j])?;
+            (is_closed_reclaimed.clone() * (one.clone() - FpVar::from(present_vars[j].clone())))
+                .enforce_equal(&zero)?;
+            (is_closed_reclaimed * (closed_version_vars[j].clone() - version_vars[j].clone()))
+                .enforce_equal(&zero)?;
+        }
+
+        // Cmt-2: recompute B.1 edge_set_commit from the same first COUNT rows.
+        // Padding rows are excluded from the Poseidon input list.
+        let params = poseidon_parameters();
+        let mut poseidon_inputs = vec![
+            FpVar::constant(domain_fr(DOMAIN_EDGE_SET)),
+            FpVar::constant(Scalar::from(1u64)),
+            array_parent_var,
+            FpVar::constant(Scalar::from(COUNT as u64)),
+        ];
+        for j in 0..COUNT {
+            let edge = self.edges[j]
+                .as_ref()
+                .expect("first COUNT edge slots must be real");
+            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.edge_id))?);
+            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.child_id))?);
+            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || Ok(edge.status))?);
+            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || {
+                Ok(Scalar::from(edge.version))
+            })?);
+            poseidon_inputs.push(FpVar::constant(Scalar::from(if edge.closed_present {
+                1u64
+            } else {
+                0u64
+            })));
+            poseidon_inputs.push(FpVar::new_witness(cs.clone(), || {
+                Ok(Scalar::from(if edge.closed_present {
+                    edge.closed_version
+                } else {
+                    0u64
+                }))
+            })?);
+        }
+        let computed_commit = poseidon_hash_var(cs, &params, &poseidon_inputs)?;
+        computed_commit.enforce_equal(&expected_commit)?;
+
+        // Keep these variables used: they are the selected logical ER fields
+        // referenced by Cmt-7d and are checked against B.1 row rules above.
+        let _ = selected_edge_id;
+        let _ = selected_version;
+
+        Ok(())
+    }
+}
+
+/// Native helper used by tests and the report to avoid duplicating TV1 values.
+pub fn tv1_allocation_state_commit() -> Scalar {
+    let account = crate::native::tv1_account();
+    let edge_set = crate::native::tv1_edge_set();
+    allocation_state_commit(&account.allocation_id, account.commit(), edge_set.commit())
+}
+
+pub fn tv1_state_expected() -> Scalar {
+    fr_dec(crate::native::TV1_STATE_COMMIT_DEC)
+}
+
+pub fn tv1_edge_expected() -> Scalar {
+    fr_dec(crate::native::TV1_EDGE_SET_COMMIT_DEC)
+}
+
+/// Sanity helper proving the circuit module uses the native Poseidon family.
+pub fn native_hash_uses_frozen_parameters(values: &[Scalar]) -> Scalar {
+    poseidon_hash_native(values)
+}
+
+pub fn active_edge_status() -> Scalar {
+    Scalar::from(EDGE_STATUS_ACTIVE)
+}

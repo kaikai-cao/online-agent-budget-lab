@@ -1,0 +1,136 @@
+use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
+use p2_5_1_b3_groth16_spike::circuit::EdgeMembershipCircuit;
+use p2_5_1_b3_groth16_spike::native::{
+    hash_to_fr, tv1_edge_set, tv1_edge_set_two, EdgeSet, DOMAIN_ID,
+};
+
+fn satisfied<const SLOTS: usize, const COUNT: usize>(
+    circuit: EdgeMembershipCircuit<SLOTS, COUNT>,
+) -> (bool, usize) {
+    let cs = ConstraintSystem::new_ref();
+    circuit.generate_constraints(cs.clone()).unwrap();
+    let ok = cs.is_satisfied().unwrap();
+    (ok, cs.num_constraints())
+}
+
+#[test]
+fn membership_accepts_legal_count_one_edge() {
+    let edge_set = tv1_edge_set();
+    let circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&edge_set, 0, "root/agent-A/child-B");
+    let (ok, constraints) = satisfied(circuit);
+    assert!(
+        ok,
+        "legal count=1 path edge must satisfy membership circuit"
+    );
+    println!("MEMBERSHIP_COUNT_1_CONSTRAINTS={constraints}");
+}
+
+#[test]
+fn membership_accepts_legal_count_two_edge() {
+    let edge_set = tv1_edge_set_two();
+    let circuit =
+        EdgeMembershipCircuit::<2, 2>::from_edge_set(&edge_set, 1, "root/agent-A/child-C");
+    let (ok, constraints) = satisfied(circuit);
+    assert!(
+        ok,
+        "legal count=2 path edge must satisfy membership circuit"
+    );
+    println!("MEMBERSHIP_COUNT_2_CONSTRAINTS={constraints}");
+}
+
+#[test]
+fn membership_rejects_out_of_range_index() {
+    let mut circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&tv1_edge_set(), 0, "root/agent-A/child-B");
+    circuit.index = 2;
+    circuit.selectors = vec![false, true];
+    let (ok, _) = satisfied(circuit);
+    assert!(!ok, "index outside 0..count must be rejected");
+}
+
+#[test]
+fn membership_rejects_multiple_selectors() {
+    let mut circuit = EdgeMembershipCircuit::<2, 2>::from_edge_set(
+        &tv1_edge_set_two(),
+        0,
+        "root/agent-A/child-B",
+    );
+    circuit.selectors = vec![true, true];
+    let (ok, _) = satisfied(circuit);
+    assert!(!ok, "two one-hot selectors must be rejected");
+}
+
+#[test]
+fn membership_rejects_no_selector() {
+    let mut circuit = EdgeMembershipCircuit::<2, 2>::from_edge_set(
+        &tv1_edge_set_two(),
+        0,
+        "root/agent-A/child-B",
+    );
+    circuit.selectors = vec![false, false];
+    let (ok, _) = satisfied(circuit);
+    assert!(!ok, "zero selectors must be rejected");
+}
+
+#[test]
+fn membership_rejects_padding_row_selection() {
+    let mut circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&tv1_edge_set(), 0, "root/agent-A/child-B");
+    circuit.index = 1;
+    circuit.selectors = vec![false, true];
+    let (ok, _) = satisfied(circuit);
+    assert!(
+        !ok,
+        "selecting a padding-only selector slot must be rejected"
+    );
+}
+
+#[test]
+fn membership_rejects_replaced_edge_field() {
+    let mut circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&tv1_edge_set(), 0, "root/agent-A/child-B");
+    circuit.edges[0].as_mut().unwrap().version = 8;
+    // Public commitment intentionally remains the one for the original array.
+    let (ok, _) = satisfied(circuit);
+    assert!(
+        !ok,
+        "changed edge version must break the B.1 commitment binding"
+    );
+}
+
+#[test]
+fn membership_rejects_parent_id_mismatch() {
+    let changed_parent = "root/agent-X".to_string();
+    let edge_set = EdgeSet {
+        parent_id: changed_parent.clone(),
+        edges: tv1_edge_set().edges,
+    };
+    let mut circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&edge_set, 0, "root/agent-A/child-B");
+    // Keep the commitment consistent with the changed array so the failure is
+    // attributable to the parent-ID binding, not merely to a stale commitment.
+    circuit.expected_parent_id = hash_to_fr(DOMAIN_ID, "root/agent-A/child-B");
+    let (ok, _) = satisfied(circuit);
+    assert!(!ok, "array-level parent ID mismatch must be rejected");
+}
+
+#[test]
+fn membership_rejects_child_id_mismatch() {
+    let circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&tv1_edge_set(), 0, "root/agent-A/child-C");
+    let (ok, _) = satisfied(circuit);
+    assert!(!ok, "selected child ID mismatch must be rejected");
+}
+
+#[test]
+fn membership_rejects_commitment_from_a_different_edge_array() {
+    let mut circuit =
+        EdgeMembershipCircuit::<2, 1>::from_edge_set(&tv1_edge_set(), 0, "root/agent-A/child-B");
+    circuit.expected_commit = tv1_edge_set_two().commit();
+    let (ok, _) = satisfied(circuit);
+    assert!(
+        !ok,
+        "commitment computed from a second array must not satisfy the circuit"
+    );
+}
