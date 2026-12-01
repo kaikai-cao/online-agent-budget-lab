@@ -121,6 +121,27 @@ fn membership_rejects_unselected_edge_with_illegal_status() {
 }
 
 #[test]
+fn membership_rejects_unselected_real_edge_with_invalid_closed_fields() {
+    let mut edge_set = tv1_edge_set_two();
+    // edge 0 is selected and legal. edge 1 is an unselected real edge whose
+    // CLOSED_RECLAIMED status requires closed_present=1 and
+    // closed_version=version. Break the version binding while keeping the
+    // native commitment consistent with the modified fields.
+    edge_set.edges[1].status = 6;
+    edge_set.edges[1].closed_present = true;
+    edge_set.edges[1].closed_version = edge_set.edges[1].version + 1;
+
+    let circuit =
+        EdgeMembershipCircuit::<2, 2>::from_edge_set(&edge_set, 0, "root/agent-A/child-B");
+    assert_eq!(circuit.expected_commit, edge_set.commit());
+    let (ok, _) = satisfied(circuit);
+    assert!(
+        !ok,
+        "invalid optional-field semantics on an unselected real edge must be rejected"
+    );
+}
+
+#[test]
 fn membership_rejects_parent_id_mismatch() {
     let changed_parent = "root/agent-X".to_string();
     let edge_set = EdgeSet {
