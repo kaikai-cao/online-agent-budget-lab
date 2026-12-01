@@ -1,0 +1,234 @@
+# P2.5.0 — RELATED MECHANISM COMPARISON
+
+## 0. 比较原则
+
+本文件比较三类可能机制，不因某类机制已有相关工作而直接排除。每类机制都从“能解决什么、不能解决什么、隐私泄露面、成本来源、与现有 O2/Journal/Receipt 的衔接、Groth16/Arkworks 适配性”六个维度分析。
+
+结论只针对研究设计，不声称某机制已被实现、已具备形式化安全或已有性能优势。
+
+---
+
+## 1. 机制 A：基于授权链的证明与验证
+
+### 1.1 基本思想
+
+把委托关系表示为有向链或 DAG：
+
+```text
+S --e1--> A --e2--> B --e3--> C
+```
+
+每条边携带：
+
+```text
+(parent_commit, child_commit, scope_commit, depth, expiry, nonce, signature_or_attestation)
+```
+
+证明者证明存在一条从 root authorization 到执行 Agent 的有效路径，且路径上每条边满足非扩张、深度和有效期约束。
+
+### 1.2 能解决的问题
+
+- Delegation Non-Amplification：逐边约束 `Scope_child ⊆ Scope_parent`；
+- 委托深度：`depth_child = depth_parent + 1` 且 `depth ≤ D_max`；
+- 委托来源：路径末端绑定到执行 Agent；
+- 撤销：若撤销状态根或 epoch 被纳入边有效性检查，可拒绝已撤销路径上的新执行；
+- 审计：可只公开路径承诺或聚合摘要，而非完整路径。
+
+### 1.3 不能解决的问题
+
+- 单独不能保证多个 Agent 的联合动作符合权限交集；
+- 单独不能保证共享预算或状态不被并发超额使用；
+- 不能证明外部工具实际执行；
+- 若状态新鲜度不可信，链有效仍可能是陈旧链。
+
+### 1.4 隐私泄露面
+
+- 若公开完整委托路径，会泄露协作拓扑和角色层级；
+- 若公开每条边的稳定 parent/child 标识，可能关联同一 Agent 的多次活动；
+- 深度、expiry、scope 边界本身也可能形成指纹；
+- 随机化承诺可降低直接泄露，但不等于匿名性。
+
+### 1.5 成本来源
+
+- 路径长度线性影响 witness、constraint 与 verification 输入；
+- 若支持 DAG 而非链，需要路径选择或 merkle/path 验证；
+- 子集约束成本随 scope 维度增长；
+- 撤销检查若引入状态根，需要额外成员/非成员证明。
+
+### 1.6 与现有 O2 / Journal / Receipt 的衔接
+
+- O2 现有五公开输入可作为 root execution binding；
+- `approval_tag`、`op_digest`、`nullifier` 已能把 proof 实例与执行链标签连接；
+- Receipt v2 可记录 `executor_authorization_digest`，未来可扩展为 delegation path digest；
+- Journal 可记录委托边或路径摘要，但不应把 Journal 记录当作委托真实性的密码学证明。
+
+### 1.7 Groth16 / Arkworks 适配性
+
+- 适合做固定深度上限的小规模关系；
+- 对任意深度 DAG 会牺牲灵活性或增加约束；
+- 与现有 BLS12-381 Fr / Poseidon 编码兼容，但需要定义新 relation id；
+- 不应复用 O2 VK 验新关系 proof。
+
+---
+
+## 2. 机制 B：基于权限交集或约束传递的证明
+
+### 2.1 基本思想
+
+每个参与 Agent 持有 scope 承诺，证明最终动作满足所有参与方的约束：
+
+```text
+Joint mode:
+a ∈ Scope_1 ∩ Scope_2 ∩ ... ∩ Scope_n
+
+Partition mode:
+∀ sub_j assigned to A_i: sub_j ∈ Scope_i
+且 ⋃ sub_j = τ
+```
+
+### 2.2 能解决的问题
+
+- Scope Confinement：联合动作必须在所有参与方允许范围内；
+- 协作越权检测：单个 Agent 合法但组合非法的样本可被拒绝；
+- 子任务角色约束：可把任务分解和角色绑定纳入证明；
+- 与委托链结合后，可表达“委托链给出的最终 scope 再参与交集”。
+
+### 2.3 不能解决的问题
+
+- 单独不能证明委托链非扩张；
+- 单独不能处理共享状态的新鲜度、预算消耗或并发冲突；
+- 若参与方集合可被替换，交集证明可能绑定错误任务；
+- 不能证明所有参与方真实同意，除非同意证据也进入绑定。
+
+### 2.4 隐私泄露面
+
+- 公开参与方集合会暴露协作关系；
+- 公开 scope 边界会暴露权限结构；
+- 公开子任务列表会暴露任务拆分与角色分工；
+- 承诺可隐藏具体集合，但需要额外证明集合关系正确。
+
+### 2.5 成本来源
+
+- 交集/子集检查随参与方数量和 scope 维度增长；
+- 集合成员证明比单值 `op=authorized_op` 更昂贵；
+- 子任务覆盖检查需要绑定任务列表完整性；
+- 若用位向量表达 op/target/role，需要 range 与 Boolean 约束。
+
+### 2.6 与现有 O2 / Journal / Receipt 的衔接
+
+- O2 的 `authorized_op`、`authorized_target` 是单值集合的最小特例；
+- `op_digest` 可绑定最终动作摘要；
+- `binding_digest` 可绑定任务与参与方集合承诺；
+- Journal RESULT 可记录每个子任务结果与最终动作摘要；
+- Receipt 可记录参与方 commitment digest，但当前 Receipt v2 无该字段。
+
+### 2.7 Groth16 / Arkworks 适配性
+
+- 小规模固定参与方与固定 scope 维度下适配度高；
+- 动态参与方数量会导致电路尺寸变化，可能需要固定上限；
+- 与现有 Poseidon / Fr 编码兼容，但需要新 relation id；
+- 对“任意子集运算”的通用电路不推荐作为 P2.5.1 第一步。
+
+---
+
+## 3. 机制 C：基于共享状态、承诺或累加器的并发授权验证
+
+### 3.1 基本思想
+
+把共享预算、nullifier 集合、撤销状态或授权状态压缩为状态承诺：
+
+```text
+State σ = (version, used, limit, consumed_nullifiers, epoch)
+state_root = Commit(σ)
+```
+
+执行时证明：
+
+```text
+σ 满足约束 ∧ nullifier 未消费 ∧ used + cost ≤ limit
+σ' = Update(σ, execution)
+```
+
+### 3.2 能解决的问题
+
+- Replay Resistance：nullifier 集合或状态 commitment 可阻止重复消费；
+- Concurrency Consistency：状态转移与 nullifier 登记在同一原子边界；
+- 撤销/epoch：状态版本或 epoch 可用于拒绝旧状态；
+- 审计：可公开 state root 与 transition digest，减少公开明细。
+
+### 3.3 不能解决的问题
+
+- 单独不能证明委托链非扩张；
+- 单独不能证明多个 Agent 的联合动作在权限交集内；
+- 不能证明状态服务没有被回滚或串通，除非引入额外信任锚；
+- 不证明外部工具副作用 exactly-once。
+
+### 3.4 隐私泄露面
+
+- 全局 state root 可能成为跨请求关联标识；
+- 版本号、epoch 和消费计数可能泄露活动频率；
+- 累加器证明若暴露成员路径，可能泄露参与集合；
+- 状态服务本身可能观察到完整访问模式。
+
+### 3.5 成本来源
+
+- 状态更新和成员/非成员证明成本；
+- 并发冲突处理与 CAS / 事务开销；
+- 状态根新鲜度验证开销；
+- 累加器设计复杂度与可信设置假设。
+
+### 3.6 与现有 O2 / Journal / Receipt 的衔接
+
+- 现有 nullifier store 是本地 SQLite 实现，不是全局状态机制；
+- D11.3 中已有“状态更新与 nullifier 登记原子完成”的设计经验，但其 Poseidon 参数与 O2 不是同一套，不得混用；
+- Coordinator Receipt 已绑定 `request_digest`，可承载 state transition digest；
+- Journal 可记录状态版本变化，但不能替代状态服务新鲜度。
+
+### 3.7 Groth16 / Arkworks 适配性
+
+- 固定大小状态和小规模 nullifier 集合可实现；
+- 大规模动态累加器可能不适合作为第一版；
+- 与现有 O2 关系不同，必须独立定义 relation id；
+- 若状态根来自外部服务，验证端仍需信任服务公钥与新鲜度策略。
+
+---
+
+## 4. 三类机制横向比较
+
+| 维度 | A 授权链 | B 权限交集 | C 共享状态/累加器 |
+|---|---|---|---|
+| Delegation Non-Amplification | 强 | 弱，需与 A 组合 | 不直接解决 |
+| Scope Confinement | 弱，需与 B 组合 | 强 | 不直接解决 |
+| Replay Resistance | 弱 | 弱 | 强 |
+| Concurrency Consistency | 不解决 | 不解决 | 强，但依赖状态新鲜度 |
+| 撤销传播 | 中等，需状态根/epoch | 弱 | 中等至强，需状态服务 |
+| 隐私主要风险 | 委托路径泄露 | 参与方/任务/scope 泄露 | state root 与访问模式泄露 |
+| 主要成本来源 | 路径长度、子集约束 | 参与方数、scope 维度、任务覆盖 | 状态更新、成员证明、CAS |
+| 与 O2 单步关系距离 | 中 | 近 | 远 |
+| 与 Journal/Receipt 衔接 | 记录 path digest | 记录 participation/task digest | 记录 state transition digest |
+| Groth16/Arkworks 第一版适配 | 固定深度可行 | 固定规模可行 | 小规模状态可行，大规模慎用 |
+
+---
+
+## 5. 衔接 O2、Journal 与 Receipt 的共同约束
+
+无论选择哪类机制，都必须遵守：
+
+1. O2 冻结关系不得被改写；扩展应定义新 relation id。
+2. 五公开输入顺序与编码不得改变。
+3. 不得把 SHA256→Fr 编码说成电路内证明。
+4. 执行链标签不由 Groth16 proof 直接证明。
+5. Receipt 验签不等于执行真实性。
+6. Journal 记录不等于状态新鲜度或全局一致性。
+7. 不得声称形式化 soundness、ZK、匿名性或普遍性能优势。
+8. 不得复用 P2.4.5 性能数字来宣称多 Agent 机制更高效。
+
+---
+
+## 6. 初步研究判断（非最终决策）
+
+- 机制 A 直接命中“委托权限是否扩张”，是最基础的问题；
+- 机制 B 直接命中“多个 Agent 各自合法不代表组合合法”，是协作场景的核心问题；
+- 机制 C 直接命中并发和撤销，但引入状态服务与新鲜度假设，容易扩大研究范围；
+- 三者并非互斥；真正的研究问题是如何以最小关系覆盖 A+B 的必要部分，并把 C 作为独立可替换模块；
+- 最终选择留到 `P2_5_0_DECISION_REPORT.md`，且需经独立审查。
