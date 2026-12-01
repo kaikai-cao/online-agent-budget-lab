@@ -1,0 +1,4 @@
+   Compiling agent-iam-zkp-ac1-b1-1 v0.1.0 (D:\Research\online-agent-budget-lab-p2-3-2-2-b1-1-setup-timing-correction\experiments\agent_iam_zkp_ac1_b1_1)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.82s
+     Running `D:\Research\online-agent-budget-lab-p2-3-2-2-b1-1-setup-timing-correction\experiments\agent_iam_zkp_ac1_b1_1\target\debug\setup_benchmark.exe`
+WROTE D:/Research/online-agent-budget-lab-p2-3-2-2-b1-1-setup-timing-correction/experiments/agent_iam_zkp_ac1_b1_1/results/b1_1\setup_benchmark.csv
