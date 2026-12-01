@@ -83,37 +83,59 @@ O2 的 `nullifier = Poseidon(DOMAIN_NULLIFIER, approval_nonce, holder_secret)`�
 
 不声称这是分布式、全局、跨提供者的防重放机制。P2.4 比较若只跑纯电路，不得报告“重放防护完成”；若接入消费层，必须说明存储边界。
 
-## 8. Setup 与密钥边界
+## 8. Setup / Commitment 模型边界（独立于关系等价性）
 
-Groth16 O2 是 circuit-specific setup：
+Setup / Commitment 模型是与 Relation Equivalence **独立**的评价维度。模型不同不构成本文意义上的关系不等价，也不自动排除通过关系一致性测试后的同一关系性能比较。
 
+Groth16 O2 的冻结事实：
+
+- 使用 circuit-specific setup；
 - R1CS 改变必须重新 setup；
 - 旧 VK 不能验新 proof；
 - 新 VK 不能验旧 proof；
 - B / B.1 / B.1.1 三组 setup 计时口径不可混用；
 - B.1.1 的正式纯 setup 计时只包括 `generate_random_parameters_with_reduction`，序列化在计时外。
 
-P2.4.2 / P2.4.3 必须记录：
+P2.4.2 / P2.4.3 必须单独记录以下字段，字段名与 `CROSS_SYSTEM_ACCEPTANCE.md` 保持一致：
 
-| 项 | 要求 |
+| 字段 | 要求 |
 |---|---|
-| 证明系统 | Groth16 / PLONK / Halo2 |
-| setup 模型 | circuit-specific / universal / transparent / 其他 |
-| 可信方 | 谁生成参数，是否可复用 |
-| VK / PK 来源 | 生成命令、seed / transcript、哈希 |
-| 电路变更 | 是否导致重新 setup |
-| 跨版本测试 | 旧 VK 与新 proof、新 VK 与旧 proof 是否双向拒绝 |
+| `proof_system` | 实际证明系统名称 |
+| `polynomial_commitment_scheme` | 记录实际承诺后端；Halo2 不得预设 KZG 或 IPA |
+| `setup_model` | circuit-specific / universal / transparent / 其他 |
+| `setup_reusability` | 是否可跨电路复用及复用范围 |
+| `trusted_setup_assumption` | 是否存在可信生成方；transparent 必须明确不是 trusted setup |
+| `srs_source` | SRS 生成命令、参与方或透明生成来源 |
+| `srs_size_or_degree` | SRS 规模或最大 degree；未知写 `NOT_PINNED` |
+| `prover_preprocessing` | 证明方预处理步骤与成本 |
+| `verification_key_generation` | VK 生成方式及是否绑定电路 |
+| `parameter_generation_time` | 参数生成时间，必须与模型一起报告 |
+| `parameter_artifact_size` | 参数产物大小，注明压缩口径 |
 
-不得把 universal / transparent 系统的 setup 成本直接与 Groth16 circuit-specific setup 比较后得出“普遍更优”结论，除非同时记录模型差异。
+未知字段统一写 `NOT_MEASURED` 或 `NOT_PINNED`，不得猜测。
+
+补充规则：
+
+1. Universal SRS 的生成成本、复用范围与电路专用 Setup 不得混为一谈。
+2. Transparent Setup 不得被标注为 trusted setup。
+3. Halo2 必须记录实际使用的多项式承诺后端，不得预设 KZG 或 IPA。
+4. Setup 时间必须与 Setup 模型一起报告，不能脱离模型单独比较。
+5. 若某个实现改变哈希、字段、约束或 witness 语义，必须在关系维度单独标记为不等价，不能用 Setup 差异解释。
+6. 不得把 universal / transparent 系统的 setup 成本直接与 Groth16 circuit-specific setup 比较后得出“普遍更优”结论，除非同时记录模型差异。
 
 ## 9. 跨系统比较的诚信边界
 
-P2.4.4 的统一比较表必须允许以下标签：
+P2.4.4 的 `Relation status` 必须允许以下标签，并与 `CROSS_SYSTEM_ACCEPTANCE.md` 一致：
 
 - `RELATION_EQUIVALENT`：通过 `CROSS_SYSTEM_ACCEPTANCE.md` 全部关系一致性测试；
-- `NON_EQUIVALENT_HASH`：哈希或编码不一致；
-- `NON_EQUIVALENT_CONSTRAINT`：约束被删减或替换；
-- `NON_EQUIVALENT_SETUP`：信任模型不一致且未单独说明；
-- `NOT_MEASURED`：没有可靠测量。
+- `NON_EQUIVALENT_FIELD`：标量域语义不一致；
+- `NON_EQUIVALENT_ENCODING`：SHA256→Fr 或十进制编码不一致；
+- `NON_EQUIVALENT_HASH`：Poseidon / ARK/MDS / 输入顺序不一致；
+- `NON_EQUIVALENT_CONSTRAINT`：承诺、输出或 policy 约束被删减、替换或语义改变；
+- `NOT_VERIFIED`：尚未验证，或验证证据不足。
 
-只有 `RELATION_EQUIVALENT` 的实现可以进入同一张性能比较表。否则必须分表，并明确差异原因。
+`NOT_MEASURED` 只用于性能指标或 Setup 字段缺失，不用于关系等价性状态。
+
+Setup / Commitment 模型字段单独记录，不得写入 `Relation status`。不同 `setup_model` 或 `polynomial_commitment_scheme` 不自动导致关系不等价。
+
+只有 `Relation status = RELATION_EQUIVALENT` 的实现可以进入同一关系的性能比较表。否则必须分表，并明确关系不等价原因；Setup 模型差异应另列，不得作为关系不等价理由。

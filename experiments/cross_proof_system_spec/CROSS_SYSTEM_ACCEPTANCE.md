@@ -4,7 +4,65 @@
 
 本文件给出 P2.4.2（PLONK）和 P2.4.3（Halo2）实现 O2 关系后的最低验收门槛，以及 P2.4.4 统一比较必须记录的指标口径。它不是性能结论，也不批准任何实现提前进入比较表。
 
-只有满足本节全部关系一致性要求的实现，才可标记为 `RELATION_EQUIVALENT`。不满足的实现必须按 `TRUST_BOUNDARY.md` 标记为 `NON_EQUIVALENT_*` 并分表展示。
+**Relation Equivalence 与 Setup / Commitment Model 是两个独立评价维度。** 关系一致性只按维度一判定；Setup 模型差异只记录在维度二。Setup 模型不同不应自动导致关系不等价，也不应自动排除有效的同关系性能比较。
+
+只有满足维度一全部关系一致性要求的实现，才可标记为 `RELATION_EQUIVALENT`。关系本身不满足的实现，必须按关系不等价状态分表展示；Setup / Commitment 模型字段另表或另列完整记录，不得用来解释关系不等价。
+
+### 1.1 维度一：Relation Equivalence
+
+只判断以下项目：
+
+- 标量域语义；
+- public inputs 的数量、顺序及含义；
+- private witness 的语义；
+- SHA256→Fr 外部编码；
+- Poseidon 参数、ARK/MDS 来源和输入顺序；
+- policy v1 约束；
+- 所有承诺和输出之间的代数关系；
+- 正向与负向测试向量结果。
+
+允许状态固定为：
+
+| 状态 | 含义 |
+|---|---|
+| `RELATION_EQUIVALENT` | 同一 O2 关系全部一致性测试通过 |
+| `NON_EQUIVALENT_FIELD` | 标量域语义不一致 |
+| `NON_EQUIVALENT_ENCODING` | SHA256→Fr 或十进制编码不一致 |
+| `NON_EQUIVALENT_HASH` | Poseidon / ARK/MDS / 输入顺序不一致 |
+| `NON_EQUIVALENT_CONSTRAINT` | 承诺、输出或 policy 约束被删减、替换或语义改变 |
+| `NOT_VERIFIED` | 尚未验证，或验证证据不足 |
+
+Setup 模型差异**不得**写入上述关系等价性判定。
+
+### 1.2 维度二：Setup / Commitment Model
+
+每个实现必须单独记录以下字段，字段名与 `TRUST_BOUNDARY.md` 保持一致：
+
+| 字段 | 要求 |
+|---|---|
+| `proof_system` | 如 Groth16 / PLONK / Halo2 |
+| `polynomial_commitment_scheme` | 记录实际使用的承诺后端；Halo2 不得预设 KZG 或 IPA |
+| `setup_model` | circuit-specific / universal / transparent / 其他 |
+| `setup_reusability` | 是否可跨电路复用，复用范围 |
+| `trusted_setup_assumption` | 是否存在可信生成方；transparent 必须明确不是 trusted setup |
+| `srs_source` | SRS 生成命令、参与方或透明生成来源 |
+| `srs_size_or_degree` | SRS 规模、最大 degree 或 `NOT_PINNED` |
+| `prover_preprocessing` | 证明方预处理步骤与成本 |
+| `verification_key_generation` | VK 生成方式与是否绑定电路 |
+| `parameter_generation_time` | 参数生成时间及其计时边界 |
+| `parameter_artifact_size` | 参数产物大小，注明 compressed / uncompressed |
+
+未知字段统一写 `NOT_MEASURED` 或 `NOT_PINNED`，不得猜测。
+
+### 1.3 比较原则
+
+1. Setup 模型不同，不自动导致关系不等价。
+2. 只有关系本身通过一致性测试，才允许进入同一关系的性能比较。
+3. Setup 时间必须与 Setup 模型一起报告，不能脱离模型单独解释。
+4. Universal SRS 的生成成本、复用范围与电路专用 Setup 不得混为一谈。
+5. Transparent Setup 不得被错误标注为 trusted setup。
+6. Halo2 必须记录实际使用的多项式承诺后端，不得预设 KZG 或 IPA。
+7. 如果某个实现改变了哈希、字段、约束或 witness 语义，必须单独标记关系不等价，而不能用 Setup 差异解释。
 
 ## 2. 固定测试向量
 
@@ -144,7 +202,7 @@ P2.4.4 的每个实现必须填写下列字段；缺失值写 `NOT_MEASURED`，�
 | 类别 | 字段 | 要求 |
 |---|---|---|
 | 关系 | `relation_id` | 必须为 `p2-3-2-2-b-ac1-identity-direct-v1` 或显式 `NON_EQUIVALENT_*` |
-| 关系 | `equivalence_status` | `RELATION_EQUIVALENT` / `NON_EQUIVALENT_HASH` / `NON_EQUIVALENT_CONSTRAINT` / `NON_EQUIVALENT_SETUP` |
+| 关系 | `equivalence_status` | `RELATION_EQUIVALENT` / `NON_EQUIVALENT_FIELD` / `NON_EQUIVALENT_ENCODING` / `NON_EQUIVALENT_HASH` / `NON_EQUIVALENT_CONSTRAINT` / `NOT_VERIFIED`；不得包含 Setup 模型差异 |
 | 结构 | constraint / row 数量 | 必须说明统计口径：R1CS constraints、Halo2 rows、PLONK gates 等不可直接混写 |
 | 结构 | public input 数量 | 必须为 5 |
 | 结构 | proof size | 序列化后的字节数，注明 compressed / uncompressed |
@@ -158,10 +216,32 @@ P2.4.4 的每个实现必须填写下列字段；缺失值写 `NOT_MEASURED`，�
 | 方法 | 样本数 | 每个指标独立样本数 |
 | 方法 | 统计方法 | median、min、max、range、sample stddev (n-1)、Tukey median-of-halves IQR |
 | 方法 | 运行环境 | CPU、OS、Rust/库版本、build profile、是否串行 |
-| 信任 | setup 模型 | Groth16 circuit-specific、PLONK universal、Halo2 transparent 等必须分别记录 |
+| Setup | `proof_system` | 实际证明系统名称 |
+| Setup | `polynomial_commitment_scheme` | 实际承诺后端；未知写 `NOT_PINNED` |
+| Setup | `setup_model` | circuit-specific / universal / transparent / 其他 |
+| Setup | `setup_reusability` | 是否可跨电路复用，复用范围 |
+| Setup | `trusted_setup_assumption` | 是否存在可信生成方；transparent 不得记为 trusted |
+| Setup | `srs_source` | SRS 来源或透明生成来源 |
+| Setup | `srs_size_or_degree` | SRS 规模或最大 degree；未知写 `NOT_PINNED` |
+| Setup | `prover_preprocessing` | 证明方预处理步骤与成本 |
+| Setup | `verification_key_generation` | VK 生成方式及是否绑定电路 |
+| Setup | `parameter_generation_time` | 参数生成时间；必须与模型一起报告 |
+| Setup | `parameter_artifact_size` | 参数产物大小，注明压缩口径 |
 | 哈希 | Poseidon / 编码配置 | 与 `POSEIDON_PARAMETERS.md` 对照，差异必须显式列出 |
 
 不得把不同结构口径（例如 R1CS constraints 与 Halo2 rows）直接放在同一数字列中解释为“约束更少”。如需同表，必须使用单独列并注明不可直接比较。
+
+### 5.1 示例：同一关系、不同 Setup 模型的比较表结构
+
+下表只是规范结构示例，不代表 PLONK / Halo2 已实现或已通过关系验收。
+
+| Implementation | Relation status | Commitment scheme | Setup model      | SRS reusable | Relation benchmark eligible |
+| -------------- | --------------- | ----------------- | ---------------- | ------------ | --------------------------- |
+| Groth16 O2     | 待验收             | 待记录               | Circuit-specific | No           | 通过关系验收后                     |
+| PLONK O2       | 待实现             | 待记录               | 待确认              | 待确认          | 通过关系验收后                     |
+| Halo2 O2       | 待实现             | 待记录               | 待确认              | 待确认          | 通过关系验收后                     |
+
+`Relation status` 只填写维度一的允许状态；`Setup model` / `Commitment scheme` / `SRS reusable` 只填写维度二字段。即使三行 Setup model 不同，只要关系状态均为 `RELATION_EQUIVALENT`，仍可进入同一关系的性能比较。
 
 ## 6. Groth16 O2 历史基线
 
@@ -211,7 +291,9 @@ P2.4.2 / P2.4.3 的实现只有全部满足以下条件才算关系通过：
 - [ ] 签名有效但绑定错误的执行链负例落入 F4；
 - [ ] 旧 VK / 新 proof 与新 VK / 旧 proof 双向拒绝；
 - [ ] 每组性能数据注明样本数、统计方法与计时边界；
-- [ ] setup 信任模型单独记录；
+- [ ] `equivalence_status` 未写入 Setup 模型差异；
+- [ ] Setup / Commitment Model 字段单独记录，未知值写 `NOT_MEASURED` / `NOT_PINNED`；
+- [ ] 不同 Setup 模型未被误判为关系不等价；
 - [ ] 未声称形式化匿名性、不可关联性、Provider 执行证明或跨系统普遍性能优势。
 
 通过只意味着可以进入 P2.4.4 的统一测量与比较，不意味着论文结论成立或生产可用。
