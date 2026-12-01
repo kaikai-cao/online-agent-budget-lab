@@ -1,0 +1,24 @@
+[package]
+name = "plonk-o2-relation"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+ark-bls12-381 = "0.5.0"
+ark-ff = "0.5.0"
+ark-serialize = { version = "0.5.0", features = ["derive"] }
+ark-std = "0.5.0"
+plonk = { git = "https://github.com/catmcgee/rust-plonk.git", rev = "b4a219942e904b56d617b42720f19a3adf48f943" }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+agent-iam-zkp = { path = "../agent_iam_zkp" }
+agent-iam-zkp-ac1 = { path = "../agent_iam_zkp_ac1" }
+agent-iam-zkp-ac1-perf = { path = "../agent_iam_zkp_ac1_perf" }
+agent-iam-zkp-o2-integration = { path = "../o2_agent_iam_integration" }
+
+[profile.dev.package."*"]
+opt-level = 3

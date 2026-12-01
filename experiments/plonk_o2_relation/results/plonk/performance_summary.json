@@ -1,0 +1,172 @@
+{
+  "schema": "P2_4_2_PLONK_PERFORMANCE_SUMMARY_V1",
+  "source_raw": "D:\\Research\\online-agent-budget-lab-p2-4-2-plonk-o2-relation\\experiments\\plonk_o2_relation\\results\\plonk\\performance_raw.json",
+  "source_build": "D:\\Research\\online-agent-budget-lab-p2-4-2-plonk-o2-relation\\experiments\\plonk_o2_relation\\results\\plonk\\build_times_raw.csv",
+  "sample_count": 5,
+  "definitions": {
+    "q1_q3": "linear interpolation at ranks (n-1)*0.25 and (n-1)*0.75",
+    "sample_stddev": "n-1 denominator",
+    "iqr": "q3 - q1"
+  },
+  "constants": {
+    "gates": 33147,
+    "variables": 33167,
+    "public_inputs": 5,
+    "required_srs_degree": 65541
+  },
+  "metrics": {
+    "incremental_build_ns": {
+      "samples": [
+        3841594900,
+        3833886900,
+        3883258600,
+        3827779700,
+        3867961000
+      ],
+      "min": 3827779700,
+      "q1": 3833886900,
+      "median": 3841594900,
+      "q3": 3867961000,
+      "max": 3883258600,
+      "range": 55478900,
+      "sample_stddev": 23710416.346133612,
+      "iqr": 34074100
+    },
+    "circuit_build_ns": {
+      "samples": [
+        5487900,
+        5233700,
+        5248400,
+        5017000,
+        5312800
+      ],
+      "min": 5017000,
+      "q1": 5233700,
+      "median": 5248400,
+      "q3": 5312800,
+      "max": 5487900,
+      "range": 470900,
+      "sample_stddev": 169264.21062941806,
+      "iqr": 79100
+    },
+    "srs_setup_ns": {
+      "samples": [
+        5253430300,
+        5253403400,
+        5254313100,
+        5285627600,
+        5239221300
+      ],
+      "min": 5239221300,
+      "q1": 5253403400,
+      "median": 5253430300,
+      "q3": 5254313100,
+      "max": 5285627600,
+      "range": 46406300,
+      "sample_stddev": 17090356.14763484,
+      "iqr": 909700
+    },
+    "preprocess_ns": {
+      "samples": [
+        1241491100,
+        1242337600,
+        1218495500,
+        1233799000,
+        1222617800
+      ],
+      "min": 1218495500,
+      "q1": 1222617800,
+      "median": 1233799000,
+      "q3": 1241491100,
+      "max": 1242337600,
+      "range": 23842100,
+      "sample_stddev": 10842780.257618431,
+      "iqr": 18873300
+    },
+    "prove_ns": {
+      "samples": [
+        1173417200,
+        1158445800,
+        1154891800,
+        1146489500,
+        1150172500
+      ],
+      "min": 1146489500,
+      "q1": 1150172500,
+      "median": 1154891800,
+      "q3": 1158445800,
+      "max": 1173417200,
+      "range": 26927700,
+      "sample_stddev": 10400040.417854154,
+      "iqr": 8273300
+    },
+    "verify_ns": {
+      "samples": [
+        4403500,
+        4118600,
+        3899800,
+        4581000,
+        4418200
+      ],
+      "min": 3899800,
+      "q1": 4118600,
+      "median": 4403500,
+      "q3": 4418200,
+      "max": 4581000,
+      "range": 681200,
+      "sample_stddev": 271783.6676476348,
+      "iqr": 299600
+    },
+    "srs_ceremony_text_bytes": {
+      "samples": [
+        6357968,
+        6357968,
+        6357968,
+        6357968,
+        6357968
+      ],
+      "min": 6357968,
+      "q1": 6357968,
+      "median": 6357968,
+      "q3": 6357968,
+      "max": 6357968,
+      "range": 0,
+      "sample_stddev": 0.0,
+      "iqr": 0
+    },
+    "vk_compressed_bytes": {
+      "samples": [
+        704,
+        704,
+        704,
+        704,
+        704
+      ],
+      "min": 704,
+      "q1": 704,
+      "median": 704,
+      "q3": 704,
+      "max": 704,
+      "range": 0,
+      "sample_stddev": 0.0,
+      "iqr": 0
+    },
+    "proof_bytes": {
+      "samples": [
+        624,
+        624,
+        624,
+        624,
+        624
+      ],
+      "min": 624,
+      "q1": 624,
+      "median": 624,
+      "q3": 624,
+      "max": 624,
+      "range": 0,
+      "sample_stddev": 0.0,
+      "iqr": 0
+    }
+  }
+}
