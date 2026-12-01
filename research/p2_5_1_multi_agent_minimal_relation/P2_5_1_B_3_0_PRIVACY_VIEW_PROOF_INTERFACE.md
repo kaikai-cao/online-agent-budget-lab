@@ -36,7 +36,17 @@
 >
 > B.3.0.3 修改范围：仅更新同一文档，澄清 B.1 原始 UTF-8 排序、重复检查与规范化 Fr 数组构造属于宿主输入验证责任；Groth16 电路只对规范化后的 Fr 数组重算 `edge_set_commit` 并证明成员关系。
 >
-> 最终状态：`P2_5_1_B_3_0_3 = READY_FOR_INDEPENDENT_REVIEW`（B.3.0 继续等待独立审查）
+> B.3.0.3 状态：`P2_5_1_B_3_0_3 = READY_FOR_INDEPENDENT_REVIEW`
+>
+> B.3.0.4 修正基线：`1af48f2c28ba62f9d6f0eee1015eb3e987cfbeec`
+>
+> B.3.0.4 分支：`p2-5-1-b-3-0-4-edge-id-fr-collision-guard`
+>
+> B.3.0.4 worktree：`D:\Research\online-agent-budget-lab-p2-5-1-b-3-0-4-edge-id-fr-collision-guard`
+>
+> B.3.0.4 修改范围：仅更新同一文档，补充宿主规范化阶段的 `edge_id` 到 Fr 映射碰撞拒绝规则与 N 设计级检查场景。
+>
+> 最终状态：`P2_5_1_B_3_0_4 = READY_FOR_INDEPENDENT_REVIEW`（B.3.0 继续等待独立审查）
 
 ---
 
@@ -64,7 +74,7 @@
 | B3-F9 | 两类摘要 | `message_digest` 为 32 字节 SHA-256 摘要，仅用于 Ed25519 签名；`anchor_digest` 为 `Fr::from_le_bytes_mod_order(SHA256(anchor_preimage))`；两者均为 Host-only，不进入 `x_pub` 或 `w_priv` |
 | B3-F10 | 路径边绑定 | 路径中的父子边必须来自父账户参与 `edge_set_commit` 重算的完整 `edge_set`；不得存在与 `edge_set_commit` 分离的第二套边 witness |
 | B3-F11 | 路径边成员关系 | 对每条路径边冻结成员索引 `j_i`、`0 <= j_i < count`、全字段逐项相等与 one-hot 选择器约束；成员关系必须使用 `Cmt-2` 重算 `edge_set_commit` 的同一份边数组 |
-| B3-F12 | 边数组规范化责任 | B.1 原始 `edge_id` UTF-8 字节排序、重复检查、字段合法性检查与字符串到 Fr 映射属于状态服务／宿主规范化责任；Groth16 电路只对规范化后的 Fr 数组重算 `edge_set_commit` 并证明成员关系，不直接验证原始 UTF-8 字符串排序或原始字符串去重 |
+| B3-F12 | 边数组规范化责任 | B.1 原始 `edge_id` UTF-8 字节排序、字符串重复检查、字段合法性检查、字符串到 Fr 映射，以及同一父账户完整边数组内的 `edge_id_Fr` 两两不同检查，属于状态服务／宿主规范化责任；不同原始 `edge_id` 映射到相同 Fr 必须拒绝 `ID_FR_COLLISION`。Groth16 电路只对规范化后的 Fr 数组重算 `edge_set_commit` 并证明成员关系，不直接验证原始 UTF-8 字符串排序、原始字符串去重或原始字符串碰撞 |
 
 关键判断：
 
@@ -99,7 +109,8 @@ R_B3 = HostAnchorAcceptance(
 - 比较 `update_commit` 的四种绑定方案并给出推荐；
 - 给出 P1–P10 设计级负例；
 - 明确宿主验证器与 Groth16 verifier 的责任边界；
-- B.3.0.3：明确 B.1 边数组规范化责任与 Groth16 对规范化 Fr 数组的电路约束边界。
+- B.3.0.3：明确 B.1 边数组规范化责任与 Groth16 对规范化 Fr 数组的电路约束边界；
+- B.3.0.4：补充 `edge_id` 到 Fr 映射碰撞的宿主拒绝规则，不扩大为全局 `edge_id` 唯一性要求。
 
 禁止并保持不变：
 
@@ -364,6 +375,17 @@ Updates = { (key_i, old_leaf_i, new_leaf_i,
 
 B.3.0.3 责任澄清：`ES_{i-1}` 是宿主按 B.1 冻结规则，对原始 `edge_id` 字节完成字典序排序、重复检查并按 `hash_to_fr(domain, value) = Fr::from_le_bytes_mod_order(SHA256(domain_utf8 || 0x00 || value_utf8))` 映射后的规范 Fr 数组。原始 UTF-8 字符串原像不进入 `x_pub` 或 `w_priv`；电路接收的是规范 Fr 数组、`count`、父账户 ID Fr 及必要范围／枚举 witness。路径关系中的七项逻辑字段是对该规范数组和数组级父账户字段的接口展开，不改变 B.1 字段顺序或 Poseidon 输入。
 
+B.3.0.4 碰撞拒绝规则：令 `ID_Fr(raw_edge_id) = hash_to_fr(DOMAIN_ID, raw_edge_id)`。宿主在原始字符串重复检查之后、规范 Fr 数组交付证明生成器之前，还须对同一父账户的完整边数组检查所有 `edge_id_Fr` 两两不同：
+
+```text
+raw_edge_id_i != raw_edge_id_j
+AND
+ID_Fr(raw_edge_id_i) == ID_Fr(raw_edge_id_j)
+=> REJECT(ID_FR_COLLISION)
+```
+
+原始字符串重复检查与映射后 Fr 碰撞检查是两个独立检查。检查范围至少覆盖同一父账户的完整边集合（旧、新状态均适用，且按 `Cmt-8` 两者相等）；本阶段不把它扩大成跨父账户或全局 `edge_id` 唯一性要求。`child_allocation_id` 的映射碰撞仍按 B.2.2 已冻结的 `ID_FR_COLLISION` 规则处理，不另造规则。B.1 的 SHA-256-to-Fr 映射不变，电路不直接检查原始字符串碰撞。
+
 ### 3.2 全局与锚点字段
 
 | 字段 | 来源 | 类型/编码 | `x_pub` | `w_priv` | Host-only | 直接泄漏 | 跨请求关联 | 冻结理由 |
@@ -413,7 +435,7 @@ B.3.0.3 责任澄清：`ES_{i-1}` 是宿主按 B.1 冻结规则，对原始 `edg
 | `Q_i` | B.1/A.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 采用方案 A；仍进入 B.1 15 输入承诺 |
 | `R_i` | B.1/A.1 | `u64` | 否 | 是 | 否 | 不直接公开 | 不适用 | 采用方案 A；仍进入 B.1 15 输入承诺 |
 | `version_i` / `epoch_i` / `status_i` | B.1 | `u64` / enum | 否 | 是 | 否 | 不直接公开 | 不适用 | B.1 承诺分量；状态枚举不得未知接受 |
-| `ES_{i-1}^old` / `ES_{i-1}^new` | B.1/B.2/B.3.0.2/B.3.0.3 | 宿主按 B.1 规范排序、去重并映射后的完整 Fr 边数组，长度 `m_{i-1}=count` | 否 | 是 | 否 | 不直接公开 | 不适用 | 唯一一份规范 Fr 数组；同时供 `Cmt-2` 重算 `edge_set_commit` 与 `PathRelation` 成员关系使用；原始 UTF-8 字节排序／重复检查在宿主规范化阶段完成；`CONSUME` 下新旧数组逐字段相等 |
+| `ES_{i-1}^old` / `ES_{i-1}^new` | B.1/B.2/B.3.0.2/B.3.0.3/B.3.0.4 | 宿主按 B.1 规范排序、字符串去重、映射并拒绝 `edge_id_Fr` 碰撞后的完整 Fr 边数组，长度 `m_{i-1}=count` | 否 | 是 | 否 | 不直接公开 | 不适用 | 唯一一份规范 Fr 数组；同一父账户完整边数组内 `edge_id_Fr` 两两不同；同时供 `Cmt-2` 重算 `edge_set_commit` 与 `PathRelation` 成员关系使用；原始 UTF-8 排序／字符串重复／Fr 碰撞检查均在宿主规范化阶段完成；`CONSUME` 下新旧数组逐字段相等 |
 | 路径边记录 `edge_record_i` | B.1/B.2.1/B.3.0.1/B.3.0.2/B.3.0.3 | 逻辑元组：`edge_id`, `parent_id`, `child_id`, `status`, `version`, `closed_present`, `closed_version`；其中 `parent_id` 展开自数组级父账户字段 | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须通过 `j_i` 与全字段相等约束证明是 `ES_{i-1}` 的元素，不得另设独立边 witness；原始字符串原像不是电路 witness |
 | 成员索引 `j_i` | B.3.0.2 | 整数；电路内 limb/range 检查 | 否 | 是 | 否 | 不直接公开 | 不适用 | 必须满足 `0 <= j_i < m_{i-1}`；不是宿主未约束数组下标 |
 | 成员选择器 `sel_{i,j}` / `is_real_j` | B.3.0.2 | bool；one-hot 与真实行标记 | 否 | 是 | 否 | 不直接公开 | 不适用 | `sel_{i,j}=1` 当且仅当 `j=j_i`；`sel_{i,j} <= is_real_j`；padding 行不得被选中 |
@@ -563,7 +585,9 @@ w_priv = (
   old/new state_commit_i,
   old/new edge_set_commit_i,
   old/new allocation_state_commit_i,
-  ES_{i-1}^old / ES_{i-1}^new (same B.1-normalized Fr edge array reused by Cmt-2 and PathRelation; raw UTF-8 edge_id strings are not circuit witness),
+  ES_{i-1}^old / ES_{i-1}^new (same B.1-normalized Fr edge array reused by Cmt-2 and PathRelation;
+                             edge_id_Fr values are pairwise distinct within the same parent edge set;
+                             raw UTF-8 edge_id strings are not circuit witness),
   edge_record_i for i = 1..h,
   membership index j_i,
   one-hot selectors sel_{i,j} and real-row flags is_real_j,
@@ -631,7 +655,8 @@ Constraints:
 
   Cmt-2  对每个 u_i，电路接收宿主按 B.1 规范构造的唯一一份规范化 Fr 数组
          ES_i^old / ES_i^new（原始 edge_id 已按 UTF-8 字节字典序排序、重复 edge_id
-         已在宿主规范化阶段拒绝，字段已按 hash_to_fr 映射），并按 B.1 固定字段顺序
+         已在宿主规范化阶段拒绝，字段已按 hash_to_fr 映射，且同一父账户完整边数组内
+         edge_id_Fr 碰撞已在宿主规范化阶段拒绝），并按 B.1 固定字段顺序
          重算 edge_set_commit_i^old / new；domain、schema_version、
          parent allocation ID、count 以及每条边的 edge_id、child_allocation_id、
          edge_status、edge_version、closed_present、closed_version 均按 B.1 进入 Poseidon。
@@ -693,14 +718,15 @@ Constraints:
 
 1. 接收原始边记录及其原始 `edge_id` 字节；
 2. 按 B.1 冻结规则，以原始 UTF-8 字节字典序升序排序；
-3. 按 B.1 冻结规则拒绝重复 `edge_id` 与重复记录；
+3. 按 B.1 冻结规则拒绝重复原始 `edge_id` 与重复记录；
 4. 检查记录字段类型、枚举白名单与可选字段编码是否合法；
 5. 按 B.1 的 `hash_to_fr(domain, value)` 将字段映射为 Fr 元素；
-6. 生成唯一、规范化的 Fr 边数组；
-7. 使用该数组计算或提供与 B.1 一致的 `edge_set_commit` native 参考值；
-8. 保证交给证明生成器的数组与状态服务用于计算承诺的数组是同一份规范化数据。
+6. 在映射之后、规范 Fr 数组交付证明生成器之前，增加独立的 `edge_id_Fr` 碰撞检查：同一父账户完整边数组内所有 `edge_id_Fr` 必须两两不同；若 `raw_edge_id_i != raw_edge_id_j` 但 `ID_Fr(raw_edge_id_i) == ID_Fr(raw_edge_id_j)`，拒绝 `ID_FR_COLLISION`；
+7. 仅在字符串重复检查与 Fr 碰撞检查均通过后，生成唯一、规范化的 Fr 边数组；碰撞记录不得被静默覆盖、合并或重新排序；
+8. 使用该数组计算或提供与 B.1 一致的 `edge_set_commit` native 参考值；
+9. 保证交给证明生成器的数组与状态服务用于计算承诺的数组是同一份规范化数据。
 
-这里的“宿主负责规范化”不等于“宿主可以任意决定规范化规则”。排序、去重、字段顺序、ID 映射、可选字段编码和 Poseidon 参数仍由 B.1 冻结契约约束；宿主没有权限静默改用其他规则。
+这里的“宿主负责规范化”不等于“宿主可以任意决定规范化规则”。排序、去重、字段顺序、ID 映射、可选字段编码和 Poseidon 参数仍由 B.1 冻结契约约束；宿主没有权限静默改用其他规则。原始字符串重复检查与映射后 Fr 碰撞检查是两个独立检查，不能互相替代。碰撞检查至少覆盖同一父账户的完整边集合；旧、新状态均适用且按 `Cmt-8` 相等。本阶段不把它扩大为全局 `edge_id` 唯一性要求。`child_allocation_id` 的映射碰撞仍按 B.2.2 已冻结的 `ID_FR_COLLISION` 规则处理，不另造规则；B.1 的 SHA-256-to-Fr 映射不变。
 
 Groth16 电路接收规范化后的 Fr 数组及必要的 `count`、父账户 ID Fr 等 witness，负责：
 
@@ -727,7 +753,7 @@ Groth16 circuit verifies:
     PathEdge_i.child_id == ID_Fr(u_i)
 ```
 
-除非未来单独设计并实现字符串原像 witness、SHA256 gadget、字节级比较和相应约束，否则 Groth16 电路不直接接收原始 UTF-8 字符串，不直接验证原始 UTF-8 字节字典序，不直接执行原始字符串 `edge_id` 去重比较，也不宣称当前电路已证明字符串排序或原始字符串唯一性。这些属于宿主规范化与输入验证责任。
+除非未来单独设计并实现字符串原像 witness、SHA256 gadget、字节级比较和相应约束，否则 Groth16 电路不直接接收原始 UTF-8 字符串，不直接验证原始 UTF-8 字节字典序，不直接执行原始字符串 `edge_id` 去重比较，不直接检查不同原始 `edge_id` 到 Fr 的映射碰撞，也不宣称当前电路已证明字符串排序、原始字符串唯一性或 `edge_id_Fr` 两两不同。本阶段不新增电路层 pairwise-distinct gadget；这些属于宿主规范化与输入验证责任。
 
 安全依赖：
 
@@ -736,11 +762,12 @@ Groth16 circuit verifies:
 3. 该关系依赖于 B.1 的 ID 映射、Poseidon 承诺及相应密码学假设；
 4. 宿主规范化规则必须由所有状态服务和证明生成器一致执行；
 5. 若不同组件使用不同排序、编码或重复处理规则，必须拒绝证明请求，不得静默转换或自动修复；
-6. 不得声称仅凭 Groth16 电路就能证明原始 UTF-8 字符串规范化正确。
+6. 不得声称仅凭 Groth16 电路就能证明原始 UTF-8 字符串规范化正确；
+7. 同一父账户完整边数组内 `edge_id_Fr` 两两不同由宿主规范化检查保证；当前承诺关系不新增电路层 pairwise-distinct gadget，也不声称 Groth16 已证明原始字符串碰撞不存在。
 
 边界：
 
-- 原始 UTF-8 排序和原始字符串去重是宿主输入验证责任，不是 Groth16 已证明性质；
+- 原始 UTF-8 排序、原始字符串去重和 `edge_id` 到 Fr 的碰撞拒绝是宿主输入验证责任，不是 Groth16 已证明性质；
 - 本关系是设计规格，不表示 gadget 已实现；
 - `Q/R` 不可见不代表低熵状态不能被枚举推断；
 - 公开承诺不是零知识承诺；
@@ -790,7 +817,7 @@ Constraints:
 
 后续电路实现注意事项：
 
-- 宿主必须按 B.1 的原始 UTF-8 字节字典序、重复 `edge_id` 检查和 `hash_to_fr` 映射生成规范 Fr 数组；电路不接收原始 UTF-8 字符串，不重算 SHA-256 原像，不做字节级排序比较；
+- 宿主必须按 B.1 的原始 UTF-8 字节字典序、原始 `edge_id` 字符串重复检查、`hash_to_fr` 映射及同一父账户完整边数组内的 `edge_id_Fr` 两两不同检查生成规范 Fr 数组；电路不接收原始 UTF-8 字符串，不重算 SHA-256 原像，不做字节级排序比较或字符串碰撞检查；
 - B.1 的 `edge_set_commit` 是排序后整数组的 Poseidon，不是 Merkle 承诺；电路必须对宿主提供的规范 Fr 数组重算父账户完整边承诺，不能只提供一条边的“成员哈希”；
 - `j_i` 必须是受 range 约束的 circuit witness；宿主代码中的数组下标不能替代电路内约束；
 - `sel_{i,j}` 必须 one-hot，且不能选中 padding 行；padding 行不得进入 B.1 `edge_set_commit` 的 Poseidon 输入，除非 B.4 另有版本化 schema；
@@ -1157,7 +1184,7 @@ B.3.0 采用 U1：update_commit 进入公开输入。
 | P9 | 实现者把“宿主验签成功”误写成“电路已证明” | 只有签名锚点与 Host-only 摘要，没有合法 Groth16 proof | 宿主应在缺少/无效 proof 时拒绝；Groth16 verifier 对缺失 proof 不输出通过 | `AnchorBindingRelation` 外部前提 + `CircuitRelation_B3` | 签名有效不等于预算合法；本阶段不把验签移入电路 |
 | P10 | 证明者修改 witness 中 `Q/R`，试图让旧状态承诺仍匹配 | 用自造 `Q'/R'` 替换旧状态分量 | `CommitmentRelation Cmt-1/Cmt-4/Cmt-5`；公开 consumer/root asc 不匹配 | `CommitmentRelation`、`AnchorBindingRelation` | 若旧状态本身被状态服务错误签名，G1–G3 前提被破坏；本阶段不证明历史审计 |
 
-P4/P5 中“数组同源”与“成员关系”只针对宿主已按 B.1 规范化并交给证明生成器的 Fr 数组。原始 `edge_id` UTF-8 排序、重复字符串检查与字段映射错误由宿主规范化阶段和 N1–N7 覆盖；电路不因此获得“原始字符串排序已证明”的性质。
+P4/P5 中“数组同源”与“成员关系”只针对宿主已按 B.1 规范化并交给证明生成器的 Fr 数组。原始 `edge_id` UTF-8 排序、重复字符串检查、字段映射错误与 `edge_id_Fr` 碰撞由宿主规范化阶段和 N1–N8 覆盖；电路不因此获得“原始字符串排序或原始字符串碰撞已证明”的性质。
 
 ### 7.1 E1–E8：路径边成员关系设计级负例
 
@@ -1174,7 +1201,7 @@ P4/P5 中“数组同源”与“成员关系”只针对宿主已按 B.1 规范
 | E7 | `status` / `version` / `closed_present` / `closed_version` 任一字段被替换后仍试图通过成员关系 | `Cmt-7d`、`Cmt-7g`、`Cmt-8` | 七项字段相等、enum 白名单或新旧数组相等失败 | 设计级审查场景，未执行测试 |
 | E8 | 重复 `edge_id` 或重复记录违反 B.1 冻结规则仍被接受 | `Cmt-2` 所依赖的 B.1 规范化边数组唯一性 | 宿主规范化阶段按 B.1 原始 `edge_id` 字节去重拒绝；电路仅接收规范化 Fr 数组并重算承诺，不重做原始字符串去重 | 设计级审查场景，未执行测试 |
 
-### 7.2 N1–N7：规范化责任设计级检查场景
+### 7.2 N1–N8：规范化责任设计级检查场景
 
 > 以下均为设计级检查场景，不表示已运行自动化测试、已实现 gadget 或已有电路执行证据。
 
@@ -1187,6 +1214,18 @@ P4/P5 中“数组同源”与“成员关系”只针对宿主已按 B.1 规范
 | N5 | 电路重算数组承诺与公开／已绑定承诺不一致 | 约束拒绝（`Cmt-2`、`Cmt-3`、`Cmt-4`） | 电路约束 | 设计级检查场景，未执行 |
 | N6 | 路径边索引指向 padding 行 | 约束拒绝（`Cmt-7a`、`Cmt-7c`、`Path-2c`） | 电路约束 | 设计级检查场景，未执行 |
 | N7 | 宿主提供的字段编码与 B.1 类型规则不一致 | 输入规范化阶段拒绝 | 宿主输入验证 | 设计级检查场景，未执行 |
+| N8 | 不同原始 `edge_id` 映射到相同 Fr | 宿主规范化拒绝 `ID_FR_COLLISION`；不发出规范 Fr 数组；不派发证明请求 | 宿主输入验证 | 设计级检查场景，未执行 |
+
+表格末行的详细条件：
+
+```text
+raw_edge_id_A != raw_edge_id_B
+ID_Fr(raw_edge_id_A) == ID_Fr(raw_edge_id_B)
+Expected:
+Host normalization rejects ID_FR_COLLISION.
+No canonical Fr array is emitted.
+No proof request is dispatched.
+```
 
 ---
 
@@ -1195,9 +1234,9 @@ P4/P5 中“数组同源”与“成员关系”只针对宿主已按 B.1 规范
 | 层 | 责任 | 不做的事 |
 |---|---|---|
 | 状态服务 | 维护 SMT 唯一键、CLOSED tombstone、CAS、事务原子性、事件持久化、发布 `R_state/R_state'`、签发锚点 | 不把“我签发了状态”包装成电路 soundness |
-| 宿主边数组规范化 | 接收原始 `edge_id` 字节，按 B.1 原始 UTF-8 字节字典序排序，拒绝重复 `edge_id`，检查字段类型／枚举／可选编码，按 B.1 `hash_to_fr` 映射为 Fr，生成唯一规范数组，计算或提供 `edge_set_commit` native 参考值，并保证状态服务与证明生成器使用同一数组 | 不自行发明排序、编码或去重规则；不静默转换不同组件的不一致数组；不把原始字符串规范化说成电路已证明 |
+| 宿主边数组规范化 | 接收原始 `edge_id` 字节，按 B.1 原始 UTF-8 字节字典序排序，拒绝重复原始 `edge_id`，检查字段类型／枚举／可选编码，按 B.1 `hash_to_fr` 映射为 Fr；映射后对同一父账户完整边数组检查所有 `edge_id_Fr` 两两不同并拒绝 `ID_FR_COLLISION`；生成唯一规范数组，计算或提供 `edge_set_commit` native 参考值，并保证状态服务与证明生成器使用同一数组 | 不自行发明排序、编码或去重规则；不静默覆盖、合并或重新排序碰撞记录；不把碰撞检查扩大为全局 `edge_id` 唯一性；不静默转换不同组件的不一致数组；不把原始字符串规范化或碰撞检查说成电路已证明 |
 | 宿主验证器 | 固定公钥与 `key_id_bytes`、按 `CANON-B22-V1` 重算、分别重算 `message_digest`（32B）与 `anchor_digest`（`Fr`）、Ed25519 验签、检查 schema/tree/hash suite、检查版本/epoch 策略、对齐公开输入与已验证锚点 | 不证明预算关系；不替代 Groth16 verifier；不把 Host-only 摘要塞入 `x_pub` |
-| Groth16 电路 | 对宿主已规范化的 Fr 数组按 B.1 重算 `edge_set_commit`；证明路径边成员索引/one-hot/七项字段相等、路径关系与父账户 `edge_set_commit` 的同源数组绑定、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不接收原始 UTF-8 字符串；不验证原始 UTF-8 字节字典序；不执行原始字符串 `edge_id` 去重；不验证 Ed25519；不重算 SHA-256 锚点消息；不读取 `message_digest`/`anchor_digest`；不读数据库；不替宿主证明 `ACTIVE` 业务前置条件 |
+| Groth16 电路 | 对宿主已规范化的 Fr 数组按 B.1 重算 `edge_set_commit`；证明路径边成员索引/one-hot/七项字段相等、路径关系与父账户 `edge_set_commit` 的同源数组绑定、预算转移、整数范围、SMT 成员、批量根更新、更新集合相等、`update_commit` 重算 | 不接收原始 UTF-8 字符串；不验证原始 UTF-8 字节字典序；不执行原始字符串 `edge_id` 去重；不直接检查 `edge_id` 到 Fr 的映射碰撞；不验证 Ed25519；不重算 SHA-256 锚点消息；不读取 `message_digest`/`anchor_digest`；不读数据库；不替宿主证明 `ACTIVE` 业务前置条件 |
 | Groth16 verifier | 验证 proof 相对于 `x_pub` 成立 | 不验证签名；不读取两种摘要；不证明当前状态新鲜度；不保证账本已原子提交 |
 | 未来 B.6/B.7 | checkpoint、抗回滚、密钥轮换、跨服务新鲜度、审计披露 | 本阶段未实现，不得提前宣称 |
 
@@ -1230,7 +1269,7 @@ AND 宿主策略检查通过
 | B.2.2.1 §4.2 摘要占位名 | `anchor_old_digest/new_digest` 从 `x_pub` 移除；不修改 B.2.2.1 正文 | 否，B.3 接口决策 |
 | `Set(Updates)=Set(PathAccounts)` | 在 `UpdateSetEqualityRelation` 中冻结为强制关系 | 否，仅细化 |
 | 路径父子边与 B.1 边承诺 | 通过 `j_i`、one-hot 选择器、七项字段相等、`Cmt-7a..h`、`Cmt-8`、`Path-2b/2c/8/9` 绑定到 `Cmt-2` 实际重算的同一边数组 | 否，仅细化 |
-| B.1 边数组规范化 | 原始 UTF-8 排序、重复 `edge_id` 检查、类型／枚举检查与字符串到 Fr 映射属于宿主输入验证；电路只接收规范化 Fr 数组并重算承诺 | 否，仅接口澄清 |
+| B.1 边数组规范化 | 原始 UTF-8 排序、原始 `edge_id` 重复检查、类型／枚举检查、字符串到 Fr 映射及同一父账户完整边数组内 `edge_id_Fr` 两两不同检查属于宿主输入验证；电路只接收规范化 Fr 数组并重算承诺 | 否，仅接口澄清 |
 | B.1 `edge_set_commit` 父账户 ID | 父账户 ID 是数组级输入，在路径关系中展开为 `ER_i.parent_id`；不是逐边新增 Poseidon 字段 | 否，仅接口澄清 |
 | `update_commit` 公开性 | 由“待 B.3 分析”冻结为“公开输入” | 是，按任务要求完成 |
 | O2 / PLONK / Halo2 冻结实验 | 不修改、不引用为 B.3 证据 | 否 |
@@ -1241,7 +1280,7 @@ AND 宿主策略检查通过
 
 | 自检项 | 结果 |
 |---|---|
-| 仅修改一个允许文件（B.3.0.3） | 是 |
+| 仅修改一个允许文件（B.3.0.4） | 是 |
 | 未修改 B.1 报告、TV1–TV9 | 是 |
 | 未修改 B.2.2.1 深度、空子树、`CANON-B22-V1` | 是 |
 | 区分 `message_digest`（32B）与 `anchor_digest`（`Fr`） | 是，见 §1.3 |
@@ -1255,7 +1294,10 @@ AND 宿主策略检查通过
 | Groth16 电路只处理规范化 Fr 数组，不验证原始 UTF-8 排序／去重 | 是，见 `Cmt-2`、`Path-8`、§5.1.1、§8 |
 | B.3.0.2 成员索引、one-hot、七项字段相等与同源数组约束完整保留 | 是，见 `Cmt-7a..h`、`Cmt-8`、`Path-2b/2c/8/9` |
 | `parent_id` 数组级绑定与路径级展开关系准确 | 是，见 §3.1、`Path-2` |
-| N1–N7 全部为设计级检查场景并标注责任层 | 是，见 §7.2 |
+| N1–N8 全部为设计级检查场景并标注责任层 | 是，见 §7.2 |
+| `edge_id` 到 Fr 映射碰撞由宿主规范化拒绝 `ID_FR_COLLISION` | 是，见 §3.1、§5.1.1、§8 |
+| Fr 碰撞检查范围仅限同一父账户完整边数组，未扩大为全局唯一性 | 是 |
+| 未把宿主 Fr 碰撞检查描述成 Groth16 电路证明 | 是，见 §5.1.1、§8 |
 | 比较了 A/B/C/D 四种 Q/R 隐私方案 | 是 |
 | 明确“独立承诺不等于零知识” | 是 |
 | 明确“聚合承诺不自动证明预算守恒” | 是 |
@@ -1290,7 +1332,8 @@ AND 宿主策略检查通过
 7. 若未来要把 `message_digest` 或 `anchor_digest` 作为 Groth16 公开输入，必须另立阶段定义电路友好编码与约束；
 8. 路径边 `ACTIVE` 业务前置条件仍由宿主状态机负责；若要求电路内证明，必须另立接口决定；
 9. 本阶段不提供实际 proof、soundness 或零知识结论；
-10. 若未来要求电路内证明原始 UTF-8 排序、去重或字符串原像正确性，必须另立阶段设计字符串原像 witness、SHA256 gadget、字节级比较和相应约束；当前规格不声称具备该能力。
+10. 若未来要求电路内证明原始 UTF-8 排序、去重或字符串原像正确性，必须另立阶段设计字符串原像 witness、SHA256 gadget、字节级比较和相应约束；当前规格不声称具备该能力；
+11. `edge_id_Fr` 两两不同检查当前仅覆盖同一父账户完整边数组，未扩大为全局 `edge_id` 唯一性；若未来要求电路内检查 `edge_id_Fr` pairwise-distinct 或原始字符串碰撞，必须另立阶段，不得在本阶段实现新 gadget。
 
 这些不是本阶段失败项，而是明确标注的后续边界。
 
@@ -1299,7 +1342,7 @@ AND 宿主策略检查通过
 ## 12. 最终状态
 
 ```text
-P2_5_1_B_3_0_3 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_3_0_4 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-本文件已包含 B.3.0.1、B.3.0.2 与 B.3.0.3 的窄范围修正，等待再次独立审查。完成后停止：不进入 B.3.1，不写电路，不做性能实验。
+本文件已包含 B.3.0.1、B.3.0.2、B.3.0.3 与 B.3.0.4 的窄范围修正，等待再次独立审查。完成后停止：不进入 B.3.1，不写电路，不做性能实验。
