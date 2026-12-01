@@ -18,6 +18,8 @@
 
 预算模型、`R_i` 定义、`A/C/D/L/Q/F/R` 语义、身份、父签名、Issuer、PoP、Scope、DelegationState、O2、Groth16 / PLONK / Halo2、Executor、Journal、Receipt 一律不变。本阶段不实现真实 Allocation Ledger，不声称 SQLite / PostgreSQL 事务测试，不声称形式化证明，不跑 benchmark，不进入 P2.5.1-B。
 
+后续 A.1.1.4 独立审查进一步收紧：本报告 §2 的接收账户分支和 §3 的 canonical payload 字段路径由 A.1.1.4 最终定义；`CLOSE_AFTER_COMMITTED_FREEZE` 必须按 `parent_status` 走互斥 SQL 分支，FROZEN 接收方必须产生独立的 `FREEZE_RECLAIM_INFLOW` 事件。`expected_versions` / `new_versions` 统一为 `accounts` / `edges` 映射，续接链查询按该 schema 解析。其余结论不变。
+
 ---
 
 ## 0. 结论摘要
@@ -75,13 +77,13 @@
 6. `edge.edge_id`、`edge.parent_allocation_id`、`edge.child_allocation_id` 与当前待关闭对象一致；
 7. `edge.new_status IN ('SUSPENDED','EXPIRED','REVOKED')`；
 8. `edge.new_edge_version` 等于当前边版本，且 `closed_version IS NULL`；
-9. `new_versions[child]` 是冻结事件写入时的账户版本。
+9. `new_versions.accounts[child]` 是冻结事件写入时的账户版本。
 
 任一步失败均 `ROLLBACK + REJECT_FREEZE_CREDENTIAL`，不得继续关闭。
 
 ### 2.3 冻结后账户版本续接
 
-冻结事件的 `new_versions[child]` 不再被假定为关闭时的当前版本。冻结后状态机只允许一种合法续接：
+冻结事件的 `new_versions.accounts[child]` 不再被假定为关闭时的当前版本。冻结后状态机只允许一种合法续接：
 
 ```text
 FREEZE_RECLAIM_INFLOW
@@ -101,7 +103,7 @@ FREEZE_RECLAIM_INFLOW
 账户版本选择规则：
 
 ```text
-若当前账户版本 == 冻结事件 new_versions[child]：
+若当前账户版本 == 冻结事件 new_versions.accounts[child]：
   使用冻结事件账户版本作为 CLOSE_RECLAIM 的 CAS 输入；
 否则：
   必须存在从 freeze_account_version+1 到 current_account_version 的连续
