@@ -1,0 +1,176 @@
+{
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "backend_classification": "Halo2-derived (Midnight Proofs, PSE Halo2 v0.3 lineage)",
+  "backend_commit": "4575056ad96a2e70321f0bd8577dea2cd8d8b2e3",
+  "k": 14,
+  "domain_size": 16384,
+  "peak_memory": "NOT_MEASURED",
+  "srs_note": "ParamsKZG::unsafe_setup is a research-test-only local SRS generator, not a trusted ceremony",
+  "metrics": {
+    "circuit_synthesis_during_pk_ms": {
+      "sample_count": 5,
+      "median": 4.6528,
+      "min": 4.3187,
+      "max": 5.2432,
+      "range": 0.9245000000000001,
+      "sample_stddev": 0.33573966551481527,
+      "IQR": 0.09560000000000013,
+      "q1": 4.6087,
+      "q3": 4.7043
+    },
+    "circuit_synthesis_during_vk_ms": {
+      "sample_count": 5,
+      "median": 4.3631,
+      "min": 4.3219,
+      "max": 4.6227,
+      "range": 0.30079999999999973,
+      "sample_stddev": 0.13362182456470195,
+      "IQR": 0.19010000000000016,
+      "q1": 4.3293,
+      "q3": 4.5194
+    },
+    "pk_bytes": {
+      "sample_count": 5,
+      "median": 17304814.0,
+      "min": 17304814.0,
+      "max": 17304814.0,
+      "range": 0.0,
+      "sample_stddev": 0.0,
+      "IQR": 0.0,
+      "q1": 17304814.0,
+      "q3": 17304814.0
+    },
+    "pk_generation_excluding_synthesis_ms": {
+      "sample_count": 5,
+      "median": 178.5153,
+      "min": 177.3186,
+      "max": 181.0644,
+      "range": 3.7458000000000027,
+      "sample_stddev": 1.5126101305359556,
+      "IQR": 1.8660999999999888,
+      "q1": 177.7585,
+      "q3": 179.6246
+    },
+    "pk_generation_total_ms": {
+      "sample_count": 5,
+      "median": 183.1681,
+      "min": 181.9273,
+      "max": 186.3076,
+      "range": 4.380300000000005,
+      "sample_stddev": 1.711676869914416,
+      "IQR": 1.4805000000000064,
+      "q1": 182.4628,
+      "q3": 183.9433
+    },
+    "proof_bytes": {
+      "sample_count": 5,
+      "median": 2580.0,
+      "min": 2580.0,
+      "max": 2580.0,
+      "range": 0.0,
+      "sample_stddev": 0.0,
+      "IQR": 0.0,
+      "q1": 2580.0,
+      "q3": 2580.0
+    },
+    "prove_excluding_synthesis_ms": {
+      "sample_count": 5,
+      "median": 244.709,
+      "min": 238.0352,
+      "max": 247.4925,
+      "range": 9.457300000000004,
+      "sample_stddev": 3.638457101162524,
+      "IQR": 1.9573999999999785,
+      "q1": 244.2119,
+      "q3": 246.1693
+    },
+    "prove_total_ms": {
+      "sample_count": 5,
+      "median": 248.0719,
+      "min": 241.799,
+      "max": 250.6499,
+      "range": 8.850899999999996,
+      "sample_stddev": 3.424206796033204,
+      "IQR": 1.7983999999999867,
+      "q1": 247.7297,
+      "q3": 249.5281
+    },
+    "rows": {
+      "sample_count": 5,
+      "median": 4545.0,
+      "min": 4545.0,
+      "max": 4545.0,
+      "range": 0.0,
+      "sample_stddev": 0.0,
+      "IQR": 0.0,
+      "q1": 4545.0,
+      "q3": 4545.0
+    },
+    "srs_bytes": {
+      "sample_count": 5,
+      "median": 3146116.0,
+      "min": 3146116.0,
+      "max": 3146116.0,
+      "range": 0.0,
+      "sample_stddev": 0.0,
+      "IQR": 0.0,
+      "q1": 3146116.0,
+      "q3": 3146116.0
+    },
+    "srs_setup_ms": {
+      "sample_count": 5,
+      "median": 228.4235,
+      "min": 222.9247,
+      "max": 235.9894,
+      "range": 13.064699999999988,
+      "sample_stddev": 4.9068798500676545,
+      "IQR": 4.515500000000003,
+      "q1": 226.6318,
+      "q3": 231.1473
+    },
+    "verify_ms": {
+      "sample_count": 5,
+      "median": 2.3726,
+      "min": 2.2533,
+      "max": 2.6547,
+      "range": 0.4014000000000002,
+      "sample_stddev": 0.15112376715791603,
+      "IQR": 0.11149999999999993,
+      "q1": 2.3596,
+      "q3": 2.4711
+    },
+    "vk_bytes": {
+      "sample_count": 5,
+      "median": 3170.0,
+      "min": 3170.0,
+      "max": 3170.0,
+      "range": 0.0,
+      "sample_stddev": 0.0,
+      "IQR": 0.0,
+      "q1": 3170.0,
+      "q3": 3170.0
+    },
+    "vk_generation_excluding_synthesis_ms": {
+      "sample_count": 5,
+      "median": 192.7282,
+      "min": 185.4463,
+      "max": 198.9154,
+      "range": 13.469099999999997,
+      "sample_stddev": 5.103289621116949,
+      "IQR": 4.443299999999994,
+      "q1": 191.8236,
+      "q3": 196.2669
+    },
+    "vk_generation_total_ms": {
+      "sample_count": 5,
+      "median": 197.0501,
+      "min": 189.7756,
+      "max": 203.5381,
+      "range": 13.762499999999989,
+      "sample_stddev": 5.183088826462457,
+      "IQR": 4.287000000000006,
+      "q1": 196.343,
+      "q3": 200.63
+    }
+  }
+}

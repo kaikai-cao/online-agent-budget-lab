@@ -1,0 +1,58 @@
+   Compiling halo2-o2-relation v0.1.0 (D:\Research\online-agent-budget-lab-p2-4-3-halo2-o2-relation\experiments\halo2_o2_relation)
+    Finished `release` profile [optimized] target(s) in 18.72s
+     Running tests\backend_feasibility.rs (D:\Research\online-agent-budget-lab-p2-4-3-halo2-o2-relation\experiments\halo2_o2_relation\target\release\deps\backend_feasibility-1f106cdcd4ed5e31.exe)
+
+running 5 tests
+test bls12381_kzg_smoke_proof_and_verify ... MIDNIGHT_KZG_SMOKE=PASS
+MIDNIGHT_KZG_SMOKE_PROOF_BYTES=1364
+MIDNIGHT_KZG_SMOKE_VK_BYTES=482
+MIDNIGHT_KZG_SMOKE_PK_BYTES=3070
+ok
+test canonical_ark_midnight_field_roundtrip ... ok
+test frozen_poseidon_ark_and_mds_convert_elementwise ... ok
+test midnight_backend_pins_are_exact ... ok
+test native_midnight_poseidon_matches_frozen_arkworks_hash ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\o2_equivalence.rs (D:\Research\online-agent-budget-lab-p2-4-3-halo2-o2-relation\experiments\halo2_o2_relation\target\release\deps\o2_equivalence-e534d86b273bf681.exe)
+
+running 7 tests
+test all_frozen_vectors_v0_to_v7_prove_and_verify ... HALO2_VECTOR_V0=PASS
+HALO2_VECTOR_V1=PASS
+HALO2_VECTOR_V2=PASS
+HALO2_VECTOR_V3=PASS
+HALO2_VECTOR_V4=PASS
+HALO2_VECTOR_V5=PASS
+HALO2_VECTOR_V6=PASS
+HALO2_VECTOR_V7=PASS
+ok
+test f4_execution_tag_binding_rejects_wrong_anchor_tag ... HALO2_F4_link_tag_binding=PASS
+ok
+test negative_f1_witness_and_constraint_failures ... HALO2_F1_clearance_invalid=PASS
+HALO2_F1_bit_decomposition_mismatch=PASS
+HALO2_F1_op_out_of_range=PASS
+HALO2_F1_target_out_of_range=PASS
+HALO2_F1_authorized_op_mismatch=PASS
+HALO2_F1_member_id_tamper=PASS
+HALO2_F1_attribute_tamper=PASS
+HALO2_F1_holder_tamper=PASS
+HALO2_F1_request_ref_tamper=PASS
+HALO2_F1_rho_req_tamper=PASS
+HALO2_F1_rho_tag_tamper=PASS
+HALO2_F1_anchor_tag_tamper=PASS
+HALO2_F1_policy_version=PASS
+ok
+test randomization_behaviors_match_frozen_spec ... HALO2_RANDOMIZATION=PASS
+ok
+test v0_gadget_matches_frozen_native_and_circuit_shape ... HALO2_V0_ROWS=4545
+HALO2_V0_ADVICE_COLUMNS=6
+HALO2_V0_FIXED_COLUMNS=18
+HALO2_V0_SELECTORS=6
+ok
+test v0_real_proof_verify_and_each_public_input_tamper_fails ... HALO2_PUBLIC_TAMPER=PASS
+ok
+test wrong_vk_is_f3 ... HALO2_F3_wrong_vk=PASS
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.13s
