@@ -1,0 +1,61 @@
+{
+  "schema": "P2_4_5_B_ENVIRONMENT_V1",
+  "captured_at": "2026-12-01T07:58:36.499Z",
+  "repository": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "git": "git version 2.55.0.windows.3",
+  "platform": {
+    "system": "Windows",
+    "release": "11",
+    "version": "10.0.26320",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "processor_identifier": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "logical_processors": 28,
+    "total_memory_bytes": 34031325184
+  },
+  "relevant_environment": {
+    "RUSTFLAGS": null,
+    "CARGO_BUILD_RUSTFLAGS": null,
+    "CARGO_TARGET_DIR": null,
+    "RUSTC_BOOTSTRAP": null
+  },
+  "cargo_config_path": "C:\\Users\\dell\\.cargo\\config.toml",
+  "cargo_config_content": "[source.crates-io]\nreplace-with = \"ustc\"\n\n[source.ustc]\nregistry = \"sparse+https://mirrors.ustc.edu.cn/crates.io-index/\"\n\n[net]\ngit-fetch-with-cli = true\n",
+  "source_worktrees": {
+    "groth16": {
+      "path": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-src-groth16",
+      "expected_commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+      "actual_head": "cf4e271534ad334643079fcfaf6983772e87e2ad"
+    },
+    "plonk": {
+      "path": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-src-plonk",
+      "expected_commit": "69fc1943555264b27e4e36ce04d4e99243cf4893",
+      "actual_head": "69fc1943555264b27e4e36ce04d4e99243cf4893"
+    },
+    "halo2": {
+      "path": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-src-halo2",
+      "expected_commit": "7c3945c9ef1105eb6aa610a4f77701151d7ad371",
+      "actual_head": "7c3945c9ef1105eb6aa610a4f77701151d7ad371"
+    },
+    "groth16_setup": {
+      "path": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-src-groth16-setup",
+      "expected_commit": "66cede059bd0e9569afb6e1133c256afc321a2a8",
+      "actual_head": "66cede059bd0e9569afb6e1133c256afc321a2a8"
+    }
+  },
+  "cargo_target_dirs": {
+    "groth16": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-target\\groth16",
+    "plonk": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-target\\plonk",
+    "halo2": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-target\\halo2",
+    "groth16_setup": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-target\\groth16_setup",
+    "build_probe": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-target\\build_probe"
+  },
+  "external_artifact_dirs": {
+    "warmup": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-warmup",
+    "formal_groth16_keys": "D:\\Research\\online-agent-budget-lab-p2-4-5-b-artifacts\\groth16_formal"
+  },
+  "profile": "release",
+  "offline": true
+}

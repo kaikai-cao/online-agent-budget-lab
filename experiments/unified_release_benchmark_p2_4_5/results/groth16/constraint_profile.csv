@@ -1,0 +1,11 @@
+module,marginal_constraints,cumulative_constraints,poseidon_inputs
+baseline_allocation,3,3,NA
+policy_constraints,13,16,NA
+identity_commitment,1610,1626,7
+attribute_commitment,800,2426,3
+holder_commitment,800,3226,3
+request_commitment,801,4027,3
+approval_digest,2015,6042,10
+approval_tag,801,6843,3
+operation_digest,1206,8049,5
+nullifier,801,8850,3

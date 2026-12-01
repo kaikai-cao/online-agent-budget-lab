@@ -1,0 +1,117 @@
+{
+  "advice_columns": 6,
+  "backend_classification": "Halo2-derived (Midnight Proofs, PSE Halo2 v0.3 lineage)",
+  "backend_commit": "4575056ad96a2e70321f0bd8577dea2cd8d8b2e3",
+  "circuit_synthesis_during_pk_ms": [
+    4.6359,
+    4.1625,
+    4.6271,
+    4.5689,
+    4.5429
+  ],
+  "circuit_synthesis_during_vk_ms": [
+    4.5743,
+    4.2805,
+    4.0421,
+    4.402,
+    4.5678
+  ],
+  "domain_size": 16384,
+  "fixed_columns": 18,
+  "k": 14,
+  "peak_memory": "NOT_MEASURED",
+  "pk_bytes": [
+    17304814,
+    17304814,
+    17304814,
+    17304814,
+    17304814
+  ],
+  "pk_generation_excluding_synthesis_ms": [
+    179.6941,
+    177.0323,
+    172.8502,
+    178.3553,
+    171.4758
+  ],
+  "pk_generation_total_ms": [
+    184.33,
+    181.1948,
+    177.4773,
+    182.9242,
+    176.0187
+  ],
+  "proof_bytes": [
+    2580,
+    2580,
+    2580,
+    2580,
+    2580
+  ],
+  "prove_excluding_synthesis_ms": [
+    239.12,
+    238.8991,
+    246.8111,
+    237.3845,
+    246.6067
+  ],
+  "prove_total_ms": [
+    242.3838,
+    242.0616,
+    250.8462,
+    240.8887,
+    250.1262
+  ],
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "rows": [
+    4545,
+    4545,
+    4545,
+    4545,
+    4545
+  ],
+  "selectors": 6,
+  "srs_bytes": [
+    3146116,
+    3146116,
+    3146116,
+    3146116,
+    3146116
+  ],
+  "srs_note": "ParamsKZG::unsafe_setup is a research-test-only local SRS generator, not a trusted ceremony",
+  "srs_setup_ms": [
+    221.322,
+    219.1265,
+    224.15,
+    227.6977,
+    221.7575
+  ],
+  "verify_ms": [
+    2.1506,
+    2.0787,
+    2.5527,
+    2.139,
+    2.3003
+  ],
+  "vk_bytes": [
+    3170,
+    3170,
+    3170,
+    3170,
+    3170
+  ],
+  "vk_generation_excluding_synthesis_ms": [
+    189.288,
+    182.4655,
+    190.9054,
+    188.6586,
+    183.5563
+  ],
+  "vk_generation_total_ms": [
+    193.8623,
+    186.746,
+    194.9475,
+    193.0606,
+    188.1241
+  ]
+}

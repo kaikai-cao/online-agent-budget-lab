@@ -1,0 +1,19 @@
+{
+  "constraints": 8455,
+  "elapsed_ms": 11.1243,
+  "elapsed_ns": 11124300,
+  "instance_variables": 6,
+  "metric": "circuit_build_probe",
+  "public_inputs": 5,
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "sample_id": "s2",
+  "schema": "P2_4_5_B_CIRCUIT_BUILD_PROBE_V1",
+  "seed_source": "NONE_DETERMINISTIC_V0",
+  "source_commit": "cf4e271534ad334643079fcfaf6983772e87e2ad",
+  "system": "Groth16 O2",
+  "timer_boundary": "ConstraintSystem::new_ref() through generate_constraints(cs); same logical boundary as frozen circuit_build",
+  "timer_start_unix_ns": 1796112120933217500,
+  "timer_stop_unix_ns": 1796112120944343200,
+  "vector": "V0",
+  "witness_variables": 8464
+}

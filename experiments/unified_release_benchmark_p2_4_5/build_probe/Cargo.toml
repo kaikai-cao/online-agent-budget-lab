@@ -1,0 +1,12 @@
+[package]
+name = "p2-4-5-b-build-probe"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+agent-iam-zkp-ac1 = { path = "D:/Research/online-agent-budget-lab-p2-4-5-b-src-groth16/experiments/agent_iam_zkp_ac1" }
+agent-iam-zkp-ac1-perf = { path = "D:/Research/online-agent-budget-lab-p2-4-5-b-src-groth16/experiments/agent_iam_zkp_ac1_perf" }
+ark-relations = "0.5.0"
+serde_json = "1"

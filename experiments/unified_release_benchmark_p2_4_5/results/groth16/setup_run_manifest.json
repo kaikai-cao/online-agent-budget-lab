@@ -1,0 +1,24 @@
+{
+  "variant_order": [
+    "old",
+    "ac1_original",
+    "o1",
+    "o2"
+  ],
+  "o2_variant_position": 4,
+  "o2_global_run_indices": [
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "o2_seeds": [
+    2981179392,
+    2981179393,
+    2981179394,
+    2981179395,
+    2981179396
+  ],
+  "driver_commit": "66cede059bd0e9569afb6e1133c256afc321a2a8"
+}

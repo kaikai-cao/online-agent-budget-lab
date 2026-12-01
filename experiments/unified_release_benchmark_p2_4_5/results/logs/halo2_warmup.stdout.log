@@ -1,0 +1,6 @@
+HALO2_MEASURE_ITERATION=0 proof_bytes=2580 rows=4545
+HALO2_MEASURE_ITERATION=1 proof_bytes=2580 rows=4545
+HALO2_MEASURE_ITERATION=2 proof_bytes=2580 rows=4545
+HALO2_MEASURE_ITERATION=3 proof_bytes=2580 rows=4545
+HALO2_MEASURE_ITERATION=4 proof_bytes=2580 rows=4545
+HALO2_MEASURE_OUTPUT=D:\Research\online-agent-budget-lab-p2-4-5-b-unified-release-benchmark\experiments\unified_release_benchmark_p2_4_5\results\warmup\halo2\raw.json

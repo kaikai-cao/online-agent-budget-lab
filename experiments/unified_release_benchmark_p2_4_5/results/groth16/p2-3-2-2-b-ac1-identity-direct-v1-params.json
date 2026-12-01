@@ -1,0 +1,13 @@
+{
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "schema_version": "ac1-performance-v1",
+  "curve": "BLS12-381",
+  "arkworks_version": "0.5.0",
+  "num_constraints": 8455,
+  "num_instance_variables": 6,
+  "num_witness_variables": 8464,
+  "pk_file": "p2-3-2-2-b-ac1-identity-direct-v1-pk.bin",
+  "pk_bytes": 2819664,
+  "vk_file": "p2-3-2-2-b-ac1-identity-direct-v1-vk.bin",
+  "vk_bytes": 632
+}

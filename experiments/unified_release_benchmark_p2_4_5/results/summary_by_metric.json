@@ -1,0 +1,847 @@
+{
+  "schema": "P2_4_5_B_SUMMARY_BY_METRIC_V1",
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "statistical_method": {
+    "quarters": "Tukey median-of-halves",
+    "sample_stddev_denominator": "n-1",
+    "outlier_removal": "NONE"
+  },
+  "formal_driver_order": [
+    "Groth16 O2",
+    "PLONK O2",
+    "Halo2-derived O2"
+  ],
+  "formal_driver_invocations": 3,
+  "groth16_driver_variants": {
+    "variant_order": [
+      "old_p2_1_1",
+      "ac1_original",
+      "ac1_policy_poly",
+      "ac1_identity_direct"
+    ],
+    "o2_position": 4
+  },
+  "groth16_setup": {
+    "variant_order": [
+      "old",
+      "ac1_original",
+      "o1",
+      "o2"
+    ],
+    "o2_variant_position": 4,
+    "o2_global_run_indices": [
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "o2_seeds": [
+      2981179392,
+      2981179393,
+      2981179394,
+      2981179395,
+      2981179396
+    ],
+    "driver_commit": "66cede059bd0e9569afb6e1133c256afc321a2a8"
+  },
+  "plonk_setup": {
+    "setup_source": "formal_driver_embedded",
+    "iterations": 5
+  },
+  "halo2_setup": {
+    "setup_source": "formal_driver_embedded",
+    "iterations": 5
+  },
+  "metrics": {
+    "Groth16 O2": {
+      "circuit_build_probe": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "circuit_build_probe",
+        "sample_ids": [
+          "groth16_build_probe_s1",
+          "groth16_build_probe_s2",
+          "groth16_build_probe_s3",
+          "groth16_build_probe_s4",
+          "groth16_build_probe_s5"
+        ],
+        "raw_values_ms": [
+          11.0055,
+          11.1243,
+          11.1665,
+          11.8987,
+          11.0362
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 11.0055,
+          "max": 11.8987,
+          "range": 0.8932000000000002,
+          "median": 11.1243,
+          "sample_stddev_n_minus_1": 0.3704741664407926,
+          "q1_tukey": 11.02085,
+          "q3_tukey": 11.532599999999999,
+          "iqr_tukey": 0.5117499999999993
+        },
+        "classification": "NOT_MEASURED",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      },
+      "independent_setup": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "independent_setup",
+        "sample_ids": [
+          "groth16_setup_o2_s1",
+          "groth16_setup_o2_s2",
+          "groth16_setup_o2_s3",
+          "groth16_setup_o2_s4",
+          "groth16_setup_o2_s5"
+        ],
+        "raw_values_ms": [
+          180.0,
+          181.0,
+          183.0,
+          185.0,
+          176.0
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 176.0,
+          "max": 185.0,
+          "range": 9.0,
+          "median": 181.0,
+          "sample_stddev_n_minus_1": 3.391164991562634,
+          "q1_tukey": 178.0,
+          "q3_tukey": 184.0,
+          "iqr_tukey": 6.0
+        },
+        "classification": "COMPARABLE_WITH_CAVEAT",
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within B.1.1 pure Setup only"
+      },
+      "prove_api": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "prove_api",
+        "sample_ids": [
+          "groth16_formal_s1_prove",
+          "groth16_formal_s2_prove",
+          "groth16_formal_s3_prove",
+          "groth16_formal_s4_prove",
+          "groth16_formal_s5_prove"
+        ],
+        "raw_values_ms": [
+          259.0,
+          257.0,
+          253.0,
+          260.0,
+          256.0
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 253.0,
+          "max": 260.0,
+          "range": 7.0,
+          "median": 257.0,
+          "sample_stddev_n_minus_1": 2.7386127875258306,
+          "q1_tukey": 254.5,
+          "q3_tukey": 259.5,
+          "iqr_tukey": 5.0
+        },
+        "classification": "NOT_DIRECTLY_COMPARABLE",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      },
+      "verify_api": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "verify_api",
+        "sample_ids": [
+          "groth16_formal_s1_verify",
+          "groth16_formal_s2_verify",
+          "groth16_formal_s3_verify",
+          "groth16_formal_s4_verify",
+          "groth16_formal_s5_verify"
+        ],
+        "raw_values_ms": [
+          2.0,
+          3.0,
+          3.0,
+          3.0,
+          2.0
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 2.0,
+          "max": 3.0,
+          "range": 1.0,
+          "median": 3.0,
+          "sample_stddev_n_minus_1": 0.5477225575051661,
+          "q1_tukey": 2.0,
+          "q3_tukey": 3.0,
+          "iqr_tukey": 1.0
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      }
+    },
+    "Halo2-derived O2": {
+      "pk_generation_total": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "pk_generation_total",
+        "sample_ids": [
+          "halo2_formal_s1_pk_generation_total",
+          "halo2_formal_s2_pk_generation_total",
+          "halo2_formal_s3_pk_generation_total",
+          "halo2_formal_s4_pk_generation_total",
+          "halo2_formal_s5_pk_generation_total"
+        ],
+        "raw_values_ms": [
+          184.33,
+          181.1948,
+          177.4773,
+          182.9242,
+          176.0187
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 176.0187,
+          "max": 184.33,
+          "range": 8.311300000000017,
+          "median": 181.1948,
+          "sample_stddev_n_minus_1": 3.542088108023292,
+          "q1_tukey": 176.748,
+          "q3_tukey": 183.6271,
+          "iqr_tukey": 6.879100000000022
+        },
+        "classification": "COMPARABLE_WITH_CAVEAT",
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary"
+      },
+      "prove_excluding_synthesis": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "prove_excluding_synthesis",
+        "sample_ids": [
+          "halo2_formal_s1_prove_excluding_synthesis",
+          "halo2_formal_s2_prove_excluding_synthesis",
+          "halo2_formal_s3_prove_excluding_synthesis",
+          "halo2_formal_s4_prove_excluding_synthesis",
+          "halo2_formal_s5_prove_excluding_synthesis"
+        ],
+        "raw_values_ms": [
+          239.12,
+          238.8991,
+          246.8111,
+          237.3845,
+          246.6067
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 237.3845,
+          "max": 246.8111,
+          "range": 9.426600000000008,
+          "median": 239.12,
+          "sample_stddev_n_minus_1": 4.563533980590041,
+          "q1_tukey": 238.1418,
+          "q3_tukey": 246.7089,
+          "iqr_tukey": 8.56710000000001
+        },
+        "classification": "COMPARABLE_WITH_CAVEAT",
+        "comparable_with": "COMPARABLE_WITH_CAVEAT as a derived decomposition"
+      },
+      "prove_total": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "prove_total",
+        "sample_ids": [
+          "halo2_formal_s1_prove_total",
+          "halo2_formal_s2_prove_total",
+          "halo2_formal_s3_prove_total",
+          "halo2_formal_s4_prove_total",
+          "halo2_formal_s5_prove_total"
+        ],
+        "raw_values_ms": [
+          242.3838,
+          242.0616,
+          250.8462,
+          240.8887,
+          250.1262
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 240.8887,
+          "max": 250.8462,
+          "range": 9.95750000000001,
+          "median": 242.3838,
+          "sample_stddev_n_minus_1": 4.808744043926652,
+          "q1_tukey": 241.47514999999999,
+          "q3_tukey": 250.4862,
+          "iqr_tukey": 9.011050000000012
+        },
+        "classification": "NOT_DIRECTLY_COMPARABLE",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with PLONK prove_api and Groth16 prove_api"
+      },
+      "srs_setup": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "srs_setup",
+        "sample_ids": [
+          "halo2_formal_s1_srs_setup",
+          "halo2_formal_s2_srs_setup",
+          "halo2_formal_s3_srs_setup",
+          "halo2_formal_s4_srs_setup",
+          "halo2_formal_s5_srs_setup"
+        ],
+        "raw_values_ms": [
+          221.322,
+          219.1265,
+          224.15,
+          227.6977,
+          221.7575
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 219.1265,
+          "max": 227.6977,
+          "range": 8.571200000000005,
+          "median": 221.7575,
+          "sample_stddev_n_minus_1": 3.262486821889096,
+          "q1_tukey": 220.22424999999998,
+          "q3_tukey": 225.92385000000002,
+          "iqr_tukey": 5.699600000000032
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with trusted ceremony or circuit-specific Setup"
+      },
+      "verify_api": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "verify_api",
+        "sample_ids": [
+          "halo2_formal_s1_verify_api",
+          "halo2_formal_s2_verify_api",
+          "halo2_formal_s3_verify_api",
+          "halo2_formal_s4_verify_api",
+          "halo2_formal_s5_verify_api"
+        ],
+        "raw_values_ms": [
+          2.1506,
+          2.0787,
+          2.5527,
+          2.139,
+          2.3003
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 2.0787,
+          "max": 2.5527,
+          "range": 0.4740000000000002,
+          "median": 2.1506,
+          "sample_stddev_n_minus_1": 0.19074701308277425,
+          "q1_tukey": 2.10885,
+          "q3_tukey": 2.4265,
+          "iqr_tukey": 0.31765
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      },
+      "vk_generation_total": {
+        "unit": "ms",
+        "source_unit": "ms",
+        "boundary_key": "vk_generation_total",
+        "sample_ids": [
+          "halo2_formal_s1_vk_generation_total",
+          "halo2_formal_s2_vk_generation_total",
+          "halo2_formal_s3_vk_generation_total",
+          "halo2_formal_s4_vk_generation_total",
+          "halo2_formal_s5_vk_generation_total"
+        ],
+        "raw_values_ms": [
+          193.8623,
+          186.746,
+          194.9475,
+          193.0606,
+          188.1241
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 186.746,
+          "max": 194.9475,
+          "range": 8.201499999999982,
+          "median": 193.0606,
+          "sample_stddev_n_minus_1": 3.6668460105382072,
+          "q1_tukey": 187.43505,
+          "q3_tukey": 194.4049,
+          "iqr_tukey": 6.969850000000008
+        },
+        "classification": "COMPARABLE_WITH_CAVEAT",
+        "comparable_with": "COMPARABLE_WITH_CAVEAT within this backend's keygen boundary"
+      }
+    },
+    "PLONK O2": {
+      "circuit_build": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "circuit_build",
+        "sample_ids": [
+          "plonk_formal_s1_circuit_build",
+          "plonk_formal_s2_circuit_build",
+          "plonk_formal_s3_circuit_build",
+          "plonk_formal_s4_circuit_build",
+          "plonk_formal_s5_circuit_build"
+        ],
+        "raw_values_ms": [
+          4.9613,
+          5.5915,
+          6.6949,
+          5.6901,
+          5.7878
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 4.9613,
+          "max": 6.6949,
+          "range": 1.7336,
+          "median": 5.6901,
+          "sample_stddev_n_minus_1": 0.6214707812922503,
+          "q1_tukey": 5.2764,
+          "q3_tukey": 6.24135,
+          "iqr_tukey": 0.96495
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      },
+      "circuit_specific_preprocess": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "circuit_specific_preprocess",
+        "sample_ids": [
+          "plonk_formal_s1_circuit_specific_preprocess",
+          "plonk_formal_s2_circuit_specific_preprocess",
+          "plonk_formal_s3_circuit_specific_preprocess",
+          "plonk_formal_s4_circuit_specific_preprocess",
+          "plonk_formal_s5_circuit_specific_preprocess"
+        ],
+        "raw_values_ms": [
+          1368.883,
+          1373.3308,
+          1368.375,
+          1362.0115,
+          1350.6913
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 1350.6913,
+          "max": 1373.3308,
+          "range": 22.639499999999998,
+          "median": 1368.375,
+          "sample_stddev_n_minus_1": 8.78858413608245,
+          "q1_tukey": 1356.3514,
+          "q3_tukey": 1371.1069,
+          "iqr_tukey": 14.755499999999984
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "COMPARABLE_WITH_CAVEAT only with circuit-specific preprocessing concepts"
+      },
+      "prove_api": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "prove_api",
+        "sample_ids": [
+          "plonk_formal_s1_prove_api",
+          "plonk_formal_s2_prove_api",
+          "plonk_formal_s3_prove_api",
+          "plonk_formal_s4_prove_api",
+          "plonk_formal_s5_prove_api"
+        ],
+        "raw_values_ms": [
+          1299.4992,
+          1306.057,
+          1291.5973,
+          1261.5848,
+          1269.9181
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 1261.5848,
+          "max": 1306.057,
+          "range": 44.47219999999993,
+          "median": 1291.5973,
+          "sample_stddev_n_minus_1": 19.171657879458362,
+          "q1_tukey": 1265.7514500000002,
+          "q3_tukey": 1302.7781,
+          "iqr_tukey": 37.02664999999979
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with Groth16/Halo2 prove_total"
+      },
+      "srs_setup": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "srs_setup",
+        "sample_ids": [
+          "plonk_formal_s1_srs_setup",
+          "plonk_formal_s2_srs_setup",
+          "plonk_formal_s3_srs_setup",
+          "plonk_formal_s4_srs_setup",
+          "plonk_formal_s5_srs_setup"
+        ],
+        "raw_values_ms": [
+          5658.8588,
+          5699.6562,
+          5738.8496,
+          5719.7875,
+          5927.0264
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 5658.8588,
+          "max": 5927.0264,
+          "range": 268.16759999999977,
+          "median": 5719.7875,
+          "sample_stddev_n_minus_1": 103.93496937604766,
+          "q1_tukey": 5679.2575,
+          "q3_tukey": 5832.938,
+          "iqr_tukey": 153.6805000000004
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE with circuit-specific Setup"
+      },
+      "verify_api": {
+        "unit": "ms",
+        "source_unit": "ns",
+        "boundary_key": "verify_api",
+        "sample_ids": [
+          "plonk_formal_s1_verify_api",
+          "plonk_formal_s2_verify_api",
+          "plonk_formal_s3_verify_api",
+          "plonk_formal_s4_verify_api",
+          "plonk_formal_s5_verify_api"
+        ],
+        "raw_values_ms": [
+          5.2223,
+          4.6143,
+          4.7742,
+          4.6675,
+          4.7608
+        ],
+        "statistics": {
+          "n": 5,
+          "min": 4.6143,
+          "max": 5.2223,
+          "range": 0.6079999999999997,
+          "median": 4.7608,
+          "sample_stddev_n_minus_1": 0.24097434925734296,
+          "q1_tukey": 4.6409,
+          "q3_tukey": 4.9982500000000005,
+          "iqr_tukey": 0.3573500000000003
+        },
+        "classification": "RAW_OBSERVATION",
+        "comparable_with": "NOT_DIRECTLY_COMPARABLE across systems"
+      }
+    }
+  },
+  "artifact_sizes": {
+    "Groth16 O2": {
+      "proof_bytes": {
+        "samples": [
+          192,
+          192,
+          192,
+          192,
+          192,
+          192,
+          192,
+          192,
+          192,
+          192
+        ],
+        "median": 192.0,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "pk_bytes": {
+        "samples": [
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664,
+          2819664
+        ],
+        "median": 2819664,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "vk_bytes": {
+        "samples": [
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632,
+          632
+        ],
+        "median": 632,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      }
+    },
+    "PLONK O2": {
+      "proof_bytes": {
+        "samples": [
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624,
+          624
+        ],
+        "median": 624,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "vk_compressed_bytes": {
+        "samples": [
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704,
+          704
+        ],
+        "median": 704,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "srs_ceremony_text_bytes": {
+        "samples": [
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968,
+          6357968
+        ],
+        "median": 6357968,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      }
+    },
+    "Halo2-derived O2": {
+      "proof_bytes": {
+        "samples": [
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580,
+          2580
+        ],
+        "median": 2580.0,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "pk_bytes": {
+        "samples": [
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814,
+          17304814
+        ],
+        "median": 17304814.0,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "vk_bytes": {
+        "samples": [
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170,
+          3170
+        ],
+        "median": 3170.0,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      },
+      "srs_bytes": {
+        "samples": [
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116,
+          3146116
+        ],
+        "median": 3146116.0,
+        "classification": "COMPARABLE_WITH_CAVEAT"
+      }
+    }
+  }
+}

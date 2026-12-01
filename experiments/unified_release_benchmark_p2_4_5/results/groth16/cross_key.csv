@@ -1,0 +1,4 @@
+variant,old_vk_rejects_variant_proof,variant_vk_rejects_old_proof
+ac1_original,true,true
+ac1_policy_poly,true,true
+ac1_identity_direct,true,true
