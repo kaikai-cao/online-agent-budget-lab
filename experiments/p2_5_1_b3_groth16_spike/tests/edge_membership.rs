@@ -100,6 +100,27 @@ fn membership_rejects_replaced_edge_field() {
 }
 
 #[test]
+fn membership_rejects_unselected_edge_with_illegal_status() {
+    let mut edge_set = tv1_edge_set_two();
+    // edge 0 is selected and stays legal. edge 1 is not selected, but it is
+    // still committed by B.1 edge_set_commit and must satisfy Cmt-2 enum rules.
+    edge_set.edges[1].status = 7;
+    edge_set.edges[1].closed_present = true;
+    edge_set.edges[1].closed_version = edge_set.edges[1].version;
+
+    // The expected commitment is recomputed from the modified array, so this
+    // negative case cannot be explained by a stale commitment.
+    let circuit =
+        EdgeMembershipCircuit::<2, 2>::from_edge_set(&edge_set, 0, "root/agent-A/child-B");
+    assert_eq!(circuit.expected_commit, edge_set.commit());
+    let (ok, _) = satisfied(circuit);
+    assert!(
+        !ok,
+        "illegal status on an unselected but committed edge must be rejected"
+    );
+}
+
+#[test]
 fn membership_rejects_parent_id_mismatch() {
     let changed_parent = "root/agent-X".to_string();
     let edge_set = EdgeSet {

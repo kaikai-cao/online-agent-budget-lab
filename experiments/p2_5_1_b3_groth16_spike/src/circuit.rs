@@ -410,7 +410,16 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
         array_parent_var.enforce_equal(&expected_parent)?;
         selected_child_id.enforce_equal(&expected_child)?;
 
-        // Cmt-7g and B.1 optional/enum rules.
+        // Cmt-2: every real committed edge row must carry a legal B.1 enum.
+        // An unselected row still enters edge_set_commit, so a whitelist that
+        // only checks the selected edge would leave the committed array under-
+        // constrained.
+        for j in 0..COUNT {
+            enforce_status_whitelist(status_vars[j].clone())?;
+        }
+
+        // Cmt-7g: keep the selected-row enum check explicit. It is implied by
+        // the full-array check above but is retained for relation clarity.
         enforce_status_whitelist(selected_status.clone())?;
         (selected_present.clone() * (one.clone() - selected_present.clone()))
             .enforce_equal(&zero)?;
