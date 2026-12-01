@@ -10,6 +10,8 @@
 | 状态 | `READY_FOR_INDEPENDENT_REVIEW` |
 | 范围 | 仅回收路径的事务状态机与 SQL 条件；不重做预算模型，不改变 `R_i` 定义，不写电路、不改实现、不运行 benchmark |
 
+后续 A.1.1.2 独立审查收紧了 `allocation_edges` 版本模型与 canonical payload 幂等规则；本报告 §3.4、§3.5 已按 A.1.1.2 口径同步，账户/边/事件原子链由 A.1.1.2 最终定义。
+
 本阶段只处理一个窄问题：把 A.1.1 已经写清的数学状态转移落实为无矛盾的数据库事务状态链。重点不是“把 `status='FROZEN'` 补进第一条 UPDATE”，而是证明：
 
 1. 冻结 UPDATE 在同一原子更新中完成 `ACTIVE → FROZEN`、`F→Q`、版本推进和 `state_commit` 推进；
@@ -161,36 +163,46 @@ WHERE allocation_id = :parent
 
 ACTIVE 接收方跳过第二条 UPDATE；FROZEN 接收方必须执行且 `changed == 1`。
 
-### 3.4 边状态与事件
+### 3.4 边状态与事件（由 A.1.1.2 收紧）
+
+A.1.1.1 初稿曾把 `closed_version = version + 1` 写在 `allocation_edges` 上，但当时 schema 中边表只有 `expected_version`，没有当前 `version` 列。A.1.1.2 已将边版本模型统一为 `version`（当前版本）+ `closed_version`（关闭后版本）；`expected_version` 只作为事务输入，不再是表列。以下为收紧后的口径：
 
 ```sql
 UPDATE allocation_edges
 SET status = 'CLOSED_RECLAIMED',
-    closed_version = version + 1
+    version = version + 1,
+    closed_version = version + 1,
+    closed_epoch = :epoch
 WHERE edge_id = :edge_id
   AND child_allocation_id = :child
   AND parent_allocation_id = :parent
+  AND version = :frozen_edge_version
   AND status IN ('SUSPENDED', 'EXPIRED', 'REVOKED')
-  AND closed_version IS NULL;
+  AND closed_version IS NULL
+RETURNING version AS closed_edge_version, closed_version AS returned_closed_version;
 
+-- changed == 1 且 closed_edge_version == returned_closed_version。
 INSERT INTO allocation_events (...) VALUES (... :freeze_event_id ...);
 INSERT INTO allocation_events (...) VALUES (... :close_event_id ...);
 -- 若接收账户原本 FROZEN，追加 FREEZE_RECLAIM_INFLOW 事件。
 ```
 
-所有 UPDATE/INSERT 都必须检查 `changed == 1`；任一失败则 `ROLLBACK`，不产生部分冻结、部分入账或部分事件。
+所有账户 UPDATE、边 UPDATE、事件 INSERT 都必须检查 `changed == 1`；任一失败则 `ROLLBACK`，不产生部分冻结、部分入账或部分事件。
 
-### 3.5 幂等规则
+### 3.5 幂等规则（由 A.1.1.2 收紧为 canonical payload）
 
 | 情况 | 行为 |
 |---|---|
-| 相同 `close_event_id`，`after_commits` 一致 | `COMMIT(no-op)`，返回原事件结果 |
-| 相同 `close_event_id`，payload 或 `after_commits` 不一致 | `ROLLBACK + REJECT_IDEMPOTENCY` |
-| 新 `event_id`，但账户已 `CLOSED` 或边已 `CLOSED_RECLAIMED` | `ROLLBACK + REJECT_STATE` |
-| 冻结前版本驱动关闭 | `ROLLBACK + REJECT_STALE` |
+| `event_id` 不存在 | 正常执行 |
+| 完整 canonical payload 相同 | 返回原事件结果，不重复执行 |
+| 任意不可变字段不同 | `ROLLBACK + REJECT_IDEMPOTENCY` |
+| 边已 `CLOSED_RECLAIMED` | 返回原结果或 `REJECT_STATE`，不得再次入账 |
+| 账户或边版本过期 | 整体回滚，拒绝执行 |
+| 冻结前账户版本驱动关闭 | `ROLLBACK + REJECT_STALE` |
+| 冻结前边版本驱动关闭 | `ROLLBACK + REJECT_STALE` |
 | FROZEN 接收方使用父账户入账后的中间版本继续向上回收 | `ROLLBACK + REJECT_STALE` |
-| 并发消费与冻结竞争同一旧版本 | 只有一个 CAS 成功，另一个 `REJECT_STALE` |
-| 多个兄弟并发回收同一父账户版本 | 第一个成功，其余旧版本 CAS 失败并整体回滚 |
+| 并发消费与冻结竞争同一账户旧版本 | 只有一个 CAS 成功，另一个 `REJECT_STALE` |
+| 多个兄弟并发回收同一父账户版本或同一边版本 | 第一个成功，其余旧版本 CAS 失败并整体回滚 |
 
 ---
 

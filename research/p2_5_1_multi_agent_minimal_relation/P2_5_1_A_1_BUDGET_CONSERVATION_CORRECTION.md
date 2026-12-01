@@ -156,8 +156,8 @@ reclaimable_i = Q_i + F_i，仅当 L_i=0 且边已 EXPIRED/REVOKED
 |---|---|---|---|---|
 | `ROOT_INIT` | 根预算 M | `A=M,D=L=Q=R=0,F=M` | 无 | `ACTIVE` |
 | `RESERVE(p→c,a)` | `F_p>=a`，版本当前 | `F_p-=a,L_p+=a` | 祖先不变 | c=`PENDING`, `Q_c=a` |
-| `COMMIT(c)` | 边 PENDING，凭据通过 | `Q_c-=a,F_c+=a` | 无 | `COMMITTED/ACTIVE` |
-| `CANCEL_PENDING(c)` | 未 COMMIT | `Q_c-=a,R_c+=a`；父 `L-=a,F+=a` | 祖先不变 | `CLOSED_RECLAIMED` |
+| `COMMIT(c)` | 边 PENDING，凭据通过；账户与边版本匹配 | `Q_c-=a,F_c+=a` | 无 | 账户 `ACTIVE`，边 `PENDING→ACTIVE` |
+| `CANCEL_PENDING(c)` | 边仍 PENDING | `Q_c-=a,R_c+=a`；父 `L-=a,F+=a` | 祖先不变 | `CLOSED_RECLAIMED` |
 | `CONSUME(c,x)` | `F_c>=x`，版本当前，operation_id 唯一 | `F_c-=x,C_c+=x,D_c+=x` | 每个祖先 `D+=x,L-=x` | 写唯一消费记录 |
 | `REDELEGATE(c→g,a)` | `F_c>=a` | `F_c-=a,L_c+=a` | 祖先不变 | g=`PENDING` |
 | `FREEZE(c)` | ACTIVE，可信挂起；已 FROZEN 需匹配 freeze event 才幂等跳过 | 同一 UPDATE 执行 `F_c-=f,Q_c+=f,status=FROZEN,v_c++`，后代级联冻结 | 祖先 D/L 不变 | `FROZEN/SUSPENDED` |
