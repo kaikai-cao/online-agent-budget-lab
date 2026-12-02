@@ -4,6 +4,7 @@
 //! `circuit.rs`. It is used only to derive public commitments and to test
 //! native/gadget conformance; it is not a proof system.
 
+pub use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_OPERATION, DOMAIN_REQUEST};
 pub use p2_5_1_b3_groth16_spike::native::Scalar;
 use p2_5_1_b3_groth16_spike::native::{domain_fr, hash_to_fr, poseidon_hash_native};
 
@@ -31,6 +32,8 @@ pub const DOMAIN_SET_FINAL: &str = "P2_5_1_SET_FINAL_V1";
 pub const DOMAIN_SUBTASK: &str = "P2_5_1_SUBTASK_V1";
 pub const DOMAIN_ASSIGNMENT: &str = "P2_5_1_ASSIGNMENT_V1";
 pub const DOMAIN_TASK: &str = "P2_5_1_TASK_V1";
+pub const DOMAIN_REQUEST_BODY: &str = "P2_5_1_REQUEST_BODY_V1";
+pub const REQUEST_BODY_SCHEMA: u64 = 1;
 
 const DOMAIN_AGENT_COMMIT: &str = "P2_5_1_AGENT_COMMIT_V1";
 const DOMAIN_ISSUER_COMMIT: &str = "P2_5_1_ISSUER_COMMIT_V1";
@@ -157,6 +160,49 @@ pub struct TaskAssignmentWitness {
 }
 
 #[derive(Clone, Debug)]
+pub struct RequestOpeningWitness {
+    /// Expected value only. The R1CS relation recomputes `request_ref` from the
+    /// structured fields below and enforces equality with this field.
+    pub expected_request_ref: Scalar,
+    pub rho_req: Scalar,
+    pub anchor_tag: Scalar,
+    pub task_commit: Scalar,
+    pub assignment_commit: Scalar,
+    pub child_credential_commit: Scalar,
+    pub exec_agent_commit: Scalar,
+    pub op: Scalar,
+    pub target: Scalar,
+    pub resource_commit: Scalar,
+    pub selected_edge_id: Scalar,
+    pub arguments_commit: Scalar,
+    pub requested_cost: Scalar,
+    pub exec_nonce: Scalar,
+    pub allocation_state_commit: Scalar,
+}
+
+impl RequestOpeningWitness {
+    pub fn zero() -> Self {
+        Self {
+            expected_request_ref: Scalar::from(0u64),
+            rho_req: Scalar::from(0u64),
+            anchor_tag: Scalar::from(0u64),
+            task_commit: Scalar::from(0u64),
+            assignment_commit: Scalar::from(0u64),
+            child_credential_commit: Scalar::from(0u64),
+            exec_agent_commit: Scalar::from(0u64),
+            op: Scalar::from(0u64),
+            target: Scalar::from(0u64),
+            resource_commit: Scalar::from(0u64),
+            selected_edge_id: Scalar::from(0u64),
+            arguments_commit: Scalar::from(0u64),
+            requested_cost: Scalar::from(0u64),
+            exec_nonce: Scalar::from(0u64),
+            allocation_state_commit: Scalar::from(0u64),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct AuthScopeChainWitness {
     pub root_subject_agent_commit: Scalar,
     pub root_scope: Scope,
@@ -167,6 +213,7 @@ pub struct AuthScopeChainWitness {
     pub credentials: Vec<Credential>,
     pub delegations: Vec<DelegationEdge>,
     pub task: TaskAssignmentWitness,
+    pub request: RequestOpeningWitness,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +225,9 @@ pub struct PublicInputs {
     pub assignment_commit: Scalar,
     pub task_commit: Scalar,
     pub parent_agent_commit: Scalar,
+    pub o2_request_commit: Scalar,
+    pub o2_policy_version: Scalar,
+    pub o2_op_digest: Scalar,
 }
 
 impl PublicInputs {
@@ -190,6 +240,9 @@ impl PublicInputs {
             self.assignment_commit,
             self.task_commit,
             self.parent_agent_commit,
+            self.o2_request_commit,
+            self.o2_policy_version,
+            self.o2_op_digest,
         ]
     }
 }
@@ -384,6 +437,78 @@ pub fn task_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
     ])
 }
 
+pub fn request_ref_native(request: &RequestOpeningWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_REQUEST_BODY),
+        Scalar::from(REQUEST_BODY_SCHEMA),
+        request.task_commit,
+        request.assignment_commit,
+        request.child_credential_commit,
+        request.exec_agent_commit,
+        request.allocation_state_commit,
+        request.op,
+        request.target,
+        request.resource_commit,
+        request.selected_edge_id,
+        request.arguments_commit,
+        request.requested_cost,
+        request.exec_nonce,
+        request.anchor_tag,
+    ])
+}
+
+pub fn o2_request_commit_native(request: &RequestOpeningWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_REQUEST),
+        request_ref_native(request),
+        request.rho_req,
+    ])
+}
+
+pub fn o2_op_digest_native(request: &RequestOpeningWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_OPERATION),
+        request.op,
+        request.target,
+        o2_request_commit_native(request),
+        request.anchor_tag,
+    ])
+}
+
+pub fn refresh_request_bindings_native(witness: &mut AuthScopeChainWitness) {
+    let rho_req = witness.request.rho_req;
+    let anchor_tag = witness.request.anchor_tag;
+    let allocation_state_commit = witness.request.allocation_state_commit;
+    let selected_edge_id = witness.request.selected_edge_id;
+    let exec_nonce = witness.request.exec_nonce;
+
+    let task_commit = task_commit_native(witness);
+    let assignment_commit = assignment_commit_native(witness);
+    let child_credential_commit = terminal_credential_commit_native(witness);
+    let exec_agent_commit = terminal_agent_commit_native(witness);
+    let op = witness.task.op;
+    let target = witness.task.target;
+    let resource_commit = witness.task.resource_commit;
+    let arguments_commit = witness.task.arguments_commit;
+    let requested_cost = witness.task.requested_cost;
+
+    witness.request.task_commit = task_commit;
+    witness.request.assignment_commit = assignment_commit;
+    witness.request.child_credential_commit = child_credential_commit;
+    witness.request.exec_agent_commit = exec_agent_commit;
+    witness.request.op = op;
+    witness.request.target = target;
+    witness.request.resource_commit = resource_commit;
+    witness.request.arguments_commit = arguments_commit;
+    witness.request.requested_cost = requested_cost;
+    witness.request.rho_req = rho_req;
+    witness.request.anchor_tag = anchor_tag;
+    witness.request.allocation_state_commit = allocation_state_commit;
+    witness.request.selected_edge_id = selected_edge_id;
+    witness.request.exec_nonce = exec_nonce;
+    witness.request.expected_request_ref = request_ref_native(&witness.request);
+}
+
 pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
     PublicInputs {
         root_authorization_commit: root_authorization_commit_native(witness),
@@ -393,6 +518,9 @@ pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
         assignment_commit: assignment_commit_native(witness),
         task_commit: task_commit_native(witness),
         parent_agent_commit: parent_agent_commit_native(witness),
+        o2_request_commit: o2_request_commit_native(&witness.request),
+        o2_policy_version: Scalar::from(1u64),
+        o2_op_digest: o2_op_digest_native(&witness.request),
     }
 }
 
@@ -456,6 +584,18 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         Scalar::from(0u64),
     ];
     let task = default_task_for_depth(&resource_ids);
+    let mut request = RequestOpeningWitness::zero();
+    request.rho_req = nonce("o2-rho-req-001");
+    request.anchor_tag = nonce("o2-anchor-tag-001");
+    request.exec_nonce = nonce("request-exec-nonce-001");
+    request.allocation_state_commit = hash_to_fr(
+        p2_5_1_b3_groth16_spike::native::DOMAIN_ID,
+        "allocation-state-001",
+    );
+    request.selected_edge_id = hash_to_fr(
+        p2_5_1_b3_groth16_spike::native::DOMAIN_ID,
+        "selected-edge-001",
+    );
 
     let mut credentials = Vec::with_capacity(MAX_CREDENTIALS);
     let issuer = issuer_commit("root-issuer");
@@ -494,6 +634,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         credentials: credentials.clone(),
         delegations: vec![DelegationEdge::zero(); MAX_DEPTH],
         task: task.clone(),
+        request: request.clone(),
     });
 
     credentials[0].parent_credential_commit = root_commit;
@@ -519,7 +660,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         });
     }
 
-    AuthScopeChainWitness {
+    let mut witness = AuthScopeChainWitness {
         root_subject_agent_commit: credentials[0].subject_agent_commit,
         root_scope: credentials[0].scope.clone(),
         root_delegation_state: credentials[0].delegation_state.clone(),
@@ -529,7 +670,10 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         credentials,
         delegations,
         task,
-    }
+        request,
+    };
+    refresh_request_bindings_native(&mut witness);
+    witness
 }
 
 fn credential_commit_for_native_from_fields(credential: &Credential) -> Scalar {

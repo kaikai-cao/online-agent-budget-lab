@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_NULLIFIER, DOMAIN_OPERATION, DOMAIN_REQUEST};
 use ark_bls12_381::Bls12_381;
 use ark_ff::{BigInteger, PrimeField};
 use ark_groth16::Groth16;
@@ -7,15 +8,18 @@ use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use ark_snark::{CircuitSpecificSetupSNARK, SNARK};
 use ark_std::rand::{rngs::StdRng, SeedableRng};
 use p2_5_1_b3_3_1_auth_scope_chain::host::{
-    check_root_task_pin, parent_task_assignment_message, RootTaskPinError,
+    check_o2_policy_version, check_root_task_pin, o2_verifier_slice_from_public_inputs,
+    parent_task_assignment_message, O2PolicyVersionError, RootTaskPinError,
     PARENT_TASK_ASSIGNMENT_DOMAIN, PARENT_TASK_ASSIGNMENT_SCHEMA,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::native::{
     agent_commit, assignment_commit_native, credential_commit_for_native, nonce,
-    parent_agent_commit_native, root_authorization_commit_native, scope_commit_native,
-    subtask_commit_native, task_commit_native, terminal_agent_commit_native,
-    terminal_credential_commit_native, terminal_index, DOMAIN_ASSIGNMENT, MAX_CREDENTIALS,
-    MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
+    o2_op_digest_native, o2_request_commit_native, parent_agent_commit_native,
+    refresh_request_bindings_native, request_ref_native, root_authorization_commit_native,
+    scope_commit_native, subtask_commit_native, task_commit_native, terminal_agent_commit_native,
+    terminal_credential_commit_native, terminal_index, DOMAIN_ASSIGNMENT, DOMAIN_REQUEST_BODY,
+    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, REQUEST_BODY_SCHEMA,
+    ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::{
     public_inputs_native, valid_chain_with_depth, AuthScopeChainCircuit, AuthScopeChainWitness,
@@ -49,6 +53,9 @@ fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
         assignment_commit: circuit.expected_assignment_commit,
         task_commit: circuit.expected_task_commit,
         parent_agent_commit: circuit.expected_parent_agent_commit,
+        o2_request_commit: circuit.expected_o2_request_commit,
+        o2_policy_version: circuit.expected_o2_policy_version,
+        o2_op_digest: circuit.expected_o2_op_digest,
     }
 }
 
@@ -111,6 +118,7 @@ fn refresh_chain_bindings(witness: &mut AuthScopeChainWitness) {
         edge.parent_scope_commit = parent_scope;
         edge.child_scope_commit = child_scope;
     }
+    refresh_request_bindings_native(witness);
 }
 
 fn assert_recomputed_pi_unsat(name: &str, witness: AuthScopeChainWitness) {
@@ -230,7 +238,7 @@ fn positive_chain_is_satisfied_for_every_allowed_depth() {
         );
         assert!(ok, "depth={depth} was unexpectedly unsatisfied");
         assert!(constraints > 0);
-        assert_eq!(instance_vars, 8); // one constant one + seven logical public inputs
+        assert_eq!(instance_vars, 11); // one constant one + ten logical public inputs
         assert!(witness_vars > 0);
     }
 }
@@ -253,7 +261,7 @@ fn task_public_input_order_is_stable() {
     refresh_chain_bindings(&mut witness);
     let pi = public_inputs_native(&witness);
     let values = pi.as_vec();
-    assert_eq!(values.len(), 7);
+    assert_eq!(values.len(), 10);
     assert_eq!(values[0], root_authorization_commit_native(&witness));
     assert_eq!(values[1], terminal_credential_commit_native(&witness));
     assert_eq!(values[2], witness.task.root_task_commit);
@@ -261,6 +269,9 @@ fn task_public_input_order_is_stable() {
     assert_eq!(values[4], assignment_commit_native(&witness));
     assert_eq!(values[5], task_commit_native(&witness));
     assert_eq!(values[6], parent_agent_commit_native(&witness));
+    assert_eq!(values[7], o2_request_commit_native(&witness.request));
+    assert_eq!(values[8], Scalar::from(1u64));
+    assert_eq!(values[9], o2_op_digest_native(&witness.request));
 
     let circuit = AuthScopeChainCircuit::new(witness);
     assert_eq!(circuit_public_inputs(&circuit), pi);
@@ -299,6 +310,7 @@ fn task_positive_requested_cost_equal_to_cap() {
         refresh_chain_bindings(&mut witness);
         let cap = terminal_cost_cap(&witness);
         witness.task.requested_cost = cap;
+        refresh_request_bindings_native(&mut witness);
         assert!(
             satisfied(AuthScopeChainCircuit::new(witness)),
             "depth={depth} with requested_cost == cap was unexpectedly unsatisfied"
@@ -786,6 +798,301 @@ fn neg_delegation_state_field_exceeds_u64() {
     });
 }
 
+// ---- B.3.3.3 Request Body / O2 positives -----------------------------------
+
+#[test]
+fn frozen_o2_domains_and_request_body_domain_are_distinct() {
+    assert_eq!(DOMAIN_REQUEST, "AC1_REQUEST_COMMIT_V1");
+    assert_eq!(DOMAIN_OPERATION, "AC1_OP_DIGEST_V1");
+    assert_eq!(DOMAIN_NULLIFIER, "AC1_NULLIFIER_V1");
+    assert_eq!(DOMAIN_REQUEST_BODY, "P2_5_1_REQUEST_BODY_V1");
+    assert_eq!(REQUEST_BODY_SCHEMA, 1);
+    assert_ne!(DOMAIN_REQUEST_BODY, DOMAIN_REQUEST);
+    assert_ne!(DOMAIN_REQUEST_BODY, DOMAIN_OPERATION);
+    assert_ne!(DOMAIN_REQUEST_BODY, DOMAIN_NULLIFIER);
+}
+
+#[test]
+fn request_native_and_gadget_commitments_agree() {
+    for depth in [1usize, MAX_DEPTH] {
+        let mut witness = valid_chain_with_depth(depth);
+        refresh_chain_bindings(&mut witness);
+        let request_ref = request_ref_native(&witness.request);
+        let request_commit = o2_request_commit_native(&witness.request);
+        let op_digest = o2_op_digest_native(&witness.request);
+        assert_eq!(request_ref, witness.request.expected_request_ref);
+
+        let pi = public_inputs_native(&witness);
+        assert_eq!(pi.o2_request_commit, request_commit);
+        assert_eq!(pi.o2_policy_version, Scalar::from(1u64));
+        assert_eq!(pi.o2_op_digest, op_digest);
+
+        let circuit = AuthScopeChainCircuit::new(witness);
+        assert_eq!(circuit.expected_o2_request_commit, request_commit);
+        assert_eq!(circuit.expected_o2_policy_version, Scalar::from(1u64));
+        assert_eq!(circuit.expected_o2_op_digest, op_digest);
+        assert!(satisfied(circuit));
+    }
+}
+
+#[test]
+fn host_o2_policy_version_and_slice_projection() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let pi = public_inputs_native(&witness);
+    check_o2_policy_version(pi.o2_policy_version).unwrap();
+    assert_eq!(
+        check_o2_policy_version(Scalar::from(2u64)),
+        Err(O2PolicyVersionError::UnsupportedPolicyVersion)
+    );
+    let slice = o2_verifier_slice_from_public_inputs(&pi);
+    assert_eq!(slice.request_commit, pi.o2_request_commit);
+    assert_eq!(slice.policy_version, pi.o2_policy_version);
+    assert_eq!(slice.op_digest, pi.o2_op_digest);
+}
+
+// ---- B.3.3.3 fixed-PI Request Body field replacement negatives -------------
+
+#[test]
+fn neg_request_task_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request task_commit changed with old PI", |w| {
+        w.request.task_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_assignment_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request assignment_commit changed with old PI", |w| {
+        w.request.assignment_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_child_credential_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request child_credential_commit changed with old PI", |w| {
+        w.request.child_credential_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_exec_agent_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request exec_agent_commit changed with old PI", |w| {
+        w.request.exec_agent_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_allocation_state_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request allocation_state_commit changed with old PI", |w| {
+        w.request.allocation_state_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_op_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request op changed with old PI", |w| {
+        w.request.op += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_target_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request target changed with old PI", |w| {
+        w.request.target += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_resource_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request resource_commit changed with old PI", |w| {
+        w.request.resource_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_selected_edge_id_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request selected_edge_id changed with old PI", |w| {
+        w.request.selected_edge_id += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_arguments_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request arguments_commit changed with old PI", |w| {
+        w.request.arguments_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_requested_cost_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request requested_cost changed with old PI", |w| {
+        w.request.requested_cost += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_exec_nonce_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request exec_nonce changed with old PI", |w| {
+        w.request.exec_nonce += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_request_anchor_tag_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("request anchor_tag changed with old PI", |w| {
+        w.request.anchor_tag += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_rho_req_changed_with_old_request_commit() {
+    assert_fixed_pi_unsat("rho_req changed with old request_commit", |w| {
+        w.request.rho_req += Scalar::from(1u64);
+    });
+}
+
+// ---- B.3.3.3 Task / Request inconsistency negatives with recomputed PI -----
+
+#[test]
+fn neg_request_task_commit_differs_from_calculated_task_commit() {
+    assert_semantic_unsat_after_refresh(
+        "request task_commit differs from calculated task_commit",
+        MAX_DEPTH,
+        |w| {
+            w.request.task_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_request_assignment_commit_differs_from_calculated_assignment_commit() {
+    assert_semantic_unsat_after_refresh(
+        "request assignment_commit differs from calculated assignment_commit",
+        MAX_DEPTH,
+        |w| {
+            w.request.assignment_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_request_child_credential_differs_from_terminal_credential() {
+    assert_semantic_unsat_after_refresh(
+        "request child credential differs from terminal credential",
+        MAX_DEPTH,
+        |w| {
+            w.request.child_credential_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_request_exec_agent_differs_from_terminal_agent() {
+    assert_semantic_unsat_after_refresh(
+        "request exec agent differs from terminal agent",
+        MAX_DEPTH,
+        |w| {
+            w.request.exec_agent_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_request_op_differs_from_subtask_op() {
+    assert_semantic_unsat_after_refresh("request op differs from subtask op", MAX_DEPTH, |w| {
+        let wrong = w.task.op + Scalar::from(1u64);
+        w.request.op = wrong;
+    });
+}
+
+#[test]
+fn neg_request_target_differs_from_subtask_target() {
+    assert_semantic_unsat_after_refresh(
+        "request target differs from subtask target",
+        MAX_DEPTH,
+        |w| {
+            let wrong = w.task.target + Scalar::from(1u64);
+            w.request.target = wrong;
+        },
+    );
+}
+
+#[test]
+fn neg_request_resource_differs_from_subtask_resource() {
+    assert_semantic_unsat_after_refresh(
+        "request resource differs from subtask resource",
+        MAX_DEPTH,
+        |w| {
+            let wrong = w.task.resource_commit + Scalar::from(1u64);
+            w.request.resource_commit = wrong;
+        },
+    );
+}
+
+#[test]
+fn neg_request_arguments_differs_from_subtask_arguments() {
+    assert_semantic_unsat_after_refresh(
+        "request arguments differs from subtask arguments",
+        MAX_DEPTH,
+        |w| {
+            let wrong = w.task.arguments_commit + Scalar::from(1u64);
+            w.request.arguments_commit = wrong;
+        },
+    );
+}
+
+#[test]
+fn neg_request_cost_differs_from_subtask_cost() {
+    assert_semantic_unsat_after_refresh("request cost differs from subtask cost", MAX_DEPTH, |w| {
+        let wrong = w.task.requested_cost + Scalar::from(1u64);
+        w.request.requested_cost = wrong;
+    });
+}
+
+// ---- B.3.3.3 O2 commitment negatives --------------------------------------
+
+#[test]
+fn neg_expected_request_ref_differs_from_recomputed_request_ref() {
+    assert_semantic_unsat_after_refresh(
+        "expected_request_ref differs from recomputed request_ref",
+        MAX_DEPTH,
+        |w| {
+            w.request.expected_request_ref += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_o2_request_commit_public_input_is_tampered() {
+    assert_pi_override_unsat(
+        "o2 request_commit public input tampered",
+        MAX_DEPTH,
+        |_, pi| {
+            pi.o2_request_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_o2_op_digest_public_input_is_tampered() {
+    assert_pi_override_unsat("o2 op_digest public input tampered", MAX_DEPTH, |_, pi| {
+        pi.o2_op_digest += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_o2_policy_version_not_equal_one() {
+    assert_pi_override_unsat("o2 policy_version != 1", MAX_DEPTH, |_, pi| {
+        pi.o2_policy_version = Scalar::from(2u64);
+    });
+}
+
+#[test]
+fn neg_anchor_tag_changed_with_old_op_digest() {
+    assert_fixed_pi_unsat("anchor_tag changed with old op_digest", |w| {
+        w.request.anchor_tag += Scalar::from(1u64);
+    });
+}
+
 // ---- Real Groth16 setup/prove/verify and public-input binding ---------------
 
 #[test]
@@ -795,6 +1102,11 @@ fn groth16_setup_prove_verify_and_public_input_binding() {
     let pi = public_inputs_native(&witness);
     let inputs = pi.as_vec();
     check_root_task_pin(pi.root_task_commit, pi.root_task_commit).unwrap();
+    check_o2_policy_version(pi.o2_policy_version).unwrap();
+    let slice = o2_verifier_slice_from_public_inputs(&pi);
+    assert_eq!(slice.request_commit, pi.o2_request_commit);
+    assert_eq!(slice.policy_version, pi.o2_policy_version);
+    assert_eq!(slice.op_digest, pi.o2_op_digest);
 
     let setup_start = Instant::now();
     let (pk, vk) = Groth16::<Bls12_381>::setup(

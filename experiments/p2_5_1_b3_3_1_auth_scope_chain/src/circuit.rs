@@ -1,9 +1,10 @@
-//! Arkworks R1CS gadget for `R_auth_core_v1` extended with B.3.3.2 Task Binding.
+//! Arkworks R1CS gadget for `R_auth_core_v1` extended with B.3.3.3 O2 Request Binding.
 //!
 //! Scope: Root Authorization Anchor, fixed credential chain, four-dimensional
 //! Scope non-expansion, DelegationState transition, Subtask / Assignment / Task
-//! commitments, terminal Scope membership and requested-cost bounds. The
-//! circuit has exactly seven logical public inputs.
+//! commitments, terminal Scope membership, requested-cost bounds, structured
+//! Request Body opening and frozen O2 request/op digest recomputation. The
+//! circuit has exactly ten logical public inputs.
 
 use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
 use ark_ff::Field;
@@ -15,6 +16,7 @@ use ark_r1cs_std::fields::FieldVar;
 use ark_r1cs_std::R1CSVar;
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
 
+use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_OPERATION, DOMAIN_REQUEST};
 use p2_5_1_b3_groth16_spike::circuit::{
     add_u64_var, enforce_positive_u64_var, enforce_u64_range_for_var, poseidon_hash_var,
     sub_u64_var,
@@ -24,10 +26,10 @@ use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_parameters};
 use crate::native::{
     public_inputs_native, AuthScopeChainWitness, Credential, DelegationState, PublicInputs, Scalar,
     Scope, DOMAIN_AGENT_CREDENTIAL, DOMAIN_ASSIGNMENT, DOMAIN_DELEGATION_STATE, DOMAIN_OP_SET,
-    DOMAIN_ROLE_SET, DOMAIN_ROOT_AUTHORIZATION_COMMIT, DOMAIN_SCOPE, DOMAIN_SET_FINAL,
-    DOMAIN_SET_INIT, DOMAIN_SET_STEP, DOMAIN_SUBTASK, DOMAIN_TARGET_SET, DOMAIN_TASK,
-    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, ROLE_UNIVERSE, SCHEMA,
-    TARGET_UNIVERSE,
+    DOMAIN_REQUEST_BODY, DOMAIN_ROLE_SET, DOMAIN_ROOT_AUTHORIZATION_COMMIT, DOMAIN_SCOPE,
+    DOMAIN_SET_FINAL, DOMAIN_SET_INIT, DOMAIN_SET_STEP, DOMAIN_SUBTASK, DOMAIN_TARGET_SET,
+    DOMAIN_TASK, MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE,
+    REQUEST_BODY_SCHEMA, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 
 struct ScopeVar {
@@ -399,6 +401,9 @@ pub struct AuthScopeChainCircuit {
     pub expected_assignment_commit: Scalar,
     pub expected_task_commit: Scalar,
     pub expected_parent_agent_commit: Scalar,
+    pub expected_o2_request_commit: Scalar,
+    pub expected_o2_policy_version: Scalar,
+    pub expected_o2_op_digest: Scalar,
 }
 
 impl AuthScopeChainCircuit {
@@ -417,6 +422,9 @@ impl AuthScopeChainCircuit {
             expected_assignment_commit: pi.assignment_commit,
             expected_task_commit: pi.task_commit,
             expected_parent_agent_commit: pi.parent_agent_commit,
+            expected_o2_request_commit: pi.o2_request_commit,
+            expected_o2_policy_version: pi.o2_policy_version,
+            expected_o2_op_digest: pi.o2_op_digest,
         }
     }
 
@@ -432,6 +440,9 @@ impl AuthScopeChainCircuit {
         expected_assignment_commit: Scalar,
         expected_task_commit: Scalar,
         expected_parent_agent_commit: Scalar,
+        expected_o2_request_commit: Scalar,
+        expected_o2_policy_version: Scalar,
+        expected_o2_op_digest: Scalar,
     ) -> Self {
         Self {
             witness,
@@ -442,6 +453,9 @@ impl AuthScopeChainCircuit {
             expected_assignment_commit,
             expected_task_commit,
             expected_parent_agent_commit,
+            expected_o2_request_commit,
+            expected_o2_policy_version,
+            expected_o2_op_digest,
         }
     }
 }
@@ -583,6 +597,12 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
         let expected_task = FpVar::new_input(cs.clone(), || Ok(self.expected_task_commit))?;
         let expected_parent_agent =
             FpVar::new_input(cs.clone(), || Ok(self.expected_parent_agent_commit))?;
+        let expected_o2_request_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_o2_request_commit))?;
+        let expected_o2_policy_version =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_o2_policy_version))?;
+        let expected_o2_op_digest =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_o2_op_digest))?;
 
         // ---- Root Authorization Anchor opening -----------------------------
         let root_subject =
@@ -966,12 +986,12 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 FpVar::constant(Scalar::from(SCHEMA)),
                 root_task.clone(),
                 subtask_index,
-                op,
-                target,
-                resource_commit,
+                op.clone(),
+                target.clone(),
+                resource_commit.clone(),
                 role_id,
-                arguments_commit,
-                requested_cost,
+                arguments_commit.clone(),
+                requested_cost.clone(),
             ],
         )?;
         subtask_commit_calc.enforce_equal(&expected_subtask)?;
@@ -984,7 +1004,7 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 FpVar::constant(Scalar::from(SCHEMA)),
                 subtask_commit_calc.clone(),
                 selected.clone(),
-                selected_exec_agent,
+                selected_exec_agent.clone(),
                 assignment_nonce,
             ],
         )?;
@@ -998,11 +1018,99 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 FpVar::constant(Scalar::from(SCHEMA)),
                 root_task,
                 subtask_commit_calc,
-                assignment_commit_calc,
+                assignment_commit_calc.clone(),
                 task_nonce,
             ],
         )?;
         task_commit_calc.enforce_equal(&expected_task)?;
+
+        // ---- Structured Request Body opening -------------------------------
+        // The `expected_request_ref` field is an expected-value witness only:
+        // the relation recomputes request_ref from the structured fields below
+        // and enforces equality. It is never used as an input to the hash.
+        let request = &self.witness.request;
+        let req_expected_request_ref =
+            FpVar::new_witness(cs.clone(), || Ok(request.expected_request_ref))?;
+        let req_rho_req = FpVar::new_witness(cs.clone(), || Ok(request.rho_req))?;
+        let req_anchor_tag = FpVar::new_witness(cs.clone(), || Ok(request.anchor_tag))?;
+        let req_task_commit = FpVar::new_witness(cs.clone(), || Ok(request.task_commit))?;
+        let req_assignment_commit =
+            FpVar::new_witness(cs.clone(), || Ok(request.assignment_commit))?;
+        let req_child_credential_commit =
+            FpVar::new_witness(cs.clone(), || Ok(request.child_credential_commit))?;
+        let req_exec_agent_commit =
+            FpVar::new_witness(cs.clone(), || Ok(request.exec_agent_commit))?;
+        let req_op = FpVar::new_witness(cs.clone(), || Ok(request.op))?;
+        let req_target = FpVar::new_witness(cs.clone(), || Ok(request.target))?;
+        let req_resource_commit = FpVar::new_witness(cs.clone(), || Ok(request.resource_commit))?;
+        let req_selected_edge_id = FpVar::new_witness(cs.clone(), || Ok(request.selected_edge_id))?;
+        let req_arguments_commit = FpVar::new_witness(cs.clone(), || Ok(request.arguments_commit))?;
+        let req_requested_cost = FpVar::new_witness(cs.clone(), || Ok(request.requested_cost))?;
+        let req_exec_nonce = FpVar::new_witness(cs.clone(), || Ok(request.exec_nonce))?;
+        let req_allocation_state_commit =
+            FpVar::new_witness(cs.clone(), || Ok(request.allocation_state_commit))?;
+
+        // Task/Request consistency: no independent semantic copy may drift.
+        req_task_commit.enforce_equal(&task_commit_calc)?;
+        req_assignment_commit.enforce_equal(&assignment_commit_calc)?;
+        req_child_credential_commit.enforce_equal(&selected)?;
+        req_exec_agent_commit.enforce_equal(&selected_exec_agent)?;
+        req_op.enforce_equal(&op)?;
+        req_target.enforce_equal(&target)?;
+        req_resource_commit.enforce_equal(&resource_commit)?;
+        req_arguments_commit.enforce_equal(&arguments_commit)?;
+        req_requested_cost.enforce_equal(&requested_cost)?;
+
+        let request_ref_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_REQUEST_BODY)),
+                FpVar::constant(Scalar::from(REQUEST_BODY_SCHEMA)),
+                req_task_commit,
+                req_assignment_commit,
+                req_child_credential_commit,
+                req_exec_agent_commit,
+                req_allocation_state_commit,
+                req_op.clone(),
+                req_target.clone(),
+                req_resource_commit,
+                req_selected_edge_id,
+                req_arguments_commit,
+                req_requested_cost,
+                req_exec_nonce,
+                req_anchor_tag.clone(),
+            ],
+        )?;
+        request_ref_calc.enforce_equal(&req_expected_request_ref)?;
+
+        // Frozen O2 request commitment: Poseidon(DOMAIN_REQUEST, request_ref, rho_req).
+        let o2_request_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_REQUEST)),
+                request_ref_calc,
+                req_rho_req,
+            ],
+        )?;
+        o2_request_commit_calc.enforce_equal(&expected_o2_request_commit)?;
+        expected_o2_policy_version.enforce_equal(&one)?;
+
+        // Frozen O2 operation digest:
+        // Poseidon(DOMAIN_OPERATION, op, target, request_commit, anchor_tag).
+        let op_digest_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_OPERATION)),
+                req_op,
+                req_target,
+                o2_request_commit_calc,
+                req_anchor_tag,
+            ],
+        )?;
+        op_digest_calc.enforce_equal(&expected_o2_op_digest)?;
 
         Ok(())
     }

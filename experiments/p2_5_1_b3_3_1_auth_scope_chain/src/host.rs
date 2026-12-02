@@ -1,15 +1,17 @@
-//! Host trust-boundary helpers for B.3.3.2.
+//! Host trust-boundary helpers for B.3.3.2 / B.3.3.3.
 //!
 //! This module does not verify signatures and is not part of the R1CS relation.
-//! It only pins the trusted Root Task commitment and constructs the canonical
-//! byte message that the Host must submit to an external signature verifier.
+//! It pins trusted configuration, constructs the canonical byte message for an
+//! external signature verifier, and projects O2 verifier inputs from the
+//! R_auth public inputs. It does not implement the O2/R_auth DualProofVerifier.
 
 use ark_ff::{BigInteger, PrimeField};
 
-use crate::native::Scalar;
+use crate::native::{PublicInputs, Scalar};
 
 pub const PARENT_TASK_ASSIGNMENT_DOMAIN: &[u8] = b"P2_5_1_PARENT_TASK_ASSIGNMENT_V1";
 pub const PARENT_TASK_ASSIGNMENT_SCHEMA: u32 = 1;
+pub const O2_POLICY_VERSION: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootTaskPinError {
@@ -39,6 +41,39 @@ fn fr_le_bytes(value: Scalar) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(&bytes);
     out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum O2PolicyVersionError {
+    UnsupportedPolicyVersion,
+}
+
+/// Host-side fixed configuration check. The circuit only enforces policy_version=1;
+/// the Host must also reject any other configured value before proof preparation.
+pub fn check_o2_policy_version(policy_version: Scalar) -> Result<(), O2PolicyVersionError> {
+    if policy_version == Scalar::from(O2_POLICY_VERSION) {
+        Ok(())
+    } else {
+        Err(O2PolicyVersionError::UnsupportedPolicyVersion)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct O2VerifierSlice {
+    pub request_commit: Scalar,
+    pub policy_version: Scalar,
+    pub op_digest: Scalar,
+}
+
+/// Project the three appended R_auth public inputs into the O2 verifier fields.
+/// This is data preparation only; it does not verify an O2 proof or compare
+/// approval_tag / nullifier with the full AC-1 public input vector.
+pub fn o2_verifier_slice_from_public_inputs(pi: &PublicInputs) -> O2VerifierSlice {
+    O2VerifierSlice {
+        request_commit: pi.o2_request_commit,
+        policy_version: pi.o2_policy_version,
+        op_digest: pi.o2_op_digest,
+    }
 }
 
 /// Canonical Parent Agent assignment message:
