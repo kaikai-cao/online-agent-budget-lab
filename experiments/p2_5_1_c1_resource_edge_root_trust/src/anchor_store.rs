@@ -1,4 +1,10 @@
 //! Persistent, transactional anti-rollback anchor for ResourceEdgeRoot.
+//!
+//! The anchor is keyed by the Publisher-signed stable `resource_scope_id`, not
+//! by the replaceable RootId. RootId-to-scope mapping, scope anchor, and the
+//! trusted-clock high-water mark are persisted in one SQLite database. Identity
+//! mapping and anchor updates share a single IMMEDIATE transaction so a failure
+//! cannot leave a half-committed state.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -7,6 +13,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::freshness::{decide_freshness, FreshnessDecision, FreshnessState};
+use crate::identity::{ResourceScopeId, RootIdentityBinding};
 use crate::record::{parse_canonical_u64, RootId};
 use crate::TrustError;
 
@@ -53,8 +60,15 @@ pub enum AnchorCommitment {
     Updated,
 }
 
-/// SQLite-backed anchor store. u64 values are stored as canonical decimal TEXT
-/// because SQLite INTEGER is signed 64-bit and cannot represent all u64 values.
+#[derive(Clone, Debug)]
+struct IdentityRow {
+    resource_scope_id: ResourceScopeId,
+    publisher_key_id: String,
+    binding_fingerprint: Vec<u8>,
+}
+
+/// SQLite-backed anchor store. u64 values are canonical decimal TEXT because
+/// SQLite INTEGER is signed 64-bit and cannot represent all u64 values.
 pub struct SqliteAnchorStore {
     connection: Mutex<Connection>,
 }
@@ -65,15 +79,28 @@ impl SqliteAnchorStore {
         connection
             .busy_timeout(Duration::from_millis(5_000))
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        reject_legacy_anchor_rows(&connection)?;
         connection
             .execute_batch(
-                "CREATE TABLE IF NOT EXISTS resource_edge_root_anchor (
+                "CREATE TABLE IF NOT EXISTS resource_root_identity (
                     root_id TEXT PRIMARY KEY,
+                    resource_scope_id TEXT NOT NULL,
+                    publisher_key_id TEXT NOT NULL,
+                    binding_fingerprint BLOB NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS resource_scope_anchor (
+                    resource_scope_id TEXT PRIMARY KEY,
                     map_epoch TEXT NOT NULL,
                     mapping_version TEXT NOT NULL,
                     ledger_state_version TEXT NOT NULL,
                     content_fingerprint BLOB NOT NULL
-                 )",
+                 );
+                 CREATE TABLE IF NOT EXISTS trust_clock_high_water_mark (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                    observed_unix_time TEXT NOT NULL
+                 );
+                 INSERT OR IGNORE INTO trust_clock_high_water_mark
+                    (singleton, observed_unix_time) VALUES (1, '0');",
             )
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
         Ok(Self {
@@ -81,23 +108,76 @@ impl SqliteAnchorStore {
         })
     }
 
-    pub fn current(&self, root_id: &RootId) -> Result<Option<AnchorState>, TrustError> {
+    pub fn current_scope(
+        &self,
+        scope: &ResourceScopeId,
+    ) -> Result<Option<AnchorState>, TrustError> {
         let connection = self
             .connection
             .lock()
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        load_anchor(&connection, root_id)
+        load_anchor(&connection, scope)
     }
 
-    /// Atomically compare the current persisted state with the candidate and
-    /// commit the new state under IMMEDIATE transaction plus a guarded UPDATE
-    /// and a PRIMARY KEY insert. Read-then-write outside a transaction is never
-    /// used.
-    pub fn commit(
+    pub fn identity_scope(&self, root_id: &RootId) -> Result<Option<ResourceScopeId>, TrustError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        Ok(load_identity(&connection, root_id)?.map(|row| row.resource_scope_id))
+    }
+
+    /// Observe server time. A value below the persisted high-water mark is a
+    /// rollback and fails closed. The update is transactional and durable.
+    pub(crate) fn observe_time(&self, unix_time: u64) -> Result<(), TrustError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        let current = load_high_water_mark(&transaction)?;
+        if unix_time < current {
+            return Err(TrustError::ClockRollback);
+        }
+        if unix_time > current {
+            let changed = transaction
+                .execute(
+                    "UPDATE trust_clock_high_water_mark
+                     SET observed_unix_time=?1
+                     WHERE singleton=1 AND observed_unix_time=?2",
+                    params![unix_time.to_string(), current.to_string()],
+                )
+                .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+            if changed != 1 {
+                return Err(TrustError::ConcurrentAnchorUpdate);
+            }
+        }
+        transaction
+            .commit()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)
+    }
+
+    pub fn observed_time_high_water_mark(&self) -> Result<u64, TrustError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        load_high_water_mark(&connection)
+    }
+
+    /// Atomically bind a RootId to a signed scope and commit freshness state
+    /// for that scope. A new RootId for an existing scope shares the anchor.
+    /// A RootId can never move to another scope.
+    pub fn commit_identity(
         &self,
         root_id: &RootId,
+        binding: &RootIdentityBinding,
         candidate: &FreshnessState,
     ) -> Result<AnchorCommitment, TrustError> {
+        let fingerprint = binding.fingerprint()?;
+        let scope = binding.resource_scope_id();
         let mut connection = self
             .connection
             .lock()
@@ -106,7 +186,37 @@ impl SqliteAnchorStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
 
-        let current = load_anchor(&transaction, root_id)?;
+        match load_identity(&transaction, root_id)? {
+            Some(existing) => {
+                if existing.resource_scope_id != *scope
+                    || existing.publisher_key_id != binding.publisher_key_id().as_str()
+                    || existing.binding_fingerprint != fingerprint
+                {
+                    return Err(TrustError::RootIdScopeConflict);
+                }
+            }
+            None => {
+                let changed = transaction
+                    .execute(
+                        "INSERT INTO resource_root_identity
+                         (root_id, resource_scope_id, publisher_key_id, binding_fingerprint)
+                         VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(root_id) DO NOTHING",
+                        params![
+                            root_id.as_str(),
+                            scope.as_str(),
+                            binding.publisher_key_id().as_str(),
+                            fingerprint,
+                        ],
+                    )
+                    .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+                if changed != 1 {
+                    return Err(TrustError::ConcurrentAnchorUpdate);
+                }
+            }
+        }
+
+        let current = load_anchor(&transaction, scope)?;
         let current_freshness = current.as_ref().map(AnchorState::as_freshness_state);
         let decision = decide_freshness(current_freshness.as_ref(), candidate)?;
 
@@ -114,13 +224,13 @@ impl SqliteAnchorStore {
             FreshnessDecision::Insert => {
                 let changed = transaction
                     .execute(
-                        "INSERT INTO resource_edge_root_anchor
-                         (root_id, map_epoch, mapping_version, ledger_state_version,
-                          content_fingerprint)
+                        "INSERT INTO resource_scope_anchor
+                         (resource_scope_id, map_epoch, mapping_version,
+                          ledger_state_version, content_fingerprint)
                          VALUES (?1, ?2, ?3, ?4, ?5)
-                         ON CONFLICT(root_id) DO NOTHING",
+                         ON CONFLICT(resource_scope_id) DO NOTHING",
                         params![
-                            root_id.as_str(),
+                            scope.as_str(),
                             candidate.map_epoch().to_string(),
                             candidate.mapping_version().to_string(),
                             candidate.ledger_state_version().to_string(),
@@ -134,16 +244,16 @@ impl SqliteAnchorStore {
                 AnchorCommitment::Inserted
             }
             FreshnessDecision::Idempotent => {
-                let changed = guarded_update(&transaction, root_id, candidate, candidate)?;
+                let changed = guarded_update(&transaction, scope, candidate, candidate)?;
                 if changed != 1 {
                     return Err(TrustError::ConcurrentAnchorUpdate);
                 }
                 AnchorCommitment::Idempotent
             }
             FreshnessDecision::Update => {
-                let old = current.expect("Update decision requires a current anchor");
+                let old = current.ok_or(TrustError::AnchorStoreUnavailable)?;
                 let old_freshness = old.as_freshness_state();
-                let changed = guarded_update(&transaction, root_id, candidate, &old_freshness)?;
+                let changed = guarded_update(&transaction, scope, candidate, &old_freshness)?;
                 if changed != 1 {
                     return Err(TrustError::ConcurrentAnchorUpdate);
                 }
@@ -158,18 +268,44 @@ impl SqliteAnchorStore {
     }
 }
 
+fn reject_legacy_anchor_rows(connection: &Connection) -> Result<(), TrustError> {
+    let exists = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type='table' AND name='resource_edge_root_anchor'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?
+        > 0;
+    if !exists {
+        return Ok(());
+    }
+    let rows = connection
+        .query_row(
+            "SELECT COUNT(*) FROM resource_edge_root_anchor",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    if rows > 0 {
+        return Err(TrustError::LegacyAnchorRequiresMigration);
+    }
+    Ok(())
+}
+
 fn guarded_update(
     transaction: &rusqlite::Transaction<'_>,
-    root_id: &RootId,
+    scope: &ResourceScopeId,
     new_state: &FreshnessState,
     expected_old: &FreshnessState,
 ) -> Result<usize, TrustError> {
     transaction
         .execute(
-            "UPDATE resource_edge_root_anchor
+            "UPDATE resource_scope_anchor
              SET map_epoch=?1, mapping_version=?2, ledger_state_version=?3,
                  content_fingerprint=?4
-             WHERE root_id=?5
+             WHERE resource_scope_id=?5
                AND map_epoch=?6
                AND mapping_version=?7
                AND ledger_state_version=?8
@@ -179,7 +315,7 @@ fn guarded_update(
                 new_state.mapping_version().to_string(),
                 new_state.ledger_state_version().to_string(),
                 new_state.content_fingerprint(),
-                root_id.as_str(),
+                scope.as_str(),
                 expected_old.map_epoch().to_string(),
                 expected_old.mapping_version().to_string(),
                 expected_old.ledger_state_version().to_string(),
@@ -191,13 +327,13 @@ fn guarded_update(
 
 fn load_anchor(
     connection: &Connection,
-    root_id: &RootId,
+    scope: &ResourceScopeId,
 ) -> Result<Option<AnchorState>, TrustError> {
     let row = connection
         .query_row(
             "SELECT map_epoch, mapping_version, ledger_state_version, content_fingerprint
-             FROM resource_edge_root_anchor WHERE root_id=?1",
-            params![root_id.as_str()],
+             FROM resource_scope_anchor WHERE resource_scope_id=?1",
+            params![scope.as_str()],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -222,4 +358,110 @@ fn load_anchor(
         )?,
         content_fingerprint,
     }))
+}
+
+fn load_identity(
+    connection: &Connection,
+    root_id: &RootId,
+) -> Result<Option<IdentityRow>, TrustError> {
+    let row = connection
+        .query_row(
+            "SELECT resource_scope_id, publisher_key_id, binding_fingerprint
+             FROM resource_root_identity WHERE root_id=?1",
+            params![root_id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    let Some((scope, publisher_key_id, binding_fingerprint)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(IdentityRow {
+        resource_scope_id: ResourceScopeId::new(scope)?,
+        publisher_key_id,
+        binding_fingerprint,
+    }))
+}
+
+fn load_high_water_mark(connection: &Connection) -> Result<u64, TrustError> {
+    let raw = connection
+        .query_row(
+            "SELECT observed_unix_time FROM trust_clock_high_water_mark WHERE singleton=1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    parse_canonical_u64(&raw, "clock_high_water_mark")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_db_path(label: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "p2-5-1-c1-r1-anchor-clock-{label}-{}-{nanos}.sqlite",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn clock_high_water_mark_advances_and_rejects_rollback() {
+        let store = SqliteAnchorStore::open(temp_db_path("advance")).expect("store");
+        store.observe_time(100).expect("advance");
+        assert_eq!(store.observed_time_high_water_mark().expect("clock"), 100);
+        assert_eq!(
+            store.observe_time(99).unwrap_err(),
+            TrustError::ClockRollback
+        );
+        assert_eq!(store.observed_time_high_water_mark().expect("clock"), 100);
+    }
+
+    #[test]
+    fn clock_high_water_mark_survives_reopen() {
+        let db = temp_db_path("reopen");
+        {
+            let store = SqliteAnchorStore::open(&db).expect("initial store");
+            store.observe_time(100).expect("advance");
+        }
+        let reopened = SqliteAnchorStore::open(&db).expect("reopened store");
+        assert_eq!(
+            reopened.observed_time_high_water_mark().expect("clock"),
+            100
+        );
+        assert_eq!(
+            reopened.observe_time(99).unwrap_err(),
+            TrustError::ClockRollback
+        );
+    }
+
+    #[test]
+    fn concurrent_clock_observation_never_moves_backwards() {
+        let db = temp_db_path("concurrent");
+        let low_store = SqliteAnchorStore::open(&db).expect("low store");
+        let high_store = SqliteAnchorStore::open(&db).expect("high store");
+        let low = std::thread::spawn(move || low_store.observe_time(150));
+        let high = std::thread::spawn(move || high_store.observe_time(200));
+        let low_result = low.join().expect("low thread");
+        let high_result = high.join().expect("high thread");
+        assert!(low_result.is_ok() || low_result == Err(TrustError::ClockRollback));
+        assert!(high_result.is_ok() || high_result == Err(TrustError::ClockRollback));
+
+        let reopened = SqliteAnchorStore::open(&db).expect("reopened store");
+        assert_eq!(
+            reopened.observed_time_high_water_mark().expect("clock"),
+            200
+        );
+    }
 }

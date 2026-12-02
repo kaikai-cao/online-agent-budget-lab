@@ -58,8 +58,8 @@ impl PublisherKeyRecord {
         valid_from: u64,
         valid_until: u64,
     ) -> Result<Self, TrustError> {
-        if valid_from > valid_until {
-            return Err(TrustError::PublisherKeyNotYetValid);
+        if valid_from >= valid_until {
+            return Err(TrustError::InvalidValidityWindow);
         }
         Ok(Self {
             id,
@@ -95,13 +95,14 @@ impl PublisherKeyRecord {
         self.valid_until
     }
 
+    /// Validity interval is half-open: `[valid_from, valid_until)`.
     pub fn check_status_and_validity(&self, now: u64) -> Result<(), TrustError> {
         match self.status {
             PublisherKeyStatus::Revoked => Err(TrustError::RevokedPublisherKey),
             PublisherKeyStatus::Active => {
                 if now < self.valid_from {
                     Err(TrustError::PublisherKeyNotYetValid)
-                } else if now > self.valid_until {
+                } else if now >= self.valid_until {
                     Err(TrustError::PublisherKeyExpired)
                 } else {
                     Ok(())
@@ -145,5 +146,52 @@ impl PublisherKeyRegistry {
         let key = self.keys.get(id).ok_or(TrustError::UnknownPublisher)?;
         key.check_status_and_validity(now)?;
         Ok(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::CanonicalFr;
+    use ark_bls12_381::Fr;
+
+    fn test_key(valid_from: u64, valid_until: u64) -> Result<PublisherKeyRecord, TrustError> {
+        PublisherKeyRecord::new(
+            PublisherKeyId::new("clock-boundary-key").expect("valid id"),
+            CanonicalFr::from_fr(Fr::from(7u64)),
+            [0x21; 32],
+            PublisherKeyStatus::Active,
+            valid_from,
+            valid_until,
+        )
+    }
+
+    #[test]
+    fn validity_boundary_valid_from_is_inclusive() {
+        let key = test_key(10, 20).expect("valid window");
+        assert_eq!(key.check_status_and_validity(10), Ok(()));
+    }
+
+    #[test]
+    fn validity_boundary_valid_until_is_exclusive() {
+        let key = test_key(10, 20).expect("valid window");
+        assert_eq!(
+            key.check_status_and_validity(20),
+            Err(TrustError::PublisherKeyExpired)
+        );
+    }
+
+    #[test]
+    fn validity_window_interior_is_active() {
+        let key = test_key(10, 20).expect("valid window");
+        assert_eq!(key.check_status_and_validity(19), Ok(()));
+    }
+
+    #[test]
+    fn invalid_validity_window_is_rejected() {
+        assert_eq!(
+            test_key(10, 10).unwrap_err(),
+            TrustError::InvalidValidityWindow
+        );
     }
 }

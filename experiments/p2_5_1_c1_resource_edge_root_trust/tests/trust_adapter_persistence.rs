@@ -6,6 +6,10 @@ use p2_5_1_b3_3_1_auth_scope_chain::host::D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE;
 use p2_5_1_b3_3_1_auth_scope_chain::native::resource_edge_root_commit_native;
 use p2_5_1_c1_resource_edge_root_trust::anchor_store::{AnchorCommitment, SqliteAnchorStore};
 use p2_5_1_c1_resource_edge_root_trust::freshness::FreshnessState;
+use p2_5_1_c1_resource_edge_root_trust::identity::{
+    ResourceScopeId, RootIdentityBinding, RootIdentityBindingInput,
+    D_RESOURCE_IDENTITY_BINDING_SIGNATURE, RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+};
 use p2_5_1_c1_resource_edge_root_trust::publisher_registry::{
     PublisherKeyId, PublisherKeyRecord, PublisherKeyRegistry, PublisherKeyStatus,
 };
@@ -95,32 +99,68 @@ fn registry(key: &SigningKey) -> PublisherKeyRegistry {
     PublisherKeyRegistry::new(vec![record])
 }
 
+fn signed_binding(root_id: &str, resource_scope_id: &str, key: &SigningKey) -> RootIdentityBinding {
+    let publisher = fr_bytes(303);
+    let unsigned = RootIdentityBindingInput {
+        root_id,
+        resource_scope_id,
+        publisher_key_id: "publisher-key",
+        publisher_commitment_le: &publisher,
+        domain: D_RESOURCE_IDENTITY_BINDING_SIGNATURE,
+        schema: RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+        signature: &[0u8; 64],
+    };
+    let message = unsigned
+        .canonical_signature_message()
+        .expect("binding canonical message");
+    let signature = key.sign(&message).to_bytes();
+    let signed = RootIdentityBindingInput {
+        signature: &signature,
+        ..unsigned
+    };
+    RootIdentityBinding::from_input(&signed).expect("signed binding")
+}
+
 #[test]
 fn restart_preserves_anchor_and_rejects_old_version() {
     let key = SigningKey::from_bytes(&[0x21; 32]);
     let registry = registry(&key);
     let root_id = RootId::new("persistent-root").expect("valid root id");
+    let scope = "persistent-scope";
     let db = temp_db_path("restart");
 
     let older = signed_record(root_id.as_str(), fr_bytes(202), 8, 1, 7, &key);
     let newer = signed_record(root_id.as_str(), fr_bytes(202), 9, 1, 7, &key);
+    let binding = signed_binding(root_id.as_str(), scope, &key);
 
     {
         let store = SqliteAnchorStore::open(&db).expect("initial store");
-        let adapter = TrustAdapter::new(&registry, &store, 1);
-        assert_eq!(adapter.verify_root_record(&older).unwrap().map_epoch(), 8);
-        assert_eq!(adapter.verify_root_record(&newer).unwrap().map_epoch(), 9);
+        let adapter = TrustAdapter::new(&registry, &store);
+        assert_eq!(
+            adapter
+                .verify_root_record(&older, &binding)
+                .unwrap()
+                .map_epoch(),
+            8
+        );
+        assert_eq!(
+            adapter
+                .verify_root_record(&newer, &binding)
+                .unwrap()
+                .map_epoch(),
+            9
+        );
     }
 
     let reopened = SqliteAnchorStore::open(&db).expect("reopened store");
     let current = reopened
-        .current(&root_id)
+        .current_scope(&ResourceScopeId::new(scope).expect("scope"))
         .expect("current anchor")
         .expect("exists");
     assert_eq!(current.map_epoch(), 9);
-    let adapter = TrustAdapter::new(&registry, &reopened, 1);
+    let adapter = TrustAdapter::new(&registry, &reopened);
     assert_eq!(
-        adapter.verify_root_record(&older).unwrap_err(),
+        adapter.verify_root_record(&older, &binding).unwrap_err(),
         TrustError::StaleMapEpoch
     );
 }
@@ -129,14 +169,16 @@ fn restart_preserves_anchor_and_rejects_old_version() {
 fn concurrent_same_version_updates_do_not_both_succeed() {
     let key = SigningKey::from_bytes(&[0x22; 32]);
     let root_id = RootId::new("concurrent-root").expect("valid root id");
+    let scope = ResourceScopeId::new("concurrent-scope").expect("scope");
     let db = temp_db_path("concurrency");
     let initial = signed_record(root_id.as_str(), fr_bytes(202), 10, 1, 7, &key);
+    let binding = signed_binding(root_id.as_str(), scope.as_str(), &key);
 
     {
         let store = SqliteAnchorStore::open(&db).expect("initial store");
         assert_eq!(
             store
-                .commit(&root_id, &FreshnessState::from_record(&initial))
+                .commit_identity(&root_id, &binding, &FreshnessState::from_record(&initial))
                 .expect("initial commit"),
             AnchorCommitment::Inserted
         );
@@ -147,18 +189,20 @@ fn concurrent_same_version_updates_do_not_both_succeed() {
 
     let db_one = db.clone();
     let root_one = root_id.clone();
+    let binding_one = binding.clone();
     let candidate_one = FreshnessState::from_record(&first);
     let handle_one = std::thread::spawn(move || {
         let store = SqliteAnchorStore::open(&db_one).expect("store one");
-        store.commit(&root_one, &candidate_one)
+        store.commit_identity(&root_one, &binding_one, &candidate_one)
     });
 
     let db_two = db.clone();
     let root_two = root_id.clone();
+    let binding_two = binding.clone();
     let candidate_two = FreshnessState::from_record(&second);
     let handle_two = std::thread::spawn(move || {
         let store = SqliteAnchorStore::open(&db_two).expect("store two");
-        store.commit(&root_two, &candidate_two)
+        store.commit_identity(&root_two, &binding_two, &candidate_two)
     });
 
     let result_one = handle_one.join().expect("thread one joined");
@@ -170,7 +214,10 @@ fn concurrent_same_version_updates_do_not_both_succeed() {
     );
 
     let store = SqliteAnchorStore::open(&db).expect("final store");
-    let current = store.current(&root_id).expect("current").expect("exists");
+    let current = store
+        .current_scope(&scope)
+        .expect("current")
+        .expect("exists");
     assert_eq!(current.map_epoch(), 11);
     assert!(
         current.content_fingerprint() == first.content_fingerprint()

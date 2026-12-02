@@ -11,7 +11,9 @@ use p2_5_1_b3_cross_proof_verifier::{
 };
 
 use crate::anchor_store::SqliteAnchorStore;
+use crate::clock::{system_clock_unix_time, ClockFn};
 use crate::freshness::FreshnessState;
+use crate::identity::{ResourceScopeId, RootIdentityBinding, RootIdentityBindingDirectory};
 use crate::publisher_registry::{PublisherKeyId, PublisherKeyRegistry};
 use crate::record::{CanonicalFr, ResourceEdgeRootRecord, RootId, RootRecordDirectory};
 use crate::signature::verify_canonical_message;
@@ -32,19 +34,29 @@ pub struct UntrustedThreeProofBundle<'a> {
 #[derive(Clone, Debug)]
 pub struct VerifiedRootRecord {
     record: ResourceEdgeRootRecord,
+    resource_scope_id: ResourceScopeId,
     trusted_root_commitment: CanonicalFr,
 }
 
 impl VerifiedRootRecord {
-    fn new(record: ResourceEdgeRootRecord, trusted_root_commitment: CanonicalFr) -> Self {
+    fn new(
+        record: ResourceEdgeRootRecord,
+        resource_scope_id: ResourceScopeId,
+        trusted_root_commitment: CanonicalFr,
+    ) -> Self {
         Self {
             record,
+            resource_scope_id,
             trusted_root_commitment,
         }
     }
 
     pub fn id(&self) -> &RootId {
         self.record.id()
+    }
+
+    pub fn resource_scope_id(&self) -> &ResourceScopeId {
+        &self.resource_scope_id
     }
 
     pub fn resource_edge_root(&self) -> CanonicalFr {
@@ -82,37 +94,56 @@ impl VerifiedRootRecord {
     }
 }
 
-/// Executes canonical validation, registry lookup, signature verification,
-/// freshness, and persistent anti-rollback in that order.
+/// Executes canonical validation, trusted clock observation, registry lookup,
+/// both signatures, freshness, and persistent scope-keyed anti-rollback.
 pub struct TrustAdapter<'a> {
     registry: &'a PublisherKeyRegistry,
     anchor_store: &'a SqliteAnchorStore,
-    now: u64,
+    clock: ClockFn,
 }
 
 impl<'a> TrustAdapter<'a> {
-    pub fn new(
+    /// Production constructor: time always comes from the server system clock.
+    pub fn new(registry: &'a PublisherKeyRegistry, anchor_store: &'a SqliteAnchorStore) -> Self {
+        Self {
+            registry,
+            anchor_store,
+            clock: system_clock_unix_time,
+        }
+    }
+
+    /// Crate-internal test constructor. It accepts only a function pointer and
+    /// is never exposed to ordinary callers.
+    #[cfg(test)]
+    pub(crate) fn new_with_clock_for_tests(
         registry: &'a PublisherKeyRegistry,
         anchor_store: &'a SqliteAnchorStore,
-        now: u64,
+        clock: ClockFn,
     ) -> Self {
         Self {
             registry,
             anchor_store,
-            now,
+            clock,
         }
     }
 
     pub fn verify_root_record(
         &self,
         record: &ResourceEdgeRootRecord,
+        binding: &RootIdentityBinding,
     ) -> Result<VerifiedRootRecord, TrustError> {
+        let now = (self.clock)()?;
+        self.anchor_store.observe_time(now)?;
+
         record.check_domain_schema()?;
 
-        let key = self.registry.lookup(record.publisher_key_id(), self.now)?;
+        let key = self.registry.lookup(record.publisher_key_id(), now)?;
         if key.publisher_commitment() != record.publisher_commitment() {
             return Err(TrustError::PublisherCommitmentMismatch);
         }
+
+        binding.verify_signature(key)?;
+        binding.check_consistency_with_record(record)?;
 
         let message = record.canonical_signature_message()?;
         verify_canonical_message(&message, record.signature(), key)?;
@@ -123,9 +154,14 @@ impl<'a> TrustAdapter<'a> {
         }
 
         let candidate = FreshnessState::from_record(record);
-        self.anchor_store.commit(record.id(), &candidate)?;
+        self.anchor_store
+            .commit_identity(record.id(), binding, &candidate)?;
 
-        Ok(VerifiedRootRecord::new(record.clone(), recomputed))
+        Ok(VerifiedRootRecord::new(
+            record.clone(),
+            binding.resource_scope_id().clone(),
+            recomputed,
+        ))
     }
 }
 
@@ -159,9 +195,11 @@ pub struct RootBoundProofVerification {
     pub proof_result: Result<(), ThreeProofVerificationError>,
 }
 
-/// Upper-layer API. The caller supplies only a root id, never a commitment.
+/// Upper-layer API. The caller supplies only a root id, never a commitment,
+/// trusted time, scope id, or public key.
 pub struct ThreeProofRootAdapter<'a> {
     root_directory: &'a RootRecordDirectory,
+    identity_directory: &'a RootIdentityBindingDirectory,
     trust_adapter: &'a TrustAdapter<'a>,
     verifier: &'a O2RAuthB318ThreeProofVerifier,
 }
@@ -169,11 +207,13 @@ pub struct ThreeProofRootAdapter<'a> {
 impl<'a> ThreeProofRootAdapter<'a> {
     pub fn new(
         root_directory: &'a RootRecordDirectory,
+        identity_directory: &'a RootIdentityBindingDirectory,
         trust_adapter: &'a TrustAdapter<'a>,
         verifier: &'a O2RAuthB318ThreeProofVerifier,
     ) -> Self {
         Self {
             root_directory,
+            identity_directory,
             trust_adapter,
             verifier,
         }
@@ -185,7 +225,8 @@ impl<'a> ThreeProofRootAdapter<'a> {
         resource_edge_root_id: &RootId,
     ) -> Result<RootBoundProofVerification, ThreeProofAdapterError> {
         let record = self.root_directory.get(resource_edge_root_id)?;
-        let verified_root = self.trust_adapter.verify_root_record(record)?;
+        let binding = self.identity_directory.get(resource_edge_root_id)?;
+        let verified_root = self.trust_adapter.verify_root_record(record, binding)?;
 
         let trusted_bundle = ThreeProofBundle {
             o2_proof: bundle.o2_proof,
@@ -202,5 +243,152 @@ impl<'a> ThreeProofRootAdapter<'a> {
             verified_root,
             proof_result,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::failing_clock;
+    use crate::identity::{
+        RootIdentityBinding, RootIdentityBindingInput, D_RESOURCE_IDENTITY_BINDING_SIGNATURE,
+        RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+    };
+    use crate::publisher_registry::{PublisherKeyRecord, PublisherKeyStatus};
+    use crate::record::ResourceEdgeRootRecordInput;
+    use ark_bls12_381::Fr;
+    use ed25519_dalek::{Signer, SigningKey};
+    use p2_5_1_b3_3_1_auth_scope_chain::host::D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE;
+    use p2_5_1_b3_3_1_auth_scope_chain::native::resource_edge_root_commit_native;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn clock_failure_inputs() -> (
+        ResourceEdgeRootRecord,
+        RootIdentityBinding,
+        PublisherKeyRegistry,
+    ) {
+        let signing_key = SigningKey::from_bytes(&[0x31; 32]);
+        let key_id = "publisher-key-clock";
+        let root_id = "clock-fail-root";
+        let scope = "clock-fail-scope";
+        let resource_root = Fr::from(1u64);
+        let allocation = Fr::from(2u64);
+        let publisher = Fr::from(3u64);
+        let commitment = resource_edge_root_commit_native(
+            resource_root,
+            allocation,
+            Fr::from(0u64),
+            Fr::from(0u64),
+            Fr::from(0u64),
+            publisher,
+        );
+        let resource_le = CanonicalFr::from_fr(resource_root).to_canonical_le_bytes();
+        let allocation_le = CanonicalFr::from_fr(allocation).to_canonical_le_bytes();
+        let publisher_le = CanonicalFr::from_fr(publisher).to_canonical_le_bytes();
+        let commitment_le = CanonicalFr::from_fr(commitment).to_canonical_le_bytes();
+
+        let unsigned_record = ResourceEdgeRootRecordInput {
+            id: root_id,
+            domain: D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE,
+            schema: 1,
+            resource_edge_root_le: &resource_le,
+            allocation_state_commit_le: &allocation_le,
+            mapping_version: "0",
+            map_epoch: "0",
+            ledger_state_version: "0",
+            publisher_commitment_le: &publisher_le,
+            publisher_key_id: key_id,
+            root_commitment_le: &commitment_le,
+            signature: &[0u8; 64],
+        };
+        let record_message = unsigned_record
+            .canonical_signature_message()
+            .expect("record message");
+        let record_signature = signing_key.sign(&record_message).to_bytes();
+        let signed_record = ResourceEdgeRootRecordInput {
+            signature: &record_signature,
+            ..unsigned_record
+        };
+        let record = ResourceEdgeRootRecord::from_input(&signed_record).expect("record");
+
+        let unsigned_binding = RootIdentityBindingInput {
+            root_id,
+            resource_scope_id: scope,
+            publisher_key_id: key_id,
+            publisher_commitment_le: &publisher_le,
+            domain: D_RESOURCE_IDENTITY_BINDING_SIGNATURE,
+            schema: RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+            signature: &[0u8; 64],
+        };
+        let binding_message = unsigned_binding
+            .canonical_signature_message()
+            .expect("binding message");
+        let binding_signature = signing_key.sign(&binding_message).to_bytes();
+        let signed_binding = RootIdentityBindingInput {
+            signature: &binding_signature,
+            ..unsigned_binding
+        };
+        let binding = RootIdentityBinding::from_input(&signed_binding).expect("binding");
+
+        let registry_key = PublisherKeyRecord::new(
+            PublisherKeyId::new(key_id).expect("key id"),
+            CanonicalFr::from_fr(publisher),
+            *signing_key.verifying_key().as_bytes(),
+            PublisherKeyStatus::Active,
+            0,
+            u64::MAX,
+        )
+        .expect("registry key");
+        (
+            record,
+            binding,
+            PublisherKeyRegistry::new(vec![registry_key]),
+        )
+    }
+
+    #[test]
+    fn clock_read_failure_fails_closed_before_trust_capability() {
+        let (record, binding, registry) = clock_failure_inputs();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let db = std::env::temp_dir().join(format!(
+            "p2-5-1-c1-clock-fail-{}-{nanos}.sqlite",
+            std::process::id()
+        ));
+        let store = SqliteAnchorStore::open(&db).expect("anchor store");
+        let adapter = TrustAdapter::new_with_clock_for_tests(&registry, &store, failing_clock);
+
+        assert_eq!(
+            adapter.verify_root_record(&record, &binding).unwrap_err(),
+            TrustError::ClockUnavailable
+        );
+        assert_eq!(store.observed_time_high_water_mark().expect("clock"), 0);
+    }
+
+    fn zero_clock() -> Result<u64, TrustError> {
+        Ok(0)
+    }
+
+    #[test]
+    fn clock_rollback_fails_closed_before_trust_capability() {
+        let (record, binding, registry) = clock_failure_inputs();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let db = std::env::temp_dir().join(format!(
+            "p2-5-1-c1-clock-rollback-{}-{nanos}.sqlite",
+            std::process::id()
+        ));
+        let store = SqliteAnchorStore::open(&db).expect("anchor store");
+        store.observe_time(1).expect("high-water mark");
+        let adapter = TrustAdapter::new_with_clock_for_tests(&registry, &store, zero_clock);
+
+        assert_eq!(
+            adapter.verify_root_record(&record, &binding).unwrap_err(),
+            TrustError::ClockRollback
+        );
     }
 }

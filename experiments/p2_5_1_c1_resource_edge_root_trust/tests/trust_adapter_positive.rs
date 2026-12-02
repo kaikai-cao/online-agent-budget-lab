@@ -25,6 +25,10 @@ use p2_5_1_b3_groth16_spike::native::{
     allocation_state_commit, hash_to_fr, tv1_account, tv1_edge_set, DOMAIN_ID,
 };
 use p2_5_1_c1_resource_edge_root_trust::anchor_store::SqliteAnchorStore;
+use p2_5_1_c1_resource_edge_root_trust::identity::{
+    RootIdentityBinding, RootIdentityBindingDirectory, RootIdentityBindingInput,
+    D_RESOURCE_IDENTITY_BINDING_SIGNATURE, RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+};
 use p2_5_1_c1_resource_edge_root_trust::publisher_registry::{
     PublisherKeyId, PublisherKeyRecord, PublisherKeyRegistry, PublisherKeyStatus,
 };
@@ -300,6 +304,38 @@ fn record_input<'a>(
     }
 }
 
+fn binding_input<'a>(
+    bytes: &'a RecordBytes,
+    root_id: &'a str,
+    resource_scope_id: &'a str,
+    signature: &'a [u8],
+) -> RootIdentityBindingInput<'a> {
+    RootIdentityBindingInput {
+        root_id,
+        resource_scope_id,
+        publisher_key_id: "publisher-key-1",
+        publisher_commitment_le: &bytes.publisher_commitment,
+        domain: D_RESOURCE_IDENTITY_BINDING_SIGNATURE,
+        schema: RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
+        signature,
+    }
+}
+
+fn signed_binding(
+    bytes: &RecordBytes,
+    root_id: &str,
+    resource_scope_id: &str,
+    key: &SigningKey,
+) -> RootIdentityBinding {
+    let unsigned = binding_input(bytes, root_id, resource_scope_id, &[0u8; 64]);
+    let message = unsigned
+        .canonical_signature_message()
+        .expect("binding canonical message");
+    let signature = key.sign(&message).to_bytes();
+    let signed = binding_input(bytes, root_id, resource_scope_id, &signature);
+    RootIdentityBinding::from_input(&signed).expect("signed binding")
+}
+
 #[test]
 fn verified_root_commitment_is_passed_to_three_proof_verifier() {
     let fixture = fixture();
@@ -318,6 +354,7 @@ fn verified_root_commitment_is_passed_to_three_proof_verifier() {
     let registry = PublisherKeyRegistry::new(vec![key]);
     let store = SqliteAnchorStore::open(temp_db_path()).expect("anchor store opens");
     let root_id = RootId::new("root-1").expect("valid root id");
+    let resource_scope_id = "scope-1";
 
     let bytes = record_bytes(fixture);
     let unsigned_input = record_input(&bytes, root_id.as_str(), &[0u8; 64]);
@@ -327,13 +364,19 @@ fn verified_root_commitment_is_passed_to_three_proof_verifier() {
     let signature = signing_key.sign(&message).to_bytes();
     let signed_input = record_input(&bytes, root_id.as_str(), &signature);
     let record = ResourceEdgeRootRecord::from_input(&signed_input).expect("canonical record");
+    let binding = signed_binding(&bytes, root_id.as_str(), resource_scope_id, &signing_key);
 
     let mut directory = RootRecordDirectory::new();
     directory.insert(record).expect("directory insert");
-    let trust_adapter = TrustAdapter::new(&registry, &store, 1);
+    let mut identity_directory = RootIdentityBindingDirectory::new();
+    identity_directory
+        .insert(binding)
+        .expect("identity directory insert");
+    let trust_adapter = TrustAdapter::new(&registry, &store);
     let verifier =
         O2RAuthB318ThreeProofVerifier::new(&fixture.o2_vk, &fixture.r_auth_vk, &fixture.b318_vk);
-    let adapter = ThreeProofRootAdapter::new(&directory, &trust_adapter, &verifier);
+    let adapter =
+        ThreeProofRootAdapter::new(&directory, &identity_directory, &trust_adapter, &verifier);
     let bundle = UntrustedThreeProofBundle {
         o2_proof: &fixture.o2_proof,
         o2_inputs: &fixture.o2_inputs,
@@ -352,6 +395,10 @@ fn verified_root_commitment_is_passed_to_three_proof_verifier() {
         fixture.r_auth_inputs.resource_edge_root_commit
     );
     assert_eq!(first.verified_root.map_epoch(), fixture.map_epoch);
+    assert_eq!(
+        first.verified_root.resource_scope_id().as_str(),
+        resource_scope_id
+    );
 
     // Identical record replay is idempotent at the persistent anchor and still
     // yields the same trust capability.

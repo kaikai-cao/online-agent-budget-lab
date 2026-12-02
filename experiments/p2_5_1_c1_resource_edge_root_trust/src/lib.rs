@@ -8,7 +8,9 @@
 use std::fmt;
 
 pub mod anchor_store;
+pub(crate) mod clock;
 pub mod freshness;
+pub mod identity;
 pub mod publisher_registry;
 pub mod record;
 pub mod signature;
@@ -19,19 +21,30 @@ pub mod verifier_adapter;
 pub enum TrustError {
     InvalidRootId,
     InvalidPublisherKeyId,
+    InvalidResourceScopeId,
     InvalidDomain,
     InvalidSchema,
+    InvalidIdentityDomain,
+    InvalidIdentitySchema,
+    InvalidIdentityEncoding(&'static str),
     InvalidFrEncoding(&'static str),
     InvalidU64Encoding(&'static str),
     InvalidSignature,
     RootCommitmentMismatch,
     UnknownPublisher,
+    UnknownRootIdentityBinding,
+    RootIdentityBindingMismatch,
+    RootIdScopeConflict,
     RevokedPublisherKey,
     PublisherKeyNotYetValid,
     PublisherKeyExpired,
     PublisherCommitmentMismatch,
+    InvalidValidityWindow,
     RegistryUnavailable,
     UnknownRootId,
+    ClockUnavailable,
+    ClockRollback,
+    LegacyAnchorRequiresMigration,
     StaleMapEpoch,
     MappingVersionRollback,
     LedgerStateVersionRollback,
@@ -47,11 +60,25 @@ impl fmt::Display for TrustError {
             Self::InvalidPublisherKeyId => {
                 "publisher key id must be non-empty and at most 128 bytes".to_string()
             }
+            Self::InvalidResourceScopeId => {
+                "resource scope id must be non-empty, NUL-free, and at most 128 bytes".to_string()
+            }
             Self::InvalidDomain => {
                 "RootRecord domain does not match the frozen signature domain".to_string()
             }
             Self::InvalidSchema => {
                 "RootRecord schema does not match the frozen signature schema".to_string()
+            }
+            Self::InvalidIdentityDomain => {
+                "RootIdentityBinding domain does not match the versioned identity domain"
+                    .to_string()
+            }
+            Self::InvalidIdentitySchema => {
+                "RootIdentityBinding schema does not match the versioned identity schema"
+                    .to_string()
+            }
+            Self::InvalidIdentityEncoding(field) => {
+                format!("RootIdentityBinding {field} has invalid canonical encoding")
             }
             Self::InvalidFrEncoding(field) => {
                 format!("{field} has non-canonical 32-byte little-endian Fr encoding")
@@ -69,6 +96,15 @@ impl fmt::Display for TrustError {
             Self::UnknownPublisher => {
                 "publisher_key_id is not present in the trusted registry".to_string()
             }
+            Self::UnknownRootIdentityBinding => {
+                "root id is absent from the server-side identity binding directory".to_string()
+            }
+            Self::RootIdentityBindingMismatch => {
+                "RootIdentityBinding fields do not match the RootRecord or registry key".to_string()
+            }
+            Self::RootIdScopeConflict => {
+                "root id is already bound to a different resource_scope_id".to_string()
+            }
             Self::RevokedPublisherKey => "publisher key is revoked".to_string(),
             Self::PublisherKeyNotYetValid => {
                 "publisher key validity window has not started".to_string()
@@ -77,11 +113,22 @@ impl fmt::Display for TrustError {
             Self::PublisherCommitmentMismatch => {
                 "record publisher_commitment does not match the registry key".to_string()
             }
+            Self::InvalidValidityWindow => {
+                "publisher key validity window must satisfy valid_from < valid_until".to_string()
+            }
             Self::RegistryUnavailable => {
                 "publisher key registry is unavailable; fail closed".to_string()
             }
             Self::UnknownRootId => {
                 "root id is absent from the server-side record directory".to_string()
+            }
+            Self::ClockUnavailable => "trusted wall clock reading failed; fail closed".to_string(),
+            Self::ClockRollback => {
+                "system clock moved below the persisted high-water mark; fail closed".to_string()
+            }
+            Self::LegacyAnchorRequiresMigration => {
+                "legacy RootId-keyed anchor rows require explicit migration; fail closed"
+                    .to_string()
             }
             Self::StaleMapEpoch => "map_epoch would roll back".to_string(),
             Self::MappingVersionRollback => "mapping_version would roll back".to_string(),
