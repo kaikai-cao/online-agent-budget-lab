@@ -1,11 +1,15 @@
 # P2.5.1-C.0 — End-to-End Relation Closure & Web System Contract Baseline
 
+> C.0-R1 修订：本文件在 `P2.5.1-C.0-R1` 中做契约信任边界修正（基线 `02b423caa6de481a9a01db85bd5998b99f1909c5`，分支 `p2-5-1-c-0-r1-web-contract-trust-fix`）。保留 C.0 全部源码审查结论，新增第 5.1 节 C.1 Trusted Root Adapter 实施约束与信任边界链路。本轮仍不修改任何电路、验证器或 Host bridge。
+
 ## 0. 基线、范围与证据口径
 
 - 仓库：`kaikai-cao/online-agent-budget-lab`
-- 固定基线：`91026d9850337416cf73d92391eec3d83924932c`
-- 基线父提交：`bb764e0d33eb30a9f1bb9a1421146a1a4fb9da9f`
-- 分支：`p2-5-1-c-0-e2e-relation-web-contract`
+- C.0 原始基线：`91026d9850337416cf73d92391eec3d83924932c`
+- C.0 基线父提交：`bb764e0d33eb30a9f1bb9a1421146a1a4fb9da9f`
+- C.0 原始分支：`p2-5-1-c-0-e2e-relation-web-contract`
+- C.0-R1 基线：`02b423caa6de481a9a01db85bd5998b99f1909c5`
+- C.0-R1 分支：`p2-5-1-c-0-r1-web-contract-trust-fix`
 - 本阶段只做源码级审查与契约设计，不修改任何 R1CS 电路、proof verifier、Host bridge、Cargo 文件或已冻结实验代码，也不实现 Web MVP。
 
 本文所有“已实现”判断均来自当前 worktree 中实际源码；研究设计文档只用于识别计划项，不能替代实现证据。凡仓库中没有对应类型、函数、状态转换或验证路径的关系，一律记为 `NOT IMPLEMENTED`。
@@ -178,6 +182,76 @@
 
 闭合判据：三证明验证器中 trusted root 的来源可追溯到已验签 RootRecord；所有负例都被明确拒绝；Web Dashboard 的 `Trusted Root Matched` 只能在该适配成功后点亮。
 
+### 5.1 C.1 Trusted Root Adapter 实施约束（C.0-R1 固化）
+
+以下约束是 C.1 的最小设计边界，由 C.0-R1 固化，C.1 实现不得放宽。所有引用的源码符号均在当前 worktree 中核对过，位于 `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/host.rs` 与 `src/native.rs`。
+
+**C1. Domain / Schema**
+
+- 冻结常量分两层，不得混用：
+  - 签名字节层（`host.rs`）：`D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE = b"P2_5_1_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_V1"`、`RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_SCHEMA: u32 = 1`。
+  - RootCommit Poseidon 层（`native.rs`）：`D_RESOURCE_EDGE_ROOT_COMMIT = "P2_5_1_RESOURCE_EDGE_ROOT_COMMIT_V1"`、`RESOURCE_EDGE_ROOT_SCHEMA: u64 = 1`。
+- C.1 必须解析 RootRecord 自带的 `domain`/`schema`，与签名字节层冻结常量逐一比对；未知或不等的 domain/schema 一律拒绝信任。
+- 不允许忽略记录中的 domain/schema、再用固定常量直接构造消息验签；否则记录中的 domain/schema 被篡改仍可能通过验签。
+- 签名消息编码必须复用 `resource_edge_root_record_signature_message` 的既有格式：`ASCII(domain) || 0x00 || schema_u32_le || resource_edge_root_fr_le_32 || allocation_state_commit_fr_le_32 || mapping_version_u64_le_8 || map_epoch_u64_le_8 || ledger_state_version_u64_le_8 || publisher_commitment_fr_le_32`。在没有版本迁移设计前不得改变该格式。
+- 验签成功后，仍须用 `resource_edge_root_commit_native` 按 RootCommit 层常量重算 commitment，并与 R_auth.PI[12] 比较；两层 domain/schema 各自独立校验。
+
+**C2. u64 规范化编码**
+
+- 适用字段：`mapping_version`、`map_epoch`、`ledger_state_version`。
+- 必须拒绝负数、非整数、超出 `u64` 范围、溢出以及非规范化编码（同一逻辑值必须得到唯一编码）。
+- 编码口径：Fr 字段 `fr_le_bytes` 为 32 字节小端；u64 字段为 8 字节小端（`to_le_bytes`）；schema 为 `u32` 小端 4 字节；domain 为 ASCII 字节后接 `0x00`。签名验证与 RootCommit 计算必须使用同一规范化字段值，不得一处用原值、另一处用转换值。
+- 优先复用 `host.rs::scalar_to_u64` 与 `resource_edge_root_record_signature_message` 的既有规范化逻辑；该函数以 `ResourceEdgeRecordEncodingError::NonU64Field(field)` 拒绝高 24 字节非零的非 u64 输入。不得重复发明第二套编码。
+
+**C3. Publisher Key Registry**
+
+- 可信配置来源必须是服务端配置或签名的 registry 快照，不能以 RootRecord 自带的 publisher key 作为可信公钥来源。
+- 必须维护 `publisher_key_id → 公钥` 的显式绑定，并记录每个 key 的 `ENABLED` / `DISABLED` / `REVOKED` 状态与有效期。
+- 未知 key、已撤销 key、过期 key 一律拒绝信任，即使签名字节在数学上有效。
+- 必须定义 key rotation：新 key 生效时间、旧 key 停止签署新记录的时间点，以及历史记录仍可用旧 key 验证的截止策略； rotation 规则本身也必须来自可信 registry，不由记录自述。
+- C.1 阶段只要求查询与拒绝策略可验证；若当前仓库没有可信 registry 实现，须记为 `NOT IMPLEMENTED`，不得用硬编码公钥伪装成 registry。
+
+**C4. Freshness / Rollback**
+
+- 必须明确 `map_epoch` 的单调作用域（全局还是按 publisher/resource）与接受规则：只接受严格大于可信上界的新 epoch，拒绝旧 epoch。
+- 必须明确 `mapping_version` 的更新语义，以及它与 epoch 推进的关系；同一 epoch 下重复记录须定义为幂等（相同内容）或冲突（不同内容），冲突拒绝。
+- `ledger_state_version` 必须与 allocation state 关联并有可信上界检查；在 C.2 Allocation Ledger 接入前，此项记为 `NOT IMPLEMENTED`，不得假装已有账本绑定。
+- 必须处理旧 epoch、旧版本、冲突版本的拒绝路径。
+- 服务重启后必须从可信持久化锚点恢复 freshness 状态，不能仅依赖进程内最大 epoch；普通数据库读取不自动提供防回滚保证，数据库整体回滚时进程内状态会一起回滚。
+- 若当前系统还没有可信持久化锚点（如 append-only 签名日志、外部单调服务或硬件单调计数），此项记为 `NOT IMPLEMENTED`，并提出可验证的后续实现方案，不得宣称已完成 anti-rollback。
+
+**C5. 输出契约 `VerifiedRootRecord`**
+
+- C.1 adapter 的唯一成功输出是 `VerifiedRootRecord`；其构造只能发生在完整验证流程成功之后（canonical parsing、domain/schema 校验、publisher key 查找、Ed25519 验签、epoch/version freshness、rollback 检查全部通过）。
+- 至少携带：`root_record_id`、`trusted_root_commitment`、`domain`/`schema`、`publisher_key_id`、`mapping_version`、`map_epoch`、`ledger_state_version`、`verification_timestamp`、`freshness_decision` 与 `trust_status`。
+- 不允许调用方直接构造一个可被三证明验证器接受的 `VerifiedRootRecord`。若 Rust 类型系统无法完全保证构造边界，必须明确模块可见性与调用边界限制（例如字段私有、构造器仅在 adapter 模块内可见、三证明验证入口只接受该类型而不接受裸 `Fr`），并说明哪些边界是代码强制、哪些依赖调用约定。
+
+**信任边界链路（修订后契约）**
+
+```
+User/API Input
+    ↓
+RootRecord ID
+    ↓
+Trusted Root Registry
+    ↓
+C.1 RootRecord Trust Adapter
+    ├── Canonical parsing
+    ├── Domain/schema validation
+    ├── Publisher key lookup
+    ├── Ed25519 signature verification
+    ├── Epoch/version freshness
+    └── Rollback protection
+    ↓
+VerifiedRootRecord
+    ↓
+O2RAuthB318ThreeProofVerifier
+    ↓
+R_auth.PI[12] == trusted_root_commitment
+```
+
+三证明验证器仍只负责 proof 验证与字段相等比较，不替代 C.1 的签名与 freshness 验证。`POST /proofs/verify` 的 `ProofVerifyRequest` 只接受 `resource_edge_root_id` 引用，不再接受调用方指定的 `trusted_resource_edge_root_commitment`；proof public input 永远不是可信 root 的来源。C.1 完成后，也不得宣称 Allocation Ledger CAS、Executor 执行真实性或 Journal exactly-once 已得到密码学证明。
+
 ## 6. 技术限制与诚实边界
 
 - 本阶段没有运行任何 Groth16 setup/prove/verify，也没有虚构测试结果。
@@ -189,5 +263,5 @@
 最终状态：
 
 ```text
-P2_5_1_C_0 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_C_0_R1 = READY_FOR_INDEPENDENT_REVIEW
 ```

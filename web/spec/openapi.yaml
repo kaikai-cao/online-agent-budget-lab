@@ -486,7 +486,7 @@ components:
       enum: [ACTIVE, SUSPENDED, REVOKED]
     Credential:
       type: object
-      required: [id, subject_agent_id, issuer_key_id, issuer_commitment, credential_commitment, credential_nonce, status]
+      required: [id, subject_agent_id, issuer_key_id, issuer_commitment, credential_commitment, credential_nonce, status, created_at]
       properties:
         id: { type: string, format: uuid }
         subject_agent_id: { type: string, format: uuid }
@@ -530,13 +530,13 @@ components:
         cost_cap: { type: integer, format: int64, minimum: 0 }
     Delegation:
       type: object
-      required: [id, parent_agent_id, child_agent_id, credential_id, path_depth, remaining_depth, max_depth, expiry, policy_version, cost_cap, status]
+      required: [id, parent_agent_id, child_agent_id, credential_id, parent_credential_commitment, path_depth, remaining_depth, max_depth, expiry, policy_version, cost_cap, scope, status, created_at]
       properties:
         id: { type: string, format: uuid }
         parent_agent_id: { type: string, format: uuid }
         child_agent_id: { type: string, format: uuid }
         credential_id: { type: string, format: uuid }
-        parent_credential_commitment: { type: string, nullable: true }
+        parent_credential_commitment: { type: string, nullable: false, description: 'Parent credential commitment bound by the R_auth delegation edge; mandatory.' }
         path_depth: { type: integer }
         remaining_depth: { type: integer }
         max_depth: { type: integer }
@@ -564,7 +564,7 @@ components:
         assigned_agent_id: { type: string, format: uuid, nullable: true }
     Task:
       type: object
-      required: [id, root_task_commitment, task_commitment, requested_cost, arguments_digest, status]
+      required: [id, root_task_commitment, task_commitment, op, target, resource, requested_cost, arguments_digest, status, created_at]
       properties:
         id: { type: string, format: uuid }
         parent_task_id: { type: string, format: uuid, nullable: true }
@@ -596,7 +596,7 @@ components:
         requested_cost: { type: integer, format: int64, minimum: 0 }
     AuthorizationRequest:
       type: object
-      required: [id, task_id, assignment_id, credential_id, request_commitment, policy_version, op_digest, allocation_state_commitment, edge_binding_commitment, status]
+      required: [id, task_id, assignment_id, credential_id, request_commitment, policy_version, op_digest, allocation_state_commitment, edge_binding_commitment, selected_edge_id, anchor_tag, requested_cost, status, created_at]
       properties:
         id: { type: string, format: uuid }
         task_id: { type: string, format: uuid }
@@ -650,7 +650,13 @@ components:
         expected_o2_edge_binding_commit: { type: string }
     ProofVerifyRequest:
       type: object
-      required: [authorization_request_id, o2_proof, r_auth_proof, b318_proof, o2_public_inputs, r_auth_public_inputs, b318_public_inputs, vk_set_id, trusted_resource_edge_root_commitment]
+      description: >-
+        Caller supplies only a RootRecord identifier. The caller MUST NOT send a
+        trusted root commitment; the server resolves the RootRecord from the
+        trusted Root Registry, runs the C.1 Trust Adapter, and derives the
+        trusted root commitment server-side. A proof public input is never a
+        source of the trusted root.
+      required: [authorization_request_id, o2_proof, r_auth_proof, b318_proof, o2_public_inputs, r_auth_public_inputs, b318_public_inputs, vk_set_id, resource_edge_root_id]
       properties:
         authorization_request_id: { type: string, format: uuid }
         o2_proof: { type: string }
@@ -659,26 +665,37 @@ components:
         o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
         r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
         b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
-        vk_set_id: { type: string }
-        trusted_resource_edge_root_commitment: { type: string }
+        vk_set_id: { type: string, description: 'Reference to server-pinned VK set; caller cannot supply VK material.' }
+        resource_edge_root_id: { type: string, format: uuid, description: 'Identifier of a trusted RootRegistry RootRecord; not a commitment value.' }
     ProofBundle:
       type: object
-      required: [id, authorization_request_id, vk_set_id, trusted_resource_edge_root_commitment, proof_status, anchor_status, root_status]
+      description: >-
+        Three distinct root artifacts must not be conflated: resource_edge_root_id
+        is the caller-supplied RootRecord reference; the ResourceEdgeRoot schema is
+        the Registry-stored RootRecord; trusted_resource_edge_root_commitment is
+        the server-side C.1 adapter output and is never taken from the request.
+        Conditional-required lifecycle: proof/public-input fields are optional only
+        while the proof_status/anchor_status/root_status are all PENDING; they are
+        required once verification starts; the trusted root commitment is required
+        once root_status is no longer PENDING. See DATA_MODEL.md section 7.
+      required: [id, authorization_request_id, vk_set_id, resource_edge_root_id, proof_status, anchor_status, root_status, created_at]
       properties:
         id: { type: string, format: uuid }
         authorization_request_id: { type: string, format: uuid }
-        o2_proof: { type: string }
-        r_auth_proof: { type: string }
-        b318_proof: { type: string }
+        o2_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
+        r_auth_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
+        b318_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
         o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
         r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
         b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
-        vk_set_id: { type: string }
-        trusted_resource_edge_root_commitment: { type: string }
+        vk_set_id: { type: string, description: 'Server-pinned VK set reference.' }
+        resource_edge_root_id: { type: string, format: uuid, description: 'RootRecord reference supplied by the caller.' }
+        trusted_resource_edge_root_commitment: { type: string, nullable: true, description: 'Server-side C.1 adapter output; conditionally required once root_status != PENDING. Never supplied by the caller.' }
         proof_status: { $ref: '#/components/schemas/ProofStatus' }
         anchor_status: { $ref: '#/components/schemas/AnchorStatus' }
         root_status: { $ref: '#/components/schemas/RootMatchStatus' }
         failure_code: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
     ProofStatus:
       type: string
       enum: [PENDING, VALID, INVALID]
@@ -705,7 +722,7 @@ components:
       properties:
         proof_valid: { type: boolean }
         cross_proof_anchors_valid: { type: boolean }
-        trusted_root_matched: { type: boolean }
+        trusted_root_matched: { type: boolean, description: 'True only after RootRecord exists, domain/schema match the frozen constants, publisher signature verifies under a trusted non-revoked registry key, epoch/version freshness and rollback policy pass, and the verified root commitment equals R_auth.PI[12]. False otherwise; never derived from a proof public input.' }
         ledger_state_fresh: { type: boolean }
         allocation_cas_committed: { type: boolean }
         executor_authorized: { type: boolean }
@@ -713,19 +730,25 @@ components:
         journal_result_recorded: { type: boolean }
     ResourceEdgeRoot:
       type: object
-      required: [id, domain, schema, resource_edge_root, allocation_state_commitment, mapping_version, map_epoch, ledger_state_version, publisher_commitment, publisher_key_id, root_commitment, status, published_at]
+      description: >-
+        Registry-stored RootRecord. signature is mandatory for every persisted
+        record: an unsigned or malformed-signature record is rejected at intake
+        and never becomes TRUSTED. RECEIVED means a well-formed signed record has
+        been stored but verification has not completed; only a successful adapter
+        run may advance status to SIGNATURE_VALID, FRESHNESS_VALID or TRUSTED.
+      required: [id, domain, schema, resource_edge_root, allocation_state_commitment, mapping_version, map_epoch, ledger_state_version, publisher_commitment, publisher_key_id, signature, root_commitment, status, published_at]
       properties:
         id: { type: string, format: uuid }
-        domain: { type: string }
-        schema: { type: integer }
+        domain: { type: string, description: 'Must equal the frozen domain constant; unknown domain is rejected.' }
+        schema: { type: integer, description: 'Must equal the frozen schema constant; unknown schema is rejected.' }
         resource_edge_root: { type: string }
         allocation_state_commitment: { type: string }
-        mapping_version: { type: integer, format: int64 }
-        map_epoch: { type: integer, format: int64 }
-        ledger_state_version: { type: integer, format: int64 }
+        mapping_version: { type: integer, format: int64, description: 'Canonical u64; non-u64, negative, overflow or non-canonical encoding is rejected.' }
+        map_epoch: { type: integer, format: int64, description: 'Canonical u64; freshness is checked by the C.1 adapter against trusted persisted state.' }
+        ledger_state_version: { type: integer, format: int64, description: 'Canonical u64; trusted upper bound checked by the C.1 adapter.' }
         publisher_commitment: { type: string }
-        publisher_key_id: { type: string }
-        signature: { type: string, nullable: true }
+        publisher_key_id: { type: string, description: 'Key id resolved against the trusted Publisher key registry, not from the record itself.' }
+        signature: { type: string, nullable: false, description: 'Ed25519 signature over the canonical message; mandatory, never nullable.' }
         root_commitment: { type: string }
         status: { $ref: '#/components/schemas/RootStatus' }
         published_at: { type: string, format: date-time }
@@ -734,7 +757,7 @@ components:
       enum: [RECEIVED, SIGNATURE_VALID, FRESHNESS_VALID, TRUSTED, REJECTED]
     AllocationRecord:
       type: object
-      required: [id, allocation_state_commitment, owner_agent_id, resource_root_id, version, reserved, committed, released, status]
+      required: [id, allocation_state_commitment, owner_agent_id, resource_root_id, version, reserved, committed, released, status, updated_at]
       properties:
         id: { type: string, format: uuid }
         allocation_state_commitment: { type: string }
@@ -764,7 +787,7 @@ components:
         arguments_digest: { type: string }
     ExecutionReceipt:
       type: object
-      required: [id, execution_id, operation_id, executor_id, tool_name, tool_schema_hash, arguments_digest, authorization_digest, binding_digest, result_digest, receipt_status, signature_status]
+      required: [id, execution_id, operation_id, executor_id, tool_name, tool_schema_hash, arguments_digest, authorization_digest, binding_digest, result_digest, receipt_status, signature_status, created_at]
       properties:
         id: { type: string, format: uuid }
         execution_id: { type: string, format: uuid }
@@ -790,7 +813,7 @@ components:
       enum: [INTENT, RESULT]
     JournalEntry:
       type: object
-      required: [id, seq, prev_digest, entry_digest, operation_id, phase, payload_digest, executor_id, binding_digest, signature_status, integrity_status]
+      required: [id, seq, prev_digest, entry_digest, operation_id, phase, payload_digest, executor_id, binding_digest, signature_status, integrity_status, created_at]
       properties:
         id: { type: string, format: uuid }
         seq: { type: integer, format: int64 }
