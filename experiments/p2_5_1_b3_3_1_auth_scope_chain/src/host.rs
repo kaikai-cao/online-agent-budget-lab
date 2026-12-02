@@ -76,6 +76,24 @@ pub fn o2_verifier_slice_from_public_inputs(pi: &PublicInputs) -> O2VerifierSlic
     }
 }
 
+/// The three frozen B.3.1.8 public inputs. This struct is the named mapping
+/// from R_auth public inputs to the B318 verifier slice; it is not a verifier
+/// and does not compare Groth16 proofs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct B318VerifierSlice {
+    pub allocation_state_commit: Scalar,
+    pub o2_request_commit: Scalar,
+    pub o2_edge_binding_commit: Scalar,
+}
+
+pub fn b318_verifier_slice_from_public_inputs(pi: &PublicInputs) -> B318VerifierSlice {
+    B318VerifierSlice {
+        allocation_state_commit: pi.allocation_state_commit,
+        o2_request_commit: pi.o2_request_commit,
+        o2_edge_binding_commit: pi.o2_edge_binding_commit,
+    }
+}
+
 /// Canonical Parent Agent assignment message:
 ///
 /// ASCII(domain) || 0x00 || schema_u32_le || parent_agent_commit_fr_le_32 ||

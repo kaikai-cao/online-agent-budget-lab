@@ -3,8 +3,9 @@
 //! Scope: Root Authorization Anchor, fixed credential chain, four-dimensional
 //! Scope non-expansion, DelegationState transition, Subtask / Assignment / Task
 //! commitments, terminal Scope membership, requested-cost bounds, structured
-//! Request Body opening and frozen O2 request/op digest recomputation. The
-//! circuit has exactly ten logical public inputs.
+//! Request Body opening, frozen O2 request/op digest recomputation, and
+//! B.3.1.8 allocation-state / O2 edge-binding public anchors. The circuit has
+//! exactly twelve logical public inputs.
 
 use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
 use ark_ff::Field;
@@ -19,7 +20,7 @@ use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisE
 use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_OPERATION, DOMAIN_REQUEST};
 use p2_5_1_b3_groth16_spike::circuit::{
     add_u64_var, enforce_positive_u64_var, enforce_u64_range_for_var, poseidon_hash_var,
-    sub_u64_var,
+    sub_u64_var, DOMAIN_O2_REQUEST_EDGE_BINDING, O2_REQUEST_EDGE_BINDING_SCHEMA,
 };
 use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_parameters};
 
@@ -404,6 +405,8 @@ pub struct AuthScopeChainCircuit {
     pub expected_o2_request_commit: Scalar,
     pub expected_o2_policy_version: Scalar,
     pub expected_o2_op_digest: Scalar,
+    pub expected_allocation_state_commit: Scalar,
+    pub expected_o2_edge_binding_commit: Scalar,
 }
 
 impl AuthScopeChainCircuit {
@@ -425,6 +428,8 @@ impl AuthScopeChainCircuit {
             expected_o2_request_commit: pi.o2_request_commit,
             expected_o2_policy_version: pi.o2_policy_version,
             expected_o2_op_digest: pi.o2_op_digest,
+            expected_allocation_state_commit: pi.allocation_state_commit,
+            expected_o2_edge_binding_commit: pi.o2_edge_binding_commit,
         }
     }
 
@@ -443,6 +448,8 @@ impl AuthScopeChainCircuit {
         expected_o2_request_commit: Scalar,
         expected_o2_policy_version: Scalar,
         expected_o2_op_digest: Scalar,
+        expected_allocation_state_commit: Scalar,
+        expected_o2_edge_binding_commit: Scalar,
     ) -> Self {
         Self {
             witness,
@@ -456,6 +463,8 @@ impl AuthScopeChainCircuit {
             expected_o2_request_commit,
             expected_o2_policy_version,
             expected_o2_op_digest,
+            expected_allocation_state_commit,
+            expected_o2_edge_binding_commit,
         }
     }
 }
@@ -603,6 +612,10 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             FpVar::new_input(cs.clone(), || Ok(self.expected_o2_policy_version))?;
         let expected_o2_op_digest =
             FpVar::new_input(cs.clone(), || Ok(self.expected_o2_op_digest))?;
+        let expected_allocation_state_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_allocation_state_commit))?;
+        let expected_o2_edge_binding_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_o2_edge_binding_commit))?;
 
         // ---- Root Authorization Anchor opening -----------------------------
         let root_subject =
@@ -1049,8 +1062,11 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
         let req_exec_nonce = FpVar::new_witness(cs.clone(), || Ok(request.exec_nonce))?;
         let req_allocation_state_commit =
             FpVar::new_witness(cs.clone(), || Ok(request.allocation_state_commit))?;
+        let req_target_edge_binding_nonce =
+            FpVar::new_witness(cs.clone(), || Ok(self.witness.target_edge_binding_nonce))?;
 
         // Task/Request consistency: no independent semantic copy may drift.
+        req_allocation_state_commit.enforce_equal(&expected_allocation_state_commit)?;
         req_task_commit.enforce_equal(&task_commit_calc)?;
         req_assignment_commit.enforce_equal(&assignment_commit_calc)?;
         req_child_credential_commit.enforce_equal(&selected)?;
@@ -1071,11 +1087,11 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 req_assignment_commit,
                 req_child_credential_commit,
                 req_exec_agent_commit,
-                req_allocation_state_commit,
+                req_allocation_state_commit.clone(),
                 req_op.clone(),
                 req_target.clone(),
                 req_resource_commit,
-                req_selected_edge_id,
+                req_selected_edge_id.clone(),
                 req_arguments_commit,
                 req_requested_cost,
                 req_exec_nonce,
@@ -1106,11 +1122,28 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 FpVar::constant(domain_fr(DOMAIN_OPERATION)),
                 req_op,
                 req_target,
-                o2_request_commit_calc,
+                o2_request_commit_calc.clone(),
                 req_anchor_tag,
             ],
         )?;
         op_digest_calc.enforce_equal(&expected_o2_op_digest)?;
+
+        // Frozen B.3.1.8 O2 edge binding:
+        // Poseidon(D_o2_edge, schema, request_commit, edge_id, nonce).
+        // The request_commit and edge_id are the same circuit variables used
+        // above; only the blinding nonce is a separate private witness.
+        let o2_edge_binding_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_O2_REQUEST_EDGE_BINDING)),
+                FpVar::constant(Scalar::from(O2_REQUEST_EDGE_BINDING_SCHEMA)),
+                o2_request_commit_calc,
+                req_selected_edge_id,
+                req_target_edge_binding_nonce,
+            ],
+        )?;
+        o2_edge_binding_commit_calc.enforce_equal(&expected_o2_edge_binding_commit)?;
 
         Ok(())
     }

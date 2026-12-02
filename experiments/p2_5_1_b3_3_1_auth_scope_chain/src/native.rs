@@ -5,6 +5,10 @@
 //! native/gadget conformance; it is not a proof system.
 
 pub use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_OPERATION, DOMAIN_REQUEST};
+pub use p2_5_1_b3_groth16_spike::circuit::{
+    o2_request_edge_binding_commit_native, DOMAIN_O2_REQUEST_EDGE_BINDING,
+    O2_REQUEST_EDGE_BINDING_SCHEMA,
+};
 pub use p2_5_1_b3_groth16_spike::native::Scalar;
 use p2_5_1_b3_groth16_spike::native::{domain_fr, hash_to_fr, poseidon_hash_native};
 
@@ -214,6 +218,9 @@ pub struct AuthScopeChainWitness {
     pub delegations: Vec<DelegationEdge>,
     pub task: TaskAssignmentWitness,
     pub request: RequestOpeningWitness,
+    /// B.3.1.8 edge-binding blinding witness. It is deliberately outside the
+    /// B.3.3.3 Request Body: it does not enter `request_ref`.
+    pub target_edge_binding_nonce: Scalar,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +235,8 @@ pub struct PublicInputs {
     pub o2_request_commit: Scalar,
     pub o2_policy_version: Scalar,
     pub o2_op_digest: Scalar,
+    pub allocation_state_commit: Scalar,
+    pub o2_edge_binding_commit: Scalar,
 }
 
 impl PublicInputs {
@@ -243,6 +252,8 @@ impl PublicInputs {
             self.o2_request_commit,
             self.o2_policy_version,
             self.o2_op_digest,
+            self.allocation_state_commit,
+            self.o2_edge_binding_commit,
         ]
     }
 }
@@ -475,6 +486,20 @@ pub fn o2_op_digest_native(request: &RequestOpeningWitness) -> Scalar {
     ])
 }
 
+/// B.3.1.8 O2 edge binding recomputed from the R_auth-side request body.
+/// The nonce is a separate private blinding witness and is not part of the
+/// B.3.3.3 Request Body commitment.
+pub fn o2_edge_binding_commit_native(
+    request: &RequestOpeningWitness,
+    target_edge_binding_nonce: Scalar,
+) -> Scalar {
+    o2_request_edge_binding_commit_native(
+        o2_request_commit_native(request),
+        request.selected_edge_id,
+        target_edge_binding_nonce,
+    )
+}
+
 pub fn refresh_request_bindings_native(witness: &mut AuthScopeChainWitness) {
     let rho_req = witness.request.rho_req;
     let anchor_tag = witness.request.anchor_tag;
@@ -521,6 +546,11 @@ pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
         o2_request_commit: o2_request_commit_native(&witness.request),
         o2_policy_version: Scalar::from(1u64),
         o2_op_digest: o2_op_digest_native(&witness.request),
+        allocation_state_commit: witness.request.allocation_state_commit,
+        o2_edge_binding_commit: o2_edge_binding_commit_native(
+            &witness.request,
+            witness.target_edge_binding_nonce,
+        ),
     }
 }
 
@@ -596,6 +626,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         p2_5_1_b3_groth16_spike::native::DOMAIN_ID,
         "selected-edge-001",
     );
+    let target_edge_binding_nonce = nonce("target-edge-binding-nonce-001");
 
     let mut credentials = Vec::with_capacity(MAX_CREDENTIALS);
     let issuer = issuer_commit("root-issuer");
@@ -635,6 +666,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         delegations: vec![DelegationEdge::zero(); MAX_DEPTH],
         task: task.clone(),
         request: request.clone(),
+        target_edge_binding_nonce,
     });
 
     credentials[0].parent_credential_commit = root_commit;
@@ -671,6 +703,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         delegations,
         task,
         request,
+        target_edge_binding_nonce,
     };
     refresh_request_bindings_native(&mut witness);
     witness

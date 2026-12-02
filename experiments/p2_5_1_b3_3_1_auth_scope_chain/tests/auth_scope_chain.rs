@@ -8,23 +8,26 @@ use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use ark_snark::{CircuitSpecificSetupSNARK, SNARK};
 use ark_std::rand::{rngs::StdRng, SeedableRng};
 use p2_5_1_b3_3_1_auth_scope_chain::host::{
-    check_o2_policy_version, check_root_task_pin, o2_verifier_slice_from_public_inputs,
-    parent_task_assignment_message, O2PolicyVersionError, RootTaskPinError,
-    PARENT_TASK_ASSIGNMENT_DOMAIN, PARENT_TASK_ASSIGNMENT_SCHEMA,
+    b318_verifier_slice_from_public_inputs, check_o2_policy_version, check_root_task_pin,
+    o2_verifier_slice_from_public_inputs, parent_task_assignment_message, B318VerifierSlice,
+    O2PolicyVersionError, RootTaskPinError, PARENT_TASK_ASSIGNMENT_DOMAIN,
+    PARENT_TASK_ASSIGNMENT_SCHEMA,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::native::{
     agent_commit, assignment_commit_native, credential_commit_for_native, nonce,
-    o2_op_digest_native, o2_request_commit_native, parent_agent_commit_native,
-    refresh_request_bindings_native, request_ref_native, root_authorization_commit_native,
-    scope_commit_native, subtask_commit_native, task_commit_native, terminal_agent_commit_native,
-    terminal_credential_commit_native, terminal_index, DOMAIN_ASSIGNMENT, DOMAIN_REQUEST_BODY,
-    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, REQUEST_BODY_SCHEMA,
-    ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
+    o2_edge_binding_commit_native, o2_op_digest_native, o2_request_commit_native,
+    parent_agent_commit_native, refresh_request_bindings_native, request_ref_native,
+    root_authorization_commit_native, scope_commit_native, subtask_commit_native,
+    task_commit_native, terminal_agent_commit_native, terminal_credential_commit_native,
+    terminal_index, DOMAIN_ASSIGNMENT, DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_REQUEST_BODY,
+    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, O2_REQUEST_EDGE_BINDING_SCHEMA,
+    OP_UNIVERSE, REQUEST_BODY_SCHEMA, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::{
     public_inputs_native, valid_chain_with_depth, AuthScopeChainCircuit, AuthScopeChainWitness,
     Credential, DelegationEdge, DelegationState, PublicInputs, Scalar, Scope,
 };
+use p2_5_1_b3_groth16_spike::circuit::o2_request_edge_binding_commit_native as b318_edge_binding_native;
 use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_hash_native};
 
 type Report = (bool, usize, usize, usize);
@@ -56,6 +59,8 @@ fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
         o2_request_commit: circuit.expected_o2_request_commit,
         o2_policy_version: circuit.expected_o2_policy_version,
         o2_op_digest: circuit.expected_o2_op_digest,
+        allocation_state_commit: circuit.expected_allocation_state_commit,
+        o2_edge_binding_commit: circuit.expected_o2_edge_binding_commit,
     }
 }
 
@@ -238,7 +243,7 @@ fn positive_chain_is_satisfied_for_every_allowed_depth() {
         );
         assert!(ok, "depth={depth} was unexpectedly unsatisfied");
         assert!(constraints > 0);
-        assert_eq!(instance_vars, 11); // one constant one + ten logical public inputs
+        assert_eq!(instance_vars, 13); // one constant one + twelve logical public inputs
         assert!(witness_vars > 0);
     }
 }
@@ -261,7 +266,7 @@ fn task_public_input_order_is_stable() {
     refresh_chain_bindings(&mut witness);
     let pi = public_inputs_native(&witness);
     let values = pi.as_vec();
-    assert_eq!(values.len(), 10);
+    assert_eq!(values.len(), 12);
     assert_eq!(values[0], root_authorization_commit_native(&witness));
     assert_eq!(values[1], terminal_credential_commit_native(&witness));
     assert_eq!(values[2], witness.task.root_task_commit);
@@ -272,6 +277,11 @@ fn task_public_input_order_is_stable() {
     assert_eq!(values[7], o2_request_commit_native(&witness.request));
     assert_eq!(values[8], Scalar::from(1u64));
     assert_eq!(values[9], o2_op_digest_native(&witness.request));
+    assert_eq!(values[10], witness.request.allocation_state_commit);
+    assert_eq!(
+        values[11],
+        o2_edge_binding_commit_native(&witness.request, witness.target_edge_binding_nonce)
+    );
 
     let circuit = AuthScopeChainCircuit::new(witness);
     assert_eq!(circuit_public_inputs(&circuit), pi);
@@ -820,17 +830,27 @@ fn request_native_and_gadget_commitments_agree() {
         let request_ref = request_ref_native(&witness.request);
         let request_commit = o2_request_commit_native(&witness.request);
         let op_digest = o2_op_digest_native(&witness.request);
+        let edge_binding =
+            o2_edge_binding_commit_native(&witness.request, witness.target_edge_binding_nonce);
+        let allocation_state_commit = witness.request.allocation_state_commit;
         assert_eq!(request_ref, witness.request.expected_request_ref);
 
         let pi = public_inputs_native(&witness);
         assert_eq!(pi.o2_request_commit, request_commit);
         assert_eq!(pi.o2_policy_version, Scalar::from(1u64));
         assert_eq!(pi.o2_op_digest, op_digest);
+        assert_eq!(pi.allocation_state_commit, allocation_state_commit);
+        assert_eq!(pi.o2_edge_binding_commit, edge_binding);
 
         let circuit = AuthScopeChainCircuit::new(witness);
         assert_eq!(circuit.expected_o2_request_commit, request_commit);
         assert_eq!(circuit.expected_o2_policy_version, Scalar::from(1u64));
         assert_eq!(circuit.expected_o2_op_digest, op_digest);
+        assert_eq!(
+            circuit.expected_allocation_state_commit,
+            allocation_state_commit
+        );
+        assert_eq!(circuit.expected_o2_edge_binding_commit, edge_binding);
         assert!(satisfied(circuit));
     }
 }
@@ -848,6 +868,181 @@ fn host_o2_policy_version_and_slice_projection() {
     assert_eq!(slice.request_commit, pi.o2_request_commit);
     assert_eq!(slice.policy_version, pi.o2_policy_version);
     assert_eq!(slice.op_digest, pi.o2_op_digest);
+
+    let b318_slice = b318_verifier_slice_from_public_inputs(&pi);
+    let values = pi.as_vec();
+    assert_eq!(b318_slice.allocation_state_commit, values[10]);
+    assert_eq!(b318_slice.o2_request_commit, values[7]);
+    assert_eq!(b318_slice.o2_edge_binding_commit, values[11]);
+}
+
+// ---- B.3.3.4 frozen B318 constants and Host projection ---------------------
+
+#[test]
+fn b318_domain_and_schema_match_frozen_contract() {
+    assert_eq!(
+        DOMAIN_O2_REQUEST_EDGE_BINDING,
+        "P2_5_1_O2_REQUEST_EDGE_BINDING_V1"
+    );
+    assert_eq!(O2_REQUEST_EDGE_BINDING_SCHEMA, 1);
+    assert_ne!(DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_REQUEST_BODY);
+    assert_ne!(DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_REQUEST);
+    assert_ne!(DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_OPERATION);
+    assert_ne!(DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_NULLIFIER);
+}
+
+#[test]
+fn host_b318_projection_maps_three_shared_anchors() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let pi = public_inputs_native(&witness);
+    let values = pi.as_vec();
+    let slice: B318VerifierSlice = b318_verifier_slice_from_public_inputs(&pi);
+
+    assert_eq!(slice.allocation_state_commit, pi.allocation_state_commit);
+    assert_eq!(slice.o2_request_commit, pi.o2_request_commit);
+    assert_eq!(slice.o2_edge_binding_commit, pi.o2_edge_binding_commit);
+
+    // Explicit index mapping: B318 PI[0]/[1]/[2] <- R_auth PI[10]/[7]/[11].
+    assert_eq!(slice.allocation_state_commit, values[10]);
+    assert_eq!(slice.o2_request_commit, values[7]);
+    assert_eq!(slice.o2_edge_binding_commit, values[11]);
+}
+
+// ---- B.3.3.4 allocation-state and edge-binding fixed/recomputed PI negatives -
+
+#[test]
+fn neg_allocation_state_public_input_is_tampered() {
+    assert_pi_override_unsat("allocation_state_commit PI tampered", MAX_DEPTH, |_, pi| {
+        pi.allocation_state_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_o2_edge_binding_public_input_is_tampered() {
+    assert_pi_override_unsat("o2_edge_binding_commit PI tampered", MAX_DEPTH, |_, pi| {
+        pi.o2_edge_binding_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_target_edge_binding_nonce_changed_with_old_edge_binding_commit() {
+    assert_fixed_pi_unsat("target_edge_binding_nonce changed with old PI", |w| {
+        w.target_edge_binding_nonce += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_o2_request_commit_public_input_changed_with_old_edge_binding_commit() {
+    assert_pi_override_unsat(
+        "o2_request_commit PI changed with old edge binding PI",
+        MAX_DEPTH,
+        |_, pi| {
+            pi.o2_request_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_edge_binding_stale_after_request_refresh() {
+    let mut witness = valid_chain_with_depth(MAX_DEPTH);
+    refresh_chain_bindings(&mut witness);
+    let old_pi = public_inputs_native(&witness);
+
+    witness.request.exec_nonce += Scalar::from(1u64);
+    refresh_request_bindings_native(&mut witness);
+
+    let mut pi = public_inputs_native(&witness);
+    assert_ne!(pi.o2_request_commit, old_pi.o2_request_commit);
+    pi.o2_edge_binding_commit = old_pi.o2_edge_binding_commit;
+
+    let circuit = AuthScopeChainCircuit::with_public_inputs_struct(witness, pi);
+    assert!(!satisfied(circuit));
+}
+
+#[test]
+fn neg_edge_binding_uses_wrong_request_commit() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let mut pi = public_inputs_native(&witness);
+    let wrong_request_commit = o2_request_commit_native(&witness.request) + Scalar::from(1u64);
+    pi.o2_edge_binding_commit = b318_edge_binding_native(
+        wrong_request_commit,
+        witness.request.selected_edge_id,
+        witness.target_edge_binding_nonce,
+    );
+
+    let circuit = AuthScopeChainCircuit::with_public_inputs_struct(witness, pi);
+    assert!(!satisfied(circuit));
+}
+
+// ---- B.3.3.4 semantic boundaries ------------------------------------------
+// These are deliberately NOT R1CS negatives. After all derived commitments
+// and public inputs are refreshed, R_auth remains satisfied because these
+// fields are opaque commitments here. The tests only show that the B318 verifier
+// slice changes, so a later cross-proof verifier must compare it.
+
+#[test]
+fn semantic_selected_edge_id_change_changes_b318_slice_but_not_r_auth() {
+    let mut witness = valid_chain_with_depth(MAX_DEPTH);
+    refresh_chain_bindings(&mut witness);
+    let original = b318_verifier_slice_from_public_inputs(&public_inputs_native(&witness));
+
+    witness.request.selected_edge_id += Scalar::from(1u64);
+    refresh_chain_bindings(&mut witness);
+    let pi = public_inputs_native(&witness);
+    let changed = b318_verifier_slice_from_public_inputs(&pi);
+
+    assert!(satisfied(AuthScopeChainCircuit::new(witness)));
+    assert_ne!(
+        changed.o2_edge_binding_commit,
+        original.o2_edge_binding_commit
+    );
+    assert_ne!(changed.o2_request_commit, original.o2_request_commit);
+    assert_eq!(
+        changed.allocation_state_commit,
+        original.allocation_state_commit
+    );
+}
+
+#[test]
+fn semantic_allocation_state_commit_change_changes_b318_slice_but_not_r_auth() {
+    let mut witness = valid_chain_with_depth(MAX_DEPTH);
+    refresh_chain_bindings(&mut witness);
+    let original = b318_verifier_slice_from_public_inputs(&public_inputs_native(&witness));
+
+    witness.request.allocation_state_commit += Scalar::from(1u64);
+    refresh_chain_bindings(&mut witness);
+    let pi = public_inputs_native(&witness);
+    let changed = b318_verifier_slice_from_public_inputs(&pi);
+
+    assert!(satisfied(AuthScopeChainCircuit::new(witness)));
+    assert_ne!(
+        changed.allocation_state_commit,
+        original.allocation_state_commit
+    );
+    assert_ne!(changed.o2_request_commit, original.o2_request_commit);
+    assert_ne!(
+        changed.o2_edge_binding_commit,
+        original.o2_edge_binding_commit
+    );
+}
+
+#[test]
+fn semantic_request_body_field_change_refreshes_all_and_changes_slice() {
+    let mut witness = valid_chain_with_depth(MAX_DEPTH);
+    refresh_chain_bindings(&mut witness);
+    let original = b318_verifier_slice_from_public_inputs(&public_inputs_native(&witness));
+
+    witness.request.exec_nonce += Scalar::from(1u64);
+    refresh_chain_bindings(&mut witness);
+    let pi = public_inputs_native(&witness);
+    let changed = b318_verifier_slice_from_public_inputs(&pi);
+
+    assert!(satisfied(AuthScopeChainCircuit::new(witness)));
+    assert_ne!(changed.o2_request_commit, original.o2_request_commit);
+    assert_ne!(
+        changed.o2_edge_binding_commit,
+        original.o2_edge_binding_commit
+    );
 }
 
 // ---- B.3.3.3 fixed-PI Request Body field replacement negatives -------------
@@ -1107,6 +1302,13 @@ fn groth16_setup_prove_verify_and_public_input_binding() {
     assert_eq!(slice.request_commit, pi.o2_request_commit);
     assert_eq!(slice.policy_version, pi.o2_policy_version);
     assert_eq!(slice.op_digest, pi.o2_op_digest);
+    let b318_slice = b318_verifier_slice_from_public_inputs(&pi);
+    assert_eq!(
+        b318_slice.allocation_state_commit,
+        pi.allocation_state_commit
+    );
+    assert_eq!(b318_slice.o2_request_commit, pi.o2_request_commit);
+    assert_eq!(b318_slice.o2_edge_binding_commit, pi.o2_edge_binding_commit);
 
     let setup_start = Instant::now();
     let (pk, vk) = Groth16::<Bls12_381>::setup(
