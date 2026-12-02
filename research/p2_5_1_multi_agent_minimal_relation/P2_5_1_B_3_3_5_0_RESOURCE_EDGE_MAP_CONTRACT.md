@@ -4,14 +4,19 @@
 
 ```text
 阶段：P2.5.1-B.3.3.5.0 — ResourceEdgeMap Contract Freeze
+R1 修订：P2.5.1-B.3.3.5.0-R1 — ResourceEdgeMap Contract Witness Mapping Clarification
 类型：协议级设计与参数冻结；本阶段不写 Rust，不修改电路，不新增测试代码
 Repository：kaikai-cao/online-agent-budget-lab
 Base SHA：00a6bdb4cb82ec802674e00b9c08f6854d24c61f
 Base branch：p2-5-1-b-3-3-4-o2-edge-allocation-binding
 Target branch：p2-5-1-b-3-3-5-0-resource-edge-map-contract
 Worktree：D:/Research/online-agent-budget-lab-p2-5-1-b-3-3-5-0-resource-edge-map-contract
+R1 base SHA：2d41549f8f1e41857dec92e923d0ea74a356418b
+R1 branch：p2-5-1-b-3-3-5-0-r1-witness-mapping
+R1 worktree：D:/Research/online-agent-budget-lab-p2-5-1-b-3-3-5-0-r1-witness-mapping
 文件白名单：research/p2_5_1_multi_agent_minimal_relation/P2_5_1_B_3_3_5_0_RESOURCE_EDGE_MAP_CONTRACT.md
 最终状态：P2_5_1_B_3_3_5_0 = READY_FOR_INDEPENDENT_REVIEW
+R1 修订状态：P2_5_1_B_3_3_5_0_R1 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
 本报告只冻结协议语义与后续 R1CS 实现边界。ResourceEdgeMap 电路、gadget、测试、Groth16 proof 均**未实现**。Host 对发布者签名、Registry / Ledger 新鲜度和 CAS 的检查在本报告中只作为外部信任边界描述，不写成 R1CS 已证明性质。
@@ -103,9 +108,9 @@ Request.resource_commit
 并同时要求：
 
 ```text
-allocation_state_commit 与 B.3.3.4 的 R_auth PI[10] 一致
-selected_edge_id 与 B.3.3.3 / B.3.3.4 已绑定的变量一致
-resource_commit 与 B.3.3.2 / B.3.3.3 已绑定的 Subtask / Request 变量一致
+allocation_state_commit 使用现有 req_allocation_state_commit，并与 B.3.3.4 的 R_auth PI[10] equality 绑定
+selected_edge_id 使用现有 req_selected_edge_id，继续参与 request_ref、request_commit 与 C_o2_edge
+resource_commit 使用现有 req_resource_commit；它与 Subtask 侧 resource_commit 是两个已存在的 witness，通过 R1CS equality 绑定
 mapping_version 同时进入 Leaf 与 RootCommit
 resource_edge_root 同时用于 Merkle membership 与 RootCommit opening
 ```
@@ -123,16 +128,38 @@ ResourceEdgeMapEntry = (
 )
 ```
 
-其中：
+其中，按固定基线源码中的实际 R1CS witness 身份写成：
 
 ```text
-allocation_state_commit : Fr，来自 R_auth Request Body，已由 B.3.3.4 绑定到 PI[10]
-selected_edge_id        : Fr，来自 R_auth Request Body，已用于 request_ref、request_commit、C_o2_edge
-resource_commit         : Fr，来自 Subtask / Request，已在 B.3.3.2 / B.3.3.3 绑定
-mapping_version         : u64，进入 Leaf 与 RootRecord；编码为 Scalar::from(u64)
+allocation_state_commit :
+    使用 circuit.rs 中现有 req_allocation_state_commit
+    = FpVar::new_witness(..., request.allocation_state_commit)
+    已由 req_allocation_state_commit.enforce_equal(&expected_allocation_state_commit)
+    绑定到 R_auth PI[10]
+
+selected_edge_id :
+    使用 circuit.rs 中现有 req_selected_edge_id
+    = FpVar::new_witness(..., request.selected_edge_id)
+    已参与 request_ref、request_commit 与 C_o2_edge
+
+resource_commit :
+    ResourceEdgeLeaf 使用 circuit.rs 中现有 req_resource_commit
+    = FpVar::new_witness(..., request.resource_commit)
+    它不是 Subtask 侧 resource_commit 的同一个 R1CS 变量
+
+    Subtask 侧另有现有 resource_commit
+    = FpVar::new_witness(..., task.resource_commit)
+
+    二者关系为 req_resource_commit.enforce_equal(&resource_commit)
+    ResourceEdgeLeaf 不得创建第三个独立 resource_commit witness
+
+mapping_version :
+    u64，进入 Leaf 与 RootRecord；编码为 Scalar::from(u64)
 ```
 
 状态：`FROZEN`。
+
+说明：这里的“使用现有变量”指后续 B.3.3.5.1 在 R1CS 内复用已分配的 `FpVar` 句柄；Rust 实现中因多次消费而调用 `.clone()` 只复制句柄，不创建新的 witness。`resource_commit` 的两个现有 witness 只能通过既有 equality 约束保持语义一致，不得写成同一个 R1CS 变量。
 
 说明：本阶段不定义 `resource_commit` 的原始资源字节格式，也不定义 Resource Registry 如何发布该 Fr。当前关系是“给定可信 Registry 发布的 `resource_commit`，证明它属于当前 selected edge 的映射”，不是“证明资源内容本身真实存在”。
 
@@ -183,9 +210,10 @@ RESOURCE_EDGE_LEAF_SCHEMA = 1
 ```text
 domain              : domain_fr("P2_5_1_RESOURCE_EDGE_LEAF_V1")
 schema              : Scalar::from(1u64)
-allocation_state_commit : Fr，复用 R_auth 已绑定变量
-selected_edge_id        : Fr，复用 R_auth Request Body 同一变量
-resource_commit         : Fr，复用 Subtask / Request 同一变量
+allocation_state_commit : 使用现有 req_allocation_state_commit（已 equality 绑定 PI[10]）
+selected_edge_id        : 使用现有 req_selected_edge_id
+resource_commit         : 使用现有 req_resource_commit；不得新建第三个 witness
+                          Subtask 侧 resource_commit 是另一个 witness，靠既有 equality 绑定
 mapping_version         : Scalar::from(u64)，后续 R1CS 必须做 u64 范围约束
 ```
 
@@ -486,7 +514,7 @@ ledger_state_version 必须等于发布时 allocation_state_commit 对应的账�
 1. R_auth 重算 resource_edge_root_commit；
 2. resource_edge_root_commit == expected_resource_edge_root_commit；
 3. ResourceEdgeRootRecord opening 中的 resource_edge_root 就是 Merkle membership 使用的 root；
-4. ResourceEdgeRootRecord opening 中的 allocation_state_commit 就是 Request Body 的同一变量；
+4. ResourceEdgeRootRecord opening 中的 allocation_state_commit 使用现有 req_allocation_state_commit，不另行创建独立 allocation_state_commit witness；
 5. ResourceEdgeRootRecord opening 中的 mapping_version 就是 Leaf 的同一变量；
 6. Host 验证签名覆盖 canonical root record，并比较权威 root commitment 与 R_auth PI[12]。
 ```
@@ -570,11 +598,12 @@ ASCII(D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE)
 
 ### 8.1 变量来源表
 
-| 变量 | 来源 | 复用要求 |
+| 后续关系输入 | 固定基线中的实际 R1CS 变量 | 复用 / 绑定要求 |
 |---|---|---|
-| `allocation_state_commit` | B.3.3.4 已绑定 Request Body 字段与 R_auth PI[10] | 必须复用同一 R1CS 变量；不得再分配独立 witness |
-| `selected_edge_id` | B.3.3.3 Request Body，已进入 `request_ref`、`request_commit`、`C_o2_edge` | 必须复用同一变量 |
-| `resource_commit` | B.3.3.2 / B.3.3.3 Subtask / Request 已绑定字段 | 必须复用同一变量 |
+| Leaf / RootRecord `allocation_state_commit` | `req_allocation_state_commit = FpVar::new_witness(..., request.allocation_state_commit)` | 已 `enforce_equal(&expected_allocation_state_commit)` 绑定 PI[10]；Leaf 与 RootRecord 必须复用该 `FpVar`，不得另建独立 allocation witness |
+| Leaf / B318 `selected_edge_id` | `req_selected_edge_id = FpVar::new_witness(..., request.selected_edge_id)` | 已进入 `request_ref`、`request_commit`、`C_o2_edge`；Leaf 必须复用同一 `FpVar`，不得新增语义重复的 edge ID witness |
+| Leaf `resource_commit` | `req_resource_commit = FpVar::new_witness(..., request.resource_commit)` | Leaf 必须复用该 `FpVar`；不得创建第三个 resource witness；保留与 Subtask 侧 `resource_commit` 的既有 equality |
+| Subtask 侧 `resource_commit` | `resource_commit = FpVar::new_witness(..., task.resource_commit)` | 与 `req_resource_commit` 是两个独立 witness；关系为 `req_resource_commit.enforce_equal(&resource_commit)`，不得写成同一个 R1CS 变量 |
 | `mapping_version` | ResourceEdgeRootRecord opening | 同一变量同时进入 Leaf 与 RootCommit |
 | `resource_edge_root` | ResourceEdgeRootRecord opening | 同一变量同时进入 RootCommit 与 Merkle path 终点 |
 | `map_epoch` | ResourceEdgeRootRecord opening | 进入 RootCommit；Host 检查新鲜度 |
@@ -586,21 +615,44 @@ ASCII(D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE)
 
 状态：`FROZEN`。
 
-### 8.2 R1CS 必须约束的关系
-
-后续 B.3.3.5.1 必须实现以下关系：
+变量身份约定：
 
 ```text
-// 已存在的 B.3.3.4 绑定继续保持
-req_allocation_state_commit == expected_allocation_state_commit
+“复用现有变量” = 使用已分配的 FpVar 句柄；因 Rust ownership 需要多次使用时可 .clone()，clone 不是新 witness。
+“equality 绑定” = 两个已存在的 witness 通过 enforce_equal 保持数值一致，不表示它们是同一个 R1CS 变量。
+不得因为多个字段数值相同，就宣称它们具有相同的 R1CS 变量身份。
+```
 
+### 8.2 R1CS 必须约束的关系
+
+后续 B.3.3.5.1 必须实现以下关系。先从固定基线确认的现有变量身份开始：
+
+```text
+// 已存在的 Subtask / Request resource witness，二者不是同一 R1CS 变量
+resource_commit      = FpVar::new_witness(..., task.resource_commit)
+req_resource_commit  = FpVar::new_witness(..., request.resource_commit)
+req_resource_commit.enforce_equal(&resource_commit)
+
+// 已存在的 Request Body allocation / edge witness
+req_allocation_state_commit = FpVar::new_witness(..., request.allocation_state_commit)
+req_selected_edge_id        = FpVar::new_witness(..., request.selected_edge_id)
+
+// 已存在的 B.3.3.4 绑定继续保持
+req_allocation_state_commit.enforce_equal(&expected_allocation_state_commit)
+
+// req_selected_edge_id 已进入 request_ref 与 C_o2_edge；不得另建第二个 edge ID witness
+```
+
+后续新增关系必须写成：
+
+```text
 // Root record opening，必须重算而非 Host 直接输入
 resource_edge_root_commit_calc =
     Poseidon(
         D_RESOURCE_EDGE_ROOT_COMMIT,
         schema,
         resource_edge_root,
-        allocation_state_commit,
+        req_allocation_state_commit,
         mapping_version,
         map_epoch,
         ledger_state_version,
@@ -609,14 +661,14 @@ resource_edge_root_commit_calc =
 
 resource_edge_root_commit_calc == expected_resource_edge_root_commit
 
-// Leaf 必须使用同一组已绑定变量
+// Leaf 使用现有 Request-side FpVar，不创建第三个 resource witness
 resource_edge_leaf_calc =
     Poseidon(
         D_RESOURCE_EDGE_LEAF,
         schema,
-        allocation_state_commit,
-        selected_edge_id,
-        resource_commit,
+        req_allocation_state_commit,
+        req_selected_edge_id,
+        req_resource_commit,
         mapping_version
     )
 
@@ -634,27 +686,33 @@ direction_bits[i] ∈ {0, 1}
 mapping_version / map_epoch / ledger_state_version 必须是合法 u64 编码
 resource_edge_root_commit_calc 不得作为自由 witness 输入
 resource_edge_leaf_calc 不得作为自由 witness 输入
-不得分配第二份 selected_edge_id 或 resource_commit
+保留 req_resource_commit.enforce_equal(&resource_commit)，不得改成共享单一 witness
+不得分配第二个 selected_edge_id witness
+不得分配第三个 resource_commit witness
+不得分配另一个 allocation_state_commit witness
 不得用 Host 计算的 root commitment 替代 R1CS 重算
 ```
+
+实现提示：`req_resource_commit`、`req_selected_edge_id` 与 `req_allocation_state_commit` 在现有电路中已被 Poseidon gadget 消费；后续实现如需同时使用它们，应通过 `.clone()` 复制 `FpVar` 句柄。该 `clone()` 不是新增 witness。
 
 状态：`FROZEN`。
 
 ### 8.3 R_auth 内部闭合链
 
 ```text
-Subtask.resource_commit ──────────────┐
-                                      │
-Request Body.resource_commit ─────────┤
-                                      ├──> ResourceEdgeLeaf
-Request Body.selected_edge_id ────────┤          │
-                                      │          ├──> MerkleRoot
-Request Body.allocation_state_commit ─┤          │        │
-                                      │          │        │
-RootRecord.mapping_version ───────────┘          │        │
-                                                 │        │
-RootRecord.resource_edge_root ───────────────────┘        │
-                                                          │
+Subtask 侧 resource_commit FpVar ──┐
+                                   ├── equality（既有约束，两个不同 witness）
+Request 侧 req_resource_commit FpVar ┘
+                                   │
+                                   ├──> ResourceEdgeLeaf（使用 req_resource_commit）
+
+Request Body req_selected_edge_id ───────────────> ResourceEdgeLeaf
+Request Body req_allocation_state_commit ────────> ResourceEdgeLeaf / RootRecord
+                                   │
+RootRecord.mapping_version ────────┘
+
+ResourceEdgeLeaf ──> MerkleRoot（使用 RootRecord.resource_edge_root 作为终点）
+
 RootRecord fields ──> ResourceEdgeRootCommit ──> R_auth PI[12]
 ```
 
@@ -668,7 +726,8 @@ RootRecord fields ──> ResourceEdgeRootCommit ──> R_auth PI[12]
 resource_edge_root_commit 重算
 resource_edge_leaf 重算
 Merkle membership
-allocation_state_commit / selected_edge_id / resource_commit 的同一变量绑定
+复用 req_allocation_state_commit / req_selected_edge_id / req_resource_commit 作为 Leaf 输入
+保留 req_resource_commit 与 Subtask 侧 resource_commit 的既有 equality 绑定
 mapping_version 在 Leaf 与 RootRecord 中的同一变量绑定
 resource_edge_root 在 RootRecord 与 Merkle path 终点中的同一变量绑定
 ```
@@ -800,12 +859,12 @@ map_epoch / mapping_version 是否最新
 ResourceEdgeMap 本合约要证明：
 
 ```text
-同一个 allocation_state_commit
-同一个 selected_edge_id
-同一个 resource_commit
-同一个 mapping_version
+req_allocation_state_commit（与 PI[10] equality 绑定）
+req_selected_edge_id（Request Body 中同一 FpVar）
+req_resource_commit（与 Subtask 侧 resource_commit 为两个 witness，靠既有 equality 绑定）
+mapping_version（Leaf 与 RootRecord 中同一 FpVar）
 属于一个 Merkle root
-该 Merkle root 与 ResourceEdgeRootCommit 是同一 opened root
+该 Merkle root 与 ResourceEdgeRootCommit 使用同一 opened resource_edge_root
 ```
 
 两者不重叠。后续不得用 ResourceEdgeMap membership 替代 B318 EdgeSet membership，也不得用 B318 EdgeSet membership 声称 ResourceEdgeMap 已闭合。
@@ -1051,6 +1110,9 @@ Host 负例数
 | domain 编码 | `FROZEN` | raw ASCII bytes to Fr LE mod order |
 | ResourceEdgeLeaf domain/schema/字段顺序 | `FROZEN` | `P2_5_1_RESOURCE_EDGE_LEAF_V1`, schema 1 |
 | leaf-level nonce | `FROZEN` | 不引入 |
+| Leaf allocation witness | `FROZEN` | 使用现有 `req_allocation_state_commit`，不新建 allocation witness |
+| Leaf edge witness | `FROZEN` | 使用现有 `req_selected_edge_id`，不新建 second edge ID witness |
+| Leaf resource witness | `FROZEN` | 使用现有 `req_resource_commit`；Subtask 侧 `resource_commit` 是另一 witness，保留 equality |
 | node hash domain/schema | `FROZEN` | `P2_5_1_RESOURCE_EDGE_MERKLE_NODE_V1`, schema 1 |
 | EMPTY_LEAF | `FROZEN` | 独立 domain，0 输入 |
 | tree depth / capacity | `FROZEN` | depth 8, capacity 256；更大容量需 V2 |
@@ -1076,16 +1138,16 @@ Host 负例数
 已冻结的核心关系是：
 
 ```text
-同一 allocation_state_commit
-同一 selected_edge_id
-同一 resource_commit
-同一 mapping_version
+现有 req_allocation_state_commit（与 PI[10] equality 绑定）
+现有 req_selected_edge_id（Request Body 中同一 FpVar）
+现有 req_resource_commit（与 Subtask 侧 resource_commit 为两个 witness，靠既有 equality 绑定）
+现有 mapping_version FpVar
     ↓
 ResourceEdgeLeaf
     ↓
 fixed-depth Merkle membership
     ↓
-同一 resource_edge_root
+现有 resource_edge_root FpVar
     ↓
 ResourceEdgeRootCommit
     ↓
@@ -1121,7 +1183,8 @@ soundness / zero-knowledge / 匿名性已证明
 
 ```text
 P2_5_1_B_3_3_5_0 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_B_3_3_5_0_R1 = READY_FOR_INDEPENDENT_REVIEW
 P2_5_1_B_3_3_5_1 = NOT_STARTED
 ```
 
-立即停止；不进入 ResourceEdgeMap R1CS 实现，不进入 DualProofVerifier。
+R1 修订只澄清 witness 身份与语义绑定的区别：复用 `FpVar` 句柄不创建新 witness；两个既有 witness 通过 equality 绑定不等于同一个 R1CS 变量。立即停止；不进入 ResourceEdgeMap R1CS 实现，不进入 DualProofVerifier。
