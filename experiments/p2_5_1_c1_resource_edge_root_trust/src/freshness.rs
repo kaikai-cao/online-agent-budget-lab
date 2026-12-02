@@ -22,7 +22,7 @@ impl FreshnessState {
         }
     }
 
-    pub fn from_parts(
+    pub(crate) fn from_parts(
         map_epoch: u64,
         mapping_version: u64,
         ledger_state_version: u64,

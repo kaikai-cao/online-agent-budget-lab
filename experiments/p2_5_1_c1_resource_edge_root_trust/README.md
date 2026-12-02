@@ -37,6 +37,17 @@ L32("publisher_commitment") || publisher_commitment_32b_le
 
 `resource_scope_id` is the stable logical resource identity governed by the Publisher trust root. Cryptography cannot decide whether two scope strings name the same real-world resource; that governance decision remains external. One scope may have multiple RootIds over time, but one RootId can never be rebound to another scope.
 
+## API layering for trusted mutation
+
+The public surface is deliberately split by authority:
+
+- `RootIdentityBinding::from_input()` only parses fields and checks canonical encoding. It does **not** prove Publisher identity and does not authorize any state change.
+- `RootIdentityBinding::verify_signature()` authenticates the binding with an Ed25519 key taken from the server registry. It must also be paired with `check_consistency_with_record()` to bind the object to the exact RootRecord.
+- `TrustAdapter::verify_root_record()` is the only business entry that produces `VerifiedRootRecord`: it runs the trusted clock, registry lookup, both signature checks, RootCommit recomputation, freshness decision, and the persistent anchor commit in order.
+- `SqliteAnchorStore::commit_identity()` is a `pub(crate)` storage primitive invoked only by `TrustAdapter` after all verification succeeds. It is not a public API, has no public wrapper, trait, or `#[doc(hidden)]` bypass, and `FreshnessState::from_parts()` is likewise crate-internal.
+
+Therefore an unverified binding produced by `from_input()` cannot be handed to a public writer to occupy a RootId or plant a freshness anchor. Failed verification exits before the commit stage and leaves both the identity map and the scope anchor unchanged.
+
 ## Publisher Registry trust source
 
 `PublisherKeyRegistry::new` accepts only server-selected `PublisherKeyRecord`s. A RootRecord has no public-key field and cannot establish trust from a key it carries. Lookup checks key id, revocation, validity window, and that the record's `publisher_commitment` matches the trusted key record. `PublisherKeyRegistry::unavailable` makes outage paths fail closed.
@@ -57,7 +68,7 @@ Anchors are keyed by the Publisher-signed `resource_scope_id`, never by the repl
 - `resource_scope_anchor(resource_scope_id PRIMARY KEY, map_epoch, mapping_version, ledger_state_version, content_fingerprint)` — the freshness anchor shared by every RootId in the same scope;
 - `trust_clock_high_water_mark(singleton CHECK(singleton=1), observed_unix_time)` — persisted clock high-water mark.
 
-u64 values are stored as canonical decimal TEXT because SQLite INTEGER is signed 64-bit. `commit_identity` uses one `BEGIN IMMEDIATE` transaction: (1) load or insert the signed identity mapping, rejecting a RootId that tries to move to another scope; (2) load the scope anchor inside the transaction; (3) compute the freshness decision; (4) perform a guarded `UPDATE ... WHERE` against the old anchor state, or an `ON CONFLICT DO NOTHING` insert protected by `PRIMARY KEY`; (5) commit. Identity mapping and anchor update therefore cannot half-commit. A lost CAS race or commit failure never returns verification success. Restart restores state from the database.
+u64 values are stored as canonical decimal TEXT because SQLite INTEGER is signed 64-bit. The crate-internal `commit_identity` uses one `BEGIN IMMEDIATE` transaction: (1) load or insert the signed identity mapping, rejecting a RootId that tries to move to another scope; (2) load the scope anchor inside the transaction; (3) compute the freshness decision; (4) perform a guarded `UPDATE ... WHERE` against the old anchor state, or an `ON CONFLICT DO NOTHING` insert protected by `PRIMARY KEY`; (5) commit. Identity mapping and anchor update therefore cannot half-commit. A lost CAS race or commit failure never returns verification success. Restart restores state from the database.
 
 Databases containing legacy `resource_edge_root_anchor` rows fail closed with `LegacyAnchorRequiresMigration`; they must be explicitly migrated to scope-keyed anchors before this adapter will accept them.
 

@@ -170,7 +170,11 @@ impl SqliteAnchorStore {
     /// Atomically bind a RootId to a signed scope and commit freshness state
     /// for that scope. A new RootId for an existing scope shares the anchor.
     /// A RootId can never move to another scope.
-    pub fn commit_identity(
+    ///
+    /// Crate-internal only: this is a storage primitive called after
+    /// `TrustAdapter` has verified both signatures and bound the candidate to
+    /// the exact RootRecord. It is not a business API.
+    pub(crate) fn commit_identity(
         &self,
         root_id: &RootId,
         binding: &RootIdentityBinding,

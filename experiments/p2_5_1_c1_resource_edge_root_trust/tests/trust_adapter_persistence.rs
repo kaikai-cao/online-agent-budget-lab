@@ -4,8 +4,7 @@ use ark_bls12_381::Fr;
 use ed25519_dalek::{Signer, SigningKey};
 use p2_5_1_b3_3_1_auth_scope_chain::host::D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE;
 use p2_5_1_b3_3_1_auth_scope_chain::native::resource_edge_root_commit_native;
-use p2_5_1_c1_resource_edge_root_trust::anchor_store::{AnchorCommitment, SqliteAnchorStore};
-use p2_5_1_c1_resource_edge_root_trust::freshness::FreshnessState;
+use p2_5_1_c1_resource_edge_root_trust::anchor_store::SqliteAnchorStore;
 use p2_5_1_c1_resource_edge_root_trust::identity::{
     ResourceScopeId, RootIdentityBinding, RootIdentityBindingInput,
     D_RESOURCE_IDENTITY_BINDING_SIGNATURE, RESOURCE_IDENTITY_BINDING_SIGNATURE_SCHEMA,
@@ -168,41 +167,46 @@ fn restart_preserves_anchor_and_rejects_old_version() {
 #[test]
 fn concurrent_same_version_updates_do_not_both_succeed() {
     let key = SigningKey::from_bytes(&[0x22; 32]);
+    let trust_registry = registry(&key);
     let root_id = RootId::new("concurrent-root").expect("valid root id");
     let scope = ResourceScopeId::new("concurrent-scope").expect("scope");
     let db = temp_db_path("concurrency");
     let initial = signed_record(root_id.as_str(), fr_bytes(202), 10, 1, 7, &key);
     let binding = signed_binding(root_id.as_str(), scope.as_str(), &key);
 
+    // Initial state is committed through the real trust adapter, never through
+    // a public storage writer.
     {
         let store = SqliteAnchorStore::open(&db).expect("initial store");
-        assert_eq!(
-            store
-                .commit_identity(&root_id, &binding, &FreshnessState::from_record(&initial))
-                .expect("initial commit"),
-            AnchorCommitment::Inserted
-        );
+        TrustAdapter::new(&trust_registry, &store)
+            .verify_root_record(&initial, &binding)
+            .expect("initial commit through TrustAdapter");
     }
 
     let first = signed_record(root_id.as_str(), fr_bytes(303), 11, 1, 7, &key);
     let second = signed_record(root_id.as_str(), fr_bytes(404), 11, 1, 7, &key);
+    let first_fingerprint = first.content_fingerprint().to_vec();
+    let second_fingerprint = second.content_fingerprint().to_vec();
 
-    let db_one = db.clone();
-    let root_one = root_id.clone();
+    // Open connections before spawning so the test targets concurrent
+    // verification/anchor commits, not concurrent schema initialization.
+    let store_one = SqliteAnchorStore::open(&db).expect("store one");
+    let store_two = SqliteAnchorStore::open(&db).expect("store two");
+    let key_one = key.clone();
+    let key_two = key.clone();
     let binding_one = binding.clone();
-    let candidate_one = FreshnessState::from_record(&first);
-    let handle_one = std::thread::spawn(move || {
-        let store = SqliteAnchorStore::open(&db_one).expect("store one");
-        store.commit_identity(&root_one, &binding_one, &candidate_one)
-    });
-
-    let db_two = db.clone();
-    let root_two = root_id.clone();
     let binding_two = binding.clone();
-    let candidate_two = FreshnessState::from_record(&second);
+    let handle_one = std::thread::spawn(move || {
+        let registry = registry(&key_one);
+        TrustAdapter::new(&registry, &store_one)
+            .verify_root_record(&first, &binding_one)
+            .map(|_| ())
+    });
     let handle_two = std::thread::spawn(move || {
-        let store = SqliteAnchorStore::open(&db_two).expect("store two");
-        store.commit_identity(&root_two, &binding_two, &candidate_two)
+        let registry = registry(&key_two);
+        TrustAdapter::new(&registry, &store_two)
+            .verify_root_record(&second, &binding_two)
+            .map(|_| ())
     });
 
     let result_one = handle_one.join().expect("thread one joined");
@@ -220,7 +224,76 @@ fn concurrent_same_version_updates_do_not_both_succeed() {
         .expect("exists");
     assert_eq!(current.map_epoch(), 11);
     assert!(
-        current.content_fingerprint() == first.content_fingerprint()
-            || current.content_fingerprint() == second.content_fingerprint()
+        current.content_fingerprint() == first_fingerprint
+            || current.content_fingerprint() == second_fingerprint
     );
+}
+
+#[test]
+fn unverified_binding_cannot_mutate_persistent_anchor() {
+    let key = SigningKey::from_bytes(&[0x23; 32]);
+    let wrong_key = SigningKey::from_bytes(&[0x24; 32]);
+    let registry = registry(&key);
+    let root_id = RootId::new("unverified-root").expect("valid root id");
+    let scope = "unverified-scope";
+    let db = temp_db_path("unverified-binding");
+    let record = signed_record(root_id.as_str(), fr_bytes(202), 10, 1, 7, &key);
+    // from_input parses and encodes the object but does not authenticate it.
+    let binding = signed_binding(root_id.as_str(), scope, &wrong_key);
+
+    let store = SqliteAnchorStore::open(&db).expect("store");
+    let error = TrustAdapter::new(&registry, &store)
+        .verify_root_record(&record, &binding)
+        .expect_err("unverified binding must not produce a VerifiedRootRecord");
+    assert_eq!(error, TrustError::InvalidSignature);
+
+    assert_eq!(
+        store.identity_scope(&root_id).expect("identity lookup"),
+        None,
+        "failed verification must not write the identity map"
+    );
+    assert_eq!(
+        store
+            .current_scope(&ResourceScopeId::new(scope).expect("scope"))
+            .expect("anchor lookup"),
+        None,
+        "failed verification must not write the freshness anchor"
+    );
+}
+
+#[test]
+fn root_id_binding_mismatch_cannot_mutate_persistent_anchor() {
+    let key = SigningKey::from_bytes(&[0x25; 32]);
+    let registry = registry(&key);
+    let root_id = RootId::new("target-root").expect("valid root id");
+    let other_root = RootId::new("other-root").expect("valid other root id");
+    let target_scope = "target-scope";
+    let other_scope = "other-scope";
+    let db = temp_db_path("root-id-mismatch");
+    let record = signed_record(root_id.as_str(), fr_bytes(202), 10, 1, 7, &key);
+    // The binding is correctly signed, but for a different RootId.
+    let binding = signed_binding(other_root.as_str(), other_scope, &key);
+
+    let store = SqliteAnchorStore::open(&db).expect("store");
+    let error = TrustAdapter::new(&registry, &store)
+        .verify_root_record(&record, &binding)
+        .expect_err("mismatched RootId must not produce a VerifiedRootRecord");
+    assert_eq!(error, TrustError::RootIdentityBindingMismatch);
+
+    for root in [&root_id, &other_root] {
+        assert_eq!(
+            store.identity_scope(root).expect("identity lookup"),
+            None,
+            "failed verification must not write any identity mapping"
+        );
+    }
+    for scope in [target_scope, other_scope] {
+        assert_eq!(
+            store
+                .current_scope(&ResourceScopeId::new(scope).expect("scope"))
+                .expect("anchor lookup"),
+            None,
+            "failed verification must not write any freshness anchor"
+        );
+    }
 }
