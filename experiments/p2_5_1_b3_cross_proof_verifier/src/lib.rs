@@ -1,0 +1,176 @@
+//! P2.5.1-B.3.1.9 — independent dual Groth16 proof verification with a single
+//! cross-proof request linkage check.
+//!
+//! This crate does not aggregate proofs and does not verify one proof inside
+//! another. It verifies each Groth16 proof under its own prepared verifying
+//! key, and only then checks that the logical public field
+//! `O2.public_inputs[1] == B3.1.8.expected_o2_request_commit`.
+
+use std::fmt;
+
+use ark_bls12_381::{Bls12_381, Fr};
+use ark_crypto_primitives::snark::SNARK;
+use ark_groth16::{prepare_verifying_key, Groth16, PreparedVerifyingKey, Proof, VerifyingKey};
+
+/// Logical O2 public input count, excluding Arkworks' implicit constant term.
+pub const O2_PUBLIC_INPUT_COUNT: usize = 5;
+/// Logical B.3.1.8 public input count, excluding Arkworks' implicit constant term.
+pub const B318_PUBLIC_INPUT_COUNT: usize = 3;
+
+/// O2 public inputs in the frozen order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct O2PublicInputs {
+    pub approval_tag: Fr,
+    pub request_commit: Fr,
+    pub policy_version: Fr,
+    pub op_digest: Fr,
+    pub nullifier: Fr,
+}
+
+impl O2PublicInputs {
+    pub fn as_vec(&self) -> Vec<Fr> {
+        vec![
+            self.approval_tag,
+            self.request_commit,
+            self.policy_version,
+            self.op_digest,
+            self.nullifier,
+        ]
+    }
+
+    pub fn from_slice(values: &[Fr]) -> Result<Self, VerificationError> {
+        if values.len() != O2_PUBLIC_INPUT_COUNT {
+            return Err(VerificationError::InvalidO2PublicInputCount);
+        }
+        Ok(Self {
+            approval_tag: values[0],
+            request_commit: values[1],
+            policy_version: values[2],
+            op_digest: values[3],
+            nullifier: values[4],
+        })
+    }
+}
+
+/// B.3.1.8 public inputs in the frozen order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct B318PublicInputs {
+    pub expected_allocation_state_commit: Fr,
+    pub expected_o2_request_commit: Fr,
+    pub expected_o2_edge_binding_commit: Fr,
+}
+
+impl B318PublicInputs {
+    pub fn as_vec(&self) -> Vec<Fr> {
+        vec![
+            self.expected_allocation_state_commit,
+            self.expected_o2_request_commit,
+            self.expected_o2_edge_binding_commit,
+        ]
+    }
+
+    pub fn from_slice(values: &[Fr]) -> Result<Self, VerificationError> {
+        if values.len() != B318_PUBLIC_INPUT_COUNT {
+            return Err(VerificationError::InvalidB318PublicInputCount);
+        }
+        Ok(Self {
+            expected_allocation_state_commit: values[0],
+            expected_o2_request_commit: values[1],
+            expected_o2_edge_binding_commit: values[2],
+        })
+    }
+}
+
+/// Fail-closed errors for dual proof verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerificationError {
+    InvalidO2PublicInputCount,
+    InvalidB318PublicInputCount,
+    InvalidO2Proof,
+    InvalidB318Proof,
+    RequestCommitMismatch,
+}
+
+impl fmt::Display for VerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidO2PublicInputCount => "O2 public input count must be exactly 5",
+            Self::InvalidB318PublicInputCount => "B3.1.8 public input count must be exactly 3",
+            Self::InvalidO2Proof => "O2 Groth16 proof did not verify",
+            Self::InvalidB318Proof => "B3.1.8 Groth16 proof did not verify",
+            Self::RequestCommitMismatch => {
+                "O2.public_inputs[1] does not equal B3.1.8.expected_o2_request_commit"
+            }
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for VerificationError {}
+
+/// Holds two independently prepared Groth16 verifying keys.
+///
+/// The verifier never accepts a proof bundle-supplied VK and never uses one
+/// relation's VK to verify the other relation's proof.
+#[derive(Clone, Debug)]
+pub struct DualProofVerifier {
+    o2_pvk: PreparedVerifyingKey<Bls12_381>,
+    b318_pvk: PreparedVerifyingKey<Bls12_381>,
+}
+
+impl DualProofVerifier {
+    pub fn new(o2_vk: &VerifyingKey<Bls12_381>, b318_vk: &VerifyingKey<Bls12_381>) -> Self {
+        Self {
+            o2_pvk: prepare_verifying_key(o2_vk),
+            b318_pvk: prepare_verifying_key(b318_vk),
+        }
+    }
+
+    /// Verify both proofs independently, then link them by request_commit.
+    pub fn verify_dual_proof(
+        &self,
+        o2_proof: &Proof<Bls12_381>,
+        o2_inputs: &[Fr],
+        b318_proof: &Proof<Bls12_381>,
+        b318_inputs: &[Fr],
+    ) -> Result<(), VerificationError> {
+        let o2 = O2PublicInputs::from_slice(o2_inputs)?;
+        let b318 = B318PublicInputs::from_slice(b318_inputs)?;
+        self.verify_dual_typed(o2_proof, &o2, b318_proof, &b318)
+    }
+
+    /// Typed variant used by callers that already parsed the frozen layouts.
+    pub fn verify_dual_typed(
+        &self,
+        o2_proof: &Proof<Bls12_381>,
+        o2_inputs: &O2PublicInputs,
+        b318_proof: &Proof<Bls12_381>,
+        b318_inputs: &B318PublicInputs,
+    ) -> Result<(), VerificationError> {
+        let o2_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.o2_pvk,
+            &o2_inputs.as_vec(),
+            o2_proof,
+        )
+        .unwrap_or(false);
+        if !o2_ok {
+            return Err(VerificationError::InvalidO2Proof);
+        }
+
+        let b318_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.b318_pvk,
+            &b318_inputs.as_vec(),
+            b318_proof,
+        )
+        .unwrap_or(false);
+        if !b318_ok {
+            return Err(VerificationError::InvalidB318Proof);
+        }
+
+        if o2_inputs.request_commit != b318_inputs.expected_o2_request_commit {
+            return Err(VerificationError::RequestCommitMismatch);
+        }
+
+        Ok(())
+    }
+}
