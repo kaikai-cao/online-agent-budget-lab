@@ -4,8 +4,9 @@
 //! Scope non-expansion, DelegationState transition, Subtask / Assignment / Task
 //! commitments, terminal Scope membership, requested-cost bounds, structured
 //! Request Body opening, frozen O2 request/op digest recomputation, and
-//! B.3.1.8 allocation-state / O2 edge-binding public anchors. The circuit has
-//! exactly twelve logical public inputs.
+//! B.3.1.8 allocation-state / O2 edge-binding public anchors, and fixed-depth
+//! ResourceEdgeMap leaf / Merkle / root-commitment binding. The circuit has
+//! exactly thirteen logical public inputs.
 
 use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
 use ark_ff::Field;
@@ -29,8 +30,10 @@ use crate::native::{
     Scope, DOMAIN_AGENT_CREDENTIAL, DOMAIN_ASSIGNMENT, DOMAIN_DELEGATION_STATE, DOMAIN_OP_SET,
     DOMAIN_REQUEST_BODY, DOMAIN_ROLE_SET, DOMAIN_ROOT_AUTHORIZATION_COMMIT, DOMAIN_SCOPE,
     DOMAIN_SET_FINAL, DOMAIN_SET_INIT, DOMAIN_SET_STEP, DOMAIN_SUBTASK, DOMAIN_TARGET_SET,
-    DOMAIN_TASK, MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE,
-    REQUEST_BODY_SCHEMA, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
+    DOMAIN_TASK, D_RESOURCE_EDGE_LEAF, D_RESOURCE_EDGE_MERKLE_NODE, D_RESOURCE_EDGE_ROOT_COMMIT,
+    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, REQUEST_BODY_SCHEMA,
+    RESOURCE_EDGE_LEAF_SCHEMA, RESOURCE_EDGE_MERKLE_SCHEMA, RESOURCE_EDGE_ROOT_SCHEMA,
+    RESOURCE_EDGE_TREE_DEPTH, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 
 struct ScopeVar {
@@ -407,6 +410,7 @@ pub struct AuthScopeChainCircuit {
     pub expected_o2_op_digest: Scalar,
     pub expected_allocation_state_commit: Scalar,
     pub expected_o2_edge_binding_commit: Scalar,
+    pub expected_resource_edge_root_commit: Scalar,
 }
 
 impl AuthScopeChainCircuit {
@@ -430,6 +434,7 @@ impl AuthScopeChainCircuit {
             expected_o2_op_digest: pi.o2_op_digest,
             expected_allocation_state_commit: pi.allocation_state_commit,
             expected_o2_edge_binding_commit: pi.o2_edge_binding_commit,
+            expected_resource_edge_root_commit: pi.resource_edge_root_commit,
         }
     }
 
@@ -450,6 +455,7 @@ impl AuthScopeChainCircuit {
         expected_o2_op_digest: Scalar,
         expected_allocation_state_commit: Scalar,
         expected_o2_edge_binding_commit: Scalar,
+        expected_resource_edge_root_commit: Scalar,
     ) -> Self {
         Self {
             witness,
@@ -465,6 +471,7 @@ impl AuthScopeChainCircuit {
             expected_o2_op_digest,
             expected_allocation_state_commit,
             expected_o2_edge_binding_commit,
+            expected_resource_edge_root_commit,
         }
     }
 }
@@ -616,6 +623,8 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             FpVar::new_input(cs.clone(), || Ok(self.expected_allocation_state_commit))?;
         let expected_o2_edge_binding_commit =
             FpVar::new_input(cs.clone(), || Ok(self.expected_o2_edge_binding_commit))?;
+        let expected_resource_edge_root_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_resource_edge_root_commit))?;
 
         // ---- Root Authorization Anchor opening -----------------------------
         let root_subject =
@@ -1090,7 +1099,7 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 req_allocation_state_commit.clone(),
                 req_op.clone(),
                 req_target.clone(),
-                req_resource_commit,
+                req_resource_commit.clone(),
                 req_selected_edge_id.clone(),
                 req_arguments_commit,
                 req_requested_cost,
@@ -1139,11 +1148,84 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
                 FpVar::constant(domain_fr(DOMAIN_O2_REQUEST_EDGE_BINDING)),
                 FpVar::constant(Scalar::from(O2_REQUEST_EDGE_BINDING_SCHEMA)),
                 o2_request_commit_calc,
-                req_selected_edge_id,
+                req_selected_edge_id.clone(),
                 req_target_edge_binding_nonce,
             ],
         )?;
         o2_edge_binding_commit_calc.enforce_equal(&expected_o2_edge_binding_commit)?;
+
+        // ---- B.3.3.5.1 ResourceEdgeMap ------------------------------------
+        // Alloc/edge/resource are the existing Request-side FpVar handles.
+        // `req_resource_commit` is equality-bound to the Subtask witness above;
+        // it is not merged into that variable and no third resource witness is
+        // allocated here.
+        let map = &self.witness.resource_edge_map;
+        let mapping_version = FpVar::new_witness(cs.clone(), || Ok(map.mapping_version))?;
+        let map_epoch = FpVar::new_witness(cs.clone(), || Ok(map.map_epoch))?;
+        let ledger_state_version = FpVar::new_witness(cs.clone(), || Ok(map.ledger_state_version))?;
+        let publisher_commitment = FpVar::new_witness(cs.clone(), || Ok(map.publisher_commitment))?;
+        let resource_edge_root = FpVar::new_witness(cs.clone(), || Ok(map.resource_edge_root))?;
+
+        for value in [&mapping_version, &map_epoch, &ledger_state_version] {
+            let _ = enforce_u64_range_for_var(cs.clone(), value.clone(), None)?;
+        }
+
+        let mut path_siblings = Vec::with_capacity(RESOURCE_EDGE_TREE_DEPTH);
+        let mut direction_bits = Vec::with_capacity(RESOURCE_EDGE_TREE_DEPTH);
+        for i in 0..RESOURCE_EDGE_TREE_DEPTH {
+            path_siblings.push(FpVar::new_witness(cs.clone(), || Ok(map.path_siblings[i]))?);
+            direction_bits.push(Boolean::new_witness(cs.clone(), || {
+                Ok(map.direction_bits[i])
+            })?);
+        }
+
+        let resource_edge_leaf_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(D_RESOURCE_EDGE_LEAF)),
+                FpVar::constant(Scalar::from(RESOURCE_EDGE_LEAF_SCHEMA)),
+                req_allocation_state_commit.clone(),
+                req_selected_edge_id,
+                req_resource_commit,
+                mapping_version.clone(),
+            ],
+        )?;
+
+        let mut cur = resource_edge_leaf_calc;
+        for i in 0..RESOURCE_EDGE_TREE_DEPTH {
+            let bit = FpVar::from(direction_bits[i].clone());
+            let not_bit = one.clone() - bit.clone();
+            let left = cur.clone() * not_bit.clone() + path_siblings[i].clone() * bit.clone();
+            let right = path_siblings[i].clone() * not_bit + cur * bit;
+            cur = poseidon_hash_var(
+                cs.clone(),
+                &params,
+                &[
+                    FpVar::constant(domain_fr(D_RESOURCE_EDGE_MERKLE_NODE)),
+                    FpVar::constant(Scalar::from(RESOURCE_EDGE_MERKLE_SCHEMA)),
+                    left,
+                    right,
+                ],
+            )?;
+        }
+        cur.enforce_equal(&resource_edge_root)?;
+
+        let resource_edge_root_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(D_RESOURCE_EDGE_ROOT_COMMIT)),
+                FpVar::constant(Scalar::from(RESOURCE_EDGE_ROOT_SCHEMA)),
+                resource_edge_root.clone(),
+                req_allocation_state_commit,
+                mapping_version,
+                map_epoch,
+                ledger_state_version,
+                publisher_commitment,
+            ],
+        )?;
+        resource_edge_root_commit_calc.enforce_equal(&expected_resource_edge_root_commit)?;
 
         Ok(())
     }

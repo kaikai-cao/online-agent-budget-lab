@@ -13,6 +13,10 @@ pub const PARENT_TASK_ASSIGNMENT_DOMAIN: &[u8] = b"P2_5_1_PARENT_TASK_ASSIGNMENT
 pub const PARENT_TASK_ASSIGNMENT_SCHEMA: u32 = 1;
 pub const O2_POLICY_VERSION: u64 = 1;
 
+pub const D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE: &[u8] =
+    b"P2_5_1_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_V1";
+pub const RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_SCHEMA: u32 = 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootTaskPinError {
     TrustedRootTaskMismatch,
@@ -92,6 +96,92 @@ pub fn b318_verifier_slice_from_public_inputs(pi: &PublicInputs) -> B318Verifier
         o2_request_commit: pi.o2_request_commit,
         o2_edge_binding_commit: pi.o2_edge_binding_commit,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceEdgeRootCommitError {
+    UntrustedRootCommitment,
+}
+
+/// Host-side authority comparison. The R1CS relation recomputes the root
+/// commitment; it does not know which commitment is currently authoritative.
+pub fn check_resource_edge_root_commit(
+    proof_resource_edge_root_commit: Scalar,
+    trusted_resource_edge_root_commit: Scalar,
+) -> Result<(), ResourceEdgeRootCommitError> {
+    if proof_resource_edge_root_commit == trusted_resource_edge_root_commit {
+        Ok(())
+    } else {
+        Err(ResourceEdgeRootCommitError::UntrustedRootCommitment)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceEdgeVerifierSlice {
+    pub resource_edge_root_commit: Scalar,
+    pub allocation_state_commit: Scalar,
+    pub o2_request_commit: Scalar,
+    pub o2_edge_binding_commit: Scalar,
+}
+
+pub fn resource_edge_verifier_slice_from_public_inputs(
+    pi: &PublicInputs,
+) -> ResourceEdgeVerifierSlice {
+    ResourceEdgeVerifierSlice {
+        resource_edge_root_commit: pi.resource_edge_root_commit,
+        allocation_state_commit: pi.allocation_state_commit,
+        o2_request_commit: pi.o2_request_commit,
+        o2_edge_binding_commit: pi.o2_edge_binding_commit,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceEdgeRecordEncodingError {
+    NonU64Field(&'static str),
+}
+
+fn scalar_to_u64(
+    value: Scalar,
+    field: &'static str,
+) -> Result<u64, ResourceEdgeRecordEncodingError> {
+    let bytes = value.into_bigint().to_bytes_le();
+    if bytes.len() != 32 || bytes[8..].iter().any(|byte| *byte != 0) {
+        return Err(ResourceEdgeRecordEncodingError::NonU64Field(field));
+    }
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&bytes[..8]);
+    Ok(u64::from_le_bytes(out))
+}
+
+/// Canonical external-signature message for the frozen ResourceEdgeRootRecord.
+/// This is Host input normalization only; R1CS proves the Poseidon root
+/// commitment, not the signature or the encoding validity of these u64 fields.
+#[allow(clippy::too_many_arguments)]
+pub fn resource_edge_root_record_signature_message(
+    resource_edge_root: Scalar,
+    allocation_state_commit: Scalar,
+    mapping_version: Scalar,
+    map_epoch: Scalar,
+    ledger_state_version: Scalar,
+    publisher_commitment: Scalar,
+) -> Result<Vec<u8>, ResourceEdgeRecordEncodingError> {
+    let mapping_version = scalar_to_u64(mapping_version, "mapping_version")?;
+    let map_epoch = scalar_to_u64(map_epoch, "map_epoch")?;
+    let ledger_state_version = scalar_to_u64(ledger_state_version, "ledger_state_version")?;
+
+    let mut message = Vec::with_capacity(
+        D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE.len() + 1 + 4 + 32 + 32 + 8 + 8 + 8 + 32,
+    );
+    message.extend_from_slice(D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE);
+    message.push(0x00);
+    message.extend_from_slice(&RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_SCHEMA.to_le_bytes());
+    message.extend_from_slice(&fr_le_bytes(resource_edge_root));
+    message.extend_from_slice(&fr_le_bytes(allocation_state_commit));
+    message.extend_from_slice(&mapping_version.to_le_bytes());
+    message.extend_from_slice(&map_epoch.to_le_bytes());
+    message.extend_from_slice(&ledger_state_version.to_le_bytes());
+    message.extend_from_slice(&fr_le_bytes(publisher_commitment));
+    Ok(message)
 }
 
 /// Canonical Parent Agent assignment message:

@@ -4,31 +4,51 @@ use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_NULLIFIER, DOMAIN_OPERATION, DOMAIN
 use ark_bls12_381::Bls12_381;
 use ark_ff::{BigInteger, PrimeField};
 use ark_groth16::Groth16;
-use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
+use ark_r1cs_std::alloc::AllocVar;
+use ark_r1cs_std::boolean::Boolean;
+use ark_r1cs_std::eq::EqGadget;
+use ark_r1cs_std::fields::fp::FpVar;
+use ark_r1cs_std::fields::FieldVar;
+use ark_relations::r1cs::{
+    ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, SynthesisError,
+};
 use ark_snark::{CircuitSpecificSetupSNARK, SNARK};
 use ark_std::rand::{rngs::StdRng, SeedableRng};
 use p2_5_1_b3_3_1_auth_scope_chain::host::{
-    b318_verifier_slice_from_public_inputs, check_o2_policy_version, check_root_task_pin,
-    o2_verifier_slice_from_public_inputs, parent_task_assignment_message, B318VerifierSlice,
-    O2PolicyVersionError, RootTaskPinError, PARENT_TASK_ASSIGNMENT_DOMAIN,
-    PARENT_TASK_ASSIGNMENT_SCHEMA,
+    b318_verifier_slice_from_public_inputs, check_o2_policy_version,
+    check_resource_edge_root_commit, check_root_task_pin, o2_verifier_slice_from_public_inputs,
+    parent_task_assignment_message, resource_edge_root_record_signature_message,
+    resource_edge_verifier_slice_from_public_inputs, B318VerifierSlice, O2PolicyVersionError,
+    ResourceEdgeRecordEncodingError, ResourceEdgeRootCommitError, ResourceEdgeVerifierSlice,
+    RootTaskPinError, D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE, PARENT_TASK_ASSIGNMENT_DOMAIN,
+    PARENT_TASK_ASSIGNMENT_SCHEMA, RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_SCHEMA,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::native::{
-    agent_commit, assignment_commit_native, credential_commit_for_native, nonce,
-    o2_edge_binding_commit_native, o2_op_digest_native, o2_request_commit_native,
-    parent_agent_commit_native, refresh_request_bindings_native, request_ref_native,
-    root_authorization_commit_native, scope_commit_native, subtask_commit_native,
-    task_commit_native, terminal_agent_commit_native, terminal_credential_commit_native,
-    terminal_index, DOMAIN_ASSIGNMENT, DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_REQUEST_BODY,
+    agent_commit, assignment_commit_native, build_resource_edge_map, credential_commit_for_native,
+    nonce, o2_edge_binding_commit_native, o2_op_digest_native, o2_request_commit_native,
+    parent_agent_commit_native, refresh_request_bindings_native,
+    refresh_request_bindings_without_resource_map_native, request_ref_native,
+    resource_edge_empty_leaf_native, resource_edge_leaf_native, resource_edge_node_hash_native,
+    resource_edge_root_commit_native, root_authorization_commit_native, scope_commit_native,
+    subtask_commit_native, task_commit_native, terminal_agent_commit_native,
+    terminal_credential_commit_native, terminal_index, DOMAIN_ASSIGNMENT,
+    DOMAIN_O2_REQUEST_EDGE_BINDING, DOMAIN_REQUEST_BODY, D_RESOURCE_EDGE_EMPTY,
+    D_RESOURCE_EDGE_LEAF, D_RESOURCE_EDGE_MERKLE_NODE, D_RESOURCE_EDGE_ROOT_COMMIT,
     MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, O2_REQUEST_EDGE_BINDING_SCHEMA,
-    OP_UNIVERSE, REQUEST_BODY_SCHEMA, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
+    OP_UNIVERSE, REQUEST_BODY_SCHEMA, RESOURCE_EDGE_EMPTY_SCHEMA, RESOURCE_EDGE_LEAF_SCHEMA,
+    RESOURCE_EDGE_MERKLE_SCHEMA, RESOURCE_EDGE_ROOT_SCHEMA, RESOURCE_EDGE_TREE_CAPACITY,
+    RESOURCE_EDGE_TREE_DEPTH, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::{
     public_inputs_native, valid_chain_with_depth, AuthScopeChainCircuit, AuthScopeChainWitness,
     Credential, DelegationEdge, DelegationState, PublicInputs, Scalar, Scope,
 };
-use p2_5_1_b3_groth16_spike::circuit::o2_request_edge_binding_commit_native as b318_edge_binding_native;
-use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_hash_native};
+use p2_5_1_b3_groth16_spike::circuit::{
+    o2_request_edge_binding_commit_native as b318_edge_binding_native, poseidon_hash_var,
+};
+use p2_5_1_b3_groth16_spike::native::{
+    domain_fr, hash_to_fr, poseidon_hash_native, poseidon_parameters, DOMAIN_ID,
+};
 
 type Report = (bool, usize, usize, usize);
 
@@ -47,6 +67,132 @@ fn satisfied(circuit: AuthScopeChainCircuit) -> bool {
     r1cs_report(circuit).0
 }
 
+fn cs_satisfied<C: ConstraintSynthesizer<Scalar>>(circuit: C) -> bool {
+    let cs = ConstraintSystem::new_ref();
+    circuit.generate_constraints(cs.clone()).unwrap();
+    cs.is_satisfied().unwrap()
+}
+
+#[derive(Clone)]
+struct ResourceEdgeLeafRootProbe {
+    allocation: Scalar,
+    edge: Scalar,
+    resource: Scalar,
+    mapping_version: Scalar,
+    root: Scalar,
+    map_epoch: Scalar,
+    ledger_state_version: Scalar,
+    publisher: Scalar,
+    expected_leaf: Scalar,
+    expected_root_commit: Scalar,
+}
+
+impl ConstraintSynthesizer<Scalar> for ResourceEdgeLeafRootProbe {
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        let params = poseidon_parameters();
+        let allocation = FpVar::new_witness(cs.clone(), || Ok(self.allocation))?;
+        let edge = FpVar::new_witness(cs.clone(), || Ok(self.edge))?;
+        let resource = FpVar::new_witness(cs.clone(), || Ok(self.resource))?;
+        let mapping_version = FpVar::new_witness(cs.clone(), || Ok(self.mapping_version))?;
+        let root = FpVar::new_witness(cs.clone(), || Ok(self.root))?;
+        let map_epoch = FpVar::new_witness(cs.clone(), || Ok(self.map_epoch))?;
+        let ledger = FpVar::new_witness(cs.clone(), || Ok(self.ledger_state_version))?;
+        let publisher = FpVar::new_witness(cs.clone(), || Ok(self.publisher))?;
+
+        let leaf = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(D_RESOURCE_EDGE_LEAF)),
+                FpVar::constant(Scalar::from(RESOURCE_EDGE_LEAF_SCHEMA)),
+                allocation.clone(),
+                edge,
+                resource,
+                mapping_version.clone(),
+            ],
+        )?;
+        leaf.enforce_equal(&FpVar::constant(self.expected_leaf))?;
+
+        let root_commit = poseidon_hash_var(
+            cs,
+            &params,
+            &[
+                FpVar::constant(domain_fr(D_RESOURCE_EDGE_ROOT_COMMIT)),
+                FpVar::constant(Scalar::from(RESOURCE_EDGE_ROOT_SCHEMA)),
+                root,
+                allocation,
+                mapping_version,
+                map_epoch,
+                ledger,
+                publisher,
+            ],
+        )?;
+        root_commit.enforce_equal(&FpVar::constant(self.expected_root_commit))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct ResourceEdgeNodeProbe {
+    left: Scalar,
+    right: Scalar,
+    expected: Scalar,
+}
+
+impl ConstraintSynthesizer<Scalar> for ResourceEdgeNodeProbe {
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        let params = poseidon_parameters();
+        let left = FpVar::new_witness(cs.clone(), || Ok(self.left))?;
+        let right = FpVar::new_witness(cs.clone(), || Ok(self.right))?;
+        let node = poseidon_hash_var(
+            cs,
+            &params,
+            &[
+                FpVar::constant(domain_fr(D_RESOURCE_EDGE_MERKLE_NODE)),
+                FpVar::constant(Scalar::from(RESOURCE_EDGE_MERKLE_SCHEMA)),
+                left,
+                right,
+            ],
+        )?;
+        node.enforce_equal(&FpVar::constant(self.expected))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct ResourceEdgePathProbe {
+    leaf: Scalar,
+    siblings: [Scalar; RESOURCE_EDGE_TREE_DEPTH],
+    bits: [bool; RESOURCE_EDGE_TREE_DEPTH],
+    expected_root: Scalar,
+}
+
+impl ConstraintSynthesizer<Scalar> for ResourceEdgePathProbe {
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        let params = poseidon_parameters();
+        let mut cur = FpVar::new_witness(cs.clone(), || Ok(self.leaf))?;
+        for i in 0..RESOURCE_EDGE_TREE_DEPTH {
+            let bit = FpVar::from(Boolean::new_witness(cs.clone(), || Ok(self.bits[i]))?);
+            let not_bit = FpVar::constant(Scalar::from(1u64)) - bit.clone();
+            let sibling = FpVar::new_witness(cs.clone(), || Ok(self.siblings[i]))?;
+            let left = cur.clone() * not_bit.clone() + sibling.clone() * bit.clone();
+            let right = sibling * not_bit + cur * bit;
+            cur = poseidon_hash_var(
+                cs.clone(),
+                &params,
+                &[
+                    FpVar::constant(domain_fr(D_RESOURCE_EDGE_MERKLE_NODE)),
+                    FpVar::constant(Scalar::from(RESOURCE_EDGE_MERKLE_SCHEMA)),
+                    left,
+                    right,
+                ],
+            )?;
+        }
+        cur.enforce_equal(&FpVar::constant(self.expected_root))?;
+        Ok(())
+    }
+}
+
 fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
     PublicInputs {
         root_authorization_commit: circuit.expected_root_authorization_commit,
@@ -61,6 +207,7 @@ fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
         o2_op_digest: circuit.expected_o2_op_digest,
         allocation_state_commit: circuit.expected_allocation_state_commit,
         o2_edge_binding_commit: circuit.expected_o2_edge_binding_commit,
+        resource_edge_root_commit: circuit.expected_resource_edge_root_commit,
     }
 }
 
@@ -224,6 +371,19 @@ fn over_u64() -> Scalar {
     Scalar::from(u64::MAX) + Scalar::from(1u64)
 }
 
+// Refresh request-derived commitments but deliberately keep the old ResourceEdgeMap
+// path. This isolates leaf/path mismatches from stale request_commit bindings.
+fn assert_request_mutation_with_old_resource_map_unsat<F>(name: &str, depth: usize, mutate: F)
+where
+    F: FnOnce(&mut AuthScopeChainWitness),
+{
+    let mut mutated = valid_chain_with_depth(depth);
+    refresh_chain_bindings(&mut mutated);
+    mutate(&mut mutated);
+    refresh_request_bindings_without_resource_map_native(&mut mutated);
+    assert_recomputed_pi_unsat(name, mutated);
+}
+
 fn terminal_cost_cap(witness: &AuthScopeChainWitness) -> Scalar {
     witness.credentials[terminal_index(witness)]
         .delegation_state
@@ -243,7 +403,7 @@ fn positive_chain_is_satisfied_for_every_allowed_depth() {
         );
         assert!(ok, "depth={depth} was unexpectedly unsatisfied");
         assert!(constraints > 0);
-        assert_eq!(instance_vars, 13); // one constant one + twelve logical public inputs
+        assert_eq!(instance_vars, 14); // one constant one + thirteen logical public inputs
         assert!(witness_vars > 0);
     }
 }
@@ -266,7 +426,7 @@ fn task_public_input_order_is_stable() {
     refresh_chain_bindings(&mut witness);
     let pi = public_inputs_native(&witness);
     let values = pi.as_vec();
-    assert_eq!(values.len(), 12);
+    assert_eq!(values.len(), 13);
     assert_eq!(values[0], root_authorization_commit_native(&witness));
     assert_eq!(values[1], terminal_credential_commit_native(&witness));
     assert_eq!(values[2], witness.task.root_task_commit);
@@ -281,6 +441,17 @@ fn task_public_input_order_is_stable() {
     assert_eq!(
         values[11],
         o2_edge_binding_commit_native(&witness.request, witness.target_edge_binding_nonce)
+    );
+    assert_eq!(
+        values[12],
+        resource_edge_root_commit_native(
+            witness.resource_edge_map.resource_edge_root,
+            witness.request.allocation_state_commit,
+            witness.resource_edge_map.mapping_version,
+            witness.resource_edge_map.map_epoch,
+            witness.resource_edge_map.ledger_state_version,
+            witness.resource_edge_map.publisher_commitment,
+        )
     );
 
     let circuit = AuthScopeChainCircuit::new(witness);
@@ -1288,6 +1459,402 @@ fn neg_anchor_tag_changed_with_old_op_digest() {
     });
 }
 
+// ---- B.3.3.5.1 ResourceEdgeMap native/gadget consistency --------------------
+
+#[test]
+fn resource_edge_domains_and_constants_match_frozen_contract() {
+    assert_eq!(D_RESOURCE_EDGE_LEAF, "P2_5_1_RESOURCE_EDGE_LEAF_V1");
+    assert_eq!(RESOURCE_EDGE_LEAF_SCHEMA, 1);
+    assert_eq!(
+        D_RESOURCE_EDGE_MERKLE_NODE,
+        "P2_5_1_RESOURCE_EDGE_MERKLE_NODE_V1"
+    );
+    assert_eq!(RESOURCE_EDGE_MERKLE_SCHEMA, 1);
+    assert_eq!(D_RESOURCE_EDGE_EMPTY, "P2_5_1_RESOURCE_EDGE_EMPTY_V1");
+    assert_eq!(RESOURCE_EDGE_EMPTY_SCHEMA, 1);
+    assert_eq!(
+        D_RESOURCE_EDGE_ROOT_COMMIT,
+        "P2_5_1_RESOURCE_EDGE_ROOT_COMMIT_V1"
+    );
+    assert_eq!(RESOURCE_EDGE_ROOT_SCHEMA, 1);
+    assert_eq!(RESOURCE_EDGE_TREE_DEPTH, 8);
+    assert_eq!(RESOURCE_EDGE_TREE_CAPACITY, 256);
+}
+
+#[test]
+fn resource_edge_native_and_gadget_leaf_root_commit_agree() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let map = &witness.resource_edge_map;
+    let expected_leaf = resource_edge_leaf_native(
+        witness.request.allocation_state_commit,
+        witness.request.selected_edge_id,
+        witness.request.resource_commit,
+        map.mapping_version,
+    );
+    let expected_root_commit = resource_edge_root_commit_native(
+        map.resource_edge_root,
+        witness.request.allocation_state_commit,
+        map.mapping_version,
+        map.map_epoch,
+        map.ledger_state_version,
+        map.publisher_commitment,
+    );
+    let probe = ResourceEdgeLeafRootProbe {
+        allocation: witness.request.allocation_state_commit,
+        edge: witness.request.selected_edge_id,
+        resource: witness.request.resource_commit,
+        mapping_version: map.mapping_version,
+        root: map.resource_edge_root,
+        map_epoch: map.map_epoch,
+        ledger_state_version: map.ledger_state_version,
+        publisher: map.publisher_commitment,
+        expected_leaf,
+        expected_root_commit,
+    };
+    assert!(cs_satisfied(probe));
+}
+
+#[test]
+fn resource_edge_native_and_gadget_node_hash_agree() {
+    let left = hash_to_fr(DOMAIN_ID, "node-left");
+    let right = hash_to_fr(DOMAIN_ID, "node-right");
+    let expected = resource_edge_node_hash_native(left, right);
+    assert!(cs_satisfied(ResourceEdgeNodeProbe {
+        left,
+        right,
+        expected,
+    }));
+}
+
+#[test]
+fn resource_edge_empty_tree_root_matches_gadget_expectation() {
+    let tree = build_resource_edge_map(&[]).unwrap();
+    let (siblings, bits) = tree.path_for(0);
+    assert!(cs_satisfied(ResourceEdgePathProbe {
+        leaf: resource_edge_empty_leaf_native(),
+        siblings,
+        bits,
+        expected_root: tree.root,
+    }));
+}
+
+#[test]
+fn resource_edge_single_leaf_tree_root_matches_gadget_expectation() {
+    let leaf = hash_to_fr(DOMAIN_ID, "single-resource-edge-leaf");
+    let tree = build_resource_edge_map(&[leaf]).unwrap();
+    let (siblings, bits) = tree.path_for(0);
+    assert!(cs_satisfied(ResourceEdgePathProbe {
+        leaf,
+        siblings,
+        bits,
+        expected_root: tree.root,
+    }));
+}
+
+#[test]
+fn resource_edge_non_full_canonical_padding_root_matches_gadget_expectation() {
+    let leaves: Vec<Scalar> = (0..3)
+        .map(|i| hash_to_fr(DOMAIN_ID, &format!("non-full-leaf-{i}")))
+        .collect();
+    let mut sorted = leaves.clone();
+    sorted.sort_by_key(|a| canonical_le_bytes(*a));
+    let tree = build_resource_edge_map(&leaves).unwrap();
+    let target_index = 1usize;
+    let (siblings, bits) = tree.path_for(target_index);
+    assert!(cs_satisfied(ResourceEdgePathProbe {
+        leaf: sorted[target_index],
+        siblings,
+        bits,
+        expected_root: tree.root,
+    }));
+}
+
+#[test]
+fn resource_edge_full_capacity_tree_root_matches_gadget_expectation() {
+    let leaves: Vec<Scalar> = (0..RESOURCE_EDGE_TREE_CAPACITY)
+        .map(|i| hash_to_fr(DOMAIN_ID, &format!("full-leaf-{i}")))
+        .collect();
+    let mut sorted = leaves.clone();
+    sorted.sort_by_key(|a| canonical_le_bytes(*a));
+    let tree = build_resource_edge_map(&leaves).unwrap();
+    let target_index = 137usize;
+    let (siblings, bits) = tree.path_for(target_index);
+    assert!(cs_satisfied(ResourceEdgePathProbe {
+        leaf: sorted[target_index],
+        siblings,
+        bits,
+        expected_root: tree.root,
+    }));
+}
+
+#[test]
+fn resource_edge_builder_rejects_duplicate_and_empty_leaf() {
+    let leaf = hash_to_fr(DOMAIN_ID, "builder-duplicate-leaf");
+    assert_eq!(
+        build_resource_edge_map(&[leaf, leaf]),
+        Err(p2_5_1_b3_3_1_auth_scope_chain::ResourceEdgeMapBuildError::DuplicateLeaf)
+    );
+    assert_eq!(
+        build_resource_edge_map(&[resource_edge_empty_leaf_native()]),
+        Err(p2_5_1_b3_3_1_auth_scope_chain::ResourceEdgeMapBuildError::LeafEqualsEmpty)
+    );
+}
+
+#[test]
+fn host_resource_edge_projection_and_authority_check() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let pi = public_inputs_native(&witness);
+    let slice = resource_edge_verifier_slice_from_public_inputs(&pi);
+    assert_eq!(
+        slice.resource_edge_root_commit,
+        pi.resource_edge_root_commit
+    );
+    assert_eq!(slice.allocation_state_commit, pi.allocation_state_commit);
+    assert_eq!(slice.o2_request_commit, pi.o2_request_commit);
+    assert_eq!(slice.o2_edge_binding_commit, pi.o2_edge_binding_commit);
+    assert!(check_resource_edge_root_commit(
+        pi.resource_edge_root_commit,
+        pi.resource_edge_root_commit
+    )
+    .is_ok());
+    assert_eq!(
+        check_resource_edge_root_commit(
+            pi.resource_edge_root_commit + Scalar::from(1u64),
+            pi.resource_edge_root_commit
+        ),
+        Err(ResourceEdgeRootCommitError::UntrustedRootCommitment)
+    );
+}
+
+#[test]
+fn host_resource_edge_signature_message_is_canonical_and_rejects_non_u64() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let map = &witness.resource_edge_map;
+    let message = resource_edge_root_record_signature_message(
+        map.resource_edge_root,
+        witness.request.allocation_state_commit,
+        map.mapping_version,
+        map.map_epoch,
+        map.ledger_state_version,
+        map.publisher_commitment,
+    )
+    .unwrap();
+
+    let mut expected = Vec::new();
+    expected.extend_from_slice(D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE);
+    expected.push(0x00);
+    expected.extend_from_slice(&RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_SCHEMA.to_le_bytes());
+    expected.extend_from_slice(&canonical_le_bytes(map.resource_edge_root));
+    expected.extend_from_slice(&canonical_le_bytes(witness.request.allocation_state_commit));
+    expected.extend_from_slice(&(1u64).to_le_bytes());
+    expected.extend_from_slice(&(10u64).to_le_bytes());
+    expected.extend_from_slice(&(7u64).to_le_bytes());
+    expected.extend_from_slice(&canonical_le_bytes(map.publisher_commitment));
+    assert_eq!(message, expected);
+    assert_eq!(
+        message.len(),
+        D_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE.len() + 1 + 4 + 32 + 32 + 8 + 8 + 8 + 32
+    );
+
+    assert_eq!(
+        resource_edge_root_record_signature_message(
+            map.resource_edge_root,
+            witness.request.allocation_state_commit,
+            over_u64(),
+            map.map_epoch,
+            map.ledger_state_version,
+            map.publisher_commitment,
+        ),
+        Err(ResourceEdgeRecordEncodingError::NonU64Field(
+            "mapping_version"
+        ))
+    );
+}
+
+#[test]
+fn self_consistent_resource_edge_update_is_satisfied_but_host_rejects_untrusted_root() {
+    let trusted = valid_chain_with_depth(1);
+    let trusted_pi = public_inputs_native(&trusted);
+
+    let mut attacker = valid_chain_with_depth(1);
+    refresh_chain_bindings(&mut attacker);
+    let alternate_resource = attacker.credentials[terminal_index(&attacker)]
+        .scope
+        .resource_ids[1];
+    attacker.task.resource_commit = alternate_resource;
+    refresh_chain_bindings(&mut attacker);
+    let attacker_pi = public_inputs_native(&attacker);
+
+    assert!(satisfied(AuthScopeChainCircuit::with_public_inputs_struct(
+        attacker.clone(),
+        attacker_pi.clone(),
+    )));
+    assert_ne!(
+        attacker_pi.resource_edge_root_commit,
+        trusted_pi.resource_edge_root_commit
+    );
+    assert_eq!(
+        check_resource_edge_root_commit(
+            attacker_pi.resource_edge_root_commit,
+            trusted_pi.resource_edge_root_commit
+        ),
+        Err(ResourceEdgeRootCommitError::UntrustedRootCommitment)
+    );
+}
+
+// ---- B.3.3.5.1 R1CS negatives ---------------------------------------------
+
+#[test]
+fn neg_resource_edge_request_resource_commit_changed_with_old_map_path() {
+    assert_request_mutation_with_old_resource_map_unsat(
+        "request resource_commit replaced with stale ResourceEdgeMap path",
+        1,
+        |w| {
+            let alternate = w.credentials[terminal_index(w)].scope.resource_ids[1];
+            w.task.resource_commit = alternate;
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_selected_edge_id_changed_with_old_map_path() {
+    assert_request_mutation_with_old_resource_map_unsat(
+        "selected_edge_id replaced with stale ResourceEdgeMap path",
+        MAX_DEPTH,
+        |w| {
+            w.request.selected_edge_id += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_allocation_state_differs_from_pi10() {
+    assert_pi_override_unsat(
+        "ResourceEdgeMap allocation_state_commit differs from PI[10]",
+        MAX_DEPTH,
+        |_, pi| {
+            pi.allocation_state_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_leaf_and_root_record_mapping_version_diverge_from_path() {
+    assert_semantic_unsat_after_refresh(
+        "ResourceEdgeMap mapping_version diverges from authenticated path/root",
+        MAX_DEPTH,
+        |w| {
+            w.resource_edge_map.mapping_version += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_root_record_root_differs_from_merkle_endpoint() {
+    assert_semantic_unsat_after_refresh(
+        "RootRecord root differs from Merkle path endpoint",
+        MAX_DEPTH,
+        |w| {
+            w.resource_edge_map.resource_edge_root += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_root_commitment_public_input_is_tampered() {
+    assert_pi_override_unsat(
+        "PI[12] resource_edge_root_commit tampered",
+        MAX_DEPTH,
+        |_, pi| {
+            pi.resource_edge_root_commit += Scalar::from(1u64);
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_merkle_sibling_is_tampered() {
+    assert_semantic_unsat_after_refresh("Merkle sibling tampered", MAX_DEPTH, |w| {
+        w.resource_edge_map.path_siblings[3] += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_resource_edge_direction_bit_is_flipped() {
+    assert_semantic_unsat_after_refresh("Merkle direction bit flipped", MAX_DEPTH, |w| {
+        w.resource_edge_map.direction_bits[2] = !w.resource_edge_map.direction_bits[2];
+    });
+}
+
+#[test]
+fn neg_resource_edge_padding_leaf_replaced_with_real_leaf() {
+    assert_semantic_unsat_after_refresh(
+        "canonical padding leaf replaced with real leaf in path",
+        MAX_DEPTH,
+        |w| {
+            assert_eq!(
+                w.resource_edge_map.path_siblings[0],
+                resource_edge_empty_leaf_native()
+            );
+            w.resource_edge_map.path_siblings[0] = resource_edge_leaf_native(
+                w.request.allocation_state_commit,
+                w.request.selected_edge_id,
+                w.request.resource_commit,
+                w.resource_edge_map.mapping_version,
+            );
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_leaf_field_order_swapped() {
+    assert_semantic_unsat_after_refresh(
+        "ResourceEdgeLeaf edge/resource field order swapped",
+        MAX_DEPTH,
+        |w| {
+            let swapped_leaf = resource_edge_leaf_native(
+                w.request.allocation_state_commit,
+                w.request.resource_commit,
+                w.request.selected_edge_id,
+                w.resource_edge_map.mapping_version,
+            );
+            let tree = build_resource_edge_map(&[swapped_leaf]).unwrap();
+            let (siblings, bits) = tree.path_for(0);
+            w.resource_edge_map.path_siblings = siblings;
+            w.resource_edge_map.direction_bits = bits;
+            w.resource_edge_map.resource_edge_root = tree.root;
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_mapping_version_is_not_u64() {
+    assert_semantic_unsat_after_refresh(
+        "mapping_version is not valid u64 encoding",
+        MAX_DEPTH,
+        |w| {
+            w.resource_edge_map.mapping_version = over_u64();
+        },
+    );
+}
+
+#[test]
+fn neg_resource_edge_map_epoch_is_not_u64() {
+    assert_semantic_unsat_after_refresh("map_epoch is not valid u64 encoding", MAX_DEPTH, |w| {
+        w.resource_edge_map.map_epoch = over_u64();
+    });
+}
+
+#[test]
+fn neg_resource_edge_ledger_state_version_is_not_u64() {
+    assert_semantic_unsat_after_refresh(
+        "ledger_state_version is not valid u64 encoding",
+        MAX_DEPTH,
+        |w| {
+            w.resource_edge_map.ledger_state_version = over_u64();
+        },
+    );
+}
+
 // ---- Real Groth16 setup/prove/verify and public-input binding ---------------
 
 #[test]
@@ -1309,6 +1876,21 @@ fn groth16_setup_prove_verify_and_public_input_binding() {
     );
     assert_eq!(b318_slice.o2_request_commit, pi.o2_request_commit);
     assert_eq!(b318_slice.o2_edge_binding_commit, pi.o2_edge_binding_commit);
+    let resource_edge_slice: ResourceEdgeVerifierSlice =
+        resource_edge_verifier_slice_from_public_inputs(&pi);
+    assert_eq!(
+        resource_edge_slice.resource_edge_root_commit,
+        pi.resource_edge_root_commit
+    );
+    assert_eq!(
+        resource_edge_slice.allocation_state_commit,
+        pi.allocation_state_commit
+    );
+    assert_eq!(resource_edge_slice.o2_request_commit, pi.o2_request_commit);
+    assert_eq!(
+        resource_edge_slice.o2_edge_binding_commit,
+        pi.o2_edge_binding_commit
+    );
 
     let setup_start = Instant::now();
     let (pk, vk) = Groth16::<Bls12_381>::setup(

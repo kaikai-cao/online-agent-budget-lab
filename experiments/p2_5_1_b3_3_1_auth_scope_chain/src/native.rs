@@ -5,6 +5,7 @@
 //! native/gadget conformance; it is not a proof system.
 
 pub use agent_iam_zkp_ac1::ac1_relation::{DOMAIN_OPERATION, DOMAIN_REQUEST};
+use ark_ff::{BigInteger, PrimeField};
 pub use p2_5_1_b3_groth16_spike::circuit::{
     o2_request_edge_binding_commit_native, DOMAIN_O2_REQUEST_EDGE_BINDING,
     O2_REQUEST_EDGE_BINDING_SCHEMA,
@@ -38,6 +39,17 @@ pub const DOMAIN_ASSIGNMENT: &str = "P2_5_1_ASSIGNMENT_V1";
 pub const DOMAIN_TASK: &str = "P2_5_1_TASK_V1";
 pub const DOMAIN_REQUEST_BODY: &str = "P2_5_1_REQUEST_BODY_V1";
 pub const REQUEST_BODY_SCHEMA: u64 = 1;
+
+pub const D_RESOURCE_EDGE_LEAF: &str = "P2_5_1_RESOURCE_EDGE_LEAF_V1";
+pub const RESOURCE_EDGE_LEAF_SCHEMA: u64 = 1;
+pub const D_RESOURCE_EDGE_MERKLE_NODE: &str = "P2_5_1_RESOURCE_EDGE_MERKLE_NODE_V1";
+pub const RESOURCE_EDGE_MERKLE_SCHEMA: u64 = 1;
+pub const D_RESOURCE_EDGE_EMPTY: &str = "P2_5_1_RESOURCE_EDGE_EMPTY_V1";
+pub const RESOURCE_EDGE_EMPTY_SCHEMA: u64 = 1;
+pub const D_RESOURCE_EDGE_ROOT_COMMIT: &str = "P2_5_1_RESOURCE_EDGE_ROOT_COMMIT_V1";
+pub const RESOURCE_EDGE_ROOT_SCHEMA: u64 = 1;
+pub const RESOURCE_EDGE_TREE_DEPTH: usize = 8;
+pub const RESOURCE_EDGE_TREE_CAPACITY: usize = 1 << RESOURCE_EDGE_TREE_DEPTH;
 
 const DOMAIN_AGENT_COMMIT: &str = "P2_5_1_AGENT_COMMIT_V1";
 const DOMAIN_ISSUER_COMMIT: &str = "P2_5_1_ISSUER_COMMIT_V1";
@@ -206,6 +218,69 @@ impl RequestOpeningWitness {
     }
 }
 
+/// ResourceEdgeMap opening witness. The R1CS relation treats the three scalar
+/// version fields as private witnesses and separately enforces u64 range.
+#[derive(Clone, Debug)]
+pub struct ResourceEdgeMapWitness {
+    pub mapping_version: Scalar,
+    pub map_epoch: Scalar,
+    pub ledger_state_version: Scalar,
+    pub publisher_commitment: Scalar,
+    pub resource_edge_root: Scalar,
+    pub path_siblings: [Scalar; RESOURCE_EDGE_TREE_DEPTH],
+    pub direction_bits: [bool; RESOURCE_EDGE_TREE_DEPTH],
+}
+
+impl Default for ResourceEdgeMapWitness {
+    fn default() -> Self {
+        Self {
+            mapping_version: Scalar::from(0u64),
+            map_epoch: Scalar::from(0u64),
+            ledger_state_version: Scalar::from(0u64),
+            publisher_commitment: Scalar::from(0u64),
+            resource_edge_root: Scalar::from(0u64),
+            path_siblings: [Scalar::from(0u64); RESOURCE_EDGE_TREE_DEPTH],
+            direction_bits: [false; RESOURCE_EDGE_TREE_DEPTH],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceEdgeMapBuildError {
+    CapacityExceeded,
+    LeafEqualsEmpty,
+    DuplicateLeaf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceEdgeMapTree {
+    pub root: Scalar,
+    levels: Vec<Vec<Scalar>>,
+}
+
+impl ResourceEdgeMapTree {
+    /// Path order is leaf-to-root; bit i is the low bit of the leaf index.
+    pub fn path_for(
+        &self,
+        leaf_index: usize,
+    ) -> (
+        [Scalar; RESOURCE_EDGE_TREE_DEPTH],
+        [bool; RESOURCE_EDGE_TREE_DEPTH],
+    ) {
+        assert!(leaf_index < RESOURCE_EDGE_TREE_CAPACITY);
+        let mut siblings = [Scalar::from(0u64); RESOURCE_EDGE_TREE_DEPTH];
+        let mut bits = [false; RESOURCE_EDGE_TREE_DEPTH];
+        let mut index = leaf_index;
+        for level in 0..RESOURCE_EDGE_TREE_DEPTH {
+            let sibling_index = index ^ 1;
+            siblings[level] = self.levels[level][sibling_index];
+            bits[level] = (index & 1) == 1;
+            index /= 2;
+        }
+        (siblings, bits)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AuthScopeChainWitness {
     pub root_subject_agent_commit: Scalar,
@@ -221,6 +296,9 @@ pub struct AuthScopeChainWitness {
     /// B.3.1.8 edge-binding blinding witness. It is deliberately outside the
     /// B.3.3.3 Request Body: it does not enter `request_ref`.
     pub target_edge_binding_nonce: Scalar,
+    /// B.3.3.5.1 ResourceEdgeMap opening; rebuilt from the request-side fields
+    /// by `refresh_request_bindings_native`.
+    pub resource_edge_map: ResourceEdgeMapWitness,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +315,7 @@ pub struct PublicInputs {
     pub o2_op_digest: Scalar,
     pub allocation_state_commit: Scalar,
     pub o2_edge_binding_commit: Scalar,
+    pub resource_edge_root_commit: Scalar,
 }
 
 impl PublicInputs {
@@ -254,6 +333,7 @@ impl PublicInputs {
             self.o2_op_digest,
             self.allocation_state_commit,
             self.o2_edge_binding_commit,
+            self.resource_edge_root_commit,
         ]
     }
 }
@@ -500,7 +580,123 @@ pub fn o2_edge_binding_commit_native(
     )
 }
 
-pub fn refresh_request_bindings_native(witness: &mut AuthScopeChainWitness) {
+// ---- B.3.3.5.1 ResourceEdgeMap native encoding -----------------------------
+
+pub fn resource_edge_leaf_native(
+    allocation_state_commit: Scalar,
+    selected_edge_id: Scalar,
+    resource_commit: Scalar,
+    mapping_version: Scalar,
+) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(D_RESOURCE_EDGE_LEAF),
+        Scalar::from(RESOURCE_EDGE_LEAF_SCHEMA),
+        allocation_state_commit,
+        selected_edge_id,
+        resource_commit,
+        mapping_version,
+    ])
+}
+
+pub fn resource_edge_node_hash_native(left: Scalar, right: Scalar) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(D_RESOURCE_EDGE_MERKLE_NODE),
+        Scalar::from(RESOURCE_EDGE_MERKLE_SCHEMA),
+        left,
+        right,
+    ])
+}
+
+pub fn resource_edge_empty_leaf_native() -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(D_RESOURCE_EDGE_EMPTY),
+        Scalar::from(RESOURCE_EDGE_EMPTY_SCHEMA),
+        Scalar::from(0u64),
+    ])
+}
+
+pub fn resource_edge_root_commit_native(
+    resource_edge_root: Scalar,
+    allocation_state_commit: Scalar,
+    mapping_version: Scalar,
+    map_epoch: Scalar,
+    ledger_state_version: Scalar,
+    publisher_commitment: Scalar,
+) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(D_RESOURCE_EDGE_ROOT_COMMIT),
+        Scalar::from(RESOURCE_EDGE_ROOT_SCHEMA),
+        resource_edge_root,
+        allocation_state_commit,
+        mapping_version,
+        map_epoch,
+        ledger_state_version,
+        publisher_commitment,
+    ])
+}
+
+/// Canonical builder: entries are sorted by the 32-byte little-endian leaf
+/// encoding and padded with EMPTY_LEAF. Sorting/deduplication is a Host/Registry
+/// responsibility; R1CS only verifies the resulting path.
+pub fn build_resource_edge_map(
+    entries: &[Scalar],
+) -> Result<ResourceEdgeMapTree, ResourceEdgeMapBuildError> {
+    if entries.len() > RESOURCE_EDGE_TREE_CAPACITY {
+        return Err(ResourceEdgeMapBuildError::CapacityExceeded);
+    }
+    let empty = resource_edge_empty_leaf_native();
+    if entries.contains(&empty) {
+        return Err(ResourceEdgeMapBuildError::LeafEqualsEmpty);
+    }
+    let mut sorted = entries.to_vec();
+    sorted.sort_by(|a, b| {
+        a.into_bigint()
+            .to_bytes_le()
+            .cmp(&b.into_bigint().to_bytes_le())
+    });
+    for pair in sorted.windows(2) {
+        if pair[0] == pair[1] {
+            return Err(ResourceEdgeMapBuildError::DuplicateLeaf);
+        }
+    }
+
+    let mut leaves = vec![empty; RESOURCE_EDGE_TREE_CAPACITY];
+    for (slot, leaf) in leaves.iter_mut().zip(sorted.iter()) {
+        *slot = *leaf;
+    }
+
+    let mut levels = Vec::with_capacity(RESOURCE_EDGE_TREE_DEPTH + 1);
+    levels.push(leaves);
+    for _ in 0..RESOURCE_EDGE_TREE_DEPTH {
+        let previous = levels.last().expect("levels is never empty");
+        let mut next = Vec::with_capacity(previous.len() / 2);
+        for pair in previous.as_chunks::<2>().0 {
+            next.push(resource_edge_node_hash_native(pair[0], pair[1]));
+        }
+        levels.push(next);
+    }
+    let root = levels[RESOURCE_EDGE_TREE_DEPTH][0];
+    Ok(ResourceEdgeMapTree { root, levels })
+}
+
+pub fn refresh_resource_edge_map_native(
+    witness: &mut AuthScopeChainWitness,
+) -> Result<(), ResourceEdgeMapBuildError> {
+    let leaf = resource_edge_leaf_native(
+        witness.request.allocation_state_commit,
+        witness.request.selected_edge_id,
+        witness.request.resource_commit,
+        witness.resource_edge_map.mapping_version,
+    );
+    let tree = build_resource_edge_map(&[leaf])?;
+    let (siblings, bits) = tree.path_for(0);
+    witness.resource_edge_map.resource_edge_root = tree.root;
+    witness.resource_edge_map.path_siblings = siblings;
+    witness.resource_edge_map.direction_bits = bits;
+    Ok(())
+}
+
+pub fn refresh_request_bindings_without_resource_map_native(witness: &mut AuthScopeChainWitness) {
     let rho_req = witness.request.rho_req;
     let anchor_tag = witness.request.anchor_tag;
     let allocation_state_commit = witness.request.allocation_state_commit;
@@ -534,6 +730,11 @@ pub fn refresh_request_bindings_native(witness: &mut AuthScopeChainWitness) {
     witness.request.expected_request_ref = request_ref_native(&witness.request);
 }
 
+pub fn refresh_request_bindings_native(witness: &mut AuthScopeChainWitness) {
+    refresh_request_bindings_without_resource_map_native(witness);
+    refresh_resource_edge_map_native(witness).expect("valid resource edge map fixture must build");
+}
+
 pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
     PublicInputs {
         root_authorization_commit: root_authorization_commit_native(witness),
@@ -550,6 +751,14 @@ pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
         o2_edge_binding_commit: o2_edge_binding_commit_native(
             &witness.request,
             witness.target_edge_binding_nonce,
+        ),
+        resource_edge_root_commit: resource_edge_root_commit_native(
+            witness.resource_edge_map.resource_edge_root,
+            witness.request.allocation_state_commit,
+            witness.resource_edge_map.mapping_version,
+            witness.resource_edge_map.map_epoch,
+            witness.resource_edge_map.ledger_state_version,
+            witness.resource_edge_map.publisher_commitment,
         ),
     }
 }
@@ -667,6 +876,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         task: task.clone(),
         request: request.clone(),
         target_edge_binding_nonce,
+        resource_edge_map: ResourceEdgeMapWitness::default(),
     });
 
     credentials[0].parent_credential_commit = root_commit;
@@ -704,6 +914,16 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         task,
         request,
         target_edge_binding_nonce,
+        resource_edge_map: ResourceEdgeMapWitness {
+            mapping_version: Scalar::from(1u64),
+            map_epoch: Scalar::from(10u64),
+            ledger_state_version: Scalar::from(7u64),
+            publisher_commitment: hash_to_fr(
+                p2_5_1_b3_groth16_spike::native::DOMAIN_ID,
+                "resource-edge-publisher-001",
+            ),
+            ..ResourceEdgeMapWitness::default()
+        },
     };
     refresh_request_bindings_native(&mut witness);
     witness

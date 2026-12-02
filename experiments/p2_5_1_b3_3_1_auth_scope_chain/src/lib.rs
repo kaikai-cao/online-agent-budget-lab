@@ -13,10 +13,16 @@ pub mod native;
 
 pub use circuit::AuthScopeChainCircuit;
 pub use native::{
-    o2_edge_binding_commit_native, o2_op_digest_native, o2_request_commit_native,
-    public_inputs_native, refresh_request_bindings_native, request_ref_native,
-    valid_chain_with_depth, AuthScopeChainWitness, Credential, DelegationEdge, DelegationState,
-    PublicInputs, RequestOpeningWitness, Scalar, Scope, TaskAssignmentWitness,
-    DOMAIN_O2_REQUEST_EDGE_BINDING, MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY,
-    O2_REQUEST_EDGE_BINDING_SCHEMA,
+    build_resource_edge_map, o2_edge_binding_commit_native, o2_op_digest_native,
+    o2_request_commit_native, public_inputs_native, refresh_request_bindings_native,
+    refresh_request_bindings_without_resource_map_native, request_ref_native,
+    resource_edge_empty_leaf_native, resource_edge_leaf_native, resource_edge_node_hash_native,
+    resource_edge_root_commit_native, valid_chain_with_depth, AuthScopeChainWitness, Credential,
+    DelegationEdge, DelegationState, PublicInputs, RequestOpeningWitness,
+    ResourceEdgeMapBuildError, ResourceEdgeMapTree, ResourceEdgeMapWitness, Scalar, Scope,
+    TaskAssignmentWitness, DOMAIN_O2_REQUEST_EDGE_BINDING, D_RESOURCE_EDGE_EMPTY,
+    D_RESOURCE_EDGE_LEAF, D_RESOURCE_EDGE_MERKLE_NODE, D_RESOURCE_EDGE_ROOT_COMMIT,
+    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, O2_REQUEST_EDGE_BINDING_SCHEMA,
+    RESOURCE_EDGE_EMPTY_SCHEMA, RESOURCE_EDGE_LEAF_SCHEMA, RESOURCE_EDGE_MERKLE_SCHEMA,
+    RESOURCE_EDGE_ROOT_SCHEMA, RESOURCE_EDGE_TREE_CAPACITY, RESOURCE_EDGE_TREE_DEPTH,
 };
