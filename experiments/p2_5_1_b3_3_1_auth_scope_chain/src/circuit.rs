@@ -1,8 +1,9 @@
-//! Arkworks R1CS gadget for `R_auth_core_v1`.
+//! Arkworks R1CS gadget for `R_auth_core_v1` extended with B.3.3.2 Task Binding.
 //!
 //! Scope: Root Authorization Anchor, fixed credential chain, four-dimensional
-//! Scope non-expansion and DelegationState transition. The circuit has exactly
-//! two logical public inputs.
+//! Scope non-expansion, DelegationState transition, Subtask / Assignment / Task
+//! commitments, terminal Scope membership and requested-cost bounds. The
+//! circuit has exactly seven logical public inputs.
 
 use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
 use ark_ff::Field;
@@ -21,11 +22,12 @@ use p2_5_1_b3_groth16_spike::circuit::{
 use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_parameters};
 
 use crate::native::{
-    public_inputs_native, AuthScopeChainWitness, Credential, DelegationState, Scalar, Scope,
-    DOMAIN_AGENT_CREDENTIAL, DOMAIN_DELEGATION_STATE, DOMAIN_OP_SET, DOMAIN_ROLE_SET,
-    DOMAIN_ROOT_AUTHORIZATION_COMMIT, DOMAIN_SCOPE, DOMAIN_SET_FINAL, DOMAIN_SET_INIT,
-    DOMAIN_SET_STEP, DOMAIN_TARGET_SET, MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY,
-    OP_UNIVERSE, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
+    public_inputs_native, AuthScopeChainWitness, Credential, DelegationState, PublicInputs, Scalar,
+    Scope, DOMAIN_AGENT_CREDENTIAL, DOMAIN_ASSIGNMENT, DOMAIN_DELEGATION_STATE, DOMAIN_OP_SET,
+    DOMAIN_ROLE_SET, DOMAIN_ROOT_AUTHORIZATION_COMMIT, DOMAIN_SCOPE, DOMAIN_SET_FINAL,
+    DOMAIN_SET_INIT, DOMAIN_SET_STEP, DOMAIN_SUBTASK, DOMAIN_TARGET_SET, DOMAIN_TASK,
+    MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, ROLE_UNIVERSE, SCHEMA,
+    TARGET_UNIVERSE,
 };
 
 struct ScopeVar {
@@ -392,27 +394,54 @@ pub struct AuthScopeChainCircuit {
     pub witness: AuthScopeChainWitness,
     pub expected_root_authorization_commit: Scalar,
     pub expected_terminal_credential_commitment: Scalar,
+    pub expected_root_task_commit: Scalar,
+    pub expected_subtask_commit: Scalar,
+    pub expected_assignment_commit: Scalar,
+    pub expected_task_commit: Scalar,
+    pub expected_parent_agent_commit: Scalar,
 }
 
 impl AuthScopeChainCircuit {
     pub fn new(witness: AuthScopeChainWitness) -> Self {
-        let (root, terminal) = public_inputs_native(&witness);
+        let pi = public_inputs_native(&witness);
+        Self::with_public_inputs_struct(witness, pi)
+    }
+
+    pub fn with_public_inputs_struct(witness: AuthScopeChainWitness, pi: PublicInputs) -> Self {
         Self {
             witness,
-            expected_root_authorization_commit: root,
-            expected_terminal_credential_commitment: terminal,
+            expected_root_authorization_commit: pi.root_authorization_commit,
+            expected_terminal_credential_commitment: pi.terminal_credential_commitment,
+            expected_root_task_commit: pi.root_task_commit,
+            expected_subtask_commit: pi.subtask_commit,
+            expected_assignment_commit: pi.assignment_commit,
+            expected_task_commit: pi.task_commit,
+            expected_parent_agent_commit: pi.parent_agent_commit,
         }
     }
 
+    // Positional constructor kept explicit for interop with existing harnesses;
+    // prefer `with_public_inputs_struct` in new code.
+    #[allow(clippy::too_many_arguments)]
     pub fn with_public_inputs(
         witness: AuthScopeChainWitness,
         expected_root_authorization_commit: Scalar,
         expected_terminal_credential_commitment: Scalar,
+        expected_root_task_commit: Scalar,
+        expected_subtask_commit: Scalar,
+        expected_assignment_commit: Scalar,
+        expected_task_commit: Scalar,
+        expected_parent_agent_commit: Scalar,
     ) -> Self {
         Self {
             witness,
             expected_root_authorization_commit,
             expected_terminal_credential_commitment,
+            expected_root_task_commit,
+            expected_subtask_commit,
+            expected_assignment_commit,
+            expected_task_commit,
+            expected_parent_agent_commit,
         }
     }
 }
@@ -546,6 +575,14 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
         let expected_terminal = FpVar::new_input(cs.clone(), || {
             Ok(self.expected_terminal_credential_commitment)
         })?;
+        let expected_root_task =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_root_task_commit))?;
+        let expected_subtask = FpVar::new_input(cs.clone(), || Ok(self.expected_subtask_commit))?;
+        let expected_assignment =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_assignment_commit))?;
+        let expected_task = FpVar::new_input(cs.clone(), || Ok(self.expected_task_commit))?;
+        let expected_parent_agent =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_parent_agent_commit))?;
 
         // ---- Root Authorization Anchor opening -----------------------------
         let root_subject =
@@ -782,8 +819,22 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             )?;
         }
 
-        // Terminal credential is the last active credential.
+        // ---- Terminal credential selection --------------------------------
+        // The terminal Credential is the last active credential. The same
+        // selector derives child commit, exec agent, direct parent agent,
+        // cost cap and the Scope variables used by Task checks.
         let mut selected = FpVar::constant(Scalar::from(0u64));
+        let mut selected_exec_agent = FpVar::constant(Scalar::from(0u64));
+        let mut selected_parent_agent = FpVar::constant(Scalar::from(0u64));
+        let mut selected_cap = FpVar::constant(Scalar::from(0u64));
+        let mut selected_op_bits = vec![FpVar::constant(Scalar::from(0u64)); OP_UNIVERSE];
+        let mut selected_target_bits = vec![FpVar::constant(Scalar::from(0u64)); TARGET_UNIVERSE];
+        let mut selected_role_bits = vec![FpVar::constant(Scalar::from(0u64)); ROLE_UNIVERSE];
+        let mut selected_resource_active =
+            vec![FpVar::constant(Scalar::from(0u64)); MAX_RESOURCE_SET_CAPACITY];
+        let mut selected_resource_ids =
+            vec![FpVar::constant(Scalar::from(0u64)); MAX_RESOURCE_SET_CAPACITY];
+
         for i in 0..MAX_CREDENTIALS {
             let selector = if i + 1 < MAX_CREDENTIALS {
                 FpVar::from(cred_vars[i].active.clone())
@@ -791,9 +842,167 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             } else {
                 FpVar::from(cred_vars[i].active.clone())
             };
-            selected += selector * cred_commits[i].clone();
+            selected += selector.clone() * cred_commits[i].clone();
+            selected_exec_agent += selector.clone() * cred_vars[i].subject_agent_commit.clone();
+            let parent_agent_term = if i == 0 {
+                FpVar::constant(Scalar::from(0u64))
+            } else {
+                cred_vars[i - 1].subject_agent_commit.clone()
+            };
+            selected_parent_agent += selector.clone() * parent_agent_term;
+            selected_cap += selector.clone() * cred_vars[i].state.single_op_cost_cap.clone();
+            for (j, selected) in selected_op_bits.iter_mut().enumerate() {
+                *selected += selector.clone() * FpVar::from(cred_vars[i].scope.op_bits[j].clone());
+            }
+            for (j, selected) in selected_target_bits.iter_mut().enumerate() {
+                *selected +=
+                    selector.clone() * FpVar::from(cred_vars[i].scope.target_bits[j].clone());
+            }
+            for (j, selected) in selected_role_bits.iter_mut().enumerate() {
+                *selected +=
+                    selector.clone() * FpVar::from(cred_vars[i].scope.role_bits[j].clone());
+            }
+            for j in 0..MAX_RESOURCE_SET_CAPACITY {
+                selected_resource_active[j] +=
+                    selector.clone() * FpVar::from(cred_vars[i].scope.resource_active[j].clone());
+                selected_resource_ids[j] +=
+                    selector.clone() * cred_vars[i].scope.resource_ids[j].clone();
+            }
         }
         selected.enforce_equal(&expected_terminal)?;
+        selected_parent_agent.enforce_equal(&expected_parent_agent)?;
+
+        // ---- Task / Assignment witness fields ------------------------------
+        let task = &self.witness.task;
+        let root_task = FpVar::new_witness(cs.clone(), || Ok(task.root_task_commit))?;
+        root_task.enforce_equal(&expected_root_task)?;
+        let subtask_index = FpVar::new_witness(cs.clone(), || Ok(task.subtask_index))?;
+        let _ = enforce_u64_range_for_var(cs.clone(), subtask_index.clone(), None)?;
+        let op = FpVar::new_witness(cs.clone(), || Ok(task.op))?;
+        let target = FpVar::new_witness(cs.clone(), || Ok(task.target))?;
+        let resource_commit = FpVar::new_witness(cs.clone(), || Ok(task.resource_commit))?;
+        let role_id = FpVar::new_witness(cs.clone(), || Ok(task.role_id))?;
+        let arguments_commit = FpVar::new_witness(cs.clone(), || Ok(task.arguments_commit))?;
+        let requested_cost = FpVar::new_witness(cs.clone(), || Ok(task.requested_cost))?;
+        let _ = enforce_u64_range_for_var(cs.clone(), requested_cost.clone(), None)?;
+        let assignment_nonce = FpVar::new_witness(cs.clone(), || Ok(task.assignment_nonce))?;
+        let task_nonce = FpVar::new_witness(cs.clone(), || Ok(task.task_nonce))?;
+
+        // op ∈ {1,2}: op = 1 + op_bit.
+        let op_bit = Boolean::new_witness(cs.clone(), || Ok(task.op == Scalar::from(2u64)))?;
+        (op.clone() - (one.clone() + FpVar::from(op_bit.clone()))).enforce_equal(&zero)?;
+
+        // target ∈ {1,2,3}: target = 1 + b0 + 2*b1 and b0*b1 = 0.
+        let target_bit0 =
+            Boolean::new_witness(cs.clone(), || Ok(task.target == Scalar::from(2u64)))?;
+        let target_bit1 =
+            Boolean::new_witness(cs.clone(), || Ok(task.target == Scalar::from(3u64)))?;
+        let target_expr = one.clone()
+            + FpVar::from(target_bit0.clone())
+            + FpVar::constant(Scalar::from(2u64)) * FpVar::from(target_bit1.clone());
+        target.enforce_equal(&target_expr)?;
+        (FpVar::from(target_bit0.clone()) * FpVar::from(target_bit1.clone()))
+            .enforce_equal(&zero)?;
+
+        // role_id ∈ {0,1}.
+        let role_bit = Boolean::new_witness(cs.clone(), || Ok(task.role_id == Scalar::from(1u64)))?;
+        role_id.enforce_equal(&FpVar::from(role_bit.clone()))?;
+
+        // ---- Terminal Scope membership -------------------------------------
+        let op_is_1 = one.clone() - FpVar::from(op_bit.clone());
+        let op_is_2 = FpVar::from(op_bit.clone());
+        (op_is_1 * (one.clone() - selected_op_bits[0].clone())).enforce_equal(&zero)?;
+        (op_is_2 * (one.clone() - selected_op_bits[1].clone())).enforce_equal(&zero)?;
+
+        let t0 = FpVar::from(target_bit0.clone());
+        let t1 = FpVar::from(target_bit1.clone());
+        let target_is_1 = (one.clone() - t0.clone()) * (one.clone() - t1.clone());
+        let target_is_2 = t0.clone() * (one.clone() - t1.clone());
+        let target_is_3 = (one.clone() - t0.clone()) * t1.clone();
+        (target_is_1 * (one.clone() - selected_target_bits[0].clone())).enforce_equal(&zero)?;
+        (target_is_2 * (one.clone() - selected_target_bits[1].clone())).enforce_equal(&zero)?;
+        (target_is_3 * (one.clone() - selected_target_bits[2].clone())).enforce_equal(&zero)?;
+
+        let role_is_0 = one.clone() - FpVar::from(role_bit.clone());
+        let role_is_1 = FpVar::from(role_bit.clone());
+        (role_is_0 * (one.clone() - selected_role_bits[0].clone())).enforce_equal(&zero)?;
+        (role_is_1 * (one.clone() - selected_role_bits[1].clone())).enforce_equal(&zero)?;
+
+        let mut resource_sum = FpVar::constant(Scalar::from(0u64));
+        for j in 0..MAX_RESOURCE_SET_CAPACITY {
+            let eq = field_eq_var(
+                cs.clone(),
+                resource_commit.clone(),
+                selected_resource_ids[j].clone(),
+            )?;
+            resource_sum += selected_resource_active[j].clone() * eq;
+        }
+        let resource_inverse = FpVar::new_witness(cs.clone(), || {
+            Ok(resource_sum
+                .value()
+                .unwrap_or_else(|_| Scalar::from(0u64))
+                .inverse()
+                .unwrap_or_else(|| Scalar::from(0u64)))
+        })?;
+        let resource_nonzero = resource_sum.clone() * resource_inverse;
+        (resource_sum.clone() * (one.clone() - resource_nonzero.clone())).enforce_equal(&zero)?;
+        resource_nonzero.enforce_equal(&one)?;
+
+        // requested_cost <= terminal single_op_cost_cap, checked over u64.
+        let _ = sub_u64_var(
+            cs.clone(),
+            selected_cap.clone(),
+            requested_cost.clone(),
+            None,
+            None,
+        )?;
+
+        // ---- Task commitment chain ----------------------------------------
+        let subtask_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_SUBTASK)),
+                FpVar::constant(Scalar::from(SCHEMA)),
+                root_task.clone(),
+                subtask_index,
+                op,
+                target,
+                resource_commit,
+                role_id,
+                arguments_commit,
+                requested_cost,
+            ],
+        )?;
+        subtask_commit_calc.enforce_equal(&expected_subtask)?;
+
+        let assignment_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_ASSIGNMENT)),
+                FpVar::constant(Scalar::from(SCHEMA)),
+                subtask_commit_calc.clone(),
+                selected.clone(),
+                selected_exec_agent,
+                assignment_nonce,
+            ],
+        )?;
+        assignment_commit_calc.enforce_equal(&expected_assignment)?;
+
+        let task_commit_calc = poseidon_hash_var(
+            cs.clone(),
+            &params,
+            &[
+                FpVar::constant(domain_fr(DOMAIN_TASK)),
+                FpVar::constant(Scalar::from(SCHEMA)),
+                root_task,
+                subtask_commit_calc,
+                assignment_commit_calc,
+                task_nonce,
+            ],
+        )?;
+        task_commit_calc.enforce_equal(&expected_task)?;
 
         Ok(())
     }

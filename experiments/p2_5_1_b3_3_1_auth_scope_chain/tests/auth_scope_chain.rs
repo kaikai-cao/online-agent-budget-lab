@@ -1,19 +1,27 @@
 use std::time::Instant;
 
 use ark_bls12_381::Bls12_381;
+use ark_ff::{BigInteger, PrimeField};
 use ark_groth16::Groth16;
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem};
 use ark_snark::{CircuitSpecificSetupSNARK, SNARK};
 use ark_std::rand::{rngs::StdRng, SeedableRng};
+use p2_5_1_b3_3_1_auth_scope_chain::host::{
+    check_root_task_pin, parent_task_assignment_message, RootTaskPinError,
+    PARENT_TASK_ASSIGNMENT_DOMAIN, PARENT_TASK_ASSIGNMENT_SCHEMA,
+};
 use p2_5_1_b3_3_1_auth_scope_chain::native::{
-    agent_commit, credential_commit_for_native, nonce, root_authorization_commit_native,
-    scope_commit_native, MAX_CREDENTIALS, MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE,
-    ROLE_UNIVERSE, TARGET_UNIVERSE,
+    agent_commit, assignment_commit_native, credential_commit_for_native, nonce,
+    parent_agent_commit_native, root_authorization_commit_native, scope_commit_native,
+    subtask_commit_native, task_commit_native, terminal_agent_commit_native,
+    terminal_credential_commit_native, terminal_index, DOMAIN_ASSIGNMENT, MAX_CREDENTIALS,
+    MAX_DEPTH, MAX_RESOURCE_SET_CAPACITY, OP_UNIVERSE, ROLE_UNIVERSE, SCHEMA, TARGET_UNIVERSE,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::{
     public_inputs_native, valid_chain_with_depth, AuthScopeChainCircuit, AuthScopeChainWitness,
-    Credential, DelegationEdge, DelegationState, Scalar, Scope,
+    Credential, DelegationEdge, DelegationState, PublicInputs, Scalar, Scope,
 };
+use p2_5_1_b3_groth16_spike::native::{domain_fr, poseidon_hash_native};
 
 type Report = (bool, usize, usize, usize);
 
@@ -32,6 +40,18 @@ fn satisfied(circuit: AuthScopeChainCircuit) -> bool {
     r1cs_report(circuit).0
 }
 
+fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
+    PublicInputs {
+        root_authorization_commit: circuit.expected_root_authorization_commit,
+        terminal_credential_commitment: circuit.expected_terminal_credential_commitment,
+        root_task_commit: circuit.expected_root_task_commit,
+        subtask_commit: circuit.expected_subtask_commit,
+        assignment_commit: circuit.expected_assignment_commit,
+        task_commit: circuit.expected_task_commit,
+        parent_agent_commit: circuit.expected_parent_agent_commit,
+    }
+}
+
 // Fixed-PI negatives prove commitment-binding failures: the witness is mutated
 // while the original statement is left unchanged.
 fn assert_fixed_pi_unsat<F>(name: &str, mutate: F)
@@ -46,11 +66,11 @@ where
     F: FnOnce(&mut AuthScopeChainWitness),
 {
     let witness = valid_chain_with_depth(depth);
-    let (root, terminal) = public_inputs_native(&witness);
+    let pi = public_inputs_native(&witness);
     let mut mutated = witness;
     mutate(&mut mutated);
-    let (ok, constraints, _, _) = r1cs_report(AuthScopeChainCircuit::with_public_inputs(
-        mutated, root, terminal,
+    let (ok, constraints, _, _) = r1cs_report(AuthScopeChainCircuit::with_public_inputs_struct(
+        mutated, pi,
     ));
     assert!(
         !ok,
@@ -58,9 +78,9 @@ where
     );
 }
 
-// Rebuild every derived commitment and delegation-edge binding in the test
-// fixture. This is deliberately test-only: it must not mask tampered credential
-// parent links, which are applied *after* this helper in the relevant tests.
+// Rebuild every derived credential-chain binding in the test fixture. This is
+// deliberately test-only: it must not mask tampered credential parent links,
+// which are applied after this helper in the relevant tests.
 fn refresh_chain_bindings(witness: &mut AuthScopeChainWitness) {
     let root_commit = root_authorization_commit_native(witness);
     witness.credentials[0].parent_credential_commit = root_commit;
@@ -94,15 +114,12 @@ fn refresh_chain_bindings(witness: &mut AuthScopeChainWitness) {
 }
 
 fn assert_recomputed_pi_unsat(name: &str, witness: AuthScopeChainWitness) {
-    let native = public_inputs_native(&witness);
-    let circuit = AuthScopeChainCircuit::new(witness);
+    let pi = public_inputs_native(&witness);
+    let circuit = AuthScopeChainCircuit::with_public_inputs_struct(witness, pi.clone());
     assert_eq!(
-        circuit.expected_root_authorization_commit, native.0,
-        "{name}: recomputed root PI must match mutated witness"
-    );
-    assert_eq!(
-        circuit.expected_terminal_credential_commitment, native.1,
-        "{name}: recomputed terminal PI must match mutated witness"
+        circuit_public_inputs(&circuit),
+        pi,
+        "{name}: recomputed public inputs must match mutated witness"
     );
     let (ok, constraints, _, _) = r1cs_report(circuit);
     assert!(
@@ -130,7 +147,7 @@ where
     assert_recomputed_pi_unsat(name, mutated);
 }
 
-// For adversarial parent-link tests the tampering must be applied *after*
+// For adversarial parent-link tests the tampering must be applied after
 // refresh_chain_bindings; otherwise the helper would repair the target field.
 fn assert_semantic_unsat_after_refresh<F>(name: &str, depth: usize, mutate_after_refresh: F)
 where
@@ -140,6 +157,44 @@ where
     refresh_chain_bindings(&mut mutated);
     mutate_after_refresh(&mut mutated);
     assert_recomputed_pi_unsat(name, mutated);
+}
+
+// Public-input override negatives keep the witness consistent and tamper only
+// the statement. These prove that a field is pinned by the public input.
+fn assert_pi_override_unsat<F>(name: &str, depth: usize, override_pi: F)
+where
+    F: FnOnce(&AuthScopeChainWitness, &mut PublicInputs),
+{
+    let mut witness = valid_chain_with_depth(depth);
+    refresh_chain_bindings(&mut witness);
+    let mut pi = public_inputs_native(&witness);
+    override_pi(&witness, &mut pi);
+    let (ok, constraints, _, _) = r1cs_report(AuthScopeChainCircuit::with_public_inputs_struct(
+        witness, pi,
+    ));
+    assert!(
+        !ok,
+        "{name} unexpectedly satisfied with tampered PI (constraints={constraints})"
+    );
+}
+
+fn assignment_commit_with(
+    witness: &AuthScopeChainWitness,
+    terminal_credential: Scalar,
+    exec_agent: Scalar,
+) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_ASSIGNMENT),
+        Scalar::from(SCHEMA),
+        subtask_commit_native(witness),
+        terminal_credential,
+        exec_agent,
+        witness.task.assignment_nonce,
+    ])
+}
+
+fn canonical_le_bytes(value: Scalar) -> Vec<u8> {
+    value.into_bigint().to_bytes_le()
 }
 
 fn zero_credential(credential: &mut Credential) {
@@ -156,20 +211,26 @@ fn over_u64() -> Scalar {
     Scalar::from(u64::MAX) + Scalar::from(1u64)
 }
 
+fn terminal_cost_cap(witness: &AuthScopeChainWitness) -> Scalar {
+    witness.credentials[terminal_index(witness)]
+        .delegation_state
+        .single_op_cost_cap
+}
+
+// ---- Positive paths --------------------------------------------------------
+
 #[test]
 fn positive_chain_is_satisfied_for_every_allowed_depth() {
     for depth in 1..=MAX_DEPTH {
         let mut witness = valid_chain_with_depth(depth);
         refresh_chain_bindings(&mut witness);
-        let (ok, constraints, instance_vars, witness_vars) =
-            r1cs_report(AuthScopeChainCircuit::with_public_inputs(
-                witness.clone(),
-                public_inputs_native(&witness).0,
-                public_inputs_native(&witness).1,
-            ));
+        let pi = public_inputs_native(&witness);
+        let (ok, constraints, instance_vars, witness_vars) = r1cs_report(
+            AuthScopeChainCircuit::with_public_inputs_struct(witness, pi),
+        );
         assert!(ok, "depth={depth} was unexpectedly unsatisfied");
         assert!(constraints > 0);
-        assert_eq!(instance_vars, 3); // one constant one + two logical public inputs
+        assert_eq!(instance_vars, 8); // one constant one + seven logical public inputs
         assert!(witness_vars > 0);
     }
 }
@@ -179,12 +240,31 @@ fn native_and_gadget_public_inputs_agree() {
     for depth in 1..=MAX_DEPTH {
         let mut witness = valid_chain_with_depth(depth);
         refresh_chain_bindings(&mut witness);
-        let native = public_inputs_native(&witness);
+        let pi = public_inputs_native(&witness);
         let circuit = AuthScopeChainCircuit::new(witness);
-        assert_eq!(circuit.expected_root_authorization_commit, native.0);
-        assert_eq!(circuit.expected_terminal_credential_commitment, native.1);
+        assert_eq!(circuit_public_inputs(&circuit), pi);
         assert!(satisfied(circuit));
     }
+}
+
+#[test]
+fn task_public_input_order_is_stable() {
+    let mut witness = valid_chain_with_depth(MAX_DEPTH);
+    refresh_chain_bindings(&mut witness);
+    let pi = public_inputs_native(&witness);
+    let values = pi.as_vec();
+    assert_eq!(values.len(), 7);
+    assert_eq!(values[0], root_authorization_commit_native(&witness));
+    assert_eq!(values[1], terminal_credential_commit_native(&witness));
+    assert_eq!(values[2], witness.task.root_task_commit);
+    assert_eq!(values[3], subtask_commit_native(&witness));
+    assert_eq!(values[4], assignment_commit_native(&witness));
+    assert_eq!(values[5], task_commit_native(&witness));
+    assert_eq!(values[6], parent_agent_commit_native(&witness));
+
+    let circuit = AuthScopeChainCircuit::new(witness);
+    assert_eq!(circuit_public_inputs(&circuit), pi);
+    assert!(satisfied(circuit));
 }
 
 #[test]
@@ -198,7 +278,7 @@ fn circuit_shape_is_fixed_across_depth() {
     assert_eq!(shallow.2, deep.2);
     assert_eq!(shallow.3, deep.3);
     eprintln!(
-        "R_AUTH_CORE_V1_CONSTRAINTS={} INSTANCE_VARS={} WITNESS_VARS={}",
+        "R_AUTH_TASK_BINDING_CONSTRAINTS={} INSTANCE_VARS={} WITNESS_VARS={}",
         deep.1, deep.2, deep.3
     );
 }
@@ -212,7 +292,69 @@ fn enumeration_universes_are_closed() {
     assert_eq!(MAX_CREDENTIALS, MAX_DEPTH + 1);
 }
 
-// ---- Commitment-binding negatives with fixed original public inputs -------
+#[test]
+fn task_positive_requested_cost_equal_to_cap() {
+    for depth in [1usize, MAX_DEPTH] {
+        let mut witness = valid_chain_with_depth(depth);
+        refresh_chain_bindings(&mut witness);
+        let cap = terminal_cost_cap(&witness);
+        witness.task.requested_cost = cap;
+        assert!(
+            satisfied(AuthScopeChainCircuit::new(witness)),
+            "depth={depth} with requested_cost == cap was unexpectedly unsatisfied"
+        );
+    }
+}
+
+// ---- Host trust-boundary tests ---------------------------------------------
+
+#[test]
+fn host_root_task_pin_accepts_and_rejects() {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let pi = public_inputs_native(&witness);
+    assert!(check_root_task_pin(pi.root_task_commit, pi.root_task_commit).is_ok());
+    assert_eq!(
+        check_root_task_pin(
+            pi.root_task_commit + Scalar::from(1u64),
+            pi.root_task_commit
+        ),
+        Err(RootTaskPinError::TrustedRootTaskMismatch)
+    );
+}
+
+#[test]
+fn host_parent_task_assignment_message_is_canonical() {
+    let parent = Scalar::from(101u64);
+    let subtask = Scalar::from(202u64);
+    let assignment = Scalar::from(303u64);
+    let message = parent_task_assignment_message(parent, subtask, assignment);
+
+    let mut expected = Vec::new();
+    expected.extend_from_slice(PARENT_TASK_ASSIGNMENT_DOMAIN);
+    expected.push(0x00);
+    expected.extend_from_slice(&PARENT_TASK_ASSIGNMENT_SCHEMA.to_le_bytes());
+    expected.extend_from_slice(&canonical_le_bytes(parent));
+    expected.extend_from_slice(&canonical_le_bytes(subtask));
+    expected.extend_from_slice(&canonical_le_bytes(assignment));
+
+    assert_eq!(message, expected);
+    assert_eq!(
+        message.len(),
+        PARENT_TASK_ASSIGNMENT_DOMAIN.len() + 1 + 4 + 32 * 3
+    );
+    assert_eq!(
+        message,
+        parent_task_assignment_message(parent, subtask, assignment),
+        "message encoding must be deterministic"
+    );
+    assert_ne!(
+        message,
+        parent_task_assignment_message(subtask, parent, assignment),
+        "message encoding must preserve field order"
+    );
+}
+
+// ---- B.3.3.1 commitment-binding negatives with fixed original public inputs -
 
 #[test]
 fn neg_root_opening_field_changed_with_old_public_commit() {
@@ -245,13 +387,91 @@ fn neg_final_credential_commitment_mismatch_with_old_public_commit() {
 #[test]
 fn neg_terminal_public_input_is_tampered() {
     let witness = valid_chain_with_depth(MAX_DEPTH);
-    let (root, terminal) = public_inputs_native(&witness);
-    let circuit =
-        AuthScopeChainCircuit::with_public_inputs(witness, root, terminal + Scalar::from(1u64));
+    let mut pi = public_inputs_native(&witness);
+    pi.terminal_credential_commitment += Scalar::from(1u64);
+    let circuit = AuthScopeChainCircuit::with_public_inputs_struct(witness, pi);
     assert!(!satisfied(circuit));
 }
 
-// ---- Credential Parent-Link and Root active closure -----------------------
+// ---- B.3.3.2 commitment-binding negatives with fixed original public inputs -
+
+#[test]
+fn neg_root_task_commit_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("root task commitment changed with old PI", |w| {
+        w.task.root_task_commit += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_subtask_index_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("subtask index changed with old PI", |w| {
+        w.task.subtask_index += Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_assignment_nonce_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("assignment nonce changed with old PI", |w| {
+        w.task.assignment_nonce = nonce("attacker-assignment-nonce");
+    });
+}
+
+#[test]
+fn neg_task_nonce_changed_with_old_public_commit() {
+    assert_fixed_pi_unsat("task nonce changed with old PI", |w| {
+        w.task.task_nonce = nonce("attacker-task-nonce");
+    });
+}
+
+#[test]
+fn neg_assignment_commit_rejects_wrong_exec_agent() {
+    assert_pi_override_unsat(
+        "assignment commitment rejects substituted exec agent",
+        MAX_DEPTH,
+        |witness, pi| {
+            pi.assignment_commit = assignment_commit_with(
+                witness,
+                terminal_credential_commit_native(witness),
+                agent_commit("wrong-exec-agent"),
+            );
+        },
+    );
+}
+
+#[test]
+fn neg_assignment_commit_rejects_nonterminal_credential() {
+    assert_pi_override_unsat(
+        "assignment commitment rejects nonterminal credential",
+        MAX_DEPTH,
+        |witness, pi| {
+            pi.assignment_commit = assignment_commit_with(
+                witness,
+                credential_commit_for_native(witness, MAX_DEPTH - 1),
+                terminal_agent_commit_native(witness),
+            );
+        },
+    );
+}
+
+#[test]
+fn neg_parent_agent_public_input_is_tampered() {
+    assert_pi_override_unsat("parent agent public input tampered", MAX_DEPTH, |_, pi| {
+        pi.parent_agent_commit = agent_commit("wrong-parent-agent");
+    });
+}
+
+#[test]
+fn neg_root_agent_cannot_impersonate_direct_parent_at_depth_gt_one() {
+    assert_pi_override_unsat(
+        "root agent cannot impersonate direct parent at depth > 1",
+        MAX_DEPTH,
+        |witness, pi| {
+            pi.parent_agent_commit = witness.credentials[0].subject_agent_commit;
+        },
+    );
+}
+
+// ---- Credential Parent-Link and Root active closure ------------------------
 
 #[test]
 fn neg_child_credential_parent_link_depth1() {
@@ -306,7 +526,7 @@ fn neg_root_credential_active_is_false() {
     });
 }
 
-// ---- Credential-chain semantic negatives ----------------------------------
+// ---- Credential-chain semantic negatives -----------------------------------
 
 #[test]
 fn neg_first_delegation_parent_agent_mismatch() {
@@ -362,7 +582,7 @@ fn neg_inactive_padding_has_nonzero_field() {
     });
 }
 
-// ---- Four-dimensional Scope semantic negatives ----------------------------
+// ---- Four-dimensional Scope semantic negatives -----------------------------
 
 #[test]
 fn neg_child_adds_unauthorized_operation() {
@@ -401,7 +621,107 @@ fn neg_duplicate_active_resource_id() {
     });
 }
 
-// ---- DelegationState semantic negatives -----------------------------------
+// ---- Task enum, Scope membership and cost negatives -------------------------
+
+#[test]
+fn neg_task_op_zero_is_out_of_range() {
+    assert_semantic_unsat("task op=0 is out of range", |w| {
+        w.task.op = Scalar::from(0u64);
+    });
+}
+
+#[test]
+fn neg_task_op_three_is_out_of_range() {
+    assert_semantic_unsat("task op=3 is out of range", |w| {
+        w.task.op = Scalar::from(3u64);
+    });
+}
+
+#[test]
+fn neg_task_target_zero_is_out_of_range() {
+    assert_semantic_unsat("task target=0 is out of range", |w| {
+        w.task.target = Scalar::from(0u64);
+    });
+}
+
+#[test]
+fn neg_task_target_four_is_out_of_range() {
+    assert_semantic_unsat("task target=4 is out of range", |w| {
+        w.task.target = Scalar::from(4u64);
+    });
+}
+
+#[test]
+fn neg_task_role_two_is_out_of_range() {
+    assert_semantic_unsat("task role_id=2 is out of range", |w| {
+        w.task.role_id = Scalar::from(2u64);
+    });
+}
+
+#[test]
+fn neg_task_subtask_index_exceeds_u64() {
+    assert_semantic_unsat("task subtask_index exceeds u64", |w| {
+        w.task.subtask_index = over_u64();
+    });
+}
+
+#[test]
+fn neg_task_operation_not_in_terminal_scope() {
+    assert_semantic_unsat("task op not authorized by terminal scope", |w| {
+        w.task.op = Scalar::from(2u64);
+    });
+}
+
+#[test]
+fn neg_task_target_not_in_terminal_scope() {
+    assert_semantic_unsat("task target not authorized by terminal scope", |w| {
+        w.task.target = Scalar::from(2u64);
+    });
+}
+
+#[test]
+fn neg_task_role_not_in_terminal_scope() {
+    assert_semantic_unsat("task role not authorized by terminal scope", |w| {
+        w.task.role_id = Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_task_resource_not_in_terminal_scope() {
+    assert_semantic_unsat("task resource not authorized by terminal scope", |w| {
+        w.task.resource_commit = nonce("unauthorized-task-resource");
+    });
+}
+
+#[test]
+fn neg_task_resource_commit_zero_is_rejected() {
+    assert_semantic_unsat("task resource_commit=0 is rejected", |w| {
+        w.task.resource_commit = Scalar::from(0u64);
+    });
+}
+
+#[test]
+fn neg_task_requested_cost_exceeds_terminal_cap() {
+    assert_semantic_unsat("task requested cost exceeds terminal cap", |w| {
+        w.task.requested_cost = terminal_cost_cap(w) + Scalar::from(1u64);
+    });
+}
+
+#[test]
+fn neg_task_requested_cost_exceeds_u64() {
+    assert_semantic_unsat("task requested cost exceeds u64", |w| {
+        w.task.requested_cost = over_u64();
+    });
+}
+
+#[test]
+fn neg_terminal_cost_cap_exceeds_u64() {
+    assert_semantic_unsat("terminal cost cap exceeds u64", |w| {
+        w.credentials[MAX_DEPTH].delegation_state.single_op_cost_cap = over_u64();
+    });
+}
+
+// ---- DelegationState semantic negatives ------------------------------------
 
 #[test]
 fn neg_path_depth_does_not_increment() {
@@ -466,13 +786,15 @@ fn neg_delegation_state_field_exceeds_u64() {
     });
 }
 
-// ---- Real Groth16 setup/prove/verify and public-input binding -------------
+// ---- Real Groth16 setup/prove/verify and public-input binding ---------------
 
 #[test]
 fn groth16_setup_prove_verify_and_public_input_binding() {
     let mut witness = valid_chain_with_depth(MAX_DEPTH);
     refresh_chain_bindings(&mut witness);
-    let (root, terminal) = public_inputs_native(&witness);
+    let pi = public_inputs_native(&witness);
+    let inputs = pi.as_vec();
+    check_root_task_pin(pi.root_task_commit, pi.root_task_commit).unwrap();
 
     let setup_start = Instant::now();
     let (pk, vk) = Groth16::<Bls12_381>::setup(
@@ -492,20 +814,22 @@ fn groth16_setup_prove_verify_and_public_input_binding() {
     let prove_ms = prove_start.elapsed().as_millis();
 
     let verify_start = Instant::now();
-    let valid = Groth16::<Bls12_381>::verify(&vk, &[root, terminal], &proof).unwrap();
+    let valid = Groth16::<Bls12_381>::verify(&vk, &inputs, &proof).unwrap();
     let verify_ms = verify_start.elapsed().as_millis();
     assert!(valid, "valid proof was rejected");
 
-    let bad_root =
-        Groth16::<Bls12_381>::verify(&vk, &[root + Scalar::from(1u64), terminal], &proof).unwrap();
-    assert!(!bad_root, "proof verified under a changed root commitment");
+    for (index, _) in inputs.iter().enumerate() {
+        let mut tampered = inputs.clone();
+        tampered[index] += Scalar::from(1u64);
+        let accepted = Groth16::<Bls12_381>::verify(&vk, &tampered, &proof).unwrap();
+        assert!(
+            !accepted,
+            "proof verified with public input {index} changed"
+        );
+    }
 
-    let bad_terminal =
-        Groth16::<Bls12_381>::verify(&vk, &[root, terminal + Scalar::from(1u64)], &proof).unwrap();
-    assert!(
-        !bad_terminal,
-        "proof verified under a changed terminal commitment"
+    eprintln!(
+        "GROTH16_SETUP_MS={setup_ms} PROVE_MS={prove_ms} VERIFY_MS={verify_ms} PUBLIC_INPUTS={}",
+        inputs.len()
     );
-
-    eprintln!("GROTH16_SETUP_MS={setup_ms} PROVE_MS={prove_ms} VERIFY_MS={verify_ms}");
 }

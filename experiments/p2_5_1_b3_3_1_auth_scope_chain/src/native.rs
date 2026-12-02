@@ -28,6 +28,9 @@ pub const DOMAIN_ROLE_SET: &str = "P2_5_1_ROLE_SET_V1";
 pub const DOMAIN_SET_INIT: &str = "P2_5_1_SET_INIT_V1";
 pub const DOMAIN_SET_STEP: &str = "P2_5_1_SET_STEP_V1";
 pub const DOMAIN_SET_FINAL: &str = "P2_5_1_SET_FINAL_V1";
+pub const DOMAIN_SUBTASK: &str = "P2_5_1_SUBTASK_V1";
+pub const DOMAIN_ASSIGNMENT: &str = "P2_5_1_ASSIGNMENT_V1";
+pub const DOMAIN_TASK: &str = "P2_5_1_TASK_V1";
 
 const DOMAIN_AGENT_COMMIT: &str = "P2_5_1_AGENT_COMMIT_V1";
 const DOMAIN_ISSUER_COMMIT: &str = "P2_5_1_ISSUER_COMMIT_V1";
@@ -140,6 +143,20 @@ impl DelegationEdge {
 }
 
 #[derive(Clone, Debug)]
+pub struct TaskAssignmentWitness {
+    pub root_task_commit: Scalar,
+    pub subtask_index: Scalar,
+    pub op: Scalar,
+    pub target: Scalar,
+    pub resource_commit: Scalar,
+    pub role_id: Scalar,
+    pub arguments_commit: Scalar,
+    pub requested_cost: Scalar,
+    pub assignment_nonce: Scalar,
+    pub task_nonce: Scalar,
+}
+
+#[derive(Clone, Debug)]
 pub struct AuthScopeChainWitness {
     pub root_subject_agent_commit: Scalar,
     pub root_scope: Scope,
@@ -149,6 +166,32 @@ pub struct AuthScopeChainWitness {
     pub root_nonce: Scalar,
     pub credentials: Vec<Credential>,
     pub delegations: Vec<DelegationEdge>,
+    pub task: TaskAssignmentWitness,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicInputs {
+    pub root_authorization_commit: Scalar,
+    pub terminal_credential_commitment: Scalar,
+    pub root_task_commit: Scalar,
+    pub subtask_commit: Scalar,
+    pub assignment_commit: Scalar,
+    pub task_commit: Scalar,
+    pub parent_agent_commit: Scalar,
+}
+
+impl PublicInputs {
+    pub fn as_vec(&self) -> Vec<Scalar> {
+        vec![
+            self.root_authorization_commit,
+            self.terminal_credential_commitment,
+            self.root_task_commit,
+            self.subtask_commit,
+            self.assignment_commit,
+            self.task_commit,
+            self.parent_agent_commit,
+        ]
+    }
 }
 
 pub fn bool_mask(bits: &[bool]) -> Scalar {
@@ -286,11 +329,71 @@ pub fn terminal_credential_commit_native(witness: &AuthScopeChainWitness) -> Sca
     result
 }
 
-pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> (Scalar, Scalar) {
-    (
-        root_authorization_commit_native(witness),
+pub fn terminal_index(witness: &AuthScopeChainWitness) -> usize {
+    (0..MAX_CREDENTIALS)
+        .rev()
+        .find(|i| witness.credentials[*i].active)
+        .expect("valid chain must have an active terminal credential")
+}
+
+pub fn terminal_agent_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    witness.credentials[terminal_index(witness)].subject_agent_commit
+}
+
+pub fn parent_agent_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    let terminal = terminal_index(witness);
+    assert!(terminal >= 1, "terminal credential must have a parent");
+    witness.credentials[terminal - 1].subject_agent_commit
+}
+
+pub fn subtask_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    let task = &witness.task;
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_SUBTASK),
+        Scalar::from(SCHEMA),
+        task.root_task_commit,
+        task.subtask_index,
+        task.op,
+        task.target,
+        task.resource_commit,
+        task.role_id,
+        task.arguments_commit,
+        task.requested_cost,
+    ])
+}
+
+pub fn assignment_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_ASSIGNMENT),
+        Scalar::from(SCHEMA),
+        subtask_commit_native(witness),
         terminal_credential_commit_native(witness),
-    )
+        terminal_agent_commit_native(witness),
+        witness.task.assignment_nonce,
+    ])
+}
+
+pub fn task_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_TASK),
+        Scalar::from(SCHEMA),
+        witness.task.root_task_commit,
+        subtask_commit_native(witness),
+        assignment_commit_native(witness),
+        witness.task.task_nonce,
+    ])
+}
+
+pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
+    PublicInputs {
+        root_authorization_commit: root_authorization_commit_native(witness),
+        terminal_credential_commitment: terminal_credential_commit_native(witness),
+        root_task_commit: witness.task.root_task_commit,
+        subtask_commit: subtask_commit_native(witness),
+        assignment_commit: assignment_commit_native(witness),
+        task_commit: task_commit_native(witness),
+        parent_agent_commit: parent_agent_commit_native(witness),
+    }
 }
 
 fn scope_for_depth(depth: usize, resource_ids: &[Scalar; MAX_RESOURCE_SET_CAPACITY]) -> Scope {
@@ -323,6 +426,23 @@ fn scope_for_depth(depth: usize, resource_ids: &[Scalar; MAX_RESOURCE_SET_CAPACI
     scope
 }
 
+fn default_task_for_depth(
+    resource_ids: &[Scalar; MAX_RESOURCE_SET_CAPACITY],
+) -> TaskAssignmentWitness {
+    TaskAssignmentWitness {
+        root_task_commit: hash_to_fr(p2_5_1_b3_groth16_spike::native::DOMAIN_ID, "root-task-001"),
+        subtask_index: Scalar::from(1u64),
+        op: Scalar::from(1u64),
+        target: Scalar::from(1u64),
+        resource_commit: resource_ids[0],
+        role_id: Scalar::from(0u64),
+        arguments_commit: hash_to_fr(p2_5_1_b3_groth16_spike::native::DOMAIN_ID, "arguments-001"),
+        requested_cost: Scalar::from(50u64),
+        assignment_nonce: nonce("assignment-nonce-001"),
+        task_nonce: nonce("task-nonce-001"),
+    }
+}
+
 pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
     assert!((1..=MAX_DEPTH).contains(&depth), "depth must be 1..=4");
     let resource_ids = [
@@ -335,6 +455,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         Scalar::from(0u64),
         Scalar::from(0u64),
     ];
+    let task = default_task_for_depth(&resource_ids);
 
     let mut credentials = Vec::with_capacity(MAX_CREDENTIALS);
     let issuer = issuer_commit("root-issuer");
@@ -372,6 +493,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         root_nonce: credentials[0].credential_nonce,
         credentials: credentials.clone(),
         delegations: vec![DelegationEdge::zero(); MAX_DEPTH],
+        task: task.clone(),
     });
 
     credentials[0].parent_credential_commit = root_commit;
@@ -406,6 +528,7 @@ pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
         root_nonce: credentials[0].credential_nonce,
         credentials,
         delegations,
+        task,
     }
 }
 
