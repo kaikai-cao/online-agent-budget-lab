@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>P2.5.1 Web-1A Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">W1A</span>
+      <div>
+        <h1>Web-1A Dashboard</h1>
+        <p>Agent / Delegation / Task 记录管理 · 本地 MVP</p>
+      </div>
+    </div>
+    <div class="auth">
+      <input id="token" type="password" autocomplete="off" placeholder="Bearer Token（仅内存）" aria-label="Bearer Token">
+      <button id="login" type="button">进入</button>
+      <button id="logout" type="button" class="ghost" disabled>退出</button>
+    </div>
+  </header>
+
+  <div id="status" class="status" role="status"></div>
+
+  <nav class="tabs" aria-label="主导航">
+    <button type="button" class="tab active" data-tab="overview">Overview</button>
+    <button type="button" class="tab" data-tab="agents" disabled>Agents</button>
+    <button type="button" class="tab" data-tab="delegations" disabled>Delegations</button>
+    <button type="button" class="tab" data-tab="tasks" disabled>Tasks</button>
+    <button type="button" class="tab" data-tab="audit" disabled>Audit</button>
+  </nav>
+
+  <main>
+    <section id="overview" class="panel active">
+      <h2>Overview</h2>
+      <div class="cards">
+        <article class="card"><span>Agents</span><strong id="count-agents">—</strong></article>
+        <article class="card"><span>Delegations</span><strong id="count-delegations">—</strong></article>
+        <article class="card"><span>Tasks</span><strong id="count-tasks">—</strong></article>
+        <article class="card"><span>Audit events</span><strong id="count-audit">—</strong></article>
+      </div>
+      <p class="note">本页显示全部来自后端 API 的真实持久化记录。三证明与 C.1 Trust Adapter 尚未接入，不显示任何密码学验证绿色状态。</p>
+    </section>
+
+    <section id="agents" class="panel">
+      <h2>Agents</h2>
+      <form id="agent-form" class="form-grid">
+        <label>名称<input name="name" required maxlength="512"></label>
+        <label>Owner ID（UUID）<input name="owner_id" required placeholder="00000000-0000-0000-0000-000000000000"></label>
+        <label>Public key ref<input name="public_key_ref" required maxlength="512"></label>
+        <label>Agent commitment（可选，hex）<input name="agent_commitment" placeholder="留空即可"></label>
+        <button type="submit">创建 Agent</button>
+      </form>
+      <table data-table="agents"><thead><tr><th>ID</th><th>Name</th><th>Owner</th><th>Status</th><th>Created</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section id="delegations" class="panel">
+      <h2>Delegations</h2>
+      <form id="delegation-form" class="form-grid">
+        <label>Parent agent<select name="parent_agent_id" required data-agent-select></select></label>
+        <label>Child agent<select name="child_agent_id" required data-agent-select></select></label>
+        <label>Credential ID（UUID）<input name="credential_id" required></label>
+        <label>Expiry（RFC 3339 UTC）<input name="expiry" required value="2030-01-01T00:00:00Z"></label>
+        <label>Path depth<input name="path_depth" type="number" min="0" value="0" required></label>
+        <label>Max depth<input name="max_depth" type="number" min="1" max="4" value="2" required></label>
+        <label>Policy version<input name="policy_version" type="number" min="1" value="1" required></label>
+        <label>Cost cap<input name="cost_cap" type="number" min="0" value="100" required></label>
+        <label class="wide">Scope（JSON）<textarea name="scope" rows="3" required>{"op":["read"],"target":["dataset"],"resource":["default"],"role":[]}</textarea></label>
+        <label class="wide">Parent credential commitment（可选，hex）<input name="parent_credential_commitment" placeholder="留空则生成未验证引用摘要"></label>
+        <button type="submit">创建 Delegation</button>
+      </form>
+      <table data-table="delegations"><thead><tr><th>ID</th><th>Parent → Child</th><th>Depth</th><th>Cost cap</th><th>Record created</th><th>Crypto verified</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section id="tasks" class="panel">
+      <h2>Tasks</h2>
+      <form id="task-form" class="form-grid">
+        <label>Parent task（可选）<select name="parent_task_id" data-task-select><option value="">— root task —</option></select></label>
+        <label>Subtask index（可选）<input name="subtask_index" type="number" min="0"></label>
+        <label>Assigned agent（可选）<select name="assigned_agent_id" data-agent-select><option value="">— unassigned —</option></select></label>
+        <label>Op<input name="op" required value="read"></label>
+        <label>Target<input name="target" required value="dataset"></label>
+        <label>Resource<input name="resource" required value="default"></label>
+        <label>Role（可选）<input name="role"></label>
+        <label>Requested cost<input name="requested_cost" type="number" min="0" value="1" required></label>
+        <label class="wide">Arguments digest（hex）<input name="arguments_digest" required value="aabbccdd"></label>
+        <button type="submit">创建 Task</button>
+      </form>
+      <table data-table="tasks"><thead><tr><th>ID</th><th>Op / Target</th><th>Status</th><th>Cost</th><th>Task commitment</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section id="audit" class="panel">
+      <h2>Audit</h2>
+      <table data-table="audit"><thead><tr><th>Timestamp</th><th>Actor</th><th>Operation</th><th>Entity</th><th>Result</th><th>Request ID</th></tr></thead><tbody></tbody></table>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+﻿# Web-1A — First Runnable Web MVP
+
+本目录是 `P2.5.1-C.2-A / Web-1A` 的独立 Web Gateway。它只实现 Agent、Delegation、Task 的记录创建与查询、基础审计和一个可操作的 Dashboard；不接入三证明验证、C.1 Trust Adapter、Allocation Ledger、Executor 或 Journal。
+
+## 启动（Windows PowerShell）
+
+```powershell
+# 必须在环境变量中提供 Bearer Token；不要写入源码、数据库或日志
+$env:WEB_GATEWAY_TOKEN = "<set-a-local-token>"
+python .\run_web.py --host 127.0.0.1 --port 8080
+```
+
+浏览器打开 `http://127.0.0.1:8080/`，在页面顶部输入同一个 Token。Token 只保存在页面脚本内存中，不写入 URL、localStorage、sessionStorage、Cookie 或数据库。
+
+可选环境变量：
+
+- `WEB_DB_PATH`：SQLite 数据库路径，默认 `web/data/gateway.sqlite3`。
+- `WEB_GATEWAY_ACTOR_ID`：审计 actor，默认 `local-web-operator`。
+- `WEB_ROOT_TASK_COMMITMENT`：root task pin 的十六进制值；缺省为服务端固定常量。
+
+服务默认且只允许绑定 loopback IP 字面量；非 loopback host 会在启动时被拒绝。旧 D9 Coordinator HTTP API 与 Journal 服务未被修改，也未被本服务代理。
+
+## API
+
+所有业务读写端点使用 Bearer Token；`/health` 和 Dashboard 静态资源不需要 Token。
+
+- `GET /health`：Web Gateway 存活检查。
+- `POST /agents`、`GET /agents`、`GET /agents/{id}`：Agent 创建、列表与按 ID 查询。
+- `POST /delegations`、`GET /delegations`、`GET /delegations/{id}`：Delegation 创建、列表与按 ID 查询。
+- `POST /tasks`、`GET /tasks`、`GET /tasks/{id}`：Task 创建、列表与按 ID 查询。
+- `GET /audit`：审计事件列表。
+- `POST /tasks/{id}/authorize`：固定返回 `501 NOT_IMPLEMENTED`。
+- `/proofs/*`、`/resources/*`、`/allocations/*`、`/executions/*`、`/journal*`、`/v1/*`：固定返回 `501 SERVICE_NOT_READY`；`/v1/*` 属于独立 D9 Coordinator 服务。
+
+列表端点 `GET /agents`、`GET /delegations`、`GET /tasks` 是 Web-1A 为 Dashboard 提供的附加读取端点，不改变 C.0 OpenAPI 中已有字段语义。`GET /agents/{id}` 同样是为满足 by-id 验收而添加的附加端点。
+
+所有写操作要求 `Idempotency-Key` 请求头；`X-Request-ID` 可选，缺省由服务端生成。错误响应包含稳定 `code` 与 `request_id`。同一 `Idempotency-Key` 与同一请求体重放返回首次创建结果；同一键不同请求体返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
+
+## Delegation 与 Task 的证明边界
+
+- Delegation 响应同时给出 `record_created: true` 与 `cryptographic_authorization_verified: false`。这表示只创建了 Web 记录，没有声称 R_auth 或任何 proof 已验证。
+- `parent_credential_commitment` 是响应必填字段。若创建请求未提供该字段，Web-1A 生成 `P2_5_1_WEB1A_UNVERIFIED_PARENT_CREDENTIAL_REF_V1` 域下的确定性引用摘要；它不是已验证的 Credential commitment。调用方也可以显式提供外部系统计算的值，但 Web-1A 不验签。
+- Task 的 `root_task_commitment`、`task_commitment`、`subtask_commitment`、`assignment_commitment` 是服务端记录级 SHA-256 摘要，用于记录闭合；它们不是 R_auth public input，也不是 Groth16 证明。
+- 所有写操作记录审计事件，字段包含 actor、request_id、timestamp、operation、entity_id、result；不记录 Token、请求体或敏感参数。
+
+## 持久化
+
+SQLite 开启外键和写事务，表包括 `agents`、`delegations`、`tasks`、`audit_events`、`idempotency_records`。默认数据库文件位于 `web/data/`，该目录已通过 `web/data/.gitignore` 排除，不应提交。
+
+## 测试
+
+```powershell
+python -m unittest tests.test_web_gateway -v
+python -m unittest discover -s tests -v
+python -m compileall -q src run_web.py web
+```
