@@ -293,3 +293,182 @@ impl RAuthB318DualProofVerifier {
         }
     }
 }
+
+// ---- P2.5.1-B.3.3.5.3 O2 + R_auth + B318 three-proof verification ---------
+
+/// Fail-closed errors for the three-proof verifier.
+///
+/// This type is intentionally independent from [`VerificationError`] (O2+B318)
+/// and [`RAuthB318VerificationError`] (R_auth+B318) so that failures in the
+/// combined path cannot be confused with failures in either two-proof path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreeProofVerificationError {
+    InvalidO2Proof,
+    InvalidRAuthProof,
+    InvalidB318Proof,
+
+    O2RequestCommitMismatch,
+    O2PolicyVersionMismatch,
+    O2OpDigestMismatch,
+
+    AllocationStateCommitMismatch,
+    RAuthB318RequestCommitMismatch,
+    EdgeBindingCommitMismatch,
+
+    UntrustedResourceEdgeRootCommitment,
+}
+
+impl fmt::Display for ThreeProofVerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidO2Proof => "O2 AC-1 Groth16 proof did not verify",
+            Self::InvalidRAuthProof => "R_auth Groth16 proof did not verify",
+            Self::InvalidB318Proof => "B3.1.8 Groth16 proof did not verify",
+            Self::O2RequestCommitMismatch => {
+                "O2.PI[1] does not equal R_auth.PI[7] (request_commit)"
+            }
+            Self::O2PolicyVersionMismatch => {
+                "O2.PI[2] does not equal R_auth.PI[8] (policy_version)"
+            }
+            Self::O2OpDigestMismatch => "O2.PI[3] does not equal R_auth.PI[9] (op_digest)",
+            Self::AllocationStateCommitMismatch => {
+                "R_auth.PI[10] does not equal B3.1.8.PI[0] (allocation_state_commit)"
+            }
+            Self::RAuthB318RequestCommitMismatch => {
+                "R_auth.PI[7] does not equal B3.1.8.PI[1] (o2_request_commit)"
+            }
+            Self::EdgeBindingCommitMismatch => {
+                "R_auth.PI[11] does not equal B3.1.8.PI[2] (o2_edge_binding_commit)"
+            }
+            Self::UntrustedResourceEdgeRootCommitment => {
+                "R_auth.PI[12] does not equal the trusted resource_edge_root_commit"
+            }
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for ThreeProofVerificationError {}
+
+/// Typed proof/input bundle for the three-proof verifier.
+///
+/// The bundle carries only proofs and typed public inputs; it never carries a
+/// verifying key.
+#[derive(Clone, Copy, Debug)]
+pub struct ThreeProofBundle<'a> {
+    pub o2_proof: &'a Proof<Bls12_381>,
+    pub o2_inputs: &'a O2PublicInputs,
+    pub r_auth_proof: &'a Proof<Bls12_381>,
+    pub r_auth_inputs: &'a RAuthPublicInputs,
+    pub b318_proof: &'a Proof<Bls12_381>,
+    pub b318_inputs: &'a B318PublicInputs,
+    pub trusted_resource_edge_root_commit: Fr,
+}
+
+/// Holds three independently prepared Groth16 verifying keys for O2 AC-1,
+/// R_auth and B3.1.8. No proof bundle-supplied VK is accepted, and VK slots
+/// are never interchanged.
+#[derive(Clone, Debug)]
+pub struct O2RAuthB318ThreeProofVerifier {
+    o2_pvk: PreparedVerifyingKey<Bls12_381>,
+    r_auth_pvk: PreparedVerifyingKey<Bls12_381>,
+    b318_pvk: PreparedVerifyingKey<Bls12_381>,
+}
+
+impl O2RAuthB318ThreeProofVerifier {
+    pub fn new(
+        o2_vk: &VerifyingKey<Bls12_381>,
+        r_auth_vk: &VerifyingKey<Bls12_381>,
+        b318_vk: &VerifyingKey<Bls12_381>,
+    ) -> Self {
+        Self {
+            o2_pvk: prepare_verifying_key(o2_vk),
+            r_auth_pvk: prepare_verifying_key(r_auth_vk),
+            b318_pvk: prepare_verifying_key(b318_vk),
+        }
+    }
+
+    /// Verify all three proofs under their own VKs, then enforce the frozen
+    /// cross-proof equalities in the documented order.
+    ///
+    /// `trusted_resource_edge_root_commit` is treated as an already trusted
+    /// external projection. This method only compares field values; it does
+    /// not verify publisher signatures, registry authenticity, epoch
+    /// freshness, ledger CAS, or rollback protection.
+    pub fn verify_three_proof(
+        &self,
+        bundle: &ThreeProofBundle<'_>,
+    ) -> Result<(), ThreeProofVerificationError> {
+        let o2_proof = bundle.o2_proof;
+        let o2_inputs = bundle.o2_inputs;
+        let r_auth_proof = bundle.r_auth_proof;
+        let r_auth_inputs = bundle.r_auth_inputs;
+        let b318_proof = bundle.b318_proof;
+        let b318_inputs = bundle.b318_inputs;
+        let trusted_resource_edge_root_commit = bundle.trusted_resource_edge_root_commit;
+
+        let o2_inputs_vec = o2_inputs.as_vec();
+        let r_auth_inputs_vec = r_auth_inputs.as_vec();
+        let b318_inputs_vec = b318_inputs.as_vec();
+        debug_assert_eq!(o2_inputs_vec.len(), O2_PUBLIC_INPUT_COUNT);
+        debug_assert_eq!(r_auth_inputs_vec.len(), R_AUTH_PUBLIC_INPUT_COUNT);
+        debug_assert_eq!(b318_inputs_vec.len(), B318_PUBLIC_INPUT_COUNT);
+
+        let o2_ok =
+            Groth16::<Bls12_381>::verify_with_processed_vk(&self.o2_pvk, &o2_inputs_vec, o2_proof)
+                .unwrap_or(false);
+        if !o2_ok {
+            return Err(ThreeProofVerificationError::InvalidO2Proof);
+        }
+
+        let r_auth_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.r_auth_pvk,
+            &r_auth_inputs_vec,
+            r_auth_proof,
+        )
+        .unwrap_or(false);
+        if !r_auth_ok {
+            return Err(ThreeProofVerificationError::InvalidRAuthProof);
+        }
+
+        let b318_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.b318_pvk,
+            &b318_inputs_vec,
+            b318_proof,
+        )
+        .unwrap_or(false);
+        if !b318_ok {
+            return Err(ThreeProofVerificationError::InvalidB318Proof);
+        }
+
+        if o2_inputs.request_commit != r_auth_inputs.o2_request_commit {
+            return Err(ThreeProofVerificationError::O2RequestCommitMismatch);
+        }
+        if o2_inputs.policy_version != r_auth_inputs.o2_policy_version {
+            return Err(ThreeProofVerificationError::O2PolicyVersionMismatch);
+        }
+        if o2_inputs.op_digest != r_auth_inputs.o2_op_digest {
+            return Err(ThreeProofVerificationError::O2OpDigestMismatch);
+        }
+
+        if r_auth_inputs.allocation_state_commit != b318_inputs.expected_allocation_state_commit {
+            return Err(ThreeProofVerificationError::AllocationStateCommitMismatch);
+        }
+        if r_auth_inputs.o2_request_commit != b318_inputs.expected_o2_request_commit {
+            return Err(ThreeProofVerificationError::RAuthB318RequestCommitMismatch);
+        }
+        if r_auth_inputs.o2_edge_binding_commit != b318_inputs.expected_o2_edge_binding_commit {
+            return Err(ThreeProofVerificationError::EdgeBindingCommitMismatch);
+        }
+
+        match check_resource_edge_root_commit(
+            r_auth_inputs.resource_edge_root_commit,
+            trusted_resource_edge_root_commit,
+        ) {
+            Ok(()) => Ok(()),
+            Err(ResourceEdgeRootCommitError::UntrustedRootCommitment) => {
+                Err(ThreeProofVerificationError::UntrustedResourceEdgeRootCommitment)
+            }
+        }
+    }
+}

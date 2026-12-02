@@ -1,16 +1,20 @@
+use agent_iam_zkp_ac1::ac1_public_inputs::Ac1PublicInputs;
+use agent_iam_zkp_ac1::ac1_witness::{valid_witness, Ac1Witness};
+use agent_iam_zkp_ac1_perf::opt_identity_direct;
 use ark_bls12_381::{Bls12_381, Fr};
 use ark_crypto_primitives::snark::{CircuitSpecificSetupSNARK, SNARK};
 use ark_groth16::{Groth16, Proof, VerifyingKey};
 use ark_std::rand::rngs::StdRng;
 use ark_std::rand::SeedableRng;
 use p2_5_1_b3_3_1_auth_scope_chain::native::{
-    public_inputs_native, refresh_request_bindings_native, valid_chain_with_depth,
-    AuthScopeChainWitness, PublicInputs, MAX_DEPTH,
+    public_inputs_native, refresh_request_bindings_native, request_ref_native,
+    valid_chain_with_depth, AuthScopeChainWitness, PublicInputs, MAX_DEPTH,
 };
 use p2_5_1_b3_3_1_auth_scope_chain::AuthScopeChainCircuit;
 use p2_5_1_b3_cross_proof_verifier::{
-    B318PublicInputs, RAuthB318DualProofVerifier, RAuthB318VerificationError,
-    R_AUTH_PUBLIC_INPUT_COUNT,
+    B318PublicInputs, O2PublicInputs, O2RAuthB318ThreeProofVerifier, RAuthB318DualProofVerifier,
+    RAuthB318VerificationError, ThreeProofBundle, ThreeProofVerificationError,
+    O2_PUBLIC_INPUT_COUNT, R_AUTH_PUBLIC_INPUT_COUNT,
 };
 use p2_5_1_b3_groth16_spike::circuit::O2RequestBoundMembershipCircuit;
 use p2_5_1_b3_groth16_spike::native::{
@@ -29,7 +33,17 @@ struct B318Artifact {
     inputs: B318PublicInputs,
 }
 
+struct O2Artifact {
+    proof: Proof<Bls12_381>,
+    inputs: O2PublicInputs,
+}
+
 struct Fixture {
+    o2_vk: VerifyingKey<Bls12_381>,
+    o2: O2Artifact,
+    o2_alt_request: O2Artifact,
+    o2_alt_op_digest: O2Artifact,
+
     r_auth_vk: VerifyingKey<Bls12_381>,
     r_auth_proof: Proof<Bls12_381>,
     r_auth_inputs: PublicInputs,
@@ -126,12 +140,124 @@ fn alternate_allocation_edge_set() -> EdgeSet {
     }
 }
 
+fn o2_public_inputs(public: &Ac1PublicInputs) -> O2PublicInputs {
+    O2PublicInputs::from_slice(&public.as_vec()).expect("O2 public input layout must be 5 fields")
+}
+
+fn r_auth_bound_o2_witness(r_auth: &AuthScopeChainWitness) -> Ac1Witness {
+    let mut o2_witness = valid_witness();
+    o2_witness.request_ref = request_ref_native(&r_auth.request);
+    o2_witness.rho_req = r_auth.request.rho_req;
+    o2_witness.op = r_auth.request.op;
+    o2_witness.target = r_auth.request.target;
+    o2_witness.anchor_tag = r_auth.request.anchor_tag;
+    // The AC-1 circuit equality-constrains authorized_op/target to concrete
+    // op/target. Keep them aligned with the R_auth-bound operation values.
+    o2_witness.authorized_op = o2_witness.op;
+    o2_witness.authorized_target = o2_witness.target;
+    o2_witness
+}
+
+fn prove_o2(
+    pk: &ark_groth16::ProvingKey<Bls12_381>,
+    vk: &VerifyingKey<Bls12_381>,
+    public: &Ac1PublicInputs,
+    witness: &Ac1Witness,
+    seed: u64,
+) -> O2Artifact {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let proof =
+        opt_identity_direct::prove(pk, public, witness, &mut rng).expect("O2 proof must succeed");
+    assert!(
+        opt_identity_direct::verify_raw(vk, &public.as_vec(), &proof),
+        "O2 fixture proof must verify under its own VK"
+    );
+    O2Artifact {
+        proof,
+        inputs: o2_public_inputs(public),
+    }
+}
+
 fn build_fixture() -> Fixture {
     // Fixed seeds are test-only reproducibility material, not production keys.
     let witness = r_auth_witness();
     let r_auth_pi = public_inputs_native(&witness);
     let r_auth_inputs_vec = r_auth_pi.as_vec();
     assert_eq!(r_auth_inputs_vec.len(), R_AUTH_PUBLIC_INPUT_COUNT);
+
+    // O2 AC-1 witness is derived from the R_auth witness, not from a separate
+    // hand-written set of equal public inputs.
+    let o2_witness = r_auth_bound_o2_witness(&witness);
+    let o2_public = opt_identity_direct::public_inputs_from_witness(&o2_witness);
+    let o2_inputs = o2_public_inputs(&o2_public);
+    let o2_inputs_vec = o2_public.as_vec();
+    assert_eq!(o2_inputs_vec.len(), O2_PUBLIC_INPUT_COUNT);
+    assert_eq!(o2_inputs.request_commit, r_auth_pi.o2_request_commit);
+    assert_eq!(o2_inputs.policy_version, r_auth_pi.o2_policy_version);
+    assert_eq!(o2_inputs.op_digest, r_auth_pi.o2_op_digest);
+
+    let mut o2_setup_rng = StdRng::seed_from_u64(0x4f32_5f73_6574_7031);
+    let o2_setup_start = Instant::now();
+    let o2_artifacts =
+        opt_identity_direct::setup(&mut o2_setup_rng).expect("O2 setup must succeed");
+    let o2_setup_ms = o2_setup_start.elapsed().as_millis();
+
+    let o2_prove_start = Instant::now();
+    let o2 = prove_o2(
+        &o2_artifacts.pk,
+        &o2_artifacts.vk,
+        &o2_public,
+        &o2_witness,
+        0x4f32_5f70_3031,
+    );
+    let o2_prove_ms = o2_prove_start.elapsed().as_millis();
+    let o2_verify_start = Instant::now();
+    assert!(
+        opt_identity_direct::verify_raw(&o2_artifacts.vk, &o2_inputs_vec, &o2.proof),
+        "main O2 fixture proof must verify under its own VK"
+    );
+    let o2_verify_ms = o2_verify_start.elapsed().as_millis();
+
+    // Valid O2 proof with a different request_commit. Changing request_ref
+    // also changes op_digest, but the verifier checks request_commit first.
+    let mut o2_request_alt_witness = o2_witness.clone();
+    o2_request_alt_witness.request_ref += Fr::from(1u64);
+    let o2_request_alt_public =
+        opt_identity_direct::public_inputs_from_witness(&o2_request_alt_witness);
+    let o2_alt_request = prove_o2(
+        &o2_artifacts.pk,
+        &o2_artifacts.vk,
+        &o2_request_alt_public,
+        &o2_request_alt_witness,
+        0x4f32_5f70_3032,
+    );
+    assert_ne!(
+        o2.inputs.request_commit,
+        o2_alt_request.inputs.request_commit
+    );
+
+    // Valid O2 proof with the same request_commit and policy_version but a
+    // different op_digest. anchor_tag is part of the AC-1 operation digest and
+    // is not part of the request_commit preimage.
+    let mut o2_op_alt_witness = o2_witness.clone();
+    o2_op_alt_witness.anchor_tag += Fr::from(1u64);
+    let o2_op_alt_public = opt_identity_direct::public_inputs_from_witness(&o2_op_alt_witness);
+    let o2_alt_op_digest = prove_o2(
+        &o2_artifacts.pk,
+        &o2_artifacts.vk,
+        &o2_op_alt_public,
+        &o2_op_alt_witness,
+        0x4f32_5f70_3033,
+    );
+    assert_eq!(
+        o2.inputs.request_commit,
+        o2_alt_op_digest.inputs.request_commit
+    );
+    assert_eq!(
+        o2.inputs.policy_version,
+        o2_alt_op_digest.inputs.policy_version
+    );
+    assert_ne!(o2.inputs.op_digest, o2_alt_op_digest.inputs.op_digest);
 
     let mut r_auth_setup_rng = StdRng::seed_from_u64(0x5231_5f33_3138_5f31);
     let r_auth_setup_start = Instant::now();
@@ -253,6 +379,7 @@ fn build_fixture() -> Fixture {
         alt_edge_binding.inputs.expected_o2_edge_binding_commit
     );
 
+    eprintln!("O2_SETUP_MS={o2_setup_ms} O2_PROVE_MS={o2_prove_ms} O2_VERIFY_MS={o2_verify_ms}");
     eprintln!(
         "R_AUTH_SETUP_MS={r_auth_setup_ms} R_AUTH_PROVE_MS={r_auth_prove_ms} R_AUTH_VERIFY_MS={r_auth_verify_ms}"
     );
@@ -262,6 +389,10 @@ fn build_fixture() -> Fixture {
 
     let trusted_resource_edge_root_commit = r_auth_pi.resource_edge_root_commit;
     Fixture {
+        o2_vk: o2_artifacts.vk,
+        o2,
+        o2_alt_request,
+        o2_alt_op_digest,
         r_auth_vk,
         r_auth_proof,
         r_auth_inputs: r_auth_pi,
@@ -282,6 +413,11 @@ fn fixture() -> &'static Fixture {
 fn verifier() -> RAuthB318DualProofVerifier {
     let f = fixture();
     RAuthB318DualProofVerifier::new(&f.r_auth_vk, &f.b318_vk)
+}
+
+fn three_verifier() -> O2RAuthB318ThreeProofVerifier {
+    let f = fixture();
+    O2RAuthB318ThreeProofVerifier::new(&f.o2_vk, &f.r_auth_vk, &f.b318_vk)
 }
 
 #[test]
@@ -451,5 +587,208 @@ fn wrong_b318_public_input_is_rejected() {
             f.trusted_resource_edge_root_commit,
         ),
         Err(RAuthB318VerificationError::InvalidB318Proof)
+    );
+}
+
+// ---- P2.5.1-B.3.3.5.3 three-proof integration -----------------------------
+
+#[test]
+fn three_valid_proofs_with_all_shared_anchors_are_accepted() {
+    let f = fixture();
+    assert_eq!(O2_PUBLIC_INPUT_COUNT, 5);
+    assert_eq!(R_AUTH_PUBLIC_INPUT_COUNT, 13);
+    assert_eq!(
+        f.o2.inputs.request_commit,
+        f.r_auth_inputs.o2_request_commit
+    );
+    assert_eq!(
+        f.o2.inputs.policy_version,
+        f.r_auth_inputs.o2_policy_version
+    );
+    assert_eq!(f.o2.inputs.op_digest, f.r_auth_inputs.o2_op_digest);
+    assert_eq!(
+        f.r_auth_inputs.allocation_state_commit,
+        f.b318.inputs.expected_allocation_state_commit
+    );
+    assert_eq!(
+        f.r_auth_inputs.o2_request_commit,
+        f.b318.inputs.expected_o2_request_commit
+    );
+    assert_eq!(
+        f.r_auth_inputs.o2_edge_binding_commit,
+        f.b318.inputs.expected_o2_edge_binding_commit
+    );
+
+    let start = Instant::now();
+    let bundle = ThreeProofBundle {
+        o2_proof: &f.o2.proof,
+        o2_inputs: &f.o2.inputs,
+        r_auth_proof: &f.r_auth_proof,
+        r_auth_inputs: &f.r_auth_inputs,
+        b318_proof: &f.b318.proof,
+        b318_inputs: &f.b318.inputs,
+        trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+    };
+    let result = three_verifier().verify_three_proof(&bundle);
+    let combined_verify_ms = start.elapsed().as_millis();
+    assert_eq!(result, Ok(()));
+    eprintln!("THREE_PROOF_COMBINED_VERIFY_MS={combined_verify_ms}");
+}
+
+#[test]
+fn invalid_o2_proof_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.b318.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidO2Proof)
+    );
+}
+
+#[test]
+fn three_proof_invalid_r_auth_proof_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.b318.proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidRAuthProof)
+    );
+}
+
+#[test]
+fn three_proof_invalid_b318_proof_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.r_auth_proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidB318Proof)
+    );
+}
+
+#[test]
+fn valid_o2_proof_but_request_mismatch_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2_alt_request.proof,
+            o2_inputs: &f.o2_alt_request.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::O2RequestCommitMismatch)
+    );
+}
+
+#[test]
+fn valid_o2_proof_but_op_digest_mismatch_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2_alt_op_digest.proof,
+            o2_inputs: &f.o2_alt_op_digest.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::O2OpDigestMismatch)
+    );
+}
+
+#[test]
+fn wrong_o2_policy_version_is_rejected() {
+    let f = fixture();
+    let mut wrong_inputs = f.o2.inputs;
+    wrong_inputs.policy_version = Fr::from(0u64);
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &wrong_inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidO2Proof)
+    );
+}
+
+#[test]
+fn swapped_o2_verifying_key_is_rejected() {
+    let f = fixture();
+    let swapped = O2RAuthB318ThreeProofVerifier::new(&f.r_auth_vk, &f.o2_vk, &f.b318_vk);
+    assert_eq!(
+        swapped.verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidO2Proof)
+    );
+}
+
+#[test]
+fn wrong_o2_public_input_is_rejected() {
+    let f = fixture();
+    let mut wrong_inputs = f.o2.inputs;
+    wrong_inputs.approval_tag += Fr::from(1u64);
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &wrong_inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::InvalidO2Proof)
+    );
+}
+
+#[test]
+fn untrusted_resource_root_is_rejected() {
+    let f = fixture();
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318.proof,
+            b318_inputs: &f.b318.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit + Fr::from(1u64),
+        }),
+        Err(ThreeProofVerificationError::UntrustedResourceEdgeRootCommitment)
     );
 }
