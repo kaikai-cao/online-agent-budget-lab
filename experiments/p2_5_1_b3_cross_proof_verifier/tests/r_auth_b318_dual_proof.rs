@@ -720,6 +720,75 @@ fn valid_o2_proof_but_op_digest_mismatch_is_rejected() {
     );
 }
 
+// P2.5.1-B.3.3.5.3-R1: R_auth -> B318 anchor mismatches through the three-proof path.
+
+#[test]
+fn three_proof_valid_proofs_but_allocation_state_mismatch_is_rejected() {
+    let f = fixture();
+    assert_ne!(
+        f.r_auth_inputs.allocation_state_commit,
+        f.b318_alt_allocation
+            .inputs
+            .expected_allocation_state_commit
+    );
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318_alt_allocation.proof,
+            b318_inputs: &f.b318_alt_allocation.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::AllocationStateCommitMismatch)
+    );
+}
+
+#[test]
+fn three_proof_valid_proofs_but_b318_request_commit_mismatch_is_rejected() {
+    let f = fixture();
+    assert_ne!(
+        f.r_auth_inputs.o2_request_commit,
+        f.b318_alt_request.inputs.expected_o2_request_commit
+    );
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318_alt_request.proof,
+            b318_inputs: &f.b318_alt_request.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::RAuthB318RequestCommitMismatch)
+    );
+}
+
+#[test]
+fn three_proof_valid_proofs_but_edge_binding_mismatch_is_rejected() {
+    let f = fixture();
+    assert_ne!(
+        f.r_auth_inputs.o2_edge_binding_commit,
+        f.b318_alt_edge_binding
+            .inputs
+            .expected_o2_edge_binding_commit
+    );
+    assert_eq!(
+        three_verifier().verify_three_proof(&ThreeProofBundle {
+            o2_proof: &f.o2.proof,
+            o2_inputs: &f.o2.inputs,
+            r_auth_proof: &f.r_auth_proof,
+            r_auth_inputs: &f.r_auth_inputs,
+            b318_proof: &f.b318_alt_edge_binding.proof,
+            b318_inputs: &f.b318_alt_edge_binding.inputs,
+            trusted_resource_edge_root_commit: f.trusted_resource_edge_root_commit,
+        }),
+        Err(ThreeProofVerificationError::EdgeBindingCommitMismatch)
+    );
+}
+
 #[test]
 fn wrong_o2_policy_version_is_rejected() {
     let f = fixture();
