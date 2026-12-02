@@ -9,6 +9,7 @@
 - `sensitive` 表示字段必须在服务端加密存储或只存引用/hash，并不得出现在普通 API 响应。
 - 可信 root commitment 只能由 C.1 Trust Adapter 在服务端产生。API 请求体不得携带 `trusted_resource_edge_root_commitment`；调用方只提交 `resource_edge_root_id` 引用；proof public input 也不得作为可信 root 来源。
 - `必填=条件` 字段必须满足本文对应实体小节列出的生命周期规则，OpenAPI 中以 `nullable: true` 加条件说明表达，不得解释为永久可选。
+- u64 数字字段在 API 边界统一用规范十进制字符串表达，匹配 `^(0|[1-9][0-9]*)$` 且长度不超过 20；范围为 `0..=18446744073709551615`。拒绝负数、前导零（数字 `0` 除外）、小数、科学计数法、非数字字符和溢出。服务端必须先解析为 `u64` 再进入底层 Fr/u64 规范化及签名消息构造。API 十进制字符串与底层签名字节编码是不同层次：不得把十进制字符串直接当作签名消息字节。
 
 ## 1. Agent
 
@@ -116,18 +117,18 @@
 | `id` | string(uuid) | 是 | 是 | — | AuthorizationRequest/Execution | 否 |
 | `authorization_request_id` | string(uuid) | 是 | 否 | — | AuthorizationRequest.id | 否 |
 | `resource_edge_root_id` | string(uuid) | 是 | 否 | — | 调用方提交的 RootRecord 引用 → ResourceEdgeRoot.id | 否；只是引用，不是 commitment |
-| `o2_proof` | string(base64) | 条件 | 否 | — | O2 proof | 否；公开证明对象 |
-| `r_auth_proof` | string(base64) | 条件 | 否 | — | R_auth proof | 否 |
-| `b318_proof` | string(base64) | 条件 | 否 | — | B318 proof | 否 |
-| `o2_public_inputs` | object | 条件 | 否 | — | 5 字段 typed PI | 否 |
-| `r_auth_public_inputs` | object | 条件 | 否 | — | 13 字段 typed PI | 否 |
-| `b318_public_inputs` | object | 条件 | 否 | — | 3 字段 typed PI | 否 |
+| `o2_proof` | string(base64) | 条件：`proof_status != PENDING` | 否 | — | O2 proof | 否；公开证明对象 |
+| `r_auth_proof` | string(base64) | 条件：`proof_status != PENDING` | 否 | — | R_auth proof | 否 |
+| `b318_proof` | string(base64) | 条件：`proof_status != PENDING` | 否 | — | B318 proof | 否 |
+| `o2_public_inputs` | object | 条件：`proof_status != PENDING` | 否 | — | 5 字段 typed PI | 否 |
+| `r_auth_public_inputs` | object | 条件：`proof_status != PENDING` | 否 | — | 13 字段 typed PI | 否 |
+| `b318_public_inputs` | object | 条件：`proof_status != PENDING` | 否 | — | 3 字段 typed PI | 否 |
 | `vk_set_id` | string | 是 | 否 | — | 服务端 pinned VK | 否；不接受 bundle 自带 VK |
-| `trusted_resource_edge_root_commitment` | string(hex) | 条件 | 否 | — | C.1 Adapter 校验成功后的服务端输出 | 否；仅服务端写入，调用方不得提交 |
+| `trusted_resource_edge_root_commitment` | string(hex) | 条件：仅 `root_status=MATCHED` | 否 | — | C.1 Adapter 完整验证成功后的服务端输出 | 否；仅服务端写入，调用方不得提交 |
 | `proof_status` | enum | 是 | 否 | `PENDING`, `VALID`, `INVALID` | Dashboard | 否 |
 | `anchor_status` | enum | 是 | 否 | `PENDING`, `VALID`, `INVALID` | Dashboard | 否 |
 | `root_status` | enum | 是 | 否 | `PENDING`, `MATCHED`, `UNTRUSTED` | Dashboard | 否 |
-| `failure_code` | string | 否 | 否 | — | `ThreeProofVerificationError` 映射 | 否 |
+| `failure_code` | string | 条件：存在失败阶段时必填 | 否 | — | `ThreeProofVerificationError` 映射 | 否 |
 | `created_at` | string(date-time) | 是 | 否 | — | — | 否 |
 
 **三层 root 工件必须区分，不得混为一谈：**
@@ -136,11 +137,25 @@
 2. `ResourceEdgeRoot`：Trusted Root Registry 保存的 RootRecord，含签名、publisher key id 与版本字段。
 3. `trusted_resource_edge_root_commitment`：C.1 Adapter 完整验证成功后由服务端写入的输出。禁止从 proof public input 反向复制 root 当可信值。
 
-**生命周期与条件必填规则**（沿用现有 `proof_status` / `anchor_status` / `root_status` 三个状态字段，不引入新枚举）：
+**生命周期与条件必填规则**（仅沿用现有 `proof_status` / `anchor_status` / `root_status` 三个状态字段，不增加任何额外生命周期状态名）：
 
-- `PENDING`（三个状态字段均为 `PENDING`）：三份 proof 与三组 public inputs 允许缺失或为空；`vk_set_id`、`resource_edge_root_id`、三个状态字段与 `created_at` 必须存在。
-- `SUBMITTED / VERIFYING`（任一状态字段离开 `PENDING`）：三份 proof、三组 public inputs、`vk_set_id`、`resource_edge_root_id` 必须齐全。
-- `VERIFIED / REJECTED`（出现 `VALID`/`INVALID`/`MATCHED`/`UNTRUSTED` 终值）：保存实际验证结果与对应状态；`root_status=MATCHED` 只在 C.1 七步全部成功后出现，`trusted_resource_edge_root_commitment` 此时必须存在；失败时记录 `failure_code`。
+1. 创建 ProofBundle 时，三个状态字段均为 `PENDING`；三份 proof 与三组 public inputs 可以尚未提交，`vk_set_id`、`resource_edge_root_id`、三个状态字段与 `created_at` 必须存在。
+2. `proof_status` 离开 `PENDING`（进入 `VALID` 或 `INVALID`）时，三份 proof、三组 public inputs 与 `vk_set_id` 引用必须齐全；`VALID` 仅表示三份 proof 各自验证通过，不表示锚点或可信 root 已通过。
+3. `anchor_status` 离开 `PENDING` 时，三证明所需的 anchor 输入及验证结果必须可追溯；`VALID` 仅表示对应 field equality 集合通过，不替代 proof 或 root 阶段。
+4. `root_status` 离开 `PENDING` 时，必须存在 `resource_edge_root_id`、Registry 记录引用与 C.1 Adapter 验证结果。`MATCHED` 只能由完整验证成功的 Adapter 构造的 `VerifiedRootRecord` 产生；`UNTRUSTED` 必须保留失败原因，且不得存在已验证的可信 commitment。
+5. 三个字段独立表达自己的验证阶段；任一个字段的 `VALID` 都不得等同于整个三证明协议成功。
+6. 整体成功复用 `VerificationResult.status` 的 `OverallVerificationStatus`：`ACCEPTED` 仅在 `proof_status=VALID`、`anchor_status=VALID`、`root_status=MATCHED` 同时成立时派生；其他组合保持非成功状态，不新增整体状态枚举。
+7. 失败时保留失败阶段与 `failure_code`，后续其他阶段成功不得用成功状态覆盖失败状态。
+
+**状态组合合理性检查：**
+
+| 组合 | 判定 | 说明 |
+| ---- | ---- | ---- |
+| `PENDING / PENDING / PENDING` | 未完成 | proof 与 public inputs 允许尚未提交；`trusted_resource_edge_root_commitment` 必须 absent。 |
+| `INVALID / PENDING / PENDING`（或 `INVALID` 后其他阶段已有独立结果） | 失败 | proof 材料齐全且失败阶段保留；整体状态不得为 `ACCEPTED`。 |
+| `VALID / INVALID / PENDING`（root 可已有独立结果） | 失败 | proof 成功不替代 anchor 结果；anchor 失败保留，整体状态不得为 `ACCEPTED`。 |
+| `VALID / VALID / UNTRUSTED` | 失败 | root 失败原因保留；`trusted_resource_edge_root_commitment` 必须 absent，整体状态不得为 `ACCEPTED`。 |
+| `VALID / VALID / MATCHED` | 成功 | 三个子状态全部达到成功终态；trusted commitment 必须存在且仅来自 `VerifiedRootRecord`；整体状态可为 `ACCEPTED`。 |
 
 ## 8. ResourceEdgeRoot
 
@@ -151,9 +166,9 @@
 | `schema` | integer | 是 | 否 | — | 签名字节 schema | 否 |
 | `resource_edge_root` | string(hex) | 是 | 否 | — | Merkle root | 否 |
 | `allocation_state_commitment` | string(hex) | 是 | 否 | — | RootRecord 字段 | 否 |
-| `mapping_version` | integer(int64) | 是 | 否 | — | RootRecord 字段 | 否 |
-| `map_epoch` | integer(int64) | 是 | 否 | — | freshness | 否 |
-| `ledger_state_version` | integer(int64) | 是 | 否 | — | CAS anchor | 否 |
+| `mapping_version` | string(u64-decimal) | 是 | 否 | — | RootRecord 字段 | 否 |
+| `map_epoch` | string(u64-decimal) | 是 | 否 | — | freshness | 否 |
+| `ledger_state_version` | string(u64-decimal) | 是 | 否 | — | CAS anchor | 否 |
 | `publisher_commitment` | string(hex) | 是 | 否 | — | Publisher identity | 否 |
 | `publisher_key_id` | string | 是 | 否 | — | Registry | 否 |
 | `signature` | string(base64) | 是 | 否 | — | Ed25519 | 否；只展示状态，不展示原始签名给普通用户 |
@@ -161,7 +176,22 @@
 | `status` | enum | 是 | 否 | `RECEIVED`, `SIGNATURE_VALID`, `FRESHNESS_VALID`, `TRUSTED`, `REJECTED` | Dashboard | 否 |
 | `published_at` | string(date-time) | 是 | 否 | — | — | 否 |
 
-`signature` 为永久必填且不得为 null：缺少签名或签名格式错误的记录在入口即拒绝，不持久化、不进入任何可信状态。`RECEIVED` 仅表示已接收格式良好的签名记录但尚未完成验证；只有 C.1 Adapter 验签、key registry、freshness 与 rollback 检查全部成功后，状态才能推进到 `SIGNATURE_VALID`、`FRESHNESS_VALID` 或 `TRUSTED`。不得以 nullable 签名字段暗示未签名记录可以通过可信验证。`domain` 与 `schema` 必须等于冻结常量，未知值拒绝；`mapping_version` / `map_epoch` / `ledger_state_version` 必须是规范化 u64（拒绝负数、溢出与非规范编码）。
+`signature` 为永久必填且不得为 null：缺少签名或签名格式错误的记录在入口即拒绝，不持久化、不进入任何可信状态。`RECEIVED` 仅表示已接收格式良好的签名记录但尚未完成验证；只有 C.1 Adapter 验签、key registry、freshness 与 rollback 检查全部成功后，状态才能推进到 `SIGNATURE_VALID`、`FRESHNESS_VALID` 或 `TRUSTED`。不得以 nullable 签名字段暗示未签名记录可以通过可信验证。`domain` 与 `schema` 必须等于冻结常量，未知值拒绝。
+
+`mapping_version` / `map_epoch` / `ledger_state_version` 的 API 表示为规范十进制字符串，范围 `0..=18446744073709551615`，匹配 `^(0|[1-9][0-9]*)$`，长度不超过 20。只接受规范十进制形式；拒绝负数、前导零（数字 `0` 除外）、小数、科学计数法、非数字字符和溢出。服务端必须先解析为 `u64`，再进入 `scalar_to_u64`、`resource_edge_root_record_signature_message` 与 RootCommit 的规范化流程；十进制字符串本身不是签名消息字节。既有签名字节口径为 `ASCII(domain) || 0x00 || schema_u32_le(4) || fr_le_bytes(32) || fr_le_bytes(32) || u64_le(8) || u64_le(8) || u64_le(8) || fr_le_bytes(32)`，源码位于 `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/host.rs`；若未来源码口径变更必须以源码为准并先报告差异。
+
+契约级边界向量：
+
+| 输入 | 预期 | 依据 |
+| ---- | ---- | ---- |
+| `0` | accept | 规范十进制，`0` 是唯一允许的前导零形式 |
+| `1` | accept | 规范十进制 |
+| `18446744073709551615` | accept | `u64::MAX`，20 位 |
+| `18446744073709551616` | reject | 溢出 `u64`，服务端解析失败 |
+| `-1` | reject | 负号，不匹配规范十进制 |
+| `01` | reject | 非规范前导零 |
+| `1.0` | reject | 小数 |
+| `1e3` | reject | 科学计数法 |
 
 ## 9. AllocationRecord
 
@@ -222,10 +252,13 @@
 - `AuthorizationRequest`、`ProofBundle`、`ResourceEdgeRoot` 对应 `/tasks/{id}/authorize`、`/proofs/verify`、`/resources/roots`。
 - `AllocationRecord`、`ExecutionReceipt`、`JournalEntry` 对应 `/allocations/{id}`、`/executions`、`/journal`。
 - `POST /proofs/verify` 的 `ProofVerifyRequest` 只接受 `resource_edge_root_id` 引用，不接受 `trusted_resource_edge_root_commitment`；服务端从 Trusted Root Registry 取记录并完成 C.1 检查后才可产生可信 root commitment。
+- `ProofBundle` 的 `proof_status` / `anchor_status` / `root_status` 与 OpenAPI 三个枚举逐项一致；`VerificationResult.status` 复用 `OverallVerificationStatus`，按第 7 节派生条件计算，不新增整体状态枚举。
+- `trusted_resource_edge_root_commitment` 仅在 `root_status=MATCHED` 时必填；`PENDING` 与 `UNTRUSTED` 时 absent，且永远不从 `R_auth.PI[12]` 或调用方 public inputs 反向赋值。
 - OpenAPI 的 `VerificationStatus` schema 使用 `ProofBundle` 与 `ResourceEdgeRoot` 的状态字段；不得引入未在本文定义的新绿色状态。
+- `ResourceEdgeRoot` 的三个 u64 字段在 OpenAPI、本文与研究报告中统一为 `string` + canonical decimal pattern + `maxLength: 20`。
 
 最终状态：
 
 ```text
-P2_5_1_C_0_R1 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_C_0_R2 = READY_FOR_INDEPENDENT_REVIEW
 ```

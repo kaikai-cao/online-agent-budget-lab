@@ -674,10 +674,20 @@ components:
         is the caller-supplied RootRecord reference; the ResourceEdgeRoot schema is
         the Registry-stored RootRecord; trusted_resource_edge_root_commitment is
         the server-side C.1 adapter output and is never taken from the request.
-        Conditional-required lifecycle: proof/public-input fields are optional only
-        while the proof_status/anchor_status/root_status are all PENDING; they are
-        required once verification starts; the trusted root commitment is required
-        once root_status is no longer PENDING. See DATA_MODEL.md section 7.
+        Lifecycle uses only proof_status (PENDING/VALID/INVALID), anchor_status
+        (PENDING/VALID/INVALID) and root_status (PENDING/MATCHED/UNTRUSTED); no
+        other lifecycle state value is defined. On creation all three fields are
+        PENDING and proof/public-input material may be absent. proof_status leaves
+        PENDING only when all three proofs, three public-input groups and vk_set_id
+        are present. anchor_status leaves PENDING only when the required three-proof
+        anchor inputs and verification results are traceable. root_status leaves
+        PENDING only when resource_edge_root_id, a Registry record reference and a
+        complete C.1 Adapter result exist. Each field reports its own stage; one
+        VALID never means the whole three-proof protocol succeeded. Overall success
+        is derived in VerificationResult.status only when proof_status=VALID,
+        anchor_status=VALID and root_status=MATCHED simultaneously. Failure retains
+        its stage and failure_code; a later successful stage must not overwrite it.
+        See DATA_MODEL.md section 7.
       required: [id, authorization_request_id, vk_set_id, resource_edge_root_id, proof_status, anchor_status, root_status, created_at]
       properties:
         id: { type: string, format: uuid }
@@ -685,36 +695,68 @@ components:
         o2_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
         r_auth_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
         b318_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
-        o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
-        r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
-        b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
+        o2_public_inputs:
+          description: 'Conditionally required: present when proof_status != PENDING.'
+          allOf:
+            - $ref: '#/components/schemas/O2PublicInputs'
+        r_auth_public_inputs:
+          description: 'Conditionally required: present when proof_status != PENDING.'
+          allOf:
+            - $ref: '#/components/schemas/RAuthPublicInputs'
+        b318_public_inputs:
+          description: 'Conditionally required: present when proof_status != PENDING.'
+          allOf:
+            - $ref: '#/components/schemas/B318PublicInputs'
         vk_set_id: { type: string, description: 'Server-pinned VK set reference.' }
         resource_edge_root_id: { type: string, format: uuid, description: 'RootRecord reference supplied by the caller.' }
-        trusted_resource_edge_root_commitment: { type: string, nullable: true, description: 'Server-side C.1 adapter output; conditionally required once root_status != PENDING. Never supplied by the caller.' }
+        trusted_resource_edge_root_commitment: { type: string, nullable: true, description: 'Server-side C.1 adapter output. Required if and only if root_status=MATCHED; absent for PENDING and UNTRUSTED, where no verified trusted commitment exists. Never supplied by the caller and never derived from R_auth.PI[12] or proof public inputs.' }
         proof_status: { $ref: '#/components/schemas/ProofStatus' }
         anchor_status: { $ref: '#/components/schemas/AnchorStatus' }
         root_status: { $ref: '#/components/schemas/RootMatchStatus' }
-        failure_code: { type: string, nullable: true }
+        failure_code: { type: string, nullable: true, description: 'Retained when any stage fails; must not be cleared by a later successful stage.' }
         created_at: { type: string, format: date-time }
     ProofStatus:
       type: string
+      description: >-
+        Proof-material stage. Starts at PENDING; VALID or INVALID is reached only
+        when all three proofs, all three public-input groups and the VK set reference
+        are present. No undeclared lifecycle value exists.
       enum: [PENDING, VALID, INVALID]
     AnchorStatus:
       type: string
+      description: >-
+        Cross-proof anchor stage. Starts at PENDING; VALID or INVALID is reached only
+        when the required anchor inputs and verification results are traceable. No
+        undeclared lifecycle value exists.
       enum: [PENDING, VALID, INVALID]
     RootMatchStatus:
       type: string
+      description: >-
+        Trusted-root stage. Starts at PENDING; MATCHED requires complete C.1 Adapter
+        success and a VerifiedRootRecord; UNTRUSTED retains a failure reason and must
+        not carry a verified trusted root commitment. No undeclared lifecycle value
+        exists.
       enum: [PENDING, MATCHED, UNTRUSTED]
     VerificationResult:
       type: object
       required: [proof_id, status, checks]
       properties:
         proof_id: { type: string, format: uuid }
-        status: { $ref: '#/components/schemas/OverallVerificationStatus' }
+        status:
+          description: >-
+            Derived from the three ProofBundle stage fields: ACCEPTED only when
+            proof_status=VALID, anchor_status=VALID and root_status=MATCHED;
+            REJECTED when any failure stage is retained; PENDING otherwise. This
+            status never overwrites an individual failure stage.
+          allOf:
+            - $ref: '#/components/schemas/OverallVerificationStatus'
         checks: { $ref: '#/components/schemas/VerificationStatus' }
         failure_code: { type: string, nullable: true }
     OverallVerificationStatus:
       type: string
+      description: >-
+        Response-level derived status. The only success condition is the conjunction
+        proof_status=VALID AND anchor_status=VALID AND root_status=MATCHED.
       enum: [PENDING, ACCEPTED, REJECTED]
     VerificationStatus:
       type: object
@@ -743,9 +785,33 @@ components:
         schema: { type: integer, description: 'Must equal the frozen schema constant; unknown schema is rejected.' }
         resource_edge_root: { type: string }
         allocation_state_commitment: { type: string }
-        mapping_version: { type: integer, format: int64, description: 'Canonical u64; non-u64, negative, overflow or non-canonical encoding is rejected.' }
-        map_epoch: { type: integer, format: int64, description: 'Canonical u64; freshness is checked by the C.1 adapter against trusted persisted state.' }
-        ledger_state_version: { type: integer, format: int64, description: 'Canonical u64; trusted upper bound checked by the C.1 adapter.' }
+        mapping_version:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          maxLength: 20
+          description: >-
+            Canonical unsigned 64-bit decimal integer in 0..=18446744073709551615.
+            Only canonical decimal form is accepted; negative, leading-zero (except
+            the value 0), fractional, scientific-notation, non-digit and overflow
+            values are rejected. The server parses this string to u64 before
+            Fr/u64 normalization and signature-message construction; the API string
+            is not the signature-message byte encoding.
+        map_epoch:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          maxLength: 20
+          description: >-
+            Canonical unsigned 64-bit decimal integer in 0..=18446744073709551615
+            under the same canonical-decimal rules as mapping_version. Freshness is
+            checked by the C.1 Adapter against trusted persisted state after parsing.
+        ledger_state_version:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+          maxLength: 20
+          description: >-
+            Canonical unsigned 64-bit decimal integer in 0..=18446744073709551615
+            under the same canonical-decimal rules as mapping_version. The trusted
+            upper bound is checked by the C.1 Adapter after parsing.
         publisher_commitment: { type: string }
         publisher_key_id: { type: string, description: 'Key id resolved against the trusted Publisher key registry, not from the record itself.' }
         signature: { type: string, nullable: false, description: 'Ed25519 signature over the canonical message; mandatory, never nullable.' }

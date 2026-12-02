@@ -1,6 +1,8 @@
 # P2.5.1-C.0 — End-to-End Relation Closure & Web System Contract Baseline
 
 > C.0-R1 修订：本文件在 `P2.5.1-C.0-R1` 中做契约信任边界修正（基线 `02b423caa6de481a9a01db85bd5998b99f1909c5`，分支 `p2-5-1-c-0-r1-web-contract-trust-fix`）。保留 C.0 全部源码审查结论，新增第 5.1 节 C.1 Trusted Root Adapter 实施约束与信任边界链路。本轮仍不修改任何电路、验证器或 Host bridge。
+>
+> C.0-R2 修订：本文件在 `P2.5.1-C.0-R2` 中只修复三处契约一致性问题（基线 `215ce1ccae5430158a880d7bc8de1affa43b0a3f`，分支 `p2-5-1-c-0-r2-contract-consistency`）：ResourceEdgeRoot 三个 u64 字段的 API 表示、ProofBundle 生命周期状态机、trusted root commitment 的条件必填。新增第 5.2 节；第 5.1 节 C.1 约束保持不变。本轮不修改任何电路、验证器、Host bridge、Cargo 文件或实现代码。
 
 ## 0. 基线、范围与证据口径
 
@@ -10,6 +12,8 @@
 - C.0 原始分支：`p2-5-1-c-0-e2e-relation-web-contract`
 - C.0-R1 基线：`02b423caa6de481a9a01db85bd5998b99f1909c5`
 - C.0-R1 分支：`p2-5-1-c-0-r1-web-contract-trust-fix`
+- C.0-R2 基线：`215ce1ccae5430158a880d7bc8de1affa43b0a3f`
+- C.0-R2 分支：`p2-5-1-c-0-r2-contract-consistency`
 - 本阶段只做源码级审查与契约设计，不修改任何 R1CS 电路、proof verifier、Host bridge、Cargo 文件或已冻结实验代码，也不实现 Web MVP。
 
 本文所有“已实现”判断均来自当前 worktree 中实际源码；研究设计文档只用于识别计划项，不能替代实现证据。凡仓库中没有对应类型、函数、状态转换或验证路径的关系，一律记为 `NOT IMPLEMENTED`。
@@ -252,6 +256,80 @@ R_auth.PI[12] == trusted_root_commitment
 
 三证明验证器仍只负责 proof 验证与字段相等比较，不替代 C.1 的签名与 freshness 验证。`POST /proofs/verify` 的 `ProofVerifyRequest` 只接受 `resource_edge_root_id` 引用，不再接受调用方指定的 `trusted_resource_edge_root_commitment`；proof public input 永远不是可信 root 的来源。C.1 完成后，也不得宣称 Allocation Ledger CAS、Executor 执行真实性或 Journal exactly-once 已得到密码学证明。
 
+### 5.2 C.0-R2 契约一致性修正
+
+本轮仅修改 `web/spec/openapi.yaml`、`web/spec/DATA_MODEL.md` 与本报告。以下是三处修正的统一口径；它们只定义目标 API 契约，不代表 Web MVP 已实现。
+
+#### 5.2.1 ResourceEdgeRoot 的 u64 API 表达
+
+`mapping_version`、`map_epoch`、`ledger_state_version` 在 OpenAPI、DATA_MODEL 与本报告统一为 `type: string`、`pattern: '^(0|[1-9][0-9]*)$'`、`maxLength: 20`。范围为 `0..=18446744073709551615`；只接受规范十进制形式，拒绝负数、前导零（数字 `0` 除外）、小数、科学计数法、非数字字符和溢出。服务端先解析为 `u64`，再进入底层 Fr/u64 规范化、签名消息构造与 RootCommit 重算；API 十进制字符串不是签名消息字节。
+
+源码核对结果（以当前 worktree 实际文件为准）：
+
+- `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/host.rs:16-18`：签名字节 domain 为 `P2_5_1_RESOURCE_EDGE_ROOT_RECORD_SIGNATURE_V1`，schema 为 `u32 = 1`。
+- `src/host.rs:143-154`：`scalar_to_u64` 要求 32 字节小端表示的高 24 字节全为零，再按低 8 字节 `u64::from_le_bytes` 解析；非 u64 输入以 `NonU64Field` 拒绝。
+- `src/host.rs:160-185`：签名字节为 `ASCII(domain) || 0x00 || schema_u32_le(4) || fr_le_bytes(32) || fr_le_bytes(32) || u64_le(8) || u64_le(8) || u64_le(8) || fr_le_bytes(32)`。
+- `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/native.rs:49-50`：RootCommit Poseidon 层 domain 为 `P2_5_1_RESOURCE_EDGE_ROOT_COMMIT_V1`，schema 为 `u64 = 1`；与签名字节层常量分离。
+
+未发现源码口径与上述约定冲突；若后续源码变更，以源码为准并先报告差异，不得静默改写契约。
+
+契约级边界向量：
+
+| 输入 | 预期 | 依据 |
+| ---- | ---- | ---- |
+| `0` | accept | 规范十进制，`0` 是唯一允许的前导零形式 |
+| `1` | accept | 规范十进制 |
+| `18446744073709551615` | accept | `u64::MAX`，20 位 |
+| `18446744073709551616` | reject | 溢出 `u64`，服务端解析失败 |
+| `-1` | reject | 负号，不匹配规范十进制 |
+| `01` | reject | 非规范前导零 |
+| `1.0` | reject | 小数 |
+| `1e3` | reject | 科学计数法 |
+
+这些是文档/契约级向量；本轮没有新增实现代码或测试文件。
+
+#### 5.2.2 ProofBundle 生命周期状态机
+
+当前仓库没有 Web 状态实现源码；三个状态枚举只存在于 `openapi.yaml` 与 `DATA_MODEL.md`。核对结果无差异，统一为：
+
+- `ProofStatus`: `PENDING / VALID / INVALID`
+- `AnchorStatus`: `PENDING / VALID / INVALID`
+- `RootMatchStatus`: `PENDING / MATCHED / UNTRUSTED`
+
+契约不定义任何额外生命周期状态名，三个字段按下列规则推进：
+
+1. 创建 ProofBundle 时，三个状态字段均为 `PENDING`；证明材料可以尚未提交。
+2. `proof_status` 离开 `PENDING` 时，三份 proof、三组 public inputs 与 `vk_set_id` 引用必须齐全。
+3. `anchor_status` 离开 `PENDING` 时，三证明 anchor 输入及验证结果必须可追溯。
+4. `root_status` 离开 `PENDING` 时，必须存在 `resource_edge_root_id`、Registry 记录引用与 Adapter 验证结果。
+5. 三个字段各自表达独立验证阶段；一个字段的 `VALID` 不等于整个三证明协议成功。
+6. 整体成功复用 `VerificationResult.status` 的 `OverallVerificationStatus`：`ACCEPTED` 仅在 `proof_status=VALID`、`anchor_status=VALID`、`root_status=MATCHED` 同时成立时派生；不新增整体状态枚举。
+7. 失败时保留失败阶段与 `failure_code`，后续成功阶段不得覆盖失败状态。
+
+状态组合合理性检查：
+
+| 组合 | 判定 | 说明 |
+| ---- | ---- | ---- |
+| `PENDING / PENDING / PENDING` | 未完成 | proof/public inputs 可缺；trusted root commitment absent。 |
+| `INVALID / PENDING / PENDING` | 失败 | proof 材料齐全；失败阶段保留；整体非成功。 |
+| `VALID / INVALID / PENDING` | 失败 | proof 成功不替代 anchor 结果；整体非成功。 |
+| `VALID / VALID / UNTRUSTED` | 失败 | root 失败原因保留；trusted root commitment absent；整体非成功。 |
+| `VALID / VALID / MATCHED` | 成功 | 三个子状态全部成功；trusted commitment 存在且仅来自 `VerifiedRootRecord`；整体可为 `ACCEPTED`。 |
+
+#### 5.2.3 trusted root commitment 条件必填
+
+| `root_status` | `trusted_resource_edge_root_commitment` | 其他约束 |
+| ---- | ---- | ---- |
+| `PENDING` | absent | 尚无 Adapter 成功输出。 |
+| `UNTRUSTED` | absent | 必须保留失败原因；不得要求已验证可信 commitment。 |
+| `MATCHED` | required | 值只能来自 `VerifiedRootRecord`；必须建立在 C.1 Adapter 完整验证成功之上。 |
+
+禁止从 `R_auth.PI[12]` 或调用方提交的 proof public inputs 反向赋值；`ProofVerifyRequest` 继续只接收 `resource_edge_root_id`，不接受任何调用方 trusted root commitment 字段。三层 root 工件（`resource_edge_root_id` 引用、Registry 中的 `ResourceEdgeRoot`、`VerifiedRootRecord` 输出）不得混同。
+
+#### 5.2.4 C.1 约束保持不变
+
+第 5.1 节全部 C.1 约束在 R2 中继续有效且未被削弱：签名 domain/schema 与 Poseidon commitment domain/schema 分离、RootRecord 自带 domain/schema 校验、Publisher key registry 来自可信配置、key rotation/revocation/validity policy、三个 u64 版本字段的 freshness、持久化 rollback protection、`VerifiedRootRecord` 仅由完整验证成功的 Adapter 构造。R2 不宣称 Ledger CAS、Executor、Journal 或跨系统原子性已获得密码学保证，也不进入 C.1 实现。
+
 ## 6. 技术限制与诚实边界
 
 - 本阶段没有运行任何 Groth16 setup/prove/verify，也没有虚构测试结果。
@@ -263,5 +341,5 @@ R_auth.PI[12] == trusted_root_commitment
 最终状态：
 
 ```text
-P2_5_1_C_0_R1 = READY_FOR_INDEPENDENT_REVIEW
+P2_5_1_C_0_R2 = READY_FOR_INDEPENDENT_REVIEW
 ```
