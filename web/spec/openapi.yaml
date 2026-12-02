@@ -687,7 +687,12 @@ components:
         is derived in VerificationResult.status only when proof_status=VALID,
         anchor_status=VALID and root_status=MATCHED simultaneously. Failure retains
         its stage and failure_code; a later successful stage must not overwrite it.
-        See DATA_MODEL.md section 7.
+        The three conditional groups below are machine-checked by the Schema:
+        proof-material presence, trusted-root commitment presence/absence and
+        failure_code presence on failure. Cross-stage state-machine consistency
+        (for example anchor_status progression and overall success derivation)
+        remains a server-side runtime validation requirement; the OpenAPI schema
+        alone does not guarantee the full state machine. See DATA_MODEL.md section 7.
       required: [id, authorization_request_id, vk_set_id, resource_edge_root_id, proof_status, anchor_status, root_status, created_at]
       properties:
         id: { type: string, format: uuid }
@@ -715,6 +720,10 @@ components:
         root_status: { $ref: '#/components/schemas/RootMatchStatus' }
         failure_code: { type: string, nullable: true, description: 'Retained when any stage fails; must not be cleared by a later successful stage.' }
         created_at: { type: string, format: date-time }
+      allOf:
+        - $ref: '#/components/schemas/ProofMaterialCondition'
+        - $ref: '#/components/schemas/TrustedRootCondition'
+        - $ref: '#/components/schemas/FailureCodeCondition'
     ProofStatus:
       type: string
       description: >-
@@ -737,6 +746,69 @@ components:
         not carry a verified trusted root commitment. No undeclared lifecycle value
         exists.
       enum: [PENDING, MATCHED, UNTRUSTED]
+    ProofMaterialCondition:
+      description: >-
+        Machine-checkable proof-material condition. PENDING permits absence of
+        proof material; VALID/INVALID require all three proofs and all three
+        public-input groups to be present and non-null.
+      oneOf:
+        - type: object
+          required: [proof_status]
+          properties:
+            proof_status: { type: string, enum: [PENDING] }
+        - type: object
+          required: [proof_status, o2_proof, r_auth_proof, b318_proof, o2_public_inputs, r_auth_public_inputs, b318_public_inputs, vk_set_id]
+          properties:
+            proof_status: { type: string, enum: [VALID, INVALID] }
+            o2_proof: { type: string, nullable: false }
+            r_auth_proof: { type: string, nullable: false }
+            b318_proof: { type: string, nullable: false }
+            o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
+            r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
+            b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
+            vk_set_id: { type: string, nullable: false }
+    TrustedRootCondition:
+      description: >-
+        Machine-checkable trusted-root condition. PENDING/UNTRUSTED forbid the
+        trusted commitment property entirely; MATCHED requires a non-empty,
+        non-null commitment.
+      oneOf:
+        - type: object
+          required: [root_status]
+          properties:
+            root_status: { type: string, enum: [PENDING, UNTRUSTED] }
+          not:
+            required: [trusted_resource_edge_root_commitment]
+        - type: object
+          required: [root_status, trusted_resource_edge_root_commitment]
+          properties:
+            root_status: { type: string, enum: [MATCHED] }
+            trusted_resource_edge_root_commitment: { type: string, nullable: false, minLength: 1 }
+    FailureCodeCondition:
+      description: >-
+        Machine-checkable failure-code condition. If any stage is in a failure
+        terminal (proof_status=INVALID, anchor_status=INVALID or
+        root_status=UNTRUSTED), a non-empty failure_code is required. Non-failure
+        states do not acquire success meaning from failure_code.
+      anyOf:
+        - not:
+            anyOf:
+              - type: object
+                required: [proof_status]
+                properties:
+                  proof_status: { type: string, enum: [INVALID] }
+              - type: object
+                required: [anchor_status]
+                properties:
+                  anchor_status: { type: string, enum: [INVALID] }
+              - type: object
+                required: [root_status]
+                properties:
+                  root_status: { type: string, enum: [UNTRUSTED] }
+        - type: object
+          required: [failure_code]
+          properties:
+            failure_code: { type: string, nullable: false, minLength: 1 }
     VerificationResult:
       type: object
       required: [proof_id, status, checks]
