@@ -105,9 +105,10 @@ fn membership_rejects_unselected_edge_with_illegal_status() {
     let mut edge_set = tv1_edge_set_two();
     // edge 0 is selected and stays legal. edge 1 is not selected, but it is
     // still committed by B.1 edge_set_commit and must satisfy Cmt-2 enum rules.
+    // Closed fields remain legal so this test isolates the illegal status.
     edge_set.edges[1].status = 7;
-    edge_set.edges[1].closed_present = true;
-    edge_set.edges[1].closed_version = edge_set.edges[1].version;
+    edge_set.edges[1].closed_present = false;
+    edge_set.edges[1].closed_version = 0;
 
     // The expected commitment is recomputed from the modified array, so this
     // negative case cannot be explained by a stale commitment.

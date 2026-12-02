@@ -1,0 +1,18 @@
+[package]
+name = "p2-5-1-b3-host-boundary"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+ark-bls12-381 = "0.5.0"
+ark-crypto-primitives = { version = "0.5.0", features = ["snark"] }
+ark-groth16 = "0.5.0"
+ark-relations = "0.5.0"
+ark-serialize = "0.5.0"
+ark-std = "0.5.0"
+agent-iam-zkp-ac1 = { path = "../agent_iam_zkp_ac1" }
+agent-iam-zkp-ac1-perf = { path = "../agent_iam_zkp_ac1_perf" }
+p2-5-1-b3-cross-proof-verifier = { path = "../p2_5_1_b3_cross_proof_verifier" }
+p2-5-1-b3-groth16-spike = { path = "../p2_5_1_b3_groth16_spike" }
