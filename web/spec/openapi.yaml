@@ -1,0 +1,810 @@
+openapi: 3.0.3
+info:
+  title: P2.5.1 Web MVP Contract
+  version: 0.1.0
+  description: |
+    Initial MVP contract for the P2.5.1 end-to-end relation closure system.
+    These endpoints are a target contract, not an implementation claim.
+    Existing D9 loopback Coordinator endpoints under /v1 are preserved.
+servers:
+  - url: http://localhost:8080
+    description: Local development gateway
+tags:
+  - name: agents
+  - name: delegations
+  - name: tasks
+  - name: proofs
+  - name: resources
+  - name: allocations
+  - name: executions
+  - name: journal
+  - name: existing-d9
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [existing-d9]
+      summary: Existing D9 Coordinator health endpoint
+      security: []
+      responses:
+        '200':
+          description: Coordinator is reachable
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/leases/register:
+    post:
+      tags: [existing-d9]
+      summary: Existing D9 lease registration endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Lease registered
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /v1/leases/revoke:
+    post:
+      tags: [existing-d9]
+      summary: Existing D9 lease revocation endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Lease revoked
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /v1/leases/lookup:
+    post:
+      tags: [existing-d9]
+      summary: Existing D9 lease lookup endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Lease record
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/budget/consume:
+    post:
+      tags: [existing-d9]
+      summary: Existing D9 budget consume endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Budget consumed
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/budget/lookup:
+    post:
+      tags: [existing-d9]
+      summary: Existing D9 budget lookup endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Operation record
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /agents:
+    post:
+      tags: [agents]
+      operationId: createAgent
+      summary: Create an agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentCreate' }
+      responses:
+        '201':
+          description: Agent created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Agent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      tags: [agents]
+      operationId: listAgents
+      summary: List agents
+      responses:
+        '200':
+          description: Agent list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Agent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /delegations:
+    post:
+      tags: [delegations]
+      operationId: createDelegation
+      summary: Create a delegation edge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DelegationCreate' }
+      responses:
+        '201':
+          description: Delegation created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delegation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /delegations/{id}:
+    get:
+      tags: [delegations]
+      operationId: getDelegation
+      summary: Get a delegation by id
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Delegation record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delegation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /tasks:
+    post:
+      tags: [tasks]
+      operationId: createTask
+      summary: Create a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskCreate' }
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /tasks/{id}:
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: Get a task by id
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Task record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /tasks/{id}/authorize:
+    post:
+      tags: [tasks]
+      operationId: authorizeTask
+      summary: Normalize and authorize a task request
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthorizationRequestCreate' }
+      responses:
+        '202':
+          description: Authorization accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /proofs/verify:
+    post:
+      tags: [proofs]
+      operationId: verifyProofBundle
+      summary: Verify O2, R_auth and B318 proofs plus cross-proof anchors
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProofVerifyRequest' }
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /proofs/{id}:
+    get:
+      tags: [proofs]
+      operationId: getProofBundle
+      summary: Get a submitted proof bundle and verification status
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Proof bundle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProofBundle' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /resources/roots:
+    get:
+      tags: [resources]
+      operationId: listResourceRoots
+      summary: List known ResourceEdgeRoot records
+      responses:
+        '200':
+          description: Root records
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ResourceEdgeRoot' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /allocations/{id}:
+    get:
+      tags: [allocations]
+      operationId: getAllocation
+      summary: Get an allocation record
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Allocation record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AllocationRecord' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /executions:
+    post:
+      tags: [executions]
+      operationId: createExecution
+      summary: Authorize and dispatch an execution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExecutionCreate' }
+      responses:
+        '202':
+          description: Execution dispatched
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecutionReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /executions/{id}:
+    get:
+      tags: [executions]
+      operationId: getExecution
+      summary: Get execution receipt by id
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Execution receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecutionReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /journal:
+    get:
+      tags: [journal]
+      operationId: listJournal
+      summary: List journal entries
+      parameters:
+        - name: operation_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: phase
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/JournalPhase' }
+      responses:
+        '200':
+          description: Journal entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JournalEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /journal/{id}:
+    get:
+      tags: [journal]
+      operationId: getJournalEntry
+      summary: Get a journal entry by id
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Journal entry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Authenticated but not authorized
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: State conflict or duplicate id
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unprocessable:
+      description: Proof or anchor verification failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Internal error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        stage: { type: string, nullable: true }
+        request_id: { type: string, format: uuid, nullable: true }
+    Scope:
+      type: object
+      required: [op, target, resource]
+      properties:
+        op: { type: array, items: { type: string } }
+        target: { type: array, items: { type: string } }
+        resource: { type: array, items: { type: string } }
+        role: { type: array, items: { type: string }, nullable: true }
+    AgentCreate:
+      type: object
+      required: [name, owner_id, public_key_ref]
+      properties:
+        name: { type: string }
+        owner_id: { type: string, format: uuid }
+        public_key_ref: { type: string }
+    Agent:
+      type: object
+      required: [id, name, owner_id, public_key_ref, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        owner_id: { type: string, format: uuid }
+        public_key_ref: { type: string }
+        agent_commitment: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/AgentStatus' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AgentStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED, REVOKED]
+    Credential:
+      type: object
+      required: [id, subject_agent_id, issuer_key_id, issuer_commitment, credential_commitment, credential_nonce, status]
+      properties:
+        id: { type: string, format: uuid }
+        subject_agent_id: { type: string, format: uuid }
+        issuer_key_id: { type: string }
+        issuer_commitment: { type: string }
+        parent_credential_commitment: { type: string, nullable: true }
+        credential_commitment: { type: string }
+        credential_nonce: { type: string }
+        status: { $ref: '#/components/schemas/CredentialStatus' }
+        revocation_ref: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    CredentialStatus:
+      type: string
+      enum: [ISSUED, ACTIVE, SUSPENDED, REVOKED, EXPIRED]
+    Assignment:
+      type: object
+      required: [id, task_id, child_credential_id, execution_agent_id, execution_nonce, assignment_commitment, status]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        child_credential_id: { type: string, format: uuid }
+        execution_agent_id: { type: string, format: uuid }
+        execution_nonce: { type: string }
+        assignment_commitment: { type: string }
+        status: { $ref: '#/components/schemas/AssignmentStatus' }
+    AssignmentStatus:
+      type: string
+      enum: [PENDING, ACTIVE, COMPLETED, CANCELLED]
+    DelegationCreate:
+      type: object
+      required: [parent_agent_id, child_agent_id, credential_id, scope, path_depth, max_depth, expiry, policy_version, cost_cap]
+      properties:
+        parent_agent_id: { type: string, format: uuid }
+        child_agent_id: { type: string, format: uuid }
+        credential_id: { type: string, format: uuid }
+        scope: { $ref: '#/components/schemas/Scope' }
+        path_depth: { type: integer, minimum: 0 }
+        max_depth: { type: integer, minimum: 1, maximum: 4 }
+        expiry: { type: string, format: date-time }
+        policy_version: { type: integer, minimum: 1 }
+        cost_cap: { type: integer, format: int64, minimum: 0 }
+    Delegation:
+      type: object
+      required: [id, parent_agent_id, child_agent_id, credential_id, path_depth, remaining_depth, max_depth, expiry, policy_version, cost_cap, status]
+      properties:
+        id: { type: string, format: uuid }
+        parent_agent_id: { type: string, format: uuid }
+        child_agent_id: { type: string, format: uuid }
+        credential_id: { type: string, format: uuid }
+        parent_credential_commitment: { type: string, nullable: true }
+        path_depth: { type: integer }
+        remaining_depth: { type: integer }
+        max_depth: { type: integer }
+        expiry: { type: string, format: date-time }
+        policy_version: { type: integer }
+        cost_cap: { type: integer, format: int64 }
+        scope: { $ref: '#/components/schemas/Scope' }
+        status: { $ref: '#/components/schemas/DelegationStatus' }
+        created_at: { type: string, format: date-time }
+    DelegationStatus:
+      type: string
+      enum: [DRAFT, ACTIVE, EXPIRED, REVOKED]
+    TaskCreate:
+      type: object
+      required: [parent_task_id, op, target, resource, requested_cost, arguments_digest]
+      properties:
+        parent_task_id: { type: string, format: uuid, nullable: true }
+        subtask_index: { type: integer, nullable: true }
+        op: { type: string }
+        target: { type: string }
+        resource: { type: string }
+        role: { type: string, nullable: true }
+        requested_cost: { type: integer, format: int64, minimum: 0 }
+        arguments_digest: { type: string }
+        assigned_agent_id: { type: string, format: uuid, nullable: true }
+    Task:
+      type: object
+      required: [id, root_task_commitment, task_commitment, requested_cost, arguments_digest, status]
+      properties:
+        id: { type: string, format: uuid }
+        parent_task_id: { type: string, format: uuid, nullable: true }
+        subtask_index: { type: integer, nullable: true }
+        root_task_commitment: { type: string }
+        subtask_commitment: { type: string, nullable: true }
+        assignment_commitment: { type: string, nullable: true }
+        task_commitment: { type: string }
+        assigned_agent_id: { type: string, format: uuid, nullable: true }
+        op: { type: string }
+        target: { type: string }
+        resource: { type: string }
+        role: { type: string, nullable: true }
+        requested_cost: { type: integer, format: int64 }
+        arguments_digest: { type: string }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        created_at: { type: string, format: date-time }
+    TaskStatus:
+      type: string
+      enum: [DRAFT, ASSIGNED, AUTHORIZATION_PENDING, AUTHORIZED, FAILED]
+    AuthorizationRequestCreate:
+      type: object
+      required: [credential_id, assignment_id, selected_edge_id, anchor_tag, requested_cost]
+      properties:
+        credential_id: { type: string, format: uuid }
+        assignment_id: { type: string, format: uuid }
+        selected_edge_id: { type: string }
+        anchor_tag: { type: string }
+        requested_cost: { type: integer, format: int64, minimum: 0 }
+    AuthorizationRequest:
+      type: object
+      required: [id, task_id, assignment_id, credential_id, request_commitment, policy_version, op_digest, allocation_state_commitment, edge_binding_commitment, status]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        assignment_id: { type: string, format: uuid }
+        credential_id: { type: string, format: uuid }
+        request_commitment: { type: string }
+        policy_version: { type: integer }
+        op_digest: { type: string }
+        allocation_state_commitment: { type: string }
+        edge_binding_commitment: { type: string }
+        selected_edge_id: { type: string }
+        anchor_tag: { type: string }
+        requested_cost: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/AuthorizationStatus' }
+        created_at: { type: string, format: date-time }
+    AuthorizationStatus:
+      type: string
+      enum: [DRAFT, NORMALIZED, AUTHORIZATION_PENDING, AUTHORIZED, REJECTED]
+    O2PublicInputs:
+      type: object
+      required: [approval_tag, request_commit, policy_version, op_digest, nullifier]
+      properties:
+        approval_tag: { type: string }
+        request_commit: { type: string }
+        policy_version: { type: integer }
+        op_digest: { type: string }
+        nullifier: { type: string }
+    RAuthPublicInputs:
+      type: object
+      required: [root_authorization_commit, terminal_credential_commitment, root_task_commit, subtask_commit, assignment_commit, task_commit, parent_agent_commit, o2_request_commit, o2_policy_version, o2_op_digest, allocation_state_commit, o2_edge_binding_commit, resource_edge_root_commit]
+      properties:
+        root_authorization_commit: { type: string }
+        terminal_credential_commitment: { type: string }
+        root_task_commit: { type: string }
+        subtask_commit: { type: string }
+        assignment_commit: { type: string }
+        task_commit: { type: string }
+        parent_agent_commit: { type: string }
+        o2_request_commit: { type: string }
+        o2_policy_version: { type: integer }
+        o2_op_digest: { type: string }
+        allocation_state_commit: { type: string }
+        o2_edge_binding_commit: { type: string }
+        resource_edge_root_commit: { type: string }
+    B318PublicInputs:
+      type: object
+      required: [expected_allocation_state_commit, expected_o2_request_commit, expected_o2_edge_binding_commit]
+      properties:
+        expected_allocation_state_commit: { type: string }
+        expected_o2_request_commit: { type: string }
+        expected_o2_edge_binding_commit: { type: string }
+    ProofVerifyRequest:
+      type: object
+      required: [authorization_request_id, o2_proof, r_auth_proof, b318_proof, o2_public_inputs, r_auth_public_inputs, b318_public_inputs, vk_set_id, trusted_resource_edge_root_commitment]
+      properties:
+        authorization_request_id: { type: string, format: uuid }
+        o2_proof: { type: string }
+        r_auth_proof: { type: string }
+        b318_proof: { type: string }
+        o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
+        r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
+        b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
+        vk_set_id: { type: string }
+        trusted_resource_edge_root_commitment: { type: string }
+    ProofBundle:
+      type: object
+      required: [id, authorization_request_id, vk_set_id, trusted_resource_edge_root_commitment, proof_status, anchor_status, root_status]
+      properties:
+        id: { type: string, format: uuid }
+        authorization_request_id: { type: string, format: uuid }
+        o2_proof: { type: string }
+        r_auth_proof: { type: string }
+        b318_proof: { type: string }
+        o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
+        r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
+        b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
+        vk_set_id: { type: string }
+        trusted_resource_edge_root_commitment: { type: string }
+        proof_status: { $ref: '#/components/schemas/ProofStatus' }
+        anchor_status: { $ref: '#/components/schemas/AnchorStatus' }
+        root_status: { $ref: '#/components/schemas/RootMatchStatus' }
+        failure_code: { type: string, nullable: true }
+    ProofStatus:
+      type: string
+      enum: [PENDING, VALID, INVALID]
+    AnchorStatus:
+      type: string
+      enum: [PENDING, VALID, INVALID]
+    RootMatchStatus:
+      type: string
+      enum: [PENDING, MATCHED, UNTRUSTED]
+    VerificationResult:
+      type: object
+      required: [proof_id, status, checks]
+      properties:
+        proof_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/OverallVerificationStatus' }
+        checks: { $ref: '#/components/schemas/VerificationStatus' }
+        failure_code: { type: string, nullable: true }
+    OverallVerificationStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, REJECTED]
+    VerificationStatus:
+      type: object
+      required: [proof_valid, cross_proof_anchors_valid, trusted_root_matched, ledger_state_fresh, allocation_cas_committed, executor_authorized, journal_intent_recorded, journal_result_recorded]
+      properties:
+        proof_valid: { type: boolean }
+        cross_proof_anchors_valid: { type: boolean }
+        trusted_root_matched: { type: boolean }
+        ledger_state_fresh: { type: boolean }
+        allocation_cas_committed: { type: boolean }
+        executor_authorized: { type: boolean }
+        journal_intent_recorded: { type: boolean }
+        journal_result_recorded: { type: boolean }
+    ResourceEdgeRoot:
+      type: object
+      required: [id, domain, schema, resource_edge_root, allocation_state_commitment, mapping_version, map_epoch, ledger_state_version, publisher_commitment, publisher_key_id, root_commitment, status, published_at]
+      properties:
+        id: { type: string, format: uuid }
+        domain: { type: string }
+        schema: { type: integer }
+        resource_edge_root: { type: string }
+        allocation_state_commitment: { type: string }
+        mapping_version: { type: integer, format: int64 }
+        map_epoch: { type: integer, format: int64 }
+        ledger_state_version: { type: integer, format: int64 }
+        publisher_commitment: { type: string }
+        publisher_key_id: { type: string }
+        signature: { type: string, nullable: true }
+        root_commitment: { type: string }
+        status: { $ref: '#/components/schemas/RootStatus' }
+        published_at: { type: string, format: date-time }
+    RootStatus:
+      type: string
+      enum: [RECEIVED, SIGNATURE_VALID, FRESHNESS_VALID, TRUSTED, REJECTED]
+    AllocationRecord:
+      type: object
+      required: [id, allocation_state_commitment, owner_agent_id, resource_root_id, version, reserved, committed, released, status]
+      properties:
+        id: { type: string, format: uuid }
+        allocation_state_commitment: { type: string }
+        parent_allocation_id: { type: string, format: uuid, nullable: true }
+        owner_agent_id: { type: string, format: uuid }
+        resource_root_id: { type: string, format: uuid }
+        version: { type: integer, format: int64 }
+        reserved: { type: integer, format: int64 }
+        committed: { type: integer, format: int64 }
+        released: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/AllocationStatus' }
+        cas_history_id: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time }
+    AllocationStatus:
+      type: string
+      enum: [PENDING, RESERVED, COMMITTED, RELEASED, RECLAIMED]
+    ExecutionCreate:
+      type: object
+      required: [authorization_request_id, proof_id, allocation_id, operation_id, tool_name, tool_schema_hash, arguments_digest]
+      properties:
+        authorization_request_id: { type: string, format: uuid }
+        proof_id: { type: string, format: uuid }
+        allocation_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        tool_name: { type: string }
+        tool_schema_hash: { type: string }
+        arguments_digest: { type: string }
+    ExecutionReceipt:
+      type: object
+      required: [id, execution_id, operation_id, executor_id, tool_name, tool_schema_hash, arguments_digest, authorization_digest, binding_digest, result_digest, receipt_status, signature_status]
+      properties:
+        id: { type: string, format: uuid }
+        execution_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        executor_id: { type: string }
+        tool_name: { type: string }
+        tool_schema_hash: { type: string }
+        arguments_digest: { type: string }
+        authorization_digest: { type: string }
+        binding_digest: { type: string }
+        result_digest: { type: string }
+        receipt_status: { $ref: '#/components/schemas/ReceiptStatus' }
+        signature_status: { $ref: '#/components/schemas/SignatureStatus' }
+        created_at: { type: string, format: date-time }
+    ReceiptStatus:
+      type: string
+      enum: [SUCCEEDED, FAILED]
+    SignatureStatus:
+      type: string
+      enum: [PENDING, VALID, INVALID]
+    JournalPhase:
+      type: string
+      enum: [INTENT, RESULT]
+    JournalEntry:
+      type: object
+      required: [id, seq, prev_digest, entry_digest, operation_id, phase, payload_digest, executor_id, binding_digest, signature_status, integrity_status]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer, format: int64 }
+        prev_digest: { type: string }
+        entry_digest: { type: string }
+        operation_id: { type: string, format: uuid }
+        phase: { $ref: '#/components/schemas/JournalPhase' }
+        payload_digest: { type: string }
+        executor_id: { type: string }
+        binding_digest: { type: string }
+        receipt_digest: { type: string, nullable: true }
+        signature_status: { $ref: '#/components/schemas/SignatureStatus' }
+        integrity_status: { $ref: '#/components/schemas/IntegrityStatus' }
+        created_at: { type: string, format: date-time }
+    IntegrityStatus:
+      type: string
+      enum: [PENDING, OK, FAILED]
