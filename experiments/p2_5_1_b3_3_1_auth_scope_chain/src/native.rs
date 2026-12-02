@@ -1,0 +1,418 @@
+//! Native reference encoding for `R_auth_core_v1`.
+//!
+//! This module mirrors the exact field order used by the R1CS gadget in
+//! `circuit.rs`. It is used only to derive public commitments and to test
+//! native/gadget conformance; it is not a proof system.
+
+pub use p2_5_1_b3_groth16_spike::native::Scalar;
+use p2_5_1_b3_groth16_spike::native::{domain_fr, hash_to_fr, poseidon_hash_native};
+
+pub const SCHEMA: u64 = 1;
+pub const MAX_DEPTH: usize = 4;
+pub const MAX_CREDENTIALS: usize = MAX_DEPTH + 1;
+pub const MAX_RESOURCE_SET_CAPACITY: usize = 8;
+pub const OP_UNIVERSE: usize = 2;
+pub const TARGET_UNIVERSE: usize = 3;
+pub const ROLE_UNIVERSE: usize = 2;
+
+pub const ROLE_ANALYZE_BIT: usize = 0;
+pub const ROLE_EXECUTE_BIT: usize = 1;
+
+pub const DOMAIN_ROOT_AUTHORIZATION_COMMIT: &str = "P2_5_1_ROOT_AUTHORIZATION_COMMIT_V1";
+pub const DOMAIN_AGENT_CREDENTIAL: &str = "P2_5_1_AGENT_CREDENTIAL_V1";
+pub const DOMAIN_DELEGATION_STATE: &str = "P2_5_1_DELEGATION_STATE_V1";
+pub const DOMAIN_SCOPE: &str = "P2_5_1_SCOPE_V1";
+pub const DOMAIN_OP_SET: &str = "P2_5_1_OP_SET_V1";
+pub const DOMAIN_TARGET_SET: &str = "P2_5_1_TARGET_SET_V1";
+pub const DOMAIN_ROLE_SET: &str = "P2_5_1_ROLE_SET_V1";
+pub const DOMAIN_SET_INIT: &str = "P2_5_1_SET_INIT_V1";
+pub const DOMAIN_SET_STEP: &str = "P2_5_1_SET_STEP_V1";
+pub const DOMAIN_SET_FINAL: &str = "P2_5_1_SET_FINAL_V1";
+
+const DOMAIN_AGENT_COMMIT: &str = "P2_5_1_AGENT_COMMIT_V1";
+const DOMAIN_ISSUER_COMMIT: &str = "P2_5_1_ISSUER_COMMIT_V1";
+const DOMAIN_NONCE: &str = "P2_5_1_NONCE_V1";
+
+pub fn agent_commit(label: &str) -> Scalar {
+    hash_to_fr(DOMAIN_AGENT_COMMIT, label)
+}
+
+pub fn issuer_commit(label: &str) -> Scalar {
+    hash_to_fr(DOMAIN_ISSUER_COMMIT, label)
+}
+
+pub fn nonce(label: &str) -> Scalar {
+    hash_to_fr(DOMAIN_NONCE, label)
+}
+
+#[derive(Clone, Debug)]
+pub struct Scope {
+    pub op_bits: [bool; OP_UNIVERSE],
+    pub target_bits: [bool; TARGET_UNIVERSE],
+    pub role_bits: [bool; ROLE_UNIVERSE],
+    pub resource_active: [bool; MAX_RESOURCE_SET_CAPACITY],
+    pub resource_ids: [Scalar; MAX_RESOURCE_SET_CAPACITY],
+    pub blinding: Scalar,
+}
+
+impl Scope {
+    pub fn zero() -> Self {
+        Self {
+            op_bits: [false; OP_UNIVERSE],
+            target_bits: [false; TARGET_UNIVERSE],
+            role_bits: [false; ROLE_UNIVERSE],
+            resource_active: [false; MAX_RESOURCE_SET_CAPACITY],
+            resource_ids: [Scalar::from(0u64); MAX_RESOURCE_SET_CAPACITY],
+            blinding: Scalar::from(0u64),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegationState {
+    pub path_depth: Scalar,
+    pub remaining_depth: Scalar,
+    pub max_depth: Scalar,
+    pub expiry: Scalar,
+    pub policy_version: Scalar,
+    pub single_op_cost_cap: Scalar,
+}
+
+impl DelegationState {
+    pub fn zero() -> Self {
+        Self {
+            path_depth: Scalar::from(0u64),
+            remaining_depth: Scalar::from(0u64),
+            max_depth: Scalar::from(0u64),
+            expiry: Scalar::from(0u64),
+            policy_version: Scalar::from(0u64),
+            single_op_cost_cap: Scalar::from(0u64),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Credential {
+    pub subject_agent_commit: Scalar,
+    pub parent_credential_commit: Scalar,
+    pub scope: Scope,
+    pub delegation_state: DelegationState,
+    pub issuer_commitment: Scalar,
+    pub issuer_epoch: u64,
+    pub credential_nonce: Scalar,
+    pub active: bool,
+}
+
+impl Credential {
+    pub fn zero() -> Self {
+        Self {
+            subject_agent_commit: Scalar::from(0u64),
+            parent_credential_commit: Scalar::from(0u64),
+            scope: Scope::zero(),
+            delegation_state: DelegationState::zero(),
+            issuer_commitment: Scalar::from(0u64),
+            issuer_epoch: 0,
+            credential_nonce: Scalar::from(0u64),
+            active: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DelegationEdge {
+    pub parent_credential_commit: Scalar,
+    pub parent_agent_commit: Scalar,
+    pub child_agent_commit: Scalar,
+    pub parent_scope_commit: Scalar,
+    pub child_scope_commit: Scalar,
+}
+
+impl DelegationEdge {
+    pub fn zero() -> Self {
+        Self {
+            parent_credential_commit: Scalar::from(0u64),
+            parent_agent_commit: Scalar::from(0u64),
+            child_agent_commit: Scalar::from(0u64),
+            parent_scope_commit: Scalar::from(0u64),
+            child_scope_commit: Scalar::from(0u64),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AuthScopeChainWitness {
+    pub root_subject_agent_commit: Scalar,
+    pub root_scope: Scope,
+    pub root_delegation_state: DelegationState,
+    pub root_issuer_commitment: Scalar,
+    pub root_epoch: u64,
+    pub root_nonce: Scalar,
+    pub credentials: Vec<Credential>,
+    pub delegations: Vec<DelegationEdge>,
+}
+
+pub fn bool_mask(bits: &[bool]) -> Scalar {
+    let mut value = Scalar::from(0u64);
+    for (i, bit) in bits.iter().enumerate() {
+        if *bit {
+            value += Scalar::from(1u64 << i);
+        }
+    }
+    value
+}
+
+pub fn resource_count(scope: &Scope) -> usize {
+    scope
+        .resource_active
+        .iter()
+        .filter(|active| **active)
+        .count()
+}
+
+pub fn resource_set_commit_native(scope: &Scope) -> Scalar {
+    let mut acc = poseidon_hash_native(&[
+        domain_fr(DOMAIN_SET_INIT),
+        Scalar::from(SCHEMA),
+        Scalar::from(MAX_RESOURCE_SET_CAPACITY as u64),
+    ]);
+    for i in 0..MAX_RESOURCE_SET_CAPACITY {
+        acc = poseidon_hash_native(&[
+            domain_fr(DOMAIN_SET_STEP),
+            acc,
+            Scalar::from(scope.resource_active[i] as u64),
+            scope.resource_ids[i],
+        ]);
+    }
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_SET_FINAL),
+        acc,
+        Scalar::from(resource_count(scope) as u64),
+        Scalar::from(MAX_RESOURCE_SET_CAPACITY as u64),
+    ])
+}
+
+pub fn scope_commit_native(scope: &Scope) -> Scalar {
+    let op_set_commit = poseidon_hash_native(&[
+        domain_fr(DOMAIN_OP_SET),
+        Scalar::from(SCHEMA),
+        bool_mask(&scope.op_bits),
+    ]);
+    let target_set_commit = poseidon_hash_native(&[
+        domain_fr(DOMAIN_TARGET_SET),
+        Scalar::from(SCHEMA),
+        bool_mask(&scope.target_bits),
+    ]);
+    let role_set_commit = poseidon_hash_native(&[
+        domain_fr(DOMAIN_ROLE_SET),
+        Scalar::from(SCHEMA),
+        bool_mask(&scope.role_bits),
+    ]);
+    let resource_set_commit = resource_set_commit_native(scope);
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_SCOPE),
+        Scalar::from(SCHEMA),
+        op_set_commit,
+        target_set_commit,
+        resource_set_commit,
+        role_set_commit,
+        scope.blinding,
+    ])
+}
+
+pub fn delegation_state_commit_native(state: &DelegationState) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_DELEGATION_STATE),
+        Scalar::from(SCHEMA),
+        state.path_depth,
+        state.remaining_depth,
+        state.max_depth,
+        state.expiry,
+        state.policy_version,
+        state.single_op_cost_cap,
+    ])
+}
+
+pub fn credential_commit_native(
+    credential: &Credential,
+    scope_commit: Scalar,
+    delegation_state_commit: Scalar,
+) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_AGENT_CREDENTIAL),
+        Scalar::from(SCHEMA),
+        credential.subject_agent_commit,
+        credential.parent_credential_commit,
+        scope_commit,
+        delegation_state_commit,
+        credential.issuer_commitment,
+        Scalar::from(credential.issuer_epoch),
+        credential.credential_nonce,
+    ])
+}
+
+pub fn root_authorization_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_ROOT_AUTHORIZATION_COMMIT),
+        Scalar::from(SCHEMA),
+        witness.root_subject_agent_commit,
+        scope_commit_native(&witness.root_scope),
+        delegation_state_commit_native(&witness.root_delegation_state),
+        witness.root_issuer_commitment,
+        Scalar::from(witness.root_epoch),
+        witness.root_nonce,
+    ])
+}
+
+pub fn credential_commit_for_native(witness: &AuthScopeChainWitness, index: usize) -> Scalar {
+    let credential = &witness.credentials[index];
+    credential_commit_native(
+        credential,
+        scope_commit_native(&credential.scope),
+        delegation_state_commit_native(&credential.delegation_state),
+    )
+}
+
+pub fn terminal_credential_commit_native(witness: &AuthScopeChainWitness) -> Scalar {
+    let mut result = Scalar::from(0u64);
+    for i in 0..MAX_CREDENTIALS {
+        if !witness.credentials[i].active {
+            continue;
+        }
+        let is_terminal = i == MAX_CREDENTIALS - 1 || !witness.credentials[i + 1].active;
+        if is_terminal {
+            result = credential_commit_for_native(witness, i);
+        }
+    }
+    result
+}
+
+pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> (Scalar, Scalar) {
+    (
+        root_authorization_commit_native(witness),
+        terminal_credential_commit_native(witness),
+    )
+}
+
+fn scope_for_depth(depth: usize, resource_ids: &[Scalar; MAX_RESOURCE_SET_CAPACITY]) -> Scope {
+    let mut scope = Scope::zero();
+    scope.op_bits = if depth < 2 {
+        [true, true]
+    } else {
+        [true, false]
+    };
+    scope.target_bits = match depth {
+        0 => [true, true, true],
+        1 => [true, true, false],
+        _ => [true, false, false],
+    };
+    scope.role_bits = if depth < 2 {
+        [true, true]
+    } else {
+        [true, false]
+    };
+    let resource_count = match depth {
+        0 => 3,
+        1 => 2,
+        _ => 1,
+    };
+    for (i, resource_id) in resource_ids.iter().enumerate().take(resource_count) {
+        scope.resource_active[i] = true;
+        scope.resource_ids[i] = *resource_id;
+    }
+    scope.blinding = nonce(&format!("scope-blinding-{depth}"));
+    scope
+}
+
+pub fn valid_chain_with_depth(depth: usize) -> AuthScopeChainWitness {
+    assert!((1..=MAX_DEPTH).contains(&depth), "depth must be 1..=4");
+    let resource_ids = [
+        hash_to_fr(p2_5_1_b3_groth16_spike::native::DOMAIN_ID, "resource-r1"),
+        hash_to_fr(p2_5_1_b3_groth16_spike::native::DOMAIN_ID, "resource-r2"),
+        hash_to_fr(p2_5_1_b3_groth16_spike::native::DOMAIN_ID, "resource-r3"),
+        Scalar::from(0u64),
+        Scalar::from(0u64),
+        Scalar::from(0u64),
+        Scalar::from(0u64),
+        Scalar::from(0u64),
+    ];
+
+    let mut credentials = Vec::with_capacity(MAX_CREDENTIALS);
+    let issuer = issuer_commit("root-issuer");
+    for i in 0..MAX_CREDENTIALS {
+        if i > depth {
+            credentials.push(Credential::zero());
+            continue;
+        }
+        let delegation_state = DelegationState {
+            path_depth: Scalar::from(i as u64),
+            remaining_depth: Scalar::from((MAX_DEPTH - i) as u64),
+            max_depth: Scalar::from(MAX_DEPTH as u64),
+            expiry: Scalar::from(1_000u64 - 10u64 * i as u64),
+            policy_version: Scalar::from(1u64),
+            single_op_cost_cap: Scalar::from(100u64 - 10u64 * i as u64),
+        };
+        credentials.push(Credential {
+            subject_agent_commit: agent_commit(&format!("agent-{i}")),
+            parent_credential_commit: Scalar::from(0u64),
+            scope: scope_for_depth(i, &resource_ids),
+            delegation_state,
+            issuer_commitment: issuer,
+            issuer_epoch: 10,
+            credential_nonce: nonce(&format!("credential-nonce-{i}")),
+            active: true,
+        });
+    }
+
+    let root_commit = root_authorization_commit_native(&AuthScopeChainWitness {
+        root_subject_agent_commit: credentials[0].subject_agent_commit,
+        root_scope: credentials[0].scope.clone(),
+        root_delegation_state: credentials[0].delegation_state.clone(),
+        root_issuer_commitment: credentials[0].issuer_commitment,
+        root_epoch: credentials[0].issuer_epoch,
+        root_nonce: credentials[0].credential_nonce,
+        credentials: credentials.clone(),
+        delegations: vec![DelegationEdge::zero(); MAX_DEPTH],
+    });
+
+    credentials[0].parent_credential_commit = root_commit;
+    for i in 1..MAX_CREDENTIALS {
+        if credentials[i].active {
+            credentials[i].parent_credential_commit =
+                credential_commit_for_native_from_fields(&credentials[i - 1]);
+        }
+    }
+
+    let mut delegations = Vec::with_capacity(MAX_DEPTH);
+    for i in 1..MAX_CREDENTIALS {
+        if !credentials[i].active {
+            delegations.push(DelegationEdge::zero());
+            continue;
+        }
+        delegations.push(DelegationEdge {
+            parent_credential_commit: credential_commit_for_native_from_fields(&credentials[i - 1]),
+            parent_agent_commit: credentials[i - 1].subject_agent_commit,
+            child_agent_commit: credentials[i].subject_agent_commit,
+            parent_scope_commit: scope_commit_native(&credentials[i - 1].scope),
+            child_scope_commit: scope_commit_native(&credentials[i].scope),
+        });
+    }
+
+    AuthScopeChainWitness {
+        root_subject_agent_commit: credentials[0].subject_agent_commit,
+        root_scope: credentials[0].scope.clone(),
+        root_delegation_state: credentials[0].delegation_state.clone(),
+        root_issuer_commitment: credentials[0].issuer_commitment,
+        root_epoch: credentials[0].issuer_epoch,
+        root_nonce: credentials[0].credential_nonce,
+        credentials,
+        delegations,
+    }
+}
+
+fn credential_commit_for_native_from_fields(credential: &Credential) -> Scalar {
+    credential_commit_native(
+        credential,
+        scope_commit_native(&credential.scope),
+        delegation_state_commit_native(&credential.delegation_state),
+    )
+}
