@@ -1,0 +1,26 @@
+[package]
+name = "p2-5-1-c1-resource-edge-root-trust"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "p2_5_1_c1_resource_edge_root_trust"
+path = "src/lib.rs"
+
+[workspace]
+
+[dependencies]
+ark-bls12-381 = "0.5.0"
+ark-ff = "0.5.0"
+ark-groth16 = "0.5.0"
+ed25519-dalek = "2.2.0"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+p2-5-1-b3-3-1-auth-scope-chain = { path = "../p2_5_1_b3_3_1_auth_scope_chain" }
+p2-5-1-b3-cross-proof-verifier = { path = "../p2_5_1_b3_cross_proof_verifier" }
+
+[dev-dependencies]
+agent-iam-zkp-ac1 = { path = "../agent_iam_zkp_ac1" }
+agent-iam-zkp-ac1-perf = { path = "../agent_iam_zkp_ac1_perf" }
+ark-crypto-primitives = { version = "0.5.0", features = ["snark"] }
+ark-std = "0.5.0"
+p2-5-1-b3-groth16-spike = { path = "../p2_5_1_b3_groth16_spike" }
