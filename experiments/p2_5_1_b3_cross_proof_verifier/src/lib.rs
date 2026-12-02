@@ -11,11 +11,17 @@ use std::fmt;
 use ark_bls12_381::{Bls12_381, Fr};
 use ark_crypto_primitives::snark::SNARK;
 use ark_groth16::{prepare_verifying_key, Groth16, PreparedVerifyingKey, Proof, VerifyingKey};
+use p2_5_1_b3_3_1_auth_scope_chain::host::{
+    check_resource_edge_root_commit, ResourceEdgeRootCommitError,
+};
+use p2_5_1_b3_3_1_auth_scope_chain::native::PublicInputs as RAuthPublicInputs;
 
 /// Logical O2 public input count, excluding Arkworks' implicit constant term.
 pub const O2_PUBLIC_INPUT_COUNT: usize = 5;
 /// Logical B.3.1.8 public input count, excluding Arkworks' implicit constant term.
 pub const B318_PUBLIC_INPUT_COUNT: usize = 3;
+/// Logical R_auth public input count, excluding Arkworks' implicit constant term.
+pub const R_AUTH_PUBLIC_INPUT_COUNT: usize = 13;
 
 /// O2 public inputs in the frozen order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,5 +178,118 @@ impl DualProofVerifier {
         }
 
         Ok(())
+    }
+}
+
+// ---- P2.5.1-B.3.3.5.2 R_auth + B318 dual proof verification ----------------
+
+/// Fail-closed errors for the R_auth + B318 dual proof verifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RAuthB318VerificationError {
+    InvalidRAuthProof,
+    InvalidB318Proof,
+    AllocationStateCommitMismatch,
+    RequestCommitMismatch,
+    EdgeBindingCommitMismatch,
+    UntrustedResourceEdgeRootCommitment,
+}
+
+impl fmt::Display for RAuthB318VerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidRAuthProof => "R_auth Groth16 proof did not verify",
+            Self::InvalidB318Proof => "B3.1.8 Groth16 proof did not verify",
+            Self::AllocationStateCommitMismatch => {
+                "R_auth.PI[10] does not equal B3.1.8.PI[0] (allocation_state_commit)"
+            }
+            Self::RequestCommitMismatch => {
+                "R_auth.PI[7] does not equal B3.1.8.PI[1] (o2_request_commit)"
+            }
+            Self::EdgeBindingCommitMismatch => {
+                "R_auth.PI[11] does not equal B3.1.8.PI[2] (o2_edge_binding_commit)"
+            }
+            Self::UntrustedResourceEdgeRootCommitment => {
+                "R_auth.PI[12] does not equal the trusted resource_edge_root_commit"
+            }
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for RAuthB318VerificationError {}
+
+/// Holds two independently prepared Groth16 verifying keys for the R_auth and
+/// B318 relations. This type is independent from the legacy O2+B318
+/// [`DualProofVerifier`]; neither verifier's API or VK slot is reused.
+#[derive(Clone, Debug)]
+pub struct RAuthB318DualProofVerifier {
+    r_auth_pvk: PreparedVerifyingKey<Bls12_381>,
+    b318_pvk: PreparedVerifyingKey<Bls12_381>,
+}
+
+impl RAuthB318DualProofVerifier {
+    pub fn new(r_auth_vk: &VerifyingKey<Bls12_381>, b318_vk: &VerifyingKey<Bls12_381>) -> Self {
+        Self {
+            r_auth_pvk: prepare_verifying_key(r_auth_vk),
+            b318_pvk: prepare_verifying_key(b318_vk),
+        }
+    }
+
+    /// Verify both proofs under their own prepared VKs, then check the three
+    /// shared B318 anchors and the trusted ResourceEdgeMap root commitment.
+    ///
+    /// The caller-supplied trusted root commitment must already come from a
+    /// RootRecord that passed the external trust checks; this method only
+    /// compares field values and does not verify signatures, freshness, or CAS.
+    pub fn verify_dual_proof(
+        &self,
+        r_auth_proof: &Proof<Bls12_381>,
+        r_auth_inputs: &RAuthPublicInputs,
+        b318_proof: &Proof<Bls12_381>,
+        b318_inputs: &B318PublicInputs,
+        trusted_resource_edge_root_commit: Fr,
+    ) -> Result<(), RAuthB318VerificationError> {
+        let r_auth_inputs_vec = r_auth_inputs.as_vec();
+        debug_assert_eq!(r_auth_inputs_vec.len(), R_AUTH_PUBLIC_INPUT_COUNT);
+
+        let r_auth_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.r_auth_pvk,
+            &r_auth_inputs_vec,
+            r_auth_proof,
+        )
+        .unwrap_or(false);
+        if !r_auth_ok {
+            return Err(RAuthB318VerificationError::InvalidRAuthProof);
+        }
+
+        let b318_ok = Groth16::<Bls12_381>::verify_with_processed_vk(
+            &self.b318_pvk,
+            &b318_inputs.as_vec(),
+            b318_proof,
+        )
+        .unwrap_or(false);
+        if !b318_ok {
+            return Err(RAuthB318VerificationError::InvalidB318Proof);
+        }
+
+        if r_auth_inputs.allocation_state_commit != b318_inputs.expected_allocation_state_commit {
+            return Err(RAuthB318VerificationError::AllocationStateCommitMismatch);
+        }
+        if r_auth_inputs.o2_request_commit != b318_inputs.expected_o2_request_commit {
+            return Err(RAuthB318VerificationError::RequestCommitMismatch);
+        }
+        if r_auth_inputs.o2_edge_binding_commit != b318_inputs.expected_o2_edge_binding_commit {
+            return Err(RAuthB318VerificationError::EdgeBindingCommitMismatch);
+        }
+
+        match check_resource_edge_root_commit(
+            r_auth_inputs.resource_edge_root_commit,
+            trusted_resource_edge_root_commit,
+        ) {
+            Ok(()) => Ok(()),
+            Err(ResourceEdgeRootCommitError::UntrustedRootCommitment) => {
+                Err(RAuthB318VerificationError::UntrustedResourceEdgeRootCommitment)
+            }
+        }
     }
 }

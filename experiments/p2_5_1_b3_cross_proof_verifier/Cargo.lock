@@ -564,6 +564,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "p2-5-1-b3-3-1-auth-scope-chain"
+version = "0.1.0"
+dependencies = [
+ "agent-iam-zkp-ac1",
+ "ark-bls12-381",
+ "ark-crypto-primitives",
+ "ark-ff",
+ "ark-groth16",
+ "ark-r1cs-std",
+ "ark-relations",
+ "ark-snark",
+ "ark-std",
+ "p2-5-1-b3-groth16-spike",
+]
+
+[[package]]
 name = "p2-5-1-b3-cross-proof-verifier"
 version = "0.1.0"
 dependencies = [
@@ -574,6 +590,7 @@ dependencies = [
  "ark-ff",
  "ark-groth16",
  "ark-std",
+ "p2-5-1-b3-3-1-auth-scope-chain",
  "p2-5-1-b3-groth16-spike",
 ]
 

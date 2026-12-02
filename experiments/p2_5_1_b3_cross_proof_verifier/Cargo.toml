@@ -14,3 +14,4 @@ ark-std = "0.5.0"
 agent-iam-zkp-ac1 = { path = "../agent_iam_zkp_ac1" }
 agent-iam-zkp-ac1-perf = { path = "../agent_iam_zkp_ac1_perf" }
 p2-5-1-b3-groth16-spike = { path = "../p2_5_1_b3_groth16_spike" }
+p2-5-1-b3-3-1-auth-scope-chain = { path = "../p2_5_1_b3_3_1_auth_scope_chain" }
