@@ -663,7 +663,11 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             .single_op_cost_cap
             .enforce_equal(&root_state.single_op_cost_cap)?;
 
-        // At least one delegation and contiguous active prefix.
+        // Root credential is the fixed chain start, followed by at least one
+        // delegation and a contiguous active prefix.
+        cred_vars[0]
+            .active
+            .enforce_equal(&Boolean::constant(true))?;
         cred_vars[1]
             .active
             .enforce_equal(&Boolean::constant(true))?;
@@ -726,6 +730,16 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             let child_scope_commit =
                 FpVar::new_witness(cs.clone(), || Ok(edge.child_scope_commit))?;
 
+            // Independent check 1: the parent field absorbed into the child
+            // Credential commitment must name the previous Credential.
+            enforce_equal_gated(
+                cs.clone(),
+                active,
+                cred_vars[i].parent_credential_commit.clone(),
+                cred_commits[i - 1].clone(),
+            )?;
+            // Independent check 2: the DelegationEdge parent commitment must
+            // also name the previous Credential. This is not the same witness.
             enforce_equal_gated(
                 cs.clone(),
                 active,
