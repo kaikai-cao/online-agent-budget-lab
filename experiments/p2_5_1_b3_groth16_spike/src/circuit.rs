@@ -987,6 +987,370 @@ impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
     }
 }
 
+/// P2.5.1-B.3.1.7 request-binding domain separator and schema.
+///
+/// This domain is independent from the state, edge-set and allocation-state
+/// domains frozen in B.1. It is defined here because native.rs is outside the
+/// B.3.1.7 whitelist; both the gadget and its native test reference use the
+/// same frozen constants.
+pub const DOMAIN_REQUEST_EDGE_BINDING: &str = "P2_5_1_REQUEST_EDGE_BINDING_V1";
+pub const REQUEST_EDGE_BINDING_SCHEMA: u64 = 1;
+
+/// Native request-binding reference for tests and reports.
+///
+/// The circuit never accepts this native result as a witness. It only uses
+/// this function to verify that the gadget recomputes the same Poseidon value.
+pub fn request_binding_commit_native(edge_id: Scalar, nonce: Scalar) -> Scalar {
+    poseidon_hash_native(&[
+        domain_fr(DOMAIN_REQUEST_EDGE_BINDING),
+        Scalar::from(REQUEST_EDGE_BINDING_SCHEMA),
+        edge_id,
+        nonce,
+    ])
+}
+
+/// Request-binding gadget: binds the private target edge ID witness to a
+/// private nonce and one public commitment.
+fn enforce_request_binding_from_vars(
+    cs: ConstraintSystemRef<Scalar>,
+    edge_id: FpVar<Scalar>,
+    nonce: FpVar<Scalar>,
+    expected_commit: FpVar<Scalar>,
+) -> Result<(), SynthesisError> {
+    let params = poseidon_parameters();
+    let inputs = vec![
+        FpVar::constant(domain_fr(DOMAIN_REQUEST_EDGE_BINDING)),
+        FpVar::constant(Scalar::from(REQUEST_EDGE_BINDING_SCHEMA)),
+        edge_id,
+        nonce,
+    ];
+    let computed = poseidon_hash_var(cs, &params, &inputs)?;
+    computed.enforce_equal(&expected_commit)
+}
+
+/// One-hot edge membership constraints shared inside B.3.1.7.
+///
+/// The row arrays are the exact R1CS variables passed to the edge-set
+/// Poseidon in the shared allocation commitment core. No second committed
+/// edge array is allocated.
+fn enforce_request_bound_membership_from_vars<const COUNT: usize>(
+    cs: ConstraintSystemRef<Scalar>,
+    edge_id_vars: &[FpVar<Scalar>],
+    child_id_vars: &[FpVar<Scalar>],
+    status_vars: &[FpVar<Scalar>],
+    version_vars: &[FpVar<Scalar>],
+    present_vars: &[Boolean<Scalar>],
+    closed_version_vars: &[FpVar<Scalar>],
+    target_edge_id: FpVar<Scalar>,
+    target_child_id: FpVar<Scalar>,
+    target_status: FpVar<Scalar>,
+    target_version: FpVar<Scalar>,
+    target_present: Boolean<Scalar>,
+    target_closed_version: FpVar<Scalar>,
+    index: usize,
+    selectors: &[bool],
+    real_flags: &[bool],
+) -> Result<(), SynthesisError> {
+    let zero = FpVar::constant(Scalar::from(0u64));
+    let one = FpVar::constant(Scalar::from(1u64));
+
+    let mut selector_vars = Vec::with_capacity(selectors.len());
+    for bit in selectors {
+        selector_vars.push(Boolean::new_witness(cs.clone(), || Ok(*bit))?);
+    }
+    let mut real_vars = Vec::with_capacity(real_flags.len());
+    for bit in real_flags {
+        real_vars.push(Boolean::new_witness(cs.clone(), || Ok(*bit))?);
+    }
+    for j in 0..real_vars.len() {
+        real_vars[j].enforce_equal(&Boolean::constant(j < COUNT))?;
+    }
+
+    let mut selector_sum = FpVar::constant(Scalar::from(0u64));
+    let mut weighted_sum = FpVar::constant(Scalar::from(0u64));
+    for j in 0..selector_vars.len() {
+        let sel = FpVar::from(selector_vars[j].clone());
+        selector_sum = selector_sum + sel.clone();
+        weighted_sum = weighted_sum + sel.clone() * FpVar::constant(Scalar::from(j as u64));
+        (sel * (one.clone() - FpVar::from(real_vars[j].clone()))).enforce_equal(&zero)?;
+    }
+    selector_sum.enforce_equal(&one)?;
+
+    let index_var = FpVar::new_witness(cs.clone(), || Ok(Scalar::from(index as u64)))?;
+    let _ = enforce_u64_range_for_var(cs.clone(), index_var.clone(), None)?;
+    weighted_sum.enforce_equal(&index_var)?;
+
+    for j in 0..selector_vars.len() {
+        let sel = FpVar::from(selector_vars[j].clone());
+        (sel.clone() * (target_edge_id.clone() - edge_id_vars[j].clone())).enforce_equal(&zero)?;
+        (sel.clone() * (target_child_id.clone() - child_id_vars[j].clone()))
+            .enforce_equal(&zero)?;
+        (sel.clone() * (target_status.clone() - status_vars[j].clone())).enforce_equal(&zero)?;
+        (sel.clone() * (target_version.clone() - version_vars[j].clone())).enforce_equal(&zero)?;
+        (sel.clone()
+            * (FpVar::from(target_present.clone()) - FpVar::from(present_vars[j].clone())))
+        .enforce_equal(&zero)?;
+        (sel * (target_closed_version.clone() - closed_version_vars[j].clone()))
+            .enforce_equal(&zero)?;
+    }
+    Ok(())
+}
+
+/// B.3.1.7: B.3.1.6 membership extended with a public request-binding
+/// commitment over the same private target edge ID and a private nonce.
+#[derive(Clone, Debug)]
+pub struct RequestBoundMembershipCircuit<const SLOTS: usize, const COUNT: usize> {
+    pub allocation_id_fr: Scalar,
+
+    pub parent_present: bool,
+    pub parent_allocation_id_fr: Scalar,
+
+    pub a: Scalar,
+    pub c: Scalar,
+    pub d: Scalar,
+    pub l: Scalar,
+    pub q: Scalar,
+    pub f: Scalar,
+    pub r: Scalar,
+
+    pub version: Scalar,
+    pub epoch: Scalar,
+    pub status: Scalar,
+
+    pub edges: Vec<Option<EdgeSetCircuitEdge>>,
+    pub target: EdgeSetCircuitEdge,
+    pub index: usize,
+    pub selectors: Vec<bool>,
+    pub real_flags: Vec<bool>,
+
+    pub target_edge_binding_nonce: Scalar,
+    pub expected_allocation_state_commit: Scalar,
+    pub expected_target_edge_binding_commit: Scalar,
+}
+
+impl<const SLOTS: usize, const COUNT: usize> RequestBoundMembershipCircuit<SLOTS, COUNT> {
+    pub fn from_account_and_edge_set_with_request(
+        account: &AccountState,
+        edge_set: &EdgeSet,
+        index: usize,
+        nonce: Scalar,
+    ) -> Self {
+        assert!(SLOTS > 0);
+        assert!(COUNT <= SLOTS);
+        assert_eq!(edge_set.edges.len(), COUNT);
+        assert!(index < COUNT);
+
+        let parent_present = account.parent_id.is_some();
+        let parent_allocation_id_fr = account
+            .parent_id
+            .as_ref()
+            .map(|id| hash_to_fr(crate::native::DOMAIN_ID, id))
+            .unwrap_or_else(|| Scalar::from(0u64));
+        let edges = (0..SLOTS)
+            .map(|j| edge_set.edges.get(j).map(EdgeSetCircuitEdge::from))
+            .collect();
+        let mut selectors = vec![false; SLOTS];
+        selectors[index] = true;
+        let target = EdgeSetCircuitEdge::from(&edge_set.edges[index]);
+
+        Self {
+            allocation_id_fr: hash_to_fr(crate::native::DOMAIN_ID, &account.allocation_id),
+            parent_present,
+            parent_allocation_id_fr,
+            a: Scalar::from(account.a),
+            c: Scalar::from(account.c),
+            d: Scalar::from(account.d),
+            l: Scalar::from(account.l),
+            q: Scalar::from(account.q),
+            f: Scalar::from(account.f),
+            r: Scalar::from(account.r),
+            version: Scalar::from(account.version),
+            epoch: Scalar::from(account.epoch),
+            status: Scalar::from(account.status),
+            edges,
+            target: target.clone(),
+            index,
+            selectors,
+            real_flags: (0..SLOTS).map(|j| j < COUNT).collect(),
+            target_edge_binding_nonce: nonce,
+            expected_allocation_state_commit: allocation_state_commit(
+                &account.allocation_id,
+                account.commit(),
+                edge_set.commit(),
+            ),
+            expected_target_edge_binding_commit: request_binding_commit_native(
+                target.edge_id,
+                nonce,
+            ),
+        }
+    }
+}
+
+impl<const SLOTS: usize, const COUNT: usize> ConstraintSynthesizer<Scalar>
+    for RequestBoundMembershipCircuit<SLOTS, COUNT>
+{
+    fn generate_constraints(self, cs: ConstraintSystemRef<Scalar>) -> Result<(), SynthesisError> {
+        assert!(SLOTS > 0);
+        assert!(COUNT <= SLOTS);
+        assert_eq!(self.edges.len(), SLOTS);
+        assert_eq!(self.selectors.len(), SLOTS);
+        assert_eq!(self.real_flags.len(), SLOTS);
+
+        let expected_allocation_state_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_allocation_state_commit))?;
+        let expected_target_edge_binding_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_target_edge_binding_commit))?;
+        let zero = FpVar::constant(Scalar::from(0u64));
+        let one = FpVar::constant(Scalar::from(1u64));
+
+        // The one and only allocation identity witness in this circuit.
+        let allocation_id = FpVar::new_witness(cs.clone(), || Ok(self.allocation_id_fr))?;
+
+        let parent_present = Boolean::new_witness(cs.clone(), || Ok(self.parent_present))?;
+        let parent_id = FpVar::new_witness(cs.clone(), || Ok(self.parent_allocation_id_fr))?;
+        let not_parent_present = one.clone() - FpVar::from(parent_present.clone());
+        (not_parent_present * parent_id.clone()).enforce_equal(&zero)?;
+
+        let a = FpVar::new_witness(cs.clone(), || Ok(self.a))?;
+        let c = FpVar::new_witness(cs.clone(), || Ok(self.c))?;
+        let d = FpVar::new_witness(cs.clone(), || Ok(self.d))?;
+        let l = FpVar::new_witness(cs.clone(), || Ok(self.l))?;
+        let q = FpVar::new_witness(cs.clone(), || Ok(self.q))?;
+        let f = FpVar::new_witness(cs.clone(), || Ok(self.f))?;
+        let r = FpVar::new_witness(cs.clone(), || Ok(self.r))?;
+        let version = FpVar::new_witness(cs.clone(), || Ok(self.version))?;
+        let epoch = FpVar::new_witness(cs.clone(), || Ok(self.epoch))?;
+        let status = FpVar::new_witness(cs.clone(), || Ok(self.status))?;
+
+        let _ = enforce_u64_range_for_var(cs.clone(), a.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), c.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), d.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), l.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), q.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), f.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), r.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), version.clone(), None)?;
+        let _ = enforce_u64_range_for_var(cs.clone(), epoch.clone(), None)?;
+
+        let status_product = (status.clone()
+            - FpVar::constant(Scalar::from(ACCOUNT_STATUS_ACTIVE)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_FROZEN)))
+            * (status.clone() - FpVar::constant(Scalar::from(ACCOUNT_STATUS_CLOSED)));
+        status_product.enforce_equal(&zero)?;
+
+        let mut edge_id_vars = Vec::with_capacity(SLOTS);
+        let mut child_id_vars = Vec::with_capacity(SLOTS);
+        let mut status_vars = Vec::with_capacity(SLOTS);
+        let mut version_vars = Vec::with_capacity(SLOTS);
+        let mut present_vars = Vec::with_capacity(SLOTS);
+        let mut closed_version_vars = Vec::with_capacity(SLOTS);
+        for j in 0..SLOTS {
+            match &self.edges[j] {
+                Some(edge) => {
+                    edge_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.edge_id))?);
+                    child_id_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.child_id))?);
+                    status_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.status))?);
+                    version_vars.push(FpVar::new_witness(cs.clone(), || Ok(edge.version))?);
+                    present_vars.push(Boolean::new_witness(
+                        cs.clone(),
+                        || Ok(edge.closed_present),
+                    )?);
+                    closed_version_vars
+                        .push(FpVar::new_witness(cs.clone(), || Ok(edge.closed_version))?);
+                }
+                None => {
+                    edge_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    child_id_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    status_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                    present_vars.push(Boolean::constant(false));
+                    closed_version_vars.push(FpVar::constant(Scalar::from(0u64)));
+                }
+            }
+            if j < COUNT {
+                enforce_edge_semantics_for_vars(
+                    cs.clone(),
+                    status_vars[j].clone(),
+                    version_vars[j].clone(),
+                    present_vars[j].clone(),
+                    closed_version_vars[j].clone(),
+                )?;
+            }
+        }
+
+        enforce_allocation_commitments_from_vars::<COUNT>(
+            cs.clone(),
+            allocation_id,
+            one,
+            parent_present,
+            parent_id,
+            a,
+            c,
+            d,
+            l,
+            q,
+            f,
+            r,
+            version,
+            epoch,
+            status,
+            &edge_id_vars,
+            &child_id_vars,
+            &status_vars,
+            &version_vars,
+            &present_vars,
+            &closed_version_vars,
+            expected_allocation_state_commit,
+        )?;
+
+        // One private target edge. Its edge_id variable is allocated exactly
+        // once here and reused by both membership and request binding.
+        let target_edge_id = FpVar::new_witness(cs.clone(), || Ok(self.target.edge_id))?;
+        let target_child_id = FpVar::new_witness(cs.clone(), || Ok(self.target.child_id))?;
+        let target_status = FpVar::new_witness(cs.clone(), || Ok(self.target.status))?;
+        let target_version = FpVar::new_witness(cs.clone(), || Ok(self.target.version))?;
+        let target_present = Boolean::new_witness(cs.clone(), || Ok(self.target.closed_present))?;
+        let target_closed_version =
+            FpVar::new_witness(cs.clone(), || Ok(self.target.closed_version))?;
+        enforce_edge_semantics_for_vars(
+            cs.clone(),
+            target_status.clone(),
+            target_version.clone(),
+            target_present.clone(),
+            target_closed_version.clone(),
+        )?;
+
+        enforce_request_bound_membership_from_vars::<COUNT>(
+            cs.clone(),
+            &edge_id_vars,
+            &child_id_vars,
+            &status_vars,
+            &version_vars,
+            &present_vars,
+            &closed_version_vars,
+            target_edge_id.clone(),
+            target_child_id,
+            target_status,
+            target_version,
+            target_present,
+            target_closed_version,
+            self.index,
+            &self.selectors,
+            &self.real_flags,
+        )?;
+
+        let nonce = FpVar::new_witness(cs.clone(), || Ok(self.target_edge_binding_nonce))?;
+        enforce_request_binding_from_vars(
+            cs,
+            target_edge_id,
+            nonce,
+            expected_target_edge_binding_commit,
+        )?;
+
+        Ok(())
+    }
+}
+
 /// Shared B.1 §3.4 commitment core.
 ///
 /// Both B.3.1.5 and B.3.1.6 call this helper. The three Poseidon evaluations
