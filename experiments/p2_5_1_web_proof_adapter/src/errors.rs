@@ -1,0 +1,88 @@
+use std::fmt;
+
+use p2_5_1_b3_cross_proof_verifier::ThreeProofVerificationError;
+use p2_5_1_c1_resource_edge_root_trust::TrustError;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireError {
+    InvalidBase64,
+    InvalidProofEncoding,
+    TrailingBytes,
+    InvalidFrHex,
+    NonCanonicalFr,
+    InvalidPolicyVersion,
+    InvalidUuid,
+    ForbiddenField(&'static str),
+}
+
+impl fmt::Display for WireError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidBase64 => write!(f, "proof is not valid canonical base64"),
+            Self::InvalidProofEncoding => {
+                write!(f, "proof bytes are not a canonical Groth16 proof")
+            }
+            Self::TrailingBytes => write!(f, "proof encoding contains trailing bytes"),
+            Self::InvalidFrHex => {
+                write!(f, "field value is not canonical 64-character lowercase hex")
+            }
+            Self::NonCanonicalFr => write!(f, "field value is not a canonical Fr encoding"),
+            Self::InvalidPolicyVersion => {
+                write!(f, "policy_version must be a non-negative integer")
+            }
+            Self::InvalidUuid => write!(f, "identifier is not a canonical UUID string"),
+            Self::ForbiddenField(field) => write!(f, "caller-supplied field {field} is forbidden"),
+        }
+    }
+}
+
+impl std::error::Error for WireError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdapterError {
+    Wire(WireError),
+    Trust(TrustError),
+    ProofVerification(ThreeProofVerificationError),
+    UnknownVkSet(String),
+    DuplicateVkSet(String),
+}
+
+impl fmt::Display for AdapterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wire(error) => write!(f, "wire error: {error}"),
+            Self::Trust(error) => write!(f, "root trust failure: {error}"),
+            Self::ProofVerification(error) => write!(f, "three-proof failure: {error}"),
+            Self::UnknownVkSet(id) => write!(f, "unknown server-pinned VK set: {id}"),
+            Self::DuplicateVkSet(id) => write!(f, "duplicate server-pinned VK set: {id}"),
+        }
+    }
+}
+
+impl std::error::Error for AdapterError {}
+
+impl From<WireError> for AdapterError {
+    fn from(value: WireError) -> Self {
+        Self::Wire(value)
+    }
+}
+
+impl From<TrustError> for AdapterError {
+    fn from(value: TrustError) -> Self {
+        Self::Trust(value)
+    }
+}
+
+/// Stable failure codes. C.0 does not freeze an enum, so this adapter owns the
+/// mapping and keeps root-trust failures distinct from proof-verification failures.
+pub fn trust_failure_code(error: &TrustError) -> String {
+    format!("RootTrust({error:?})")
+}
+
+pub fn proof_failure_code(error: &ThreeProofVerificationError) -> String {
+    format!("ProofVerification({error:?})")
+}
+
+pub fn wire_failure_code(error: &WireError) -> String {
+    format!("Wire({error:?})")
+}
