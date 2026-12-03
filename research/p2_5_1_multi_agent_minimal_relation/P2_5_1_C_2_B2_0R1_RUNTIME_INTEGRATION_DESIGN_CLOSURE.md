@@ -2,6 +2,8 @@
 
 > **R1 最小修订说明（2026-12-03）**：本文件在 B2-0R1-R1 中按独立审查意见做了五处最小修订（ProofVerification 路径、HTTP 响应 CONDITIONAL、manifest 可信根开工门禁、CLI 协议边界、Anchor Store 并发测试场景）。R1 BASE `abb7dad97edd0eed89bf1c0a88e26637dc9579c9`，从该提交创建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试。原“不创建分支 / worktree；不提交、不推送”是 B2-0R1 当时的阶段约束；R1 由用户后续指令提交并推送，等待独立审查，不自动进入 B2-1。下方“设计参考 BASE”仍指 B2-0R1 原文取证基线。
 
+> **R1.1 修订说明（2026-12-03）**：按独立审查意见仅修正 3 个与源码不符的并发预期（测试 1 / 2 / 7）、补充 1 个同版本不同 fingerprint 场景、补齐 CLI 的 semantic outcome 与 process failure 分类；测试 6 的进程终止改为平台无关语义。R1.1 BASE `30de043f204cfe851440be0551a0d1c800b382dc`，从该提交新建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试；**本阶段不提交、不推送**，等待独立审查。
+
 **阶段性质**：只读设计冻结。不实现 CLI、配置加载器、HTTP API 或数据库迁移；不修改 Rust / Python 源码；不修改 `DATA_MODEL.md`、`openapi.yaml` 或任何既有测试；不创建分支 / worktree；不提交、不推送。
 
 **Design reference BASE**：`636c53c9c14f00583524d66cc7f4f1e5ec696d54`（B1.5-R1，父提交 `a78bc35ac832c447b7e6f016930c8f4120404641`）。
@@ -243,14 +245,14 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 每项必须写明**测试前置状态、并发操作、最终数据库不变量**；通过条件不是“进程没有崩溃”，而是 DB 状态与错误分类均可解释。
 
 1. **同 scope 合法递增版本并发提交**
-   - 前置：scope `S` 的 anchor 已处于版本 `v0`，两个 worker 分别持有对 `v1`、`v2` 的合法签名与通过 freshness 的 RootRecord。
-   - 并发：worker A 提交 `v1`，worker B 提交 `v2`（均合法递增）。
-   - 最终不变量：DB 中 `S` 的 anchor 只能是 `v1` 或 `v2` 之一（由 SQLite 写锁串行顺序决定），另一请求返回明确 `ConcurrentAnchorUpdate` 或 `StaleMapEpoch`；不得出现半绑定（root_id 绑定与 anchor 版本不一致）；不得回退到 `v0`；trusted-clock high-water mark 单调递增，任何进程内都不回退（复用并扩展 `concurrent_clock_observation_never_moves_backwards`，`:453-470`，当前是同进程两线程，需升级为两进程）。
+   - 前置：scope `S` 的 anchor 已处于版本 `v0`；`v1`、`v2` 的 `(map_epoch, mapping_version, ledger_state_version)` 三个维度均相对 `v0` 单调不减，且至少一个维度严格递增，二者均为合法 `FreshnessDecision::Update`（`freshness.rs:83-95`）。
+   - 并发：worker A 提交 `v1`，worker B 提交 `v2`；SQLite 写锁决定实际提交顺序。
+   - 最终不变量：`v1` 先提交时两者**都可以成功**，`v2` 随后更新 `v1`，最终 anchor 为 `v2`；`v2` 先提交时 `v2` 成功、`v1` 因版本回滚被拒绝，最终仍为 `v2`。**不得要求两个请求中必有一个失败**；不得允许最终 anchor 回到 `v1` 或 `v0`；不得出现半绑定（root_id 绑定与 anchor 版本不一致）；trusted-clock high-water mark 单调递增，任何进程内都不回退（复用并扩展 `concurrent_clock_observation_never_moves_backwards`，`:453-470`，当前是同进程两线程，需升级为两进程）。
 
 2. **同 scope 旧版本与新版本并发提交（禁止回滚）**
    - 前置：scope `S` 已处于版本 `v5`。
-   - 并发：worker A 提交 `v6`（合法递增），worker B 提交 `v3`（过期）。
-   - 最终不变量：DB 只能为 `v5` 或 `v6`，**绝不为 `v3`**；`v3` 必须被 `MappingVersionRollback` / `LedgerStateVersionRollback` / `SameVersionContentConflict` 拒绝（`lib.rs:48-51`）；即使 `v6` 因锁等待失败，也不得让 `v3` 成功。
+   - 并发：worker A 提交 `v6`（合法递增），worker B 提交 `v3`（至少一个版本维度相对 `v5` 下降）。
+   - 最终不变量：DB 只能为 `v5` 或 `v6`，**绝不为 `v3`**；`v3` 必须按实际下降的维度对应拒绝：`map_epoch` 下降 → `StaleMapEpoch`，`mapping_version` 下降 → `MappingVersionRollback`，`ledger_state_version` 下降 → `LedgerStateVersionRollback`（`freshness.rs:73-81`、`lib.rs:48-50`）。**不得**把 `SameVersionContentConflict` 列为版本回滚的预期错误——它只用于版本三元组完全相同而 content fingerprint 不同的情形（`freshness.rs:87-92`）。即使 `v6` 因锁等待失败，也不得让 `v3` 成功。
 
 3. **不同 scope 独立更新（禁止跨 scope 误冲突）**
    - 前置：`S1@u1`、`S2@u2` 两个互不相关的 scope，各自 anchor 独立。
@@ -268,19 +270,24 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
    - 最终不变量：返回明确 `AnchorStoreUnavailable` / `ConcurrentAnchorUpdate`，Runtime 返回错误路径；**不得**产生 `VerificationResult(Valid)`，不得把锁错误当验证成功；审计记录该失败。
 
 6. **事务中途进程退出（崩溃恢复）**
-   - 前置：worker 已进入 `commit_identity` 的 `BEGIN IMMEDIATE` 事务，在 COMMIT 前被强制终止（SIGKILL）。
+   - 前置：worker 已进入 `commit_identity` 的 `BEGIN IMMEDIATE` 事务，在 COMMIT 前被**强制终止子进程**（平台无关语义：使用测试框架提供的进程强制终止能力，不绑定具体信号；Windows 11 下使用对应的子进程强制终止机制，不得依赖 POSIX `SIGKILL`）。
    - 并发：重启 worker 并打开同一个 DB。
-   - 最终不变量：identity + anchor 要么全部存在、要么全部不存在（SQLite journal/WAL 回滚）；high-water mark 为已提交值；`reject_legacy_anchor_rows` 不把半写行当有效记录；不得出现半绑定或孤儿 anchor。
+   - 最终不变量：未提交事务由 SQLite journal/WAL 回滚，identity + anchor 要么全部存在、要么全部不存在；已提交的 high-water mark 保持持久；`reject_legacy_anchor_rows` 不把半写行当有效记录；重启后 DB 可正常打开，不得出现半绑定或孤儿 anchor。
 
-7. **跨进程重复请求绕过检查**
-   - 前置：scope `S` 已处于版本 `v5`，两 worker 拿到同一 `root_id` + 同一版本的请求。
-   - 并发：两个 worker 同时提交该重复请求。
-   - 最终不变量：第一个成功后第二个被 `SameVersionContentConflict` / `ConcurrentAnchorUpdate` 拒绝；不得两次都成功覆盖；high-water mark 不被重复观察绕过；freshness / rollback 检查在跨进程下仍生效。
+7. **完全相同请求的跨进程并发（幂等）**
+   - 前置：scope `S` 已处于版本 `v5`，两 worker 持有相同 `root_id`、相同 binding fingerprint、相同版本三元组 `(map_epoch, mapping_version, ledger_state_version)` 与相同 content fingerprint 的请求。
+   - 并发：两个 worker 同时提交该请求。
+   - 最终不变量：`decide_freshness()` 对相同版本 + 相同 fingerprint 返回 `FreshnessDecision::Idempotent`（`freshness.rs:87-90`），`commit_identity()` 走幂等分支并返回 `AnchorCommitment::Idempotent`（`anchor_store.rs:250-255`）。**两个请求都可以成功**；第二个请求应得到幂等提交结果，不得被强制判定为 `SameVersionContentConflict` 或 `ConcurrentAnchorUpdate`。最终 DB 中 identity 与 anchor 均一致，只有一份逻辑状态，不发生覆盖或回滚；high-water mark 不被重复观察绕过。
 
 8. **不同配置版本隔离**
    - 前置：manifest 版本 `M1` 的 DB 已写入 anchor。
    - 并发：用 manifest 版本 `M2` 启动 worker 并指向同一 DB 路径。
    - 最终不变量：加载期因版本标识不匹配 fail closed，M2 worker 不读写该 DB；不得出现 M1/M2 配置状态混用。若未来允许共享，必须有显式迁移门禁，当前冻结为不允许。
+
+9. **同版本不同 content fingerprint（内容冲突）**
+   - 前置：scope `S` 的 anchor 版本三元组为 `V`，content fingerprint 为 `F1`。
+   - 并发：worker A 提交版本三元组同为 `V` 但 fingerprint 为 `F2`（`F2 != F1`）的合法签名请求。
+   - 最终不变量：`decide_freshness()` 返回 `Err(TrustError::SameVersionContentConflict)`（`freshness.rs:87-92`、`lib.rs:51`）；请求被拒绝，DB 中 fingerprint 仍为 `F1`，identity / anchor 不被覆盖；不得把它误判为 `Idempotent` 或 rollback 错误。
 
 现有单进程测试 `clock_high_water_mark_advances_and_rejects_rollback`（`:423-433`）、`survives_reopen`（`:435-451`）作为底层基线保留；它们不足以证明上述跨进程性质，必须升级为两进程实现。
 
@@ -300,11 +307,22 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
   4. stdout 只输出单个 JSON 响应，不允许任何日志 / 提示混入。
   5. stderr 只用于诊断；不得回显证明材料、密钥或完整敏感请求（可含 `request_id` 与脱敏错误类别）。
   6. 明确请求与响应最大字节数（数值由 B2-1 任务包冻结）；超限即拒绝，不静默截断。
-  7. 明确退出码与 JSON 响应的一致性：配置 / 启动失败非零且不产出成功响应；验证结论正常时零且结论在 JSON 内；崩溃 / 超时非零且无 JSON 响应；不得出现“零退出但无 JSON”或“非零退出却含有效结论 JSON”。
+  7. 退出码 0 = 请求已被正常处理且产生合法 JSON 响应；非零 = CLI / runtime 故障（配置加载失败、进程内部故障、响应序列化失败等）。已处理请求的结果类别（含 RootTrust failure / Proof Invalid / Wire error / UnknownVkSet）一律由 JSON 表达，不由退出码表达；不得出现“零退出但无 JSON”或“非零退出却含有效结论 JSON”。
   8. 设置请求超时（数值由 B2-1 任务包冻结）。
   9. 超时后清理子进程及其子进程（进程组终止），不得遗留孤儿进程继续持有 DB 锁或配置。
   10. 使用受限环境变量白名单，不继承完整父环境。
   11. 使用 `request_id` 关联 Gateway 与 CLI 日志（不进入 `ProofVerifyWireRequest`，保持 `deny_unknown_fields`）。
+
+**结果协议分类（冻结；对照 `TrustedRuntime::verify()` 的真实返回类型）**：CLI 必须区分 semantic outcome 与 process failure。
+1. RootTrust 失败（`Err(AdapterError::Trust(..))`）是一次已处理的验证结果，不等于 CLI 进程崩溃。
+2. CLI 必须将 RootTrust 失败编码为结构化 JSON 响应，并保留其与 Proof Invalid 的区别。
+3. 对已成功处理的请求，即使结果为 RootTrust failure、Proof Invalid、Wire error 或 UnknownVkSet，也应通过 JSON 响应表达，不得仅依赖进程退出码。
+4. 退出码 0 表示请求已被正常处理并产生合法 JSON 响应；非零表示配置加载失败、进程内部故障、响应序列化失败等 CLI / runtime 故障。
+5. Gateway 必须根据 JSON 中的结果类别决定 HTTP 语义，不能把所有非 Valid 结果都映射为 500。
+6. stdout 仍然只含单个 JSON 响应；stderr 只写脱敏诊断（见上文 4 / 5 项）。
+7. 不得把 RootTrust failure 转换为 Proof Invalid。
+
+本阶段不定义最终 HTTP response schema，只冻结 CLI 能区分 semantic outcome 与 process failure。
 - 不实现 HTTP；不修改冻结的三证明 verifier / C.1 / 电路。
 
 ### B2-2 — Python Gateway HTTP Integration（仅设计，本阶段不实现）
@@ -357,4 +375,4 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 - `web/server.py`、`web/errors.py`、`web/store.py`
 - `web/spec/DATA_MODEL.md`、`web/spec/openapi.yaml`
 
-**声明（R1 修订后）**：B2-0R1 原文基于前序 BASE；本 R1 从 `abb7dad97edd0eed89bf1c0a88e26637dc9579c9` 创建独立 worktree，只修改本文。未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试。R1 已提交并推送，等待独立审查；不自动进入 B2-1。
+**声明（R1.1 修订后）**：B2-0R1 原文基于前序 BASE；R1 从 `abb7dad…` 创建独立 worktree；本 R1.1 从 `30de043f204cfe851440be0551a0d1c800b382dc` 新建独立 worktree，只修改本文。未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试。R1.1 **未提交、未推送**，等待独立审查；不自动进入 B2-1。
