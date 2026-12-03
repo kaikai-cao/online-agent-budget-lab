@@ -778,6 +778,7 @@ dependencies = [
  "p2-5-1-b3-3-1-auth-scope-chain",
  "p2-5-1-b3-cross-proof-verifier",
  "p2-5-1-b3-groth16-spike",
+ "p2-5-1-c1-resource-edge-root-trust",
  "rusqlite",
 ]
 

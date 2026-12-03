@@ -49,7 +49,14 @@ pub const ENV_OPEN_MODE: &str = "B2_1_MP_OPEN_MODE";
 pub const ENV_RESULT: &str = "B2_1_MP_RESULT";
 pub const ENV_READY: &str = "B2_1_MP_READY";
 pub const ENV_GO: &str = "B2_1_MP_GO";
-pub const ENV_HOLD_LOCK: &str = "B2_1_MP_HOLD_LOCK";
+pub const ENV_HOOK_STAGE: &str = "B2_1_R1_HOOK_STAGE";
+pub const ENV_HOOK_READY: &str = "B2_1_R1_HOOK_READY";
+pub const ENV_HOOK_GO: &str = "B2_1_R1_HOOK_GO";
+pub const ENV_HOOK_COMMITMENT: &str = "B2_1_R1_HOOK_COMMITMENT";
+
+pub const STAGE_PRE_ANCHOR_TRANSACTION: &str = "pre-anchor-transaction";
+pub const STAGE_PRE_ANCHOR_COMMIT: &str = "pre-anchor-commit";
+pub const STAGE_IN_TRANSACTION: &str = "in-transaction";
 
 pub const TEST_SIGNER_SEED: u8 = 0x11;
 
@@ -102,37 +109,6 @@ pub fn run_worker_verify() -> Result<(), TrustError> {
         .expect("ledger version");
     let resource_root_value: u64 = read_env(ENV_RESOURCE_ROOT).parse().expect("resource root");
     let seed: u8 = read_env(ENV_SEED).parse().expect("seed");
-
-    // Half-transaction mode: open an IMMEDIATE transaction, write an anchor
-    // row, signal READY while the transaction is still uncommitted, then wait.
-    // The parent forcibly terminates this child to verify SQLite rolls back the
-    // uncommitted row on restart. No COMMIT is ever executed here.
-    if read_env(ENV_HOLD_LOCK) == "1" {
-        // Bootstrap schema first (committed), then start the uncommitted txn.
-        {
-            let bootstrap = SqliteAnchorStore::open(&db_path)?;
-            drop(bootstrap);
-        }
-        let conn =
-            rusqlite::Connection::open(&db_path).map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        conn.busy_timeout(Duration::from_millis(5_000))
-            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        conn.execute_batch("BEGIN IMMEDIATE")
-            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        conn.execute(
-            "INSERT OR REPLACE INTO resource_scope_anchor
-             (resource_scope_id, map_epoch, mapping_version,
-              ledger_state_version, content_fingerprint)
-             VALUES (?1, '99', '99', '99', X'AA')",
-            rusqlite::params![format!("scope-half-{}", root_id)],
-        )
-        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        fs::write(read_env(ENV_READY), b"ready").map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        let go = read_env(ENV_GO);
-        let _ = wait_for_file(Path::new(&go), Duration::from_secs(30));
-        // Deliberately return without commit: connection drop rolls back.
-        return Ok(());
-    }
 
     let open_mode = read_env(ENV_OPEN_MODE);
     let store = if open_mode == "manifest" {
@@ -256,7 +232,10 @@ pub struct WorkerSpec {
     pub fingerprint: String,
     pub generation: String,
     pub open_mode: String,
-    pub hold_lock: bool,
+    pub hook_stage: Option<String>,
+    pub hook_ready: PathBuf,
+    pub hook_go: PathBuf,
+    pub commitment: PathBuf,
     pub result: PathBuf,
     pub ready: PathBuf,
     pub go: PathBuf,
@@ -277,7 +256,10 @@ impl WorkerSpec {
             fingerprint: "a".repeat(64),
             generation: format!("gen-{label}"),
             open_mode: "legacy".to_string(),
-            hold_lock: false,
+            hook_stage: None,
+            hook_ready: dir.join(format!("{label}.hook-ready")),
+            hook_go: dir.join(format!("{label}.hook-go")),
+            commitment: dir.join(format!("{label}.commitment")),
             result: dir.join(format!("{label}.result")),
             ready: dir.join(format!("{label}.ready")),
             go: dir.join(format!("{label}.go")),
@@ -304,7 +286,10 @@ impl WorkerSpec {
             .env(ENV_FP, &self.fingerprint)
             .env(ENV_GEN, &self.generation)
             .env(ENV_OPEN_MODE, &self.open_mode)
-            .env(ENV_HOLD_LOCK, if self.hold_lock { "1" } else { "0" })
+            .env(ENV_HOOK_STAGE, self.hook_stage.clone().unwrap_or_default())
+            .env(ENV_HOOK_READY, &self.hook_ready)
+            .env(ENV_HOOK_GO, &self.hook_go)
+            .env(ENV_HOOK_COMMITMENT, &self.commitment)
             .env(ENV_RESULT, &self.result)
             .env(ENV_READY, &self.ready)
             .env(ENV_GO, &self.go)
@@ -377,4 +362,89 @@ pub fn run_one(spec: &WorkerSpec) -> WorkerOutcome {
     let _ = child.wait().expect("wait worker");
     wait_result(spec, Duration::from_secs(10));
     read_result(spec)
+}
+
+/// Wait until the worker has reached the feature-gated production hook.
+pub fn wait_hook_ready(specs: &[&WorkerSpec]) {
+    for spec in specs {
+        assert!(
+            wait_for_file(&spec.hook_ready, Duration::from_secs(30)),
+            "worker {} did not reach hook stage",
+            spec.hook_ready.display()
+        );
+    }
+}
+
+/// Release workers blocked in the production hook.
+pub fn signal_hook_go(specs: &[&WorkerSpec]) {
+    for spec in specs {
+        fs::write(&spec.hook_go, b"go").expect("write hook go signal");
+    }
+}
+
+/// Storage-layer classification captured at the real commit point.
+pub fn read_commitment(spec: &WorkerSpec) -> Option<String> {
+    fs::read_to_string(&spec.commitment)
+        .ok()
+        .map(|text| text.trim().to_string())
+}
+
+fn wait_and_read(spec: &WorkerSpec, child: &mut std::process::Child) -> WorkerOutcome {
+    let _ = child.wait().expect("wait hooked worker");
+    wait_result(spec, Duration::from_secs(10));
+    read_result(spec)
+}
+
+/// Spawn two workers, pause both at the production hook, then release them
+/// together so the target commit window is genuinely contested.
+pub fn run_pair_at_hook(a: &WorkerSpec, b: &WorkerSpec) -> (WorkerOutcome, WorkerOutcome) {
+    let mut child_a = a.spawn();
+    let mut child_b = b.spawn();
+    // First barrier: both workers are open and about to start verification.
+    wait_ready(&[a, b]);
+    signal_go(&[a, b]);
+    // Second barrier: both workers are inside the target commit window.
+    wait_hook_ready(&[a, b]);
+    signal_hook_go(&[a, b]);
+    let out_a = wait_and_read(a, &mut child_a);
+    let out_b = wait_and_read(b, &mut child_b);
+    (out_a, out_b)
+}
+
+/// Spawn two workers, pause both at the production hook, release `first`,
+/// wait for its terminal result, then release `second`.
+pub fn run_ordered_at_hook(
+    first: &WorkerSpec,
+    second: &WorkerSpec,
+) -> (WorkerOutcome, WorkerOutcome) {
+    let mut child_first = first.spawn();
+    let mut child_second = second.spawn();
+    wait_ready(&[first, second]);
+    signal_go(&[first, second]);
+    wait_hook_ready(&[first, second]);
+    signal_hook_go(&[first]);
+    let out_first = wait_and_read(first, &mut child_first);
+    signal_hook_go(&[second]);
+    let out_second = wait_and_read(second, &mut child_second);
+    (out_first, out_second)
+}
+
+/// Spawn one worker, pause it at the production hook, then release it.
+pub fn run_one_at_hook(spec: &WorkerSpec) -> WorkerOutcome {
+    let mut child = spec.spawn();
+    wait_ready(&[spec]);
+    signal_go(&[spec]);
+    wait_hook_ready(&[spec]);
+    signal_hook_go(&[spec]);
+    wait_and_read(spec, &mut child)
+}
+
+/// Spawn a worker and stop only after it is paused inside the production
+/// transaction. The caller owns the child and may forcibly terminate it.
+pub fn spawn_until_hook(spec: &WorkerSpec) -> std::process::Child {
+    let child = spec.spawn();
+    wait_ready(&[spec]);
+    signal_go(&[spec]);
+    wait_hook_ready(&[spec]);
+    child
 }

@@ -280,6 +280,8 @@ impl SqliteAnchorStore {
             .connection
             .lock()
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        #[cfg(any(test, feature = "b2-1-r1-test-hooks"))]
+        crate::test_hooks::maybe_pause(crate::test_hooks::STAGE_PRE_ANCHOR_TRANSACTION)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
@@ -359,6 +361,11 @@ impl SqliteAnchorStore {
             }
         };
 
+        #[cfg(any(test, feature = "b2-1-r1-test-hooks"))]
+        {
+            crate::test_hooks::record_commitment(outcome)?;
+            crate::test_hooks::pause_in_transaction(&transaction, root_id, binding, candidate)?;
+        }
         transaction
             .commit()
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;

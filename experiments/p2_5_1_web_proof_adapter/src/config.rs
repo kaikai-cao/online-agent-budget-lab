@@ -11,7 +11,9 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 use ark_bls12_381::Bls12_381;
 use ark_groth16::VerifyingKey;
@@ -192,49 +194,111 @@ pub fn parse_signer_pubkey(text: &str) -> Result<Ed25519VerifyingKey, ConfigErro
     Ed25519VerifyingKey::from_bytes(&bytes).map_err(|_| ConfigError::SignerPubkeyInvalid)
 }
 
+#[cfg(windows)]
+fn has_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn has_reparse_point(_metadata: &fs::Metadata) -> bool {
+    false
+}
+
 /// Resolve a manifest-declared relative path safely under `config_dir`.
-/// Rejects absolute paths, `..`, drive prefixes, NUL bytes and symlinks.
+///
+/// Every component is inspected with `symlink_metadata` before canonicalizing,
+/// so an intermediate directory or final file symlink/junction is rejected
+/// instead of being hidden by canonicalization. TOCTOU between this check and
+/// the later open remains; see the R1 report for the residual risk statement.
 fn resolve_config_path(config_dir: &Path, declared: &str) -> Result<PathBuf, ConfigError> {
-    if declared.is_empty() || declared.contains('\0') {
-        return Err(ConfigError::FilePathInvalid(declared.to_string()));
+    let invalid = || ConfigError::FilePathInvalid(declared.to_string());
+    if declared.is_empty()
+        || declared.contains('\0')
+        || declared.contains('\\')
+        || declared.contains(':')
+        || declared.starts_with('/')
+    {
+        return Err(invalid());
+    }
+    let parts: Vec<&str> = declared.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return Err(invalid());
     }
     let path = Path::new(declared);
     if path.is_absolute() {
-        return Err(ConfigError::FilePathInvalid(declared.to_string()));
+        return Err(invalid());
     }
-    // Reject Windows drive-letter / UNC style prefixes on any platform.
-    if declared.starts_with('\\') || declared.starts_with('/') {
-        return Err(ConfigError::FilePathInvalid(declared.to_string()));
-    }
-    if let Some(first) = declared.chars().nth(1) {
-        if first == ':' {
-            return Err(ConfigError::FilePathInvalid(declared.to_string()));
-        }
-    }
-    for component in path.components() {
-        match component {
-            Component::Normal(_) => {}
-            Component::CurDir => {}
-            _ => return Err(ConfigError::FilePathInvalid(declared.to_string())),
-        }
-    }
-    let resolved = config_dir.join(path);
-    // Canonicalize the directory and check the candidate does not escape it.
+
     let root = fs::canonicalize(config_dir).map_err(|e| ConfigError::Io(format!("{e:?}")))?;
-    if resolved.symlink_metadata().is_ok() {
-        let meta = resolved
-            .symlink_metadata()
-            .map_err(|e| ConfigError::Io(format!("{e:?}")))?;
-        if meta.file_type().is_symlink() {
+    let mut current = root.clone();
+    for part in parts {
+        current.push(part);
+        let metadata = fs::symlink_metadata(&current)
+            .map_err(|_| ConfigError::FileMissing(declared.to_string()))?;
+        if metadata.file_type().is_symlink() || has_reparse_point(&metadata) {
             return Err(ConfigError::FileSymbolicLink(declared.to_string()));
         }
     }
     let canonical =
-        fs::canonicalize(&resolved).map_err(|_| ConfigError::FileMissing(declared.to_string()))?;
+        fs::canonicalize(&current).map_err(|_| ConfigError::FileMissing(declared.to_string()))?;
     if !canonical.starts_with(&root) {
         return Err(ConfigError::FileEscapesRoot(declared.to_string()));
     }
     Ok(canonical)
+}
+
+#[derive(Debug)]
+enum BoundedReadError {
+    TooLarge,
+    Inconsistent,
+    Io(io::Error),
+}
+
+impl From<io::Error> for BoundedReadError {
+    fn from(value: io::Error) -> Self {
+        Self::Io(value)
+    }
+}
+
+/// Read at most `limit` bytes, refusing a file whose metadata length disagrees
+/// with the bytes actually read. `Take(limit + 1)` detects growth after the
+/// metadata check without ever materializing more than one extra byte.
+fn read_bounded_from<R: Read>(
+    reader: R,
+    declared_len: u64,
+    limit: usize,
+) -> Result<Vec<u8>, BoundedReadError> {
+    if declared_len > limit as u64 {
+        return Err(BoundedReadError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(declared_len.min(limit as u64) as usize);
+    let _ = reader
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(BoundedReadError::TooLarge);
+    }
+    if bytes.len() as u64 != declared_len {
+        return Err(BoundedReadError::Inconsistent);
+    }
+    Ok(bytes)
+}
+
+fn read_bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, BoundedReadError> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() {
+        return Err(BoundedReadError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        )));
+    }
+    let file = File::open(path)?;
+    read_bounded_from(file, metadata.len(), limit)
 }
 
 /// Read and verify one file entry against its manifest declaration.
@@ -253,10 +317,19 @@ fn read_manifest_file(config_dir: &Path, entry: &FileEntryWire) -> Result<Vec<u8
         return Err(ConfigError::FileHashMismatch(entry.path.clone()));
     }
     let path = resolve_config_path(config_dir, &entry.path)?;
-    let bytes = fs::read(&path).map_err(|_| ConfigError::FileMissing(entry.path.clone()))?;
-    if bytes.len() > MAX_CONFIG_FILE_BYTES {
-        return Err(ConfigError::FileTooLarge(entry.path.clone()));
-    }
+    let bytes = match read_bounded_file(&path, MAX_CONFIG_FILE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(BoundedReadError::TooLarge) => {
+            return Err(ConfigError::FileTooLarge(entry.path.clone()))
+        }
+        Err(BoundedReadError::Inconsistent) => {
+            return Err(ConfigError::FileReadInconsistent(entry.path.clone()))
+        }
+        Err(BoundedReadError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ConfigError::FileMissing(entry.path.clone()))
+        }
+        Err(BoundedReadError::Io(error)) => return Err(ConfigError::Io(format!("{error:?}"))),
+    };
     if bytes.len() as u64 != expected_size {
         return Err(ConfigError::FileSizeMismatch(entry.path.clone()));
     }
@@ -306,11 +379,13 @@ pub fn load_trusted_config(
 ) -> Result<LoadedTrustedConfig, ConfigError> {
     let signer = parse_signer_pubkey(signer_pubkey_hex)?;
 
-    let envelope_path = config_dir.join("manifest.json");
-    let envelope_bytes = fs::read(&envelope_path).map_err(|e| ConfigError::Io(format!("{e:?}")))?;
-    if envelope_bytes.len() > MAX_MANIFEST_ENVELOPE_BYTES {
-        return Err(ConfigError::EnvelopeTooLarge);
-    }
+    let envelope_path = resolve_config_path(config_dir, "manifest.json")?;
+    let envelope_bytes = match read_bounded_file(&envelope_path, MAX_MANIFEST_ENVELOPE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(BoundedReadError::TooLarge) => return Err(ConfigError::EnvelopeTooLarge),
+        Err(BoundedReadError::Inconsistent) => return Err(ConfigError::EnvelopeReadInconsistent),
+        Err(BoundedReadError::Io(error)) => return Err(ConfigError::Io(format!("{error:?}"))),
+    };
     let manifest_fingerprint = to_hex(&Sha256::digest(&envelope_bytes));
 
     let envelope: ManifestEnvelope =
@@ -351,6 +426,18 @@ pub fn load_trusted_config(
     let mut total = 0usize;
     let mut file_bytes = std::collections::HashMap::new();
     for entry in &payload.files {
+        if let Ok(declared) = parse_canonical_u64(&entry.size, "file_size") {
+            if declared > MAX_CONFIG_FILE_BYTES as u64 {
+                // Report the specific per-file violation before the aggregate
+                // cap; otherwise load_vk_ref would later observe a missing
+                // byte buffer and misreport this as FileMissing.
+                return Err(ConfigError::FileTooLarge(entry.path.clone()));
+            }
+            match (total as u64).checked_add(declared) {
+                Some(sum) if sum <= MAX_TOTAL_CONFIG_FILES_BYTES as u64 => {}
+                _ => return Err(ConfigError::TotalFilesTooLarge),
+            }
+        }
         let bytes = read_manifest_file(config_dir, entry)?;
         total = total
             .checked_add(bytes.len())
@@ -528,4 +615,56 @@ fn load_vk_ref(
         .get(file_ref)
         .ok_or_else(|| ConfigError::FileMissing(file_ref.to_string()))?;
     decode_vk(bytes, set_id)
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn exact_limit_is_accepted() {
+        let data = [0u8; 32];
+        assert!(read_bounded_from(&data[..], 32, 32).is_ok());
+    }
+
+    #[test]
+    fn one_byte_over_limit_is_rejected() {
+        let data = [0u8; 33];
+        assert!(matches!(
+            read_bounded_from(&data[..], 33, 32),
+            Err(BoundedReadError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn metadata_longer_than_actual_read_is_rejected() {
+        let data = [0u8; 31];
+        assert!(matches!(
+            read_bounded_from(&data[..], 32, 32),
+            Err(BoundedReadError::Inconsistent)
+        ));
+    }
+
+    #[test]
+    fn actual_read_longer_than_metadata_is_rejected() {
+        let data = [0u8; 33];
+        assert!(matches!(
+            read_bounded_from(&data[..], 32, 32),
+            Err(BoundedReadError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn read_failure_is_reported_as_io_error() {
+        struct FailingReader;
+        impl Read for FailingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("simulated read failure"))
+            }
+        }
+        assert!(matches!(
+            read_bounded_from(FailingReader, 1, 32),
+            Err(BoundedReadError::Io(_))
+        ));
+    }
 }

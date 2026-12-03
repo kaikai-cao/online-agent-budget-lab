@@ -134,6 +134,12 @@ impl<'a> TrustAdapter<'a> {
     ) -> Result<VerifiedRootRecord, TrustError> {
         let now = (self.clock)()?;
         self.anchor_store.observe_time(now)?;
+        // B2-1-R1 test-only barrier: after the clock transaction commits but
+        // before the Anchor Store transaction starts. This is the exact point
+        // where an external SQLite write lock can be made to cover the real
+        // Anchor update path. No-op in production builds.
+        #[cfg(any(test, feature = "b2-1-r1-test-hooks"))]
+        crate::test_hooks::maybe_pause(crate::test_hooks::STAGE_PRE_ANCHOR_COMMIT)?;
 
         record.check_domain_schema()?;
 

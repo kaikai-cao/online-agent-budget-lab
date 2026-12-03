@@ -9,6 +9,14 @@ path = "src/lib.rs"
 
 [workspace]
 
+# B2-1-R1 only: integration tests need deterministic process barriers inside
+# the production verification/commit path. `cfg(test)` is not enabled for a
+# library compiled as an integration-test dependency, so the hooks are gated by
+# this opt-in feature and enabled only through the self dev-dependency below.
+# Production builds never enable it.
+[features]
+b2-1-r1-test-hooks = []
+
 [dependencies]
 ark-bls12-381 = "0.5.0"
 ark-ff = "0.5.0"
@@ -19,6 +27,7 @@ p2-5-1-b3-3-1-auth-scope-chain = { path = "../p2_5_1_b3_3_1_auth_scope_chain" }
 p2-5-1-b3-cross-proof-verifier = { path = "../p2_5_1_b3_cross_proof_verifier" }
 
 [dev-dependencies]
+p2-5-1-c1-resource-edge-root-trust = { path = ".", features = ["b2-1-r1-test-hooks"] }
 agent-iam-zkp-ac1 = { path = "../agent_iam_zkp_ac1" }
 agent-iam-zkp-ac1-perf = { path = "../agent_iam_zkp_ac1_perf" }
 ark-crypto-primitives = { version = "0.5.0", features = ["snark"] }

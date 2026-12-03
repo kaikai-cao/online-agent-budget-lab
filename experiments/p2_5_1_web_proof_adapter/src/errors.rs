@@ -110,6 +110,7 @@ pub fn wire_failure_code(error: &WireError) -> String {
 pub enum ConfigError {
     SignerPubkeyInvalid,
     EnvelopeTooLarge,
+    EnvelopeReadInconsistent,
     EnvelopeInvalidBase64,
     PayloadInvalidBase64,
     SignatureInvalidBase64,
@@ -127,6 +128,7 @@ pub enum ConfigError {
     FileHashMismatch(String),
     FileSizeMismatch(String),
     FileTooLarge(String),
+    FileReadInconsistent(String),
     TotalFilesTooLarge,
     VkDecode(String),
     VkTrailingBytes(String),

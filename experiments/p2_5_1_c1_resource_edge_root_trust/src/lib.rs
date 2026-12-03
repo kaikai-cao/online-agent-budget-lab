@@ -14,6 +14,8 @@ pub mod identity;
 pub mod publisher_registry;
 pub mod record;
 pub mod signature;
+#[cfg(any(test, feature = "b2-1-r1-test-hooks"))]
+pub(crate) mod test_hooks;
 pub mod verifier_adapter;
 
 /// Fail-closed errors shared by all trust-adapter stages.
