@@ -168,6 +168,25 @@ B1.5 对 Proof/Root Trust/VK Set 边界只冻结当前 Rust Adapter 已经实现
 | `VALID / VALID / UNTRUSTED` | 失败 | root 失败原因保留；`trusted_resource_edge_root_commitment` 必须 absent，整体状态不得为 `ACCEPTED`。 |
 | `VALID / VALID / MATCHED` | 成功 | 三个子状态全部达到成功终态；trusted commitment 必须存在且仅来自 `VerifiedRootRecord`；整体状态可为 `ACCEPTED`。 |
 
+## 7A. ProofVerifyOutcome（同步验证结果）
+
+`POST /proofs/verify` 的同步响应只引用独立的 `ProofVerifyOutcome`。它表示一次同步验证调用的处理结果，不代表持久化 `ProofBundle` 已创建，也不代表完整系统状态查询已经实现。
+
+| 字段 | 类型 | 必填 | 说明 |
+| ---- | ---- | ---- | ---- |
+| `request_id` | string(uuid) | 是 | Gateway 关联标识；不进入密码学请求 JSON，继续通过 CLI 关联元数据传递。 |
+| `authorization_request_id` | string(uuid) | 是 | 与请求中的授权请求关联。 |
+| `outcome` | enum | 是 | 只允许 `VALID`、`PROOF_INVALID`、`ROOT_UNTRUSTED`。 |
+
+冻结约束：
+
+1. `outcome` 只有三类语义：`VALID` 表示三证明验证与 C.1 root trust 检查成功完成；`PROOF_INVALID` 表示真实执行的证明验证失败；`ROOT_UNTRUSTED` 表示真实执行的 root trust 检查失败。`ROOT_UNTRUSTED` 不得编码为 `PROOF_INVALID`。
+2. `ProofVerifyOutcome` 不包含 `proof_id`、八项 checks、未执行检查的 `false` 占位值、未经验证的 trusted root commitment，也不包含 Rust 内部 `Wire(...)` / `RootTrust(...)` / `ProofVerification(...)` 等 Debug 字符串。
+3. HTTP 200 只表示验证请求被正常处理，不代表验证通过；客户端必须读取 `outcome`。
+4. 请求 wire 格式错误映射为 400 `MALFORMED_REQUEST`；未知 VK Set 映射为 422 `UNKNOWN_VK_SET`；子进程崩溃、非法 stdout、配置加载失败映射为 500 `PROOF_RUNTIME_FAILURE`；子进程超时映射为 504 `PROOF_RUNTIME_TIMEOUT`；认证失败映射为 401 `UNAUTHORIZED`。这些外部错误都不得伪装成验证结论。
+5. RootTrust 失败时不得返回可信 root commitment，也不得从 `R_auth.PI[12]` 或调用方 public inputs 复制 commitment 作为已验证 root。
+6. 原有 `ProofBundle`、`VerificationResult`、`VerificationStatus`、`OverallVerificationStatus` 及八项 checks 全部保留，供未来真正实现持久化与完整系统状态查询时使用；`GET /proofs/{id}` 不属于本阶段。
+
 ## 8. ResourceEdgeRoot
 
 | 字段 | 类型 | 必填 | 唯一标识 | 状态 | 关联 | 敏感处理 |
@@ -263,13 +282,14 @@ B1.5 对 Proof/Root Trust/VK Set 边界只冻结当前 Rust Adapter 已经实现
 - `AuthorizationRequest`、`ProofBundle`、`ResourceEdgeRoot` 对应 `/tasks/{id}/authorize`、`/proofs/verify`、`/resources/roots`。
 - `AllocationRecord`、`ExecutionReceipt`、`JournalEntry` 对应 `/allocations/{id}`、`/executions`、`/journal`。
 - `POST /proofs/verify` 的 `ProofVerifyRequest` 只接受 `resource_edge_root_id` 引用，不接受 `trusted_resource_edge_root_commitment`；服务端从 Trusted Root Registry 取记录并完成 C.1 检查后才可产生可信 root commitment。
-- `ProofBundle` 的 `proof_status` / `anchor_status` / `root_status` 与 OpenAPI 三个枚举逐项一致；`VerificationResult.status` 复用 `OverallVerificationStatus`，按第 7 节派生条件计算，不新增整体状态枚举。
+- `ProofBundle` 的 `proof_status` / `anchor_status` / `root_status` 与 OpenAPI 三个枚举逐项一致；`VerificationResult.status` 复用 `OverallVerificationStatus`，按第 7 节派生条件计算，不新增整体状态枚举。该完整结果模型保留，`POST /proofs/verify` 当前只使用第 7A 节的 `ProofVerifyOutcome`。
 - `trusted_resource_edge_root_commitment` 仅在 `root_status=MATCHED` 时必填；`PENDING` 与 `UNTRUSTED` 时 absent，且永远不从 `R_auth.PI[12]` 或调用方 public inputs 反向赋值。
 - OpenAPI 的 `VerificationStatus` schema 使用 `ProofBundle` 与 `ResourceEdgeRoot` 的状态字段；不得引入未在本文定义的新绿色状态。
 - `ResourceEdgeRoot` 的三个 u64 字段在 OpenAPI、本文与研究报告中统一为 `string` + canonical decimal pattern + `maxLength: 20`。
 - B1.5 仅对齐 `O2PublicInputs.policy_version` 与 `RAuthPublicInputs.o2_policy_version` 两个字段。其他 `integer` / `int64` 字段保持历史 API 语义，尚未完成全 API u64 统一；本阶段测试通过不代表全 API 编码一致。
 - Proof typed public inputs 的 Fr 字段使用 `FrHex64`：64 位小写 hex、32 字节 little-endian 编码、无 `0x` 前缀、规范域元素。该口径对照 `encoding.rs` 静态核验，未修改 Rust 实现。
-- `failure_code` 记录当前适配层 `AdapterError::failure_code()` 全部五类前缀：`Wire(...)` / `UnknownVkSet(...)` / `RootTrust(...)` / `ProofVerification(...)` / `DuplicateVkSet(...)`，其中 `DuplicateVkSet(...)` 属于服务端 Registry 初始化错误而非请求失败；这不是 C.0 冻结的公共错误码枚举，HTTP 状态码与外部错误映射留待 Web-1B2。
+- `failure_code` 记录当前适配层 `AdapterError::failure_code()` 全部五类前缀：`Wire(...)` / `UnknownVkSet(...)` / `RootTrust(...)` / `ProofVerification(...)` / `DuplicateVkSet(...)`，其中 `DuplicateVkSet(...)` 属于服务端 Registry 初始化错误而非请求失败；这不是 C.0 冻结的公共错误码枚举。这些内部 Debug 前缀不进入 `ProofVerifyOutcome` 或外部错误响应。
+- `POST /proofs/verify` 的 HTTP 与外部错误映射已在 B2-2.0 冻结，见第 7A 节；200/400/401/422/500/504 分别表达同步结论、请求错误、认证错误、VK Set 前置条件错误、进程故障与进程超时，进程故障与超时不得伪装成验证结论。
 
 最终状态：
 

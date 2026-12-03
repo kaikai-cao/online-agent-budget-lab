@@ -273,13 +273,17 @@ paths:
             schema: { $ref: '#/components/schemas/ProofVerifyRequest' }
       responses:
         '200':
-          description: Verification result
+          description: >-
+            Verification request processed. HTTP 200 does not mean verification
+            succeeded; clients MUST read the outcome field.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/VerificationResult' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/ProofVerifyOutcome' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/UnauthorizedProofRequest' }
+        '422': { $ref: '#/components/responses/UnknownVkSet' }
+        '500': { $ref: '#/components/responses/ProofRuntimeFailure' }
+        '504': { $ref: '#/components/responses/ProofRuntimeTimeout' }
   /proofs/{id}:
     get:
       tags: [proofs]
@@ -440,6 +444,37 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    MalformedRequest:
+      description: 'MALFORMED_REQUEST: request JSON or wire encoding is invalid.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnauthorizedProofRequest:
+      description: 'UNAUTHORIZED: missing or invalid credentials.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnknownVkSet:
+      description: >-
+        UNKNOWN_VK_SET: vk_set_id is not present in the server-pinned VK registry.
+        Proof Invalid and RootTrust failures are returned as 200 outcomes, not 422.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ProofRuntimeFailure:
+      description: >-
+        PROOF_RUNTIME_FAILURE: subprocess crash, invalid stdout, or runtime
+        configuration/load failure. This is not a verification conclusion.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ProofRuntimeTimeout:
+      description: >-
+        PROOF_RUNTIME_TIMEOUT: proof runtime subprocess timed out. This is not a
+        verification conclusion.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InternalError:
       description: Internal error
       content:
@@ -450,7 +485,13 @@ components:
       type: object
       required: [code, message]
       properties:
-        code: { type: string }
+        code:
+          type: string
+          description: >-
+            Stable public error code. For POST /proofs/verify it is one of
+            MALFORMED_REQUEST, UNAUTHORIZED, UNKNOWN_VK_SET,
+            PROOF_RUNTIME_FAILURE or PROOF_RUNTIME_TIMEOUT. Internal Rust Debug
+            strings are never exposed to clients.
         message: { type: string }
         stage: { type: string, nullable: true }
         request_id: { type: string, format: uuid, nullable: true }
@@ -697,6 +738,27 @@ components:
         b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
         vk_set_id: { type: string, minLength: 1, description: 'Reference to a server-pinned VK set; caller cannot supply VK material, and this reference is not proof of deployed production configuration.' }
         resource_edge_root_id: { type: string, format: uuid, description: 'Identifier of a RootRegistry RootRecord; root trust is resolved server-side. This reference is not a commitment value and is not proof of deployed production configuration.' }
+    ProofVerifyOutcome:
+      type: object
+      description: >-
+        Synchronous result of one proof verification call. It is not a persisted
+        ProofBundle and does not imply that proof_id, eight checks, a trusted root
+        commitment, or Rust internal Debug strings are available. HTTP 200 only
+        means the request was processed; clients MUST read outcome. RootTrust
+        failure is ROOT_UNTRUSTED and MUST NOT be represented as PROOF_INVALID.
+      required: [request_id, authorization_request_id, outcome]
+      properties:
+        request_id: { type: string, format: uuid, description: 'Gateway correlation id; not part of the cryptographic request JSON.' }
+        authorization_request_id: { type: string, format: uuid }
+        outcome:
+          type: string
+          enum: [VALID, PROOF_INVALID, ROOT_UNTRUSTED]
+          description: >-
+            VALID means the three-proof verification and C.1 root trust check
+            completed successfully; PROOF_INVALID means an executed proof
+            verification failed; ROOT_UNTRUSTED means the executed root trust
+            check failed and no trusted root commitment is returned. No
+            unexecuted check is reported as false.
     ProofBundle:
       type: object
       description: >-

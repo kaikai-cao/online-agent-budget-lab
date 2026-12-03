@@ -285,6 +285,138 @@ class WebContractAlignmentTests(unittest.TestCase):
         self.assertIn("O2PublicInputs.policy_version", self.data_model)
         self.assertIn("RAuthPublicInputs.o2_policy_version", self.data_model)
 
+    def test_proof_verify_outcome_schema_is_minimal(self) -> None:
+        schema = self.schemas["ProofVerifyOutcome"]
+        self.assertEqual(
+            set(schema["required"]),
+            {"request_id", "authorization_request_id", "outcome"},
+        )
+        self.assertEqual(
+            set(schema["properties"]),
+            {"request_id", "authorization_request_id", "outcome"},
+        )
+        self.assertEqual(schema["properties"]["request_id"]["format"], "uuid")
+        self.assertEqual(
+            schema["properties"]["authorization_request_id"]["format"], "uuid"
+        )
+        self.assertEqual(
+            schema["properties"]["outcome"]["enum"],
+            ["VALID", "PROOF_INVALID", "ROOT_UNTRUSTED"],
+        )
+
+        for forbidden in (
+            "proof_id",
+            "checks",
+            "status",
+            "failure_code",
+            "trusted_resource_edge_root_commitment",
+        ):
+            self.assertNotIn(forbidden, schema["properties"])
+            self.assertNotIn(forbidden, schema["required"])
+
+        description = schema["description"]
+        self.assertIn("not a persisted ProofBundle", description)
+        self.assertIn("HTTP 200 only means the request was processed", description)
+        self.assertIn("MUST NOT be represented as PROOF_INVALID", description)
+        self.assertIn("## 7A. ProofVerifyOutcome", self.data_model)
+        self.assertIn("不得编码为 `PROOF_INVALID`", self.data_model)
+
+    def test_proofs_verify_http_status_mapping_is_frozen(self) -> None:
+        responses = self.openapi["paths"]["/proofs/verify"]["post"]["responses"]
+        self.assertEqual(
+            set(responses), {"200", "400", "401", "422", "500", "504"}
+        )
+        self.assertEqual(
+            responses["200"]["content"]["application/json"]["schema"],
+            {"$ref": "#/components/schemas/ProofVerifyOutcome"},
+        )
+        self.assertEqual(
+            responses["400"],
+            {"$ref": "#/components/responses/MalformedRequest"},
+        )
+        self.assertEqual(
+            responses["401"],
+            {"$ref": "#/components/responses/UnauthorizedProofRequest"},
+        )
+        self.assertEqual(
+            responses["422"],
+            {"$ref": "#/components/responses/UnknownVkSet"},
+        )
+        self.assertEqual(
+            responses["500"],
+            {"$ref": "#/components/responses/ProofRuntimeFailure"},
+        )
+        self.assertEqual(
+            responses["504"],
+            {"$ref": "#/components/responses/ProofRuntimeTimeout"},
+        )
+
+        components = self.openapi["components"]["responses"]
+        self.assertIn("MALFORMED_REQUEST", components["MalformedRequest"]["description"])
+        self.assertIn("UNAUTHORIZED", components["UnauthorizedProofRequest"]["description"])
+        self.assertIn("UNKNOWN_VK_SET", components["UnknownVkSet"]["description"])
+        self.assertIn("not 422", components["UnknownVkSet"]["description"])
+        self.assertIn(
+            "PROOF_RUNTIME_FAILURE", components["ProofRuntimeFailure"]["description"]
+        )
+        self.assertIn(
+            "not a verification conclusion",
+            components["ProofRuntimeFailure"]["description"],
+        )
+        self.assertIn(
+            "PROOF_RUNTIME_TIMEOUT", components["ProofRuntimeTimeout"]["description"]
+        )
+        self.assertIn(
+            "not a verification conclusion",
+            components["ProofRuntimeTimeout"]["description"],
+        )
+        self.assertIn("PROOF_RUNTIME_FAILURE", self.data_model)
+        self.assertIn("PROOF_RUNTIME_TIMEOUT", self.data_model)
+
+    def test_full_verification_result_entities_are_preserved(self) -> None:
+        for schema_name in (
+            "ProofBundle",
+            "VerificationResult",
+            "VerificationStatus",
+            "OverallVerificationStatus",
+        ):
+            self.assertIn(schema_name, self.schemas)
+
+        checks = self.schemas["VerificationStatus"]
+        self.assertEqual(
+            set(checks["required"]),
+            {
+                "proof_valid",
+                "cross_proof_anchors_valid",
+                "trusted_root_matched",
+                "ledger_state_fresh",
+                "allocation_cas_committed",
+                "executor_authorized",
+                "journal_intent_recorded",
+                "journal_result_recorded",
+            },
+        )
+        get_proof_responses = self.openapi["paths"]["/proofs/{id}"]["get"]["responses"]
+        self.assertEqual(
+            get_proof_responses["200"]["content"]["application/json"]["schema"],
+            {"$ref": "#/components/schemas/ProofBundle"},
+        )
+        self.assertIn("## 7. ProofBundle", self.data_model)
+        self.assertIn("VerificationResult", self.data_model)
+
+    def test_internal_debug_strings_are_not_exposed_by_outcome(self) -> None:
+        schema_text = yaml.safe_dump(
+            self.schemas["ProofVerifyOutcome"], allow_unicode=True, sort_keys=False
+        )
+        for debug_prefix in ("Wire(", "RootTrust(", "ProofVerification(", "DuplicateVkSet("):
+            self.assertNotIn(debug_prefix, schema_text)
+        error_code_desc = self.schemas["Error"]["properties"]["code"]["description"]
+        self.assertIn("Internal Rust Debug", error_code_desc)
+        self.assertIn("never exposed", error_code_desc)
+        request_props = self.schemas["ProofVerifyRequest"]["properties"]
+        self.assertNotIn("request_id", request_props)
+        self.assertIn("不进入密码学请求 JSON", self.data_model)
+
 
 if __name__ == "__main__":
     unittest.main()
