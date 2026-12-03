@@ -384,8 +384,11 @@ class ProofCliAdapterTests(unittest.TestCase):
     def capture_launcher(self):
         created = []
 
-        def launcher(*args, **kwargs):
-            process = _default_launcher(*args, **kwargs)
+        def launcher(argv, *args, **kwargs):
+            executable = Path(argv[0])
+            if executable.suffix.lower() == ".py" and executable.is_file():
+                argv = [sys.executable, *argv]
+            process = _default_launcher(argv, *args, **kwargs)
             created.append(process)
             return process
 
@@ -539,6 +542,22 @@ class ProofCliAdapterTests(unittest.TestCase):
         self.assertEqual(result.outcome, "VALID")
         self.assertIs(launcher.stderr_target, subprocess.DEVNULL)
         self.assertNotIn(marker, str(result.public_dict()))
+
+    def test_default_launcher_does_not_rewrite_python_script_argv(self) -> None:
+        script = self.executable.parent / "direct_child.py"
+        script.write_text("pass\n", encoding="utf-8")
+        argv = [str(script), "--flag"]
+        with mock.patch.object(proof_cli.subprocess, "Popen") as popen:
+            _default_launcher(
+                argv,
+                {},
+                mock.Mock(),
+                mock.Mock(),
+                subprocess.DEVNULL,
+                shell=False,
+            )
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.args[0], argv)
 
 if __name__ == "__main__":
     unittest.main()

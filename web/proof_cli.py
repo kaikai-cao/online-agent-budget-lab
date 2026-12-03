@@ -16,7 +16,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -280,13 +279,9 @@ def _default_launcher(
     *,
     shell: bool,
 ) -> ProcessHandle:
-    child_argv = list(argv)
-    executable = Path(child_argv[0])
-    if executable.suffix.lower() == ".py" and executable.is_file():
-        child_argv = [sys.executable, *child_argv]
     stdout = subprocess.PIPE if isinstance(stdout_sink, BoundedStdoutSink) else stdout_sink
     return subprocess.Popen(
-        child_argv,
+        argv,
         env=env,
         stdin=stdin_file,
         stdout=stdout,
