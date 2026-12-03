@@ -18,6 +18,7 @@ from .errors import (
     DuplicateId,
     IdempotencyConflict,
     InvalidReference,
+    MethodNotAllowed,
     NotFound,
     NotImplemented,
     PayloadTooLarge,
@@ -42,6 +43,13 @@ from .validation import (
     utc_now,
     validate_scope,
 )
+from .proof_cli import ProofCliRunner
+from .proof_service import (
+    MalformedProofRequest,
+    ProofRuntimeFailure,
+    validate_proof_verify_request,
+    verify_with_runner,
+)
 
 MAX_BODY_BYTES = 1_048_576
 DEFAULT_ROOT_TASK_COMMITMENT = sha256_hex(b"P2_5_1_WEB1A_ROOT_TASK_PIN_V1")
@@ -55,6 +63,8 @@ class GatewayConfig:
     db_path: Path = Path("web/data/gateway.sqlite3")
     root_task_commitment: str = DEFAULT_ROOT_TASK_COMMITMENT
     app_dir: Path = field(default_factory=lambda: Path(__file__).with_name("app"))
+    proof_cli_config: Any = None
+    proof_runner: Any = None
 
 
 class WebGateway:
@@ -68,6 +78,15 @@ class WebGateway:
         self.config = config
         self.store = WebStore(config.db_path)
         self.store.initialize()
+        if config.proof_runner is not None:
+            self.proof_runner = config.proof_runner
+        elif config.proof_cli_config is not None:
+            try:
+                self.proof_runner = ProofCliRunner(config.proof_cli_config)
+            except Exception:
+                self.proof_runner = None
+        else:
+            self.proof_runner = None
 
 
 class WebGatewayServer(ThreadingHTTPServer):
@@ -155,19 +174,19 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 break
             remaining -= len(chunk)
 
-    def _read_json(self) -> dict[str, Any]:
+    def _read_json(self, error_type: type[WebError] = BadRequest) -> dict[str, Any]:
         content_lengths = self.headers.get_all("Content-Length", [])
         if len(content_lengths) != 1 or self.headers.get_all("Transfer-Encoding", []):
             self.close_connection = True
-            raise BadRequest("exactly one Content-Length is required; Transfer-Encoding is unsupported")
+            raise error_type("exactly one Content-Length is required; Transfer-Encoding is unsupported")
         try:
             length = int(content_lengths[0])
         except (TypeError, ValueError):
             self.close_connection = True
-            raise BadRequest("Content-Length is invalid")
+            raise error_type("Content-Length is invalid")
         if length < 1:
             self.close_connection = True
-            raise BadRequest("request body length must be positive")
+            raise error_type("request body length must be positive")
         if length > MAX_BODY_BYTES:
             self._drain_request_body(length)
             self.close_connection = True
@@ -180,14 +199,22 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         if len(raw) != length:
             self.close_connection = True
-            raise BadRequest("request body is incomplete")
+            raise error_type("request body is incomplete")
         try:
             value = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            raise BadRequest("request body must be valid UTF-8 JSON")
+            raise error_type("request body must be valid UTF-8 JSON")
         if not isinstance(value, dict):
-            raise BadRequest("request body must be a JSON object")
+            raise error_type("request body must be a JSON object")
         return value
+
+    def _verify_proof(self, request_id: str) -> None:
+        if self.server.gateway.proof_runner is None:
+            raise ProofRuntimeFailure("proof verification service is not ready")
+        payload = self._read_json(MalformedProofRequest)
+        validate_proof_verify_request(payload)
+        outcome = verify_with_runner(self.server.gateway.proof_runner, payload, request_id)
+        self._send_json(200, outcome)
 
     def _idempotency_key(self) -> str:
         key = self.headers.get("Idempotency-Key", "")
@@ -485,6 +512,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             require_uuid(parts[1], "id")
             self.close_connection = True
             raise NotImplemented("task authorization is not implemented in Web-1A")
+        if parts == ["proofs", "verify"]:
+            self._verify_proof(request_id)
+            return
         if parts and parts[0] in {"proofs", "resources", "allocations", "executions", "journal"}:
             raise ServiceNotReady("endpoint is defined in the C.0 contract but not implemented in Web-1A")
         if parts and parts[0] == "v1":
@@ -494,6 +524,8 @@ class WebRequestHandler(BaseHTTPRequestHandler):
     def _handle(self, method: str) -> None:
         request_id = self._request_id()
         try:
+            if method not in {"GET", "POST"}:
+                raise MethodNotAllowed("HTTP method is not supported")
             path = urlparse(self.path).path
             if method == "GET" and self._serve_static(path):
                 return
@@ -527,6 +559,15 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._handle("POST")
+
+    def do_PUT(self) -> None:
+        self._handle("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
 
 
 def serve(gateway: WebGateway, host: str = "127.0.0.1", port: int = 8080) -> None:

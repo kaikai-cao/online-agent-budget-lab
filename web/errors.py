@@ -27,6 +27,11 @@ class NotFound(WebError):
     http_status = 404
 
 
+class MethodNotAllowed(WebError):
+    code = "METHOD_NOT_ALLOWED"
+    http_status = 405
+
+
 class Conflict(WebError):
     code = "CONFLICT"
     http_status = 409
