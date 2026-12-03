@@ -295,6 +295,7 @@ class WebContractAlignmentTests(unittest.TestCase):
             set(schema["properties"]),
             {"request_id", "authorization_request_id", "outcome"},
         )
+        self.assertIs(schema.get("additionalProperties"), False)
         self.assertEqual(schema["properties"]["request_id"]["format"], "uuid")
         self.assertEqual(
             schema["properties"]["authorization_request_id"]["format"], "uuid"

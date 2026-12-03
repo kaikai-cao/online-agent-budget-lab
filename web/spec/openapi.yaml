@@ -740,6 +740,7 @@ components:
         resource_edge_root_id: { type: string, format: uuid, description: 'Identifier of a RootRegistry RootRecord; root trust is resolved server-side. This reference is not a commitment value and is not proof of deployed production configuration.' }
     ProofVerifyOutcome:
       type: object
+      additionalProperties: false
       description: >-
         Synchronous result of one proof verification call. It is not a persisted
         ProofBundle and does not imply that proof_id, eight checks, a trusted root
