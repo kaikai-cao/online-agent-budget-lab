@@ -10,7 +10,10 @@ pub enum WireError {
     TrailingBytes,
     InvalidFrHex,
     NonCanonicalFr,
-    InvalidPolicyVersion,
+    InvalidCanonicalU64,
+    NonCanonicalU64,
+    CanonicalU64TooLong,
+    U64Overflow,
     InvalidUuid,
     ForbiddenField(&'static str),
 }
@@ -27,9 +30,16 @@ impl fmt::Display for WireError {
                 write!(f, "field value is not canonical 64-character lowercase hex")
             }
             Self::NonCanonicalFr => write!(f, "field value is not a canonical Fr encoding"),
-            Self::InvalidPolicyVersion => {
-                write!(f, "policy_version must be a non-negative integer")
+            Self::InvalidCanonicalU64 => {
+                write!(f, "u64 field must be a canonical decimal string")
             }
+            Self::NonCanonicalU64 => {
+                write!(f, "u64 decimal string must not contain leading zeros")
+            }
+            Self::CanonicalU64TooLong => {
+                write!(f, "u64 decimal string exceeds 20 characters")
+            }
+            Self::U64Overflow => write!(f, "u64 decimal string exceeds u64::MAX"),
             Self::InvalidUuid => write!(f, "identifier is not a canonical UUID string"),
             Self::ForbiddenField(field) => write!(f, "caller-supplied field {field} is forbidden"),
         }

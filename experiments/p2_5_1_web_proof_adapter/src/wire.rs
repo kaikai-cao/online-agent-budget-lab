@@ -15,7 +15,7 @@ use crate::errors::WireError;
 pub struct O2PublicInputsWire {
     pub approval_tag: String,
     pub request_commit: String,
-    pub policy_version: u64,
+    pub policy_version: String,
     pub op_digest: String,
     pub nullifier: String,
 }
@@ -31,7 +31,7 @@ pub struct RAuthPublicInputsWire {
     pub task_commit: String,
     pub parent_agent_commit: String,
     pub o2_request_commit: String,
-    pub o2_policy_version: u64,
+    pub o2_policy_version: String,
     pub o2_op_digest: String,
     pub allocation_state_commit: String,
     pub o2_edge_binding_commit: String,
@@ -113,15 +113,34 @@ impl ProofVerifyWireRequest {
     }
 }
 
-fn policy_version(value: u64) -> Fr {
-    Fr::from(value)
+/// Parse a DATA_MODEL canonical u64: `^(0|[1-9][0-9]*)$`, at most 20 digits,
+/// numeric range `0..=u64::MAX`. No float, sign, whitespace, normalization or
+/// saturating/truncating conversion is used.
+pub fn parse_canonical_u64_decimal(value: &str) -> Result<u64, WireError> {
+    if value.is_empty() {
+        return Err(WireError::InvalidCanonicalU64);
+    }
+    if value.len() > 20 {
+        return Err(WireError::CanonicalU64TooLong);
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(WireError::InvalidCanonicalU64);
+    }
+    if value.len() > 1 && value.as_bytes()[0] == b'0' {
+        return Err(WireError::NonCanonicalU64);
+    }
+    value.parse::<u64>().map_err(|_| WireError::U64Overflow)
+}
+
+fn policy_version(value: &str) -> Result<Fr, WireError> {
+    Ok(Fr::from(parse_canonical_u64_decimal(value)?))
 }
 
 pub fn parse_o2_public_inputs(wire: &O2PublicInputsWire) -> Result<O2PublicInputs, WireError> {
     Ok(O2PublicInputs {
         approval_tag: decode_canonical_fr_hex(&wire.approval_tag)?,
         request_commit: decode_canonical_fr_hex(&wire.request_commit)?,
-        policy_version: policy_version(wire.policy_version),
+        policy_version: policy_version(&wire.policy_version)?,
         op_digest: decode_canonical_fr_hex(&wire.op_digest)?,
         nullifier: decode_canonical_fr_hex(&wire.nullifier)?,
     })
@@ -141,7 +160,7 @@ pub fn parse_r_auth_public_inputs(
         task_commit: decode_canonical_fr_hex(&wire.task_commit)?,
         parent_agent_commit: decode_canonical_fr_hex(&wire.parent_agent_commit)?,
         o2_request_commit: decode_canonical_fr_hex(&wire.o2_request_commit)?,
-        o2_policy_version: policy_version(wire.o2_policy_version),
+        o2_policy_version: policy_version(&wire.o2_policy_version)?,
         o2_op_digest: decode_canonical_fr_hex(&wire.o2_op_digest)?,
         allocation_state_commit: decode_canonical_fr_hex(&wire.allocation_state_commit)?,
         o2_edge_binding_commit: decode_canonical_fr_hex(&wire.o2_edge_binding_commit)?,

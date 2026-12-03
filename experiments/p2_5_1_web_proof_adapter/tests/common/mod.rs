@@ -574,7 +574,7 @@ fn o2_wire(artifact: &O2Artifact) -> O2PublicInputsWire {
     O2PublicInputsWire {
         approval_tag: encode_canonical_fr_hex(&artifact.inputs.approval_tag),
         request_commit: encode_canonical_fr_hex(&artifact.inputs.request_commit),
-        policy_version: fr_to_u64(artifact.inputs.policy_version),
+        policy_version: fr_to_u64(artifact.inputs.policy_version).to_string(),
         op_digest: encode_canonical_fr_hex(&artifact.inputs.op_digest),
         nullifier: encode_canonical_fr_hex(&artifact.inputs.nullifier),
     }
@@ -593,7 +593,7 @@ fn r_auth_wire(fixture: &Fixture) -> RAuthPublicInputsWire {
         task_commit: encode_canonical_fr_hex(&inputs.task_commit),
         parent_agent_commit: encode_canonical_fr_hex(&inputs.parent_agent_commit),
         o2_request_commit: encode_canonical_fr_hex(&inputs.o2_request_commit),
-        o2_policy_version: fr_to_u64(inputs.o2_policy_version),
+        o2_policy_version: fr_to_u64(inputs.o2_policy_version).to_string(),
         o2_op_digest: encode_canonical_fr_hex(&inputs.o2_op_digest),
         allocation_state_commit: encode_canonical_fr_hex(&inputs.allocation_state_commit),
         o2_edge_binding_commit: encode_canonical_fr_hex(&inputs.o2_edge_binding_commit),
