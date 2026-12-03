@@ -2,7 +2,9 @@
 
 > **R1 最小修订说明（2026-12-03）**：本文件在 B2-0R1-R1 中按独立审查意见做了五处最小修订（ProofVerification 路径、HTTP 响应 CONDITIONAL、manifest 可信根开工门禁、CLI 协议边界、Anchor Store 并发测试场景）。R1 BASE `abb7dad97edd0eed89bf1c0a88e26637dc9579c9`，从该提交创建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试。原“不创建分支 / worktree；不提交、不推送”是 B2-0R1 当时的阶段约束；R1 由用户后续指令提交并推送，等待独立审查，不自动进入 B2-1。下方“设计参考 BASE”仍指 B2-0R1 原文取证基线。
 
-> **R1.1 修订说明（2026-12-03）**：按独立审查意见仅修正 3 个与源码不符的并发预期（测试 1 / 2 / 7）、补充 1 个同版本不同 fingerprint 场景、补齐 CLI 的 semantic outcome 与 process failure 分类；测试 6 的进程终止改为平台无关语义。R1.1 BASE `30de043f204cfe851440be0551a0d1c800b382dc`，从该提交新建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试；**本阶段不提交、不推送**，等待独立审查。
+> **R1.1 修订说明（2026-12-03）**：按独立审查意见仅修正 3 个与源码不符的并发预期（测试 1 / 2 / 7）、补充 1 个同版本不同 fingerprint 场景、补齐 CLI 的 semantic outcome 与 process failure 分类；测试 6 的进程终止改为平台无关语义。R1.1 BASE `30de043f204cfe851440be0551a0d1c800b382dc`，从该提交新建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试；**R1.1 已提交并推送**，commit `e7c0fd8dd5e289177b55e1b1b3a6b412a97ddafa`。
+>
+> **R1.2 修订说明（2026-12-03）**：本轮为最后一次设计文档修订，仅修正 5.3 测试 1 中 `v2` 相对 `v1` 的版本维度关系，并更新 R1.1 / R1.2 的提交状态记录。R1.2 BASE `e7c0fd8dd5e289177b55e1b1b3a6b412a97ddafa`，从该提交新建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试；**本阶段不提交、不推送，为待审修订**，等待独立审查。
 
 **阶段性质**：只读设计冻结。不实现 CLI、配置加载器、HTTP API 或数据库迁移；不修改 Rust / Python 源码；不修改 `DATA_MODEL.md`、`openapi.yaml` 或任何既有测试；不创建分支 / worktree；不提交、不推送。
 
@@ -245,9 +247,9 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 每项必须写明**测试前置状态、并发操作、最终数据库不变量**；通过条件不是“进程没有崩溃”，而是 DB 状态与错误分类均可解释。
 
 1. **同 scope 合法递增版本并发提交**
-   - 前置：scope `S` 的 anchor 已处于版本 `v0`；`v1`、`v2` 的 `(map_epoch, mapping_version, ledger_state_version)` 三个维度均相对 `v0` 单调不减，且至少一个维度严格递增，二者均为合法 `FreshnessDecision::Update`（`freshness.rs:83-95`）。
+   - 前置：scope `S` 的 anchor 已处于版本 `v0`；`v1`、`v2` 的 `(map_epoch, mapping_version, ledger_state_version)` 三个维度均相对 `v0` 单调不减，且至少一个维度严格递增，二者均为合法 `FreshnessDecision::Update`（`freshness.rs:83-95`）。此外，`v2` 相对 `v1` 也必须满足三个维度均不下降且至少一个严格递增：`v2.map_epoch >= v1.map_epoch`、`v2.mapping_version >= v1.mapping_version`、`v2.ledger_state_version >= v1.ledger_state_version`，且三者至少一个严格大于。
    - 并发：worker A 提交 `v1`，worker B 提交 `v2`；SQLite 写锁决定实际提交顺序。
-   - 最终不变量：`v1` 先提交时两者**都可以成功**，`v2` 随后更新 `v1`，最终 anchor 为 `v2`；`v2` 先提交时 `v2` 成功、`v1` 因版本回滚被拒绝，最终仍为 `v2`。**不得要求两个请求中必有一个失败**；不得允许最终 anchor 回到 `v1` 或 `v0`；不得出现半绑定（root_id 绑定与 anchor 版本不一致）；trusted-clock high-water mark 单调递增，任何进程内都不回退（复用并扩展 `concurrent_clock_observation_never_moves_backwards`，`:453-470`，当前是同进程两线程，需升级为两进程）。
+   - 最终不变量：`v1` 先提交时两者**都可以成功**，`v2` 随后更新 `v1`，最终 anchor 为 `v2`；`v2` 先提交时 `v2` 成功、`v1` 因至少一个版本维度相对当前 `v2` 下降而被拒绝，最终仍为 `v2`。**不得要求两个请求中必有一个失败**；不得允许最终 anchor 回到 `v1` 或 `v0`；不得出现半绑定（root_id 绑定与 anchor 版本不一致）；trusted-clock high-water mark 单调递增，任何进程内都不回退（复用并扩展 `concurrent_clock_observation_never_moves_backwards`，`:453-470`，当前是同进程两线程，需升级为两进程）。
 
 2. **同 scope 旧版本与新版本并发提交（禁止回滚）**
    - 前置：scope `S` 已处于版本 `v5`。
@@ -375,4 +377,4 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 - `web/server.py`、`web/errors.py`、`web/store.py`
 - `web/spec/DATA_MODEL.md`、`web/spec/openapi.yaml`
 
-**声明（R1.1 修订后）**：B2-0R1 原文基于前序 BASE；R1 从 `abb7dad…` 创建独立 worktree；本 R1.1 从 `30de043f204cfe851440be0551a0d1c800b382dc` 新建独立 worktree，只修改本文。未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试。R1.1 **未提交、未推送**，等待独立审查；不自动进入 B2-1。
+**声明（R1.2 修订后）**：B2-0R1 原文基于前序 BASE；R1 从 `abb7dad…` 创建独立 worktree；R1.1 从 `30de043f204cfe851440be0551a0d1c800b382dc` 新建独立 worktree，已提交并推送（commit `e7c0fd8dd5e289177b55e1b1b3a6b412a97ddafa`）；本 R1.2 从 `e7c0fd8dd5e289177b55e1b1b3a6b412a97ddafa` 新建独立 worktree，只修改本文。未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试。R1.2 **未提交、未推送**，为待审修订，等待独立审查；不自动进入 B2-1。
