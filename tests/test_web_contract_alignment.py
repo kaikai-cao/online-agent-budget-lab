@@ -1,0 +1,239 @@
+"""Static consistency checks for the P2.5.1-C.2-B1.5 contract alignment."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+OPENAPI = ROOT / "web" / "spec" / "openapi.yaml"
+DATA_MODEL = ROOT / "web" / "spec" / "DATA_MODEL.md"
+WIRE_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "wire.rs"
+ENCODING_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "encoding.rs"
+ERRORS_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "errors.rs"
+
+CANONICAL_U64_REF = "#/components/schemas/CanonicalU64Decimal"
+FR_HEX_REF = "#/components/schemas/FrHex64"
+PROOF_REF = "#/components/schemas/Base64CompressedProof"
+
+# All historical integer/int64 fields must remain untouched by B1.5.
+LEGACY_INTEGER_FIELDS = {
+    ("DelegationCreate", "path_depth"): ("integer", None),
+    ("DelegationCreate", "max_depth"): ("integer", None),
+    ("DelegationCreate", "policy_version"): ("integer", None),
+    ("DelegationCreate", "cost_cap"): ("integer", "int64"),
+    ("Delegation", "path_depth"): ("integer", None),
+    ("Delegation", "remaining_depth"): ("integer", None),
+    ("Delegation", "max_depth"): ("integer", None),
+    ("Delegation", "policy_version"): ("integer", None),
+    ("Delegation", "cost_cap"): ("integer", "int64"),
+    ("TaskCreate", "subtask_index"): ("integer", None),
+    ("TaskCreate", "requested_cost"): ("integer", "int64"),
+    ("Task", "subtask_index"): ("integer", None),
+    ("Task", "requested_cost"): ("integer", "int64"),
+    ("AuthorizationRequestCreate", "requested_cost"): ("integer", "int64"),
+    ("AuthorizationRequest", "policy_version"): ("integer", None),
+    ("AuthorizationRequest", "requested_cost"): ("integer", "int64"),
+    ("ResourceEdgeRoot", "schema"): ("integer", None),
+    ("AllocationRecord", "version"): ("integer", "int64"),
+    ("AllocationRecord", "reserved"): ("integer", "int64"),
+    ("AllocationRecord", "committed"): ("integer", "int64"),
+    ("AllocationRecord", "released"): ("integer", "int64"),
+    ("JournalEntry", "seq"): ("integer", "int64"),
+}
+
+
+class WebContractAlignmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with OPENAPI.open(encoding="utf-8") as handle:
+            cls.openapi = yaml.safe_load(handle)
+        cls.schemas = cls.openapi["components"]["schemas"]
+        cls.data_model = DATA_MODEL.read_text(encoding="utf-8")
+        cls.wire_rs = WIRE_RS.read_text(encoding="utf-8")
+        cls.encoding_rs = ENCODING_RS.read_text(encoding="utf-8")
+        cls.errors_rs = ERRORS_RS.read_text(encoding="utf-8")
+
+    def _property(self, schema_name: str, prop: str) -> dict:
+        return self.schemas[schema_name]["properties"][prop]
+
+    def test_two_u64_fields_are_strings_and_not_integers(self) -> None:
+        canonical = self.schemas["CanonicalU64Decimal"]
+        self.assertEqual(canonical.get("type"), "string")
+        self.assertEqual(canonical.get("pattern"), r"^(0|[1-9][0-9]*)$")
+        self.assertEqual(canonical.get("maxLength"), 20)
+
+        for schema_name, prop in (
+            ("O2PublicInputs", "policy_version"),
+            ("RAuthPublicInputs", "o2_policy_version"),
+        ):
+            spec = self._property(schema_name, prop)
+            self.assertEqual(spec, {"$ref": CANONICAL_U64_REF})
+            self.assertNotIn("type", spec)
+            self.assertNotEqual(spec.get("type"), "integer")
+
+    def test_proof_typed_inputs_use_fr_hex64(self) -> None:
+        fr_hex = self.schemas["FrHex64"]
+        self.assertEqual(fr_hex.get("type"), "string")
+        self.assertEqual(fr_hex.get("pattern"), r"^[0-9a-f]{64}$")
+        self.assertEqual(fr_hex.get("minLength"), 64)
+        self.assertEqual(fr_hex.get("maxLength"), 64)
+
+        expected_fr_fields = {
+            "O2PublicInputs": (
+                "approval_tag",
+                "request_commit",
+                "op_digest",
+                "nullifier",
+            ),
+            "RAuthPublicInputs": (
+                "root_authorization_commit",
+                "terminal_credential_commitment",
+                "root_task_commit",
+                "subtask_commit",
+                "assignment_commit",
+                "task_commit",
+                "parent_agent_commit",
+                "o2_request_commit",
+                "o2_op_digest",
+                "allocation_state_commit",
+                "o2_edge_binding_commit",
+                "resource_edge_root_commit",
+            ),
+            "B318PublicInputs": (
+                "expected_allocation_state_commit",
+                "expected_o2_request_commit",
+                "expected_o2_edge_binding_commit",
+            ),
+        }
+        for schema_name, fields in expected_fr_fields.items():
+            for field in fields:
+                self.assertEqual(
+                    self._property(schema_name, field), {"$ref": FR_HEX_REF}
+                )
+
+    def test_fr_hex64_description_matches_encoding_rs(self) -> None:
+        for fragment in (
+            "text.len() != 64",
+            "(b'a'..=b'f')",
+            "Fr::from_le_bytes_mod_order",
+            "into_bigint().to_bytes_le()",
+        ):
+            self.assertIn(fragment, self.encoding_rs)
+
+        description = self.schemas["FrHex64"]["description"]
+        for fragment in ("64 lowercase hexadecimal", "32 bytes", "little-endian", "0x prefix"):
+            self.assertIn(fragment, description)
+        self.assertIn("must not be reversed or reordered", description)
+        self.assertIn("little-endian", self.data_model)
+        self.assertIn("不修改实现", self.data_model)
+
+    def test_proof_bundle_encoding_matches_rust_adapter(self) -> None:
+        proof_schema = self.schemas["Base64CompressedProof"]
+        self.assertEqual(proof_schema.get("type"), "string")
+        description = proof_schema["description"]
+        self.assertIn("Standard Base64", description)
+        self.assertIn("compressed", description)
+        self.assertIn("trailing bytes", description)
+
+        for fragment in (
+            "serialize_compressed",
+            "deserialize_compressed",
+            "cursor.position() as usize != bytes.len()",
+            "STANDARD.encode",
+        ):
+            self.assertIn(fragment, self.encoding_rs)
+
+        request_props = self.schemas["ProofVerifyRequest"]["properties"]
+        for field in ("o2_proof", "r_auth_proof", "b318_proof"):
+            self.assertEqual(request_props[field], {"$ref": PROOF_REF})
+
+    def test_proof_request_has_no_forbidden_fields(self) -> None:
+        request = self.schemas["ProofVerifyRequest"]
+        props = request["properties"]
+        required = request["required"]
+        forbidden = (
+            "trusted_resource_edge_root_commitment",
+            "vk",
+            "verifying_key",
+            "vk_bytes",
+            "root_record",
+            "publisher_registry",
+            "publisher_key_registry",
+            "actor",
+            "now",
+            "time",
+        )
+        for field in forbidden:
+            self.assertNotIn(field, props)
+            self.assertNotIn(field, required)
+
+        self.assertIn("MUST NOT send a trusted root commitment", request["description"])
+        vk_desc = props["vk_set_id"]["description"]
+        self.assertIn("server-pinned VK set", vk_desc)
+        self.assertIn("cannot supply VK material", vk_desc)
+        self.assertIn(
+            "not proof of deployed production configuration", vk_desc
+        )
+        root_desc = props["resource_edge_root_id"]["description"]
+        self.assertIn("not a commitment value", root_desc)
+        self.assertIn("not proof of deployed production configuration", root_desc)
+        self.assertIn("不声称生产级 VK Set", self.data_model)
+
+        start = self.wire_rs.index("pub struct ProofVerifyWireRequest")
+        end = self.wire_rs.index("\n}", start)
+        rust_struct = self.wire_rs[start:end]
+        for field in forbidden:
+            self.assertIsNone(
+                re.search(r"\b" + re.escape(field) + r"\b", rust_struct)
+            )
+        self.assertIn("#[serde(deny_unknown_fields)]", self.wire_rs)
+
+    def test_failure_code_records_current_adapter_only(self) -> None:
+        for fragment in (
+            'format!("Wire({error:?})")',
+            'format!("RootTrust({error:?})")',
+            'format!("ProofVerification({error:?})")',
+        ):
+            self.assertIn(fragment, self.errors_rs)
+
+        description = self._property("ProofBundle", "failure_code")["description"]
+        for prefix in ("Wire(...)", "RootTrust(...)", "ProofVerification(...)"):
+            self.assertIn(prefix, description)
+        self.assertIn("not a frozen public C.0 error-code enum", description)
+        self.assertIn("Web-1B2 must define HTTP status mapping", description)
+        self.assertNotIn("enum:", description)
+        self.assertIn("不是已经冻结的 C.0 公共 API 错误码枚举", self.data_model)
+
+    def test_legacy_integer_fields_are_unchanged(self) -> None:
+        actual = {
+            (schema_name, prop)
+            for schema_name, schema in self.schemas.items()
+            for prop, spec in schema.get("properties", {}).items()
+            if isinstance(spec, dict) and spec.get("type") == "integer"
+        }
+        self.assertEqual(actual, set(LEGACY_INTEGER_FIELDS))
+        for (schema_name, prop), (expected_type, expected_format) in LEGACY_INTEGER_FIELDS.items():
+            spec = self._property(schema_name, prop)
+            self.assertEqual(spec.get("type"), expected_type)
+            self.assertEqual(spec.get("format"), expected_format)
+
+    def test_resource_edge_root_u64_fields_remain_canonical(self) -> None:
+        for field in ("mapping_version", "map_epoch", "ledger_state_version"):
+            spec = self._property("ResourceEdgeRoot", field)
+            self.assertEqual(spec.get("type"), "string")
+            self.assertEqual(spec.get("pattern"), r"^(0|[1-9][0-9]*)$")
+            self.assertEqual(spec.get("maxLength"), 20)
+
+    def test_scope_limitations_are_documented(self) -> None:
+        self.assertIn("尚未完成全 API u64 统一", self.data_model)
+        self.assertIn("不能仅凭 `integer` / `int64` 类型", self.data_model)
+        self.assertIn("O2PublicInputs.policy_version", self.data_model)
+        self.assertIn("RAuthPublicInputs.o2_policy_version", self.data_model)
+
+
+if __name__ == "__main__":
+    unittest.main()

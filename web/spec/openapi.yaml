@@ -454,6 +454,36 @@ components:
         message: { type: string }
         stage: { type: string, nullable: true }
         request_id: { type: string, format: uuid, nullable: true }
+    CanonicalU64Decimal:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)$'
+      maxLength: 20
+      description: >-
+        Canonical unsigned 64-bit decimal integer in 0..=18446744073709551615.
+        Only canonical decimal form is accepted; negative, leading-zero (except
+        the value 0), fractional, scientific-notation, non-digit and overflow
+        values are rejected. The server parses this string to u64 before any
+        Fr or u64 normalization. API decimal text is not the signature-message
+        byte encoding.
+    FrHex64:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      minLength: 64
+      maxLength: 64
+      description: >-
+        Canonical Fr wire encoding used by the Rust Proof Runtime Adapter:
+        exactly 64 lowercase hexadecimal characters representing 32 bytes in
+        little-endian byte order, with no 0x prefix. Values greater than or
+        equal to the field modulus are rejected. Little-endian describes the
+        encoded byte order; the hexadecimal text itself must not be reversed
+        or reordered.
+    Base64CompressedProof:
+      type: string
+      minLength: 1
+      description: >-
+        Standard Base64 encoding of the Arkworks CanonicalSerialize compressed
+        Groth16 Proof<Bls12_381> bytes. Empty input, invalid Base64, trailing
+        bytes and wrong proof object type are rejected by the Rust Adapter.
     Scope:
       type: object
       required: [op, target, resource]
@@ -619,35 +649,35 @@ components:
       type: object
       required: [approval_tag, request_commit, policy_version, op_digest, nullifier]
       properties:
-        approval_tag: { type: string }
-        request_commit: { type: string }
-        policy_version: { type: integer }
-        op_digest: { type: string }
-        nullifier: { type: string }
+        approval_tag: { $ref: '#/components/schemas/FrHex64' }
+        request_commit: { $ref: '#/components/schemas/FrHex64' }
+        policy_version: { $ref: '#/components/schemas/CanonicalU64Decimal' }
+        op_digest: { $ref: '#/components/schemas/FrHex64' }
+        nullifier: { $ref: '#/components/schemas/FrHex64' }
     RAuthPublicInputs:
       type: object
       required: [root_authorization_commit, terminal_credential_commitment, root_task_commit, subtask_commit, assignment_commit, task_commit, parent_agent_commit, o2_request_commit, o2_policy_version, o2_op_digest, allocation_state_commit, o2_edge_binding_commit, resource_edge_root_commit]
       properties:
-        root_authorization_commit: { type: string }
-        terminal_credential_commitment: { type: string }
-        root_task_commit: { type: string }
-        subtask_commit: { type: string }
-        assignment_commit: { type: string }
-        task_commit: { type: string }
-        parent_agent_commit: { type: string }
-        o2_request_commit: { type: string }
-        o2_policy_version: { type: integer }
-        o2_op_digest: { type: string }
-        allocation_state_commit: { type: string }
-        o2_edge_binding_commit: { type: string }
-        resource_edge_root_commit: { type: string }
+        root_authorization_commit: { $ref: '#/components/schemas/FrHex64' }
+        terminal_credential_commitment: { $ref: '#/components/schemas/FrHex64' }
+        root_task_commit: { $ref: '#/components/schemas/FrHex64' }
+        subtask_commit: { $ref: '#/components/schemas/FrHex64' }
+        assignment_commit: { $ref: '#/components/schemas/FrHex64' }
+        task_commit: { $ref: '#/components/schemas/FrHex64' }
+        parent_agent_commit: { $ref: '#/components/schemas/FrHex64' }
+        o2_request_commit: { $ref: '#/components/schemas/FrHex64' }
+        o2_policy_version: { $ref: '#/components/schemas/CanonicalU64Decimal' }
+        o2_op_digest: { $ref: '#/components/schemas/FrHex64' }
+        allocation_state_commit: { $ref: '#/components/schemas/FrHex64' }
+        o2_edge_binding_commit: { $ref: '#/components/schemas/FrHex64' }
+        resource_edge_root_commit: { $ref: '#/components/schemas/FrHex64' }
     B318PublicInputs:
       type: object
       required: [expected_allocation_state_commit, expected_o2_request_commit, expected_o2_edge_binding_commit]
       properties:
-        expected_allocation_state_commit: { type: string }
-        expected_o2_request_commit: { type: string }
-        expected_o2_edge_binding_commit: { type: string }
+        expected_allocation_state_commit: { $ref: '#/components/schemas/FrHex64' }
+        expected_o2_request_commit: { $ref: '#/components/schemas/FrHex64' }
+        expected_o2_edge_binding_commit: { $ref: '#/components/schemas/FrHex64' }
     ProofVerifyRequest:
       type: object
       description: >-
@@ -659,14 +689,14 @@ components:
       required: [authorization_request_id, o2_proof, r_auth_proof, b318_proof, o2_public_inputs, r_auth_public_inputs, b318_public_inputs, vk_set_id, resource_edge_root_id]
       properties:
         authorization_request_id: { type: string, format: uuid }
-        o2_proof: { type: string }
-        r_auth_proof: { type: string }
-        b318_proof: { type: string }
+        o2_proof: { $ref: '#/components/schemas/Base64CompressedProof' }
+        r_auth_proof: { $ref: '#/components/schemas/Base64CompressedProof' }
+        b318_proof: { $ref: '#/components/schemas/Base64CompressedProof' }
         o2_public_inputs: { $ref: '#/components/schemas/O2PublicInputs' }
         r_auth_public_inputs: { $ref: '#/components/schemas/RAuthPublicInputs' }
         b318_public_inputs: { $ref: '#/components/schemas/B318PublicInputs' }
-        vk_set_id: { type: string, description: 'Reference to server-pinned VK set; caller cannot supply VK material.' }
-        resource_edge_root_id: { type: string, format: uuid, description: 'Identifier of a trusted RootRegistry RootRecord; not a commitment value.' }
+        vk_set_id: { type: string, minLength: 1, description: 'Reference to a server-pinned VK set; caller cannot supply VK material, and this reference is not proof of deployed production configuration.' }
+        resource_edge_root_id: { type: string, format: uuid, description: 'Identifier of a RootRegistry RootRecord; root trust is resolved server-side. This reference is not a commitment value and is not proof of deployed production configuration.' }
     ProofBundle:
       type: object
       description: >-
@@ -697,9 +727,9 @@ components:
       properties:
         id: { type: string, format: uuid }
         authorization_request_id: { type: string, format: uuid }
-        o2_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
-        r_auth_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
-        b318_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING.' }
+        o2_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING. Encoding: Base64CompressedProof.' }
+        r_auth_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING. Encoding: Base64CompressedProof.' }
+        b318_proof: { type: string, nullable: true, description: 'Conditionally required: required once proof_status != PENDING. Encoding: Base64CompressedProof.' }
         o2_public_inputs:
           description: 'Conditionally required: present when proof_status != PENDING.'
           allOf:
@@ -712,13 +742,22 @@ components:
           description: 'Conditionally required: present when proof_status != PENDING.'
           allOf:
             - $ref: '#/components/schemas/B318PublicInputs'
-        vk_set_id: { type: string, description: 'Server-pinned VK set reference.' }
-        resource_edge_root_id: { type: string, format: uuid, description: 'RootRecord reference supplied by the caller.' }
+        vk_set_id: { type: string, minLength: 1, description: 'Reference to a server-pinned VK set; not caller-supplied VK material and not proof of deployed production configuration.' }
+        resource_edge_root_id: { type: string, format: uuid, description: 'RootRecord reference supplied by the caller; not a commitment value and not proof of deployed production configuration.' }
         trusted_resource_edge_root_commitment: { type: string, nullable: true, description: 'Server-side C.1 adapter output. Required if and only if root_status=MATCHED; absent for PENDING and UNTRUSTED, where no verified trusted commitment exists. Never supplied by the caller and never derived from R_auth.PI[12] or proof public inputs.' }
         proof_status: { $ref: '#/components/schemas/ProofStatus' }
         anchor_status: { $ref: '#/components/schemas/AnchorStatus' }
         root_status: { $ref: '#/components/schemas/RootMatchStatus' }
-        failure_code: { type: string, nullable: true, description: 'Retained when any stage fails; must not be cleared by a later successful stage.' }
+        failure_code:
+          type: string
+          nullable: true
+          minLength: 1
+          description: >-
+            Retained when any stage fails; must not be cleared by a later
+            successful stage. Current Rust Adapter emits Wire(...), RootTrust(...)
+            and ProofVerification(...) prefixes. This reflects the current
+            adapter classification only and is not a frozen public C.0 error-code
+            enum; Web-1B2 must define HTTP status mapping and external error mapping.
         created_at: { type: string, format: date-time }
       allOf:
         - $ref: '#/components/schemas/ProofMaterialCondition'
@@ -823,7 +862,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/OverallVerificationStatus'
         checks: { $ref: '#/components/schemas/VerificationStatus' }
-        failure_code: { type: string, nullable: true }
+        failure_code: { type: string, nullable: true, description: 'Current Rust Adapter failure classification prefix; not a frozen public error-code enum.' }
     OverallVerificationStatus:
       type: string
       description: >-

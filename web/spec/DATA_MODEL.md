@@ -10,6 +10,8 @@
 - 可信 root commitment 只能由 C.1 Trust Adapter 在服务端产生。API 请求体不得携带 `trusted_resource_edge_root_commitment`；调用方只提交 `resource_edge_root_id` 引用；proof public input 也不得作为可信 root 来源。
 - `必填=条件` 字段必须满足本文对应实体小节列出的生命周期规则，OpenAPI 中以 `nullable: true` 加条件说明表达，不得解释为永久可选。
 - u64 数字字段在 API 边界统一用规范十进制字符串表达，匹配 `^(0|[1-9][0-9]*)$` 且长度不超过 20；范围为 `0..=18446744073709551615`。拒绝负数、前导零（数字 `0` 除外）、小数、科学计数法、非数字字符和溢出。服务端必须先解析为 `u64` 再进入底层 Fr/u64 规范化及签名消息构造。API 十进制字符串与底层签名字节编码是不同层次：不得把十进制字符串直接当作签名消息字节。
+- B1.5 只把已经由 Rust Adapter 实测确认的两个字段对齐到上述规范：`O2PublicInputs.policy_version` 与 `RAuthPublicInputs.o2_policy_version`。`Delegation`、`Task`、`AuthorizationRequest`、`AllocationRecord`、`JournalEntry` 等既有 `integer` / `int64` 字段属于历史 API 字段语义，尚未完成统一；不得因为本次静态检查通过就宣称全 API 的 u64 编码已经一致。也不能仅凭 `integer` / `int64` 类型就把时间戳、深度等非 u64 计数语义一并替换。
+- Proof Runtime Adapter 的 Fr wire 字段沿用现有实现口径 `FrHex64`：恰好 64 个小写十六进制字符，表示 32 字节；编码字节序为 little-endian；不带 `0x` 前缀；数值必须规范化且小于域模数。这里的 little-endian 指**编码字节序**，十六进制文本本身不得反转或重排。该口径来自 `experiments/p2_5_1_web_proof_adapter/src/encoding.rs`，B1.5 只补充文档与静态检查，不修改实现，也不重新定义密码学编码。
 
 ## 1. Agent
 
@@ -130,6 +132,10 @@
 | `root_status` | enum | 是 | 否 | `PENDING`, `MATCHED`, `UNTRUSTED` | Dashboard | 否 |
 | `failure_code` | string | 条件：存在失败阶段时必填 | 否 | — | `ThreeProofVerificationError` 映射 | 否 |
 | `created_at` | string(date-time) | 是 | 否 | — | — | 否 |
+
+B1.5 对 Proof/Root Trust/VK Set 边界只冻结当前 Rust Adapter 已经实现的范围：三份 proof 是 Base64 包装的 Arkworks compressed canonical Groth16 proof；`vk_set_id` 只是服务端 pinned VK 集合的引用，调用方不能提交验证密钥；`resource_edge_root_id` 只是 RootRecord 引用，可信 root 由服务端 C.1 解析；`trusted_resource_edge_root_commitment` 不得由请求方注入，也不从 proof public input 反推。引用存在不等于可信配置已经部署；本阶段不声称生产级 VK Set、Publisher Registry 或 RootRecord 配置已完成。
+
+`failure_code` 当前可观察到三类适配层前缀：`Wire(...)`、`RootTrust(...)`、`ProofVerification(...)`。它们记录当前 Rust Adapter 的错误分类表现，不是已经冻结的 C.0 公共 API 错误码枚举。Web-1B2 仍需明确 HTTP 状态码、错误响应结构，以及内部错误到外部错误的映射。
 
 **三层 root 工件必须区分，不得混为一谈：**
 
@@ -256,6 +262,9 @@
 - `trusted_resource_edge_root_commitment` 仅在 `root_status=MATCHED` 时必填；`PENDING` 与 `UNTRUSTED` 时 absent，且永远不从 `R_auth.PI[12]` 或调用方 public inputs 反向赋值。
 - OpenAPI 的 `VerificationStatus` schema 使用 `ProofBundle` 与 `ResourceEdgeRoot` 的状态字段；不得引入未在本文定义的新绿色状态。
 - `ResourceEdgeRoot` 的三个 u64 字段在 OpenAPI、本文与研究报告中统一为 `string` + canonical decimal pattern + `maxLength: 20`。
+- B1.5 仅对齐 `O2PublicInputs.policy_version` 与 `RAuthPublicInputs.o2_policy_version` 两个字段。其他 `integer` / `int64` 字段保持历史 API 语义，尚未完成全 API u64 统一；本阶段测试通过不代表全 API 编码一致。
+- Proof typed public inputs 的 Fr 字段使用 `FrHex64`：64 位小写 hex、32 字节 little-endian 编码、无 `0x` 前缀、规范域元素。该口径对照 `encoding.rs` 静态核验，未修改 Rust 实现。
+- `failure_code` 仅记录当前适配层 `Wire(...)` / `RootTrust(...)` / `ProofVerification(...)` 前缀，不是 C.0 冻结的公共错误码枚举；HTTP 状态码与外部错误映射留待 Web-1B2。
 
 最终状态：
 
