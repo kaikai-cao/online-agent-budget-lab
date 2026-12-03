@@ -213,7 +213,7 @@ def verify_with_runner(runner: Any, payload: Mapping[str, Any], request_id: str)
     if outcome == "UNKNOWN_VK_SET":
         raise UnknownVkSet("vk_set_id is not available in the server-pinned registry")
     if outcome == "WIRE_ERROR":
-        raise ProofRuntimeFailure("proof runtime rejected the request wire format")
+        raise MalformedProofRequest("proof verify request wire format is malformed")
     raise ProofRuntimeFailure("proof runtime returned an unsupported outcome")
 
 

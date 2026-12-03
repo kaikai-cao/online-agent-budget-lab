@@ -188,7 +188,7 @@ class ProofVerifyApiTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "UNKNOWN_VK_SET")
         self.assertNotIn(b"UnknownVkSet", raw)
 
-    def test_wire_error_is_500_not_proof_invalid(self):
+    def test_wire_error_is_400_malformed_request(self):
         request = valid_request()
         self.runner.result = semantic_result(
             "WIRE_ERROR",
@@ -196,9 +196,11 @@ class ProofVerifyApiTests(unittest.TestCase):
             failure_code="Wire(invalid)",
         )
         status, body, raw = self.request("POST", "/proofs/verify", body=request)
-        self.assertEqual(status, 500)
-        self.assertEqual(body["error"]["code"], "PROOF_RUNTIME_FAILURE")
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "MALFORMED_REQUEST")
+        self.assertNotIn(b"failure_code", raw)
         self.assertNotIn(b"Wire(invalid)", raw)
+        self.assertNotIn(b"PROOF_RUNTIME_FAILURE", raw)
 
     def test_start_failure_is_500(self):
         request = valid_request()
