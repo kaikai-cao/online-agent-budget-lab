@@ -51,6 +51,9 @@ pub enum TrustError {
     SameVersionContentConflict,
     AnchorStoreUnavailable,
     ConcurrentAnchorUpdate,
+    DuplicatePublisherKeyId,
+    ConfigBindingMismatch,
+    ConfigGenerationMismatch,
 }
 
 impl fmt::Display for TrustError {
@@ -139,6 +142,16 @@ impl fmt::Display for TrustError {
             Self::AnchorStoreUnavailable => "persistent anchor store is unavailable".to_string(),
             Self::ConcurrentAnchorUpdate => {
                 "concurrent anchor update lost the transaction CAS race".to_string()
+            }
+            Self::DuplicatePublisherKeyId => {
+                "duplicate publisher key id in trusted configuration".to_string()
+            }
+            Self::ConfigBindingMismatch => {
+                "anchor database is bound to a different manifest fingerprint; fail closed"
+                    .to_string()
+            }
+            Self::ConfigGenerationMismatch => {
+                "anchor database config generation does not match the loaded manifest".to_string()
             }
         };
         f.write_str(&message)

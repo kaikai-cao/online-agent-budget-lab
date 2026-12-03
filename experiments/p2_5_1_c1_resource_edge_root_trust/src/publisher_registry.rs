@@ -121,6 +121,11 @@ pub struct PublisherKeyRegistry {
 }
 
 impl PublisherKeyRegistry {
+    /// Compatibility constructor retained for existing test call sites that
+    /// already own already-unique, in-memory records. It silently de-duplicates
+    /// by ID and MUST NOT be used by production trusted-configuration loading.
+    /// Production paths use [`PublisherKeyRegistry::try_new`], which fails closed
+    /// on a duplicate ID.
     pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
         let keys = keys
             .into_iter()
@@ -130,6 +135,24 @@ impl PublisherKeyRegistry {
             available: true,
             keys,
         }
+    }
+
+    /// Production constructor. A duplicate publisher key ID is rejected rather
+    /// than silently overwritten, because an ID collision could replace the
+    /// key that a signed RootRecord is attributed to.
+    pub fn try_new(keys: Vec<PublisherKeyRecord>) -> Result<Self, TrustError> {
+        let mut registry = Self {
+            available: true,
+            keys: HashMap::with_capacity(keys.len()),
+        };
+        for key in keys {
+            let id = key.id().clone();
+            if registry.keys.contains_key(&id) {
+                return Err(TrustError::DuplicatePublisherKeyId);
+            }
+            registry.keys.insert(id, key);
+        }
+        Ok(registry)
     }
 
     pub fn unavailable() -> Self {
@@ -193,5 +216,30 @@ mod tests {
             test_key(10, 10).unwrap_err(),
             TrustError::InvalidValidityWindow
         );
+    }
+
+    #[test]
+    fn try_new_rejects_duplicate_publisher_key_id() {
+        let first = test_key(10, 20).expect("first key");
+        let second = test_key(30, 40).expect("second key");
+        assert_eq!(
+            PublisherKeyRegistry::try_new(vec![first, second]).unwrap_err(),
+            TrustError::DuplicatePublisherKeyId
+        );
+    }
+
+    #[test]
+    fn try_new_accepts_distinct_publisher_key_ids() {
+        let first = test_key(10, 20).expect("first key");
+        let second = PublisherKeyRecord::new(
+            PublisherKeyId::new("clock-boundary-key-2").expect("valid id"),
+            CanonicalFr::from_fr(Fr::from(8u64)),
+            [0x22; 32],
+            PublisherKeyStatus::Active,
+            30,
+            40,
+        )
+        .expect("second key");
+        assert!(PublisherKeyRegistry::try_new(vec![first, second]).is_ok());
     }
 }

@@ -814,6 +814,7 @@ dependencies = [
  "p2-5-1-c1-resource-edge-root-trust",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

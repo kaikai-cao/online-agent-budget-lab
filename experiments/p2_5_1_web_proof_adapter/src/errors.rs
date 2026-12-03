@@ -5,6 +5,9 @@ use p2_5_1_c1_resource_edge_root_trust::TrustError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
+    InvalidJson,
+    RequestTooLarge,
+    MultipleJsonObjects,
     InvalidBase64,
     InvalidProofEncoding,
     TrailingBytes,
@@ -21,6 +24,9 @@ pub enum WireError {
 impl fmt::Display for WireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidJson => write!(f, "request is not a single valid JSON object"),
+            Self::RequestTooLarge => write!(f, "request exceeds the maximum allowed size"),
+            Self::MultipleJsonObjects => write!(f, "request contains multiple JSON objects"),
             Self::InvalidBase64 => write!(f, "proof is not valid canonical base64"),
             Self::InvalidProofEncoding => {
                 write!(f, "proof bytes are not a canonical Groth16 proof")
@@ -95,4 +101,59 @@ pub fn proof_failure_code(error: &ThreeProofVerificationError) -> String {
 
 pub fn wire_failure_code(error: &WireError) -> String {
     format!("Wire({error:?})")
+}
+
+/// Fail-closed trusted-configuration loading errors. Carried by the CLI as a
+/// process-level failure (non-zero exit, empty stdout) and never mapped to a
+/// semantic proof outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    SignerPubkeyInvalid,
+    EnvelopeTooLarge,
+    EnvelopeInvalidBase64,
+    PayloadInvalidBase64,
+    SignatureInvalidBase64,
+    SignatureInvalid,
+    PayloadParse,
+    EmptyPayloadBytes,
+    SchemaVersionUnsupported(u32),
+    GenerationInvalid,
+    FilePathInvalid(String),
+    FileEscapesRoot(String),
+    FileSymbolicLink(String),
+    FileMissing(String),
+    FileNotInManifest(String),
+    FileUnreferenced(String),
+    FileHashMismatch(String),
+    FileSizeMismatch(String),
+    FileTooLarge(String),
+    TotalFilesTooLarge,
+    VkDecode(String),
+    VkTrailingBytes(String),
+    VkNonCanonical(String),
+    FrEncoding(String),
+    U64Encoding(String),
+    SignatureEncoding(String),
+    DuplicateVkSet(String),
+    DuplicateRootId(String),
+    DuplicateBindingRootId(String),
+    DuplicatePublisherKeyId(String),
+    MissingBinding(String),
+    UnexpectedBinding(String),
+    Trust(String),
+    Io(String),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl From<crate::config::ConfigIoError> for ConfigError {
+    fn from(value: crate::config::ConfigIoError) -> Self {
+        Self::Io(format!("{value:?}"))
+    }
 }

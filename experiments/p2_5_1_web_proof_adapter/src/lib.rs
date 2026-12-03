@@ -5,8 +5,11 @@
 //! does not accept caller-supplied verifying keys or trusted roots, and does
 //! not duplicate any Groth16 verification logic.
 
+pub mod cli;
+pub mod config;
 pub mod encoding;
 pub mod errors;
+pub mod limits;
 pub mod wire;
 
 use std::collections::HashMap;

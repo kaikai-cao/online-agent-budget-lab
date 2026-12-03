@@ -73,16 +73,19 @@ pub struct SqliteAnchorStore {
     connection: Mutex<Connection>,
 }
 
-impl SqliteAnchorStore {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, TrustError> {
-        let connection = Connection::open(path).map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        connection
-            .busy_timeout(Duration::from_millis(5_000))
-            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
-        reject_legacy_anchor_rows(&connection)?;
-        connection
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS resource_root_identity (
+/// Metadata bound to an anchor database at first initialization. The
+/// fingerprint is SHA-256 over the full signed manifest envelope (including
+/// signature and signer pin), and the generation is the manifest's declared
+/// `config_generation`. Both are canonical decimal / lowercase hex TEXT.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigBinding {
+    pub manifest_fingerprint: String,
+    pub config_generation: String,
+}
+
+/// All schema created in one shot. Keeping this in one batch makes the
+/// bootstrap of a brand-new database atomic with its config binding row.
+const SCHEMA_SQL: &str = "CREATE TABLE IF NOT EXISTS resource_root_identity (
                     root_id TEXT PRIMARY KEY,
                     resource_scope_id TEXT NOT NULL,
                     publisher_key_id TEXT NOT NULL,
@@ -99,13 +102,104 @@ impl SqliteAnchorStore {
                     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
                     observed_unix_time TEXT NOT NULL
                  );
+                 CREATE TABLE IF NOT EXISTS runtime_config_binding (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                    manifest_fingerprint TEXT NOT NULL,
+                    config_generation TEXT NOT NULL
+                 );
                  INSERT OR IGNORE INTO trust_clock_high_water_mark
-                    (singleton, observed_unix_time) VALUES (1, '0');",
-            )
+                    (singleton, observed_unix_time) VALUES (1, '0');";
+
+impl SqliteAnchorStore {
+    /// Compatibility constructor for existing in-memory tests. It does not
+    /// establish a config binding and MUST NOT be used by the production CLI.
+    /// Production paths use [`SqliteAnchorStore::open_for_manifest`].
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, TrustError> {
+        let connection = Connection::open(path).map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        connection
+            .busy_timeout(Duration::from_millis(5_000))
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        reject_legacy_anchor_rows(&connection)?;
+        connection
+            .execute_batch(SCHEMA_SQL)
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    /// Production constructor. A database is immutable to a single manifest
+    /// fingerprint + config generation. An empty database is bound atomically
+    /// on first initialization; a non-empty database bound to a different
+    /// manifest or generation fails closed; a database with legacy anchor rows
+    /// but no binding fails closed instead of being silently claimed.
+    pub fn open_for_manifest(
+        path: impl AsRef<Path>,
+        manifest_fingerprint: &str,
+        config_generation: &str,
+    ) -> Result<Self, TrustError> {
+        validate_fingerprint(manifest_fingerprint)?;
+        validate_config_generation(config_generation)?;
+        let mut connection =
+            Connection::open(path).map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        connection
+            .busy_timeout(Duration::from_millis(5_000))
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        reject_legacy_anchor_rows(&connection)?;
+        // The whole bootstrap (schema + binding row) runs in one IMMEDIATE
+        // transaction so two processes racing on a fresh DB cannot both claim
+        // it with different manifests.
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        transaction
+            .execute_batch(SCHEMA_SQL)
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        let bound = load_config_binding(&transaction)?;
+        match bound {
+            Some(existing) => {
+                if existing.manifest_fingerprint != manifest_fingerprint {
+                    return Err(TrustError::ConfigBindingMismatch);
+                }
+                if existing.config_generation != config_generation {
+                    return Err(TrustError::ConfigGenerationMismatch);
+                }
+            }
+            None => {
+                // If identity/anchor rows exist but no binding row is present,
+                // this is an unclaimed pre-binding DB: fail closed.
+                if has_anchor_data(&transaction)? {
+                    return Err(TrustError::ConfigBindingMismatch);
+                }
+                let changed = transaction
+                    .execute(
+                        "INSERT INTO runtime_config_binding
+                         (singleton, manifest_fingerprint, config_generation)
+                         VALUES (1, ?1, ?2)
+                         ON CONFLICT(singleton) DO NOTHING",
+                        params![manifest_fingerprint, config_generation],
+                    )
+                    .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+                if changed != 1 {
+                    return Err(TrustError::ConcurrentAnchorUpdate);
+                }
+            }
+        }
+        transaction
+            .commit()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    /// Read-only projection of the binding this store is pinned to.
+    pub fn config_binding(&self) -> Result<Option<ConfigBinding>, TrustError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+        load_config_binding(&connection)
     }
 
     pub fn current_scope(
@@ -270,6 +364,56 @@ impl SqliteAnchorStore {
             .map_err(|_| TrustError::AnchorStoreUnavailable)?;
         Ok(outcome)
     }
+}
+
+fn validate_fingerprint(value: &str) -> Result<(), TrustError> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(TrustError::ConfigBindingMismatch);
+    }
+    Ok(())
+}
+
+fn validate_config_generation(value: &str) -> Result<(), TrustError> {
+    if value.is_empty() || value.len() > 128 || value.as_bytes().contains(&0) {
+        return Err(TrustError::InvalidU64Encoding("config_generation"));
+    }
+    Ok(())
+}
+
+fn load_config_binding(connection: &Connection) -> Result<Option<ConfigBinding>, TrustError> {
+    let row = connection
+        .query_row(
+            "SELECT manifest_fingerprint, config_generation
+             FROM runtime_config_binding WHERE singleton=1",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    Ok(
+        row.map(|(manifest_fingerprint, config_generation)| ConfigBinding {
+            manifest_fingerprint,
+            config_generation,
+        }),
+    )
+}
+
+fn has_anchor_data(connection: &Connection) -> Result<bool, TrustError> {
+    let identity_rows = connection
+        .query_row("SELECT COUNT(*) FROM resource_root_identity", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    let anchor_rows = connection
+        .query_row("SELECT COUNT(*) FROM resource_scope_anchor", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|_| TrustError::AnchorStoreUnavailable)?;
+    Ok(identity_rows > 0 || anchor_rows > 0)
 }
 
 fn reject_legacy_anchor_rows(connection: &Connection) -> Result<(), TrustError> {
@@ -447,6 +591,69 @@ mod tests {
         assert_eq!(
             reopened.observe_time(99).unwrap_err(),
             TrustError::ClockRollback
+        );
+    }
+
+    #[test]
+    fn open_for_manifest_binds_empty_db_and_rejects_foreign_manifest() {
+        let db = temp_db_path("manifest-bind");
+        let fp_a = "a".repeat(64);
+        let fp_b = "b".repeat(64);
+        {
+            let store = SqliteAnchorStore::open_for_manifest(&db, &fp_a, "gen-1").expect("bind A");
+            assert_eq!(
+                store.config_binding().expect("binding"),
+                Some(ConfigBinding {
+                    manifest_fingerprint: fp_a.clone(),
+                    config_generation: "gen-1".to_string(),
+                })
+            );
+        }
+        // Same manifest reopens fine.
+        {
+            let _ = SqliteAnchorStore::open_for_manifest(&db, &fp_a, "gen-1").expect("reopen A");
+        }
+        // Different manifest fingerprint fails closed.
+        assert_eq!(
+            SqliteAnchorStore::open_for_manifest(&db, &fp_b, "gen-1").err(),
+            Some(TrustError::ConfigBindingMismatch)
+        );
+        // Same fingerprint but different generation fails closed.
+        assert_eq!(
+            SqliteAnchorStore::open_for_manifest(&db, &fp_a, "gen-2").err(),
+            Some(TrustError::ConfigGenerationMismatch)
+        );
+    }
+
+    #[test]
+    fn open_for_manifest_rejects_unbound_db_with_anchor_data() {
+        let db = temp_db_path("manifest-unbound");
+        {
+            let store = SqliteAnchorStore::open(&db).expect("legacy open");
+            let connection = store.connection.lock().expect("lock");
+            connection
+                .execute(
+                    "INSERT INTO resource_scope_anchor
+                     (resource_scope_id, map_epoch, mapping_version,
+                      ledger_state_version, content_fingerprint)
+                     VALUES ('scope-legacy', '1', '1', '1', X'00')",
+                    [],
+                )
+                .expect("insert legacy anchor row");
+        }
+        // open() created schema and anchor rows but no binding row: fail closed.
+        assert_eq!(
+            SqliteAnchorStore::open_for_manifest(&db, &"c".repeat(64), "gen-1").err(),
+            Some(TrustError::ConfigBindingMismatch)
+        );
+    }
+
+    #[test]
+    fn open_for_manifest_rejects_malformed_fingerprint() {
+        let db = temp_db_path("manifest-bad-fp");
+        assert_eq!(
+            SqliteAnchorStore::open_for_manifest(&db, "not-a-fingerprint", "gen-1").err(),
+            Some(TrustError::ConfigBindingMismatch)
         );
     }
 
