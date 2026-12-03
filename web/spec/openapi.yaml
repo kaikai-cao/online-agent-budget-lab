@@ -754,8 +754,13 @@ components:
           minLength: 1
           description: >-
             Retained when any stage fails; must not be cleared by a later
-            successful stage. Current Rust Adapter emits Wire(...), RootTrust(...)
-            and ProofVerification(...) prefixes. This reflects the current
+            successful stage. Current Rust Adapter AdapterError::failure_code()
+            emits five prefixes from AdapterError: Wire(...) and UnknownVkSet(...)
+            are request-validation errors (the latter when vk_set_id is absent
+            from the server-pinned registry); RootTrust(...) and
+            ProofVerification(...) are runtime verification failures;
+            DuplicateVkSet(...) is a server-side VK registry initialization
+            error, not a request-triggerable failure. This reflects the current
             adapter classification only and is not a frozen public C.0 error-code
             enum; Web-1B2 must define HTTP status mapping and external error mapping.
         created_at: { type: string, format: date-time }
@@ -862,7 +867,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/OverallVerificationStatus'
         checks: { $ref: '#/components/schemas/VerificationStatus' }
-        failure_code: { type: string, nullable: true, description: 'Current Rust Adapter failure classification prefix; not a frozen public error-code enum.' }
+        failure_code: { type: string, nullable: true, description: 'Current Rust Adapter AdapterError::failure_code() prefix (Wire, UnknownVkSet, RootTrust, ProofVerification or DuplicateVkSet); not a frozen public error-code enum.' }
     OverallVerificationStatus:
       type: string
       description: >-

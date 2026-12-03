@@ -14,6 +14,7 @@ DATA_MODEL = ROOT / "web" / "spec" / "DATA_MODEL.md"
 WIRE_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "wire.rs"
 ENCODING_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "encoding.rs"
 ERRORS_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "errors.rs"
+LIB_RS = ROOT / "experiments" / "p2_5_1_web_proof_adapter" / "src" / "lib.rs"
 
 CANONICAL_U64_REF = "#/components/schemas/CanonicalU64Decimal"
 FR_HEX_REF = "#/components/schemas/FrHex64"
@@ -56,6 +57,7 @@ class WebContractAlignmentTests(unittest.TestCase):
         cls.wire_rs = WIRE_RS.read_text(encoding="utf-8")
         cls.encoding_rs = ENCODING_RS.read_text(encoding="utf-8")
         cls.errors_rs = ERRORS_RS.read_text(encoding="utf-8")
+        cls.lib_rs = LIB_RS.read_text(encoding="utf-8")
 
     def _property(self, schema_name: str, prop: str) -> dict:
         return self.schemas[schema_name]["properties"][prop]
@@ -201,12 +203,61 @@ class WebContractAlignmentTests(unittest.TestCase):
             self.assertIn(fragment, self.errors_rs)
 
         description = self._property("ProofBundle", "failure_code")["description"]
-        for prefix in ("Wire(...)", "RootTrust(...)", "ProofVerification(...)"):
+        all_prefixes = (
+            "Wire(...)",
+            "UnknownVkSet(...)",
+            "RootTrust(...)",
+            "ProofVerification(...)",
+            "DuplicateVkSet(...)",
+        )
+        for prefix in all_prefixes:
             self.assertIn(prefix, description)
         self.assertIn("not a frozen public C.0 error-code enum", description)
         self.assertIn("Web-1B2 must define HTTP status mapping", description)
         self.assertNotIn("enum:", description)
         self.assertIn("不是已经冻结的 C.0 公共 API 错误码枚举", self.data_model)
+
+        # The stale three-only classification and the old ThreeProofVerificationError
+        # mapping must no longer be stated in DATA_MODEL.
+        self.assertNotIn("三类适配层前缀", self.data_model)
+        self.assertNotIn("`ThreeProofVerificationError` 映射", self.data_model)
+        self.assertIn("全部五类前缀", self.data_model)
+
+    def test_failure_code_mapping_covers_every_adapter_error_branch(self) -> None:
+        """Read lib.rs directly so the contract cannot drift behind errors.rs."""
+        start = self.lib_rs.index("impl AdapterError {")
+        end = self.lib_rs.index("pub fn is_root_trust_failure", start)
+        impl = self.lib_rs[start:end]
+
+        branches = (
+            'Self::Wire(error) => wire_failure_code(error)',
+            'Self::Trust(error) => errors::trust_failure_code(error)',
+            'Self::ProofVerification(error) => proof_failure_code(error)',
+            'Self::UnknownVkSet(id) => format!("UnknownVkSet({id})")',
+            'Self::DuplicateVkSet(id) => format!("DuplicateVkSet({id})")',
+        )
+        for branch in branches:
+            self.assertIn(branch, impl)
+
+        # UnknownVkSet is produced on the request path by registry lookup;
+        # DuplicateVkSet is produced only while initializing the registry.
+        self.assertIn(
+            '.ok_or_else(|| AdapterError::UnknownVkSet(id.to_string()))',
+            self.lib_rs,
+        )
+        self.assertIn(
+            'return Err(AdapterError::DuplicateVkSet(set.id));',
+            self.lib_rs,
+        )
+
+        # DATA_MODEL and OpenAPI must distinguish request-validation errors from
+        # the server-side registry initialization error.
+        self.assertIn("请求验证期错误", self.data_model)
+        self.assertIn("服务端 Registry 初始化错误", self.data_model)
+        description = self._property("ProofBundle", "failure_code")["description"]
+        self.assertIn("request-validation errors", description)
+        self.assertIn("server-side VK registry initialization error", description)
+        self.assertIn("not a request-triggerable failure", description)
 
     def test_legacy_integer_fields_are_unchanged(self) -> None:
         actual = {

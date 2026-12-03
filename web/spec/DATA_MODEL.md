@@ -130,12 +130,17 @@
 | `proof_status` | enum | 是 | 否 | `PENDING`, `VALID`, `INVALID` | Dashboard | 否 |
 | `anchor_status` | enum | 是 | 否 | `PENDING`, `VALID`, `INVALID` | Dashboard | 否 |
 | `root_status` | enum | 是 | 否 | `PENDING`, `MATCHED`, `UNTRUSTED` | Dashboard | 否 |
-| `failure_code` | string | 条件：存在失败阶段时必填 | 否 | — | `ThreeProofVerificationError` 映射 | 否 |
+| `failure_code` | string | 条件：存在失败阶段时必填 | 否 | — | 当前 Rust Adapter `AdapterError` 分类前缀（见下文，五类） | 否 |
 | `created_at` | string(date-time) | 是 | 否 | — | — | 否 |
 
 B1.5 对 Proof/Root Trust/VK Set 边界只冻结当前 Rust Adapter 已经实现的范围：三份 proof 是 Base64 包装的 Arkworks compressed canonical Groth16 proof；`vk_set_id` 只是服务端 pinned VK 集合的引用，调用方不能提交验证密钥；`resource_edge_root_id` 只是 RootRecord 引用，可信 root 由服务端 C.1 解析；`trusted_resource_edge_root_commitment` 不得由请求方注入，也不从 proof public input 反推。引用存在不等于可信配置已经部署；本阶段不声称生产级 VK Set、Publisher Registry 或 RootRecord 配置已完成。
 
-`failure_code` 当前可观察到三类适配层前缀：`Wire(...)`、`RootTrust(...)`、`ProofVerification(...)`。它们记录当前 Rust Adapter 的错误分类表现，不是已经冻结的 C.0 公共 API 错误码枚举。Web-1B2 仍需明确 HTTP 状态码、错误响应结构，以及内部错误到外部错误的映射。
+`failure_code` 记录当前 Rust Adapter `AdapterError::failure_code()` 的全部五类前缀，按来源分为两组：
+
+- 请求验证期错误：`Wire(...)`（wire 解析、编码与类型错误）、`UnknownVkSet(...)`（调用方提交的 `vk_set_id` 在服务端 pinned registry 中不存在，由 `TrustedVkRegistry::get()` 返回）。
+- 运行时验证与服务端配置错误：`RootTrust(...)`（C.1 根信任失败）、`ProofVerification(...)`（三证明验证失败）、`DuplicateVkSet(...)`（服务端构造 VK Registry 时的配置错误，不是请求可触发的失败）。
+
+五类前缀都来自当前 Rust Adapter 的错误分类表现，不是已经冻结的 C.0 公共 API 错误码枚举；其中 `DuplicateVkSet(...)` 属于服务端配置期错误，不应被表述为请求验证失败。Web-1B2 仍需明确 HTTP 状态码、错误响应结构，以及内部错误到外部错误的映射。
 
 **三层 root 工件必须区分，不得混为一谈：**
 
@@ -264,7 +269,7 @@ B1.5 对 Proof/Root Trust/VK Set 边界只冻结当前 Rust Adapter 已经实现
 - `ResourceEdgeRoot` 的三个 u64 字段在 OpenAPI、本文与研究报告中统一为 `string` + canonical decimal pattern + `maxLength: 20`。
 - B1.5 仅对齐 `O2PublicInputs.policy_version` 与 `RAuthPublicInputs.o2_policy_version` 两个字段。其他 `integer` / `int64` 字段保持历史 API 语义，尚未完成全 API u64 统一；本阶段测试通过不代表全 API 编码一致。
 - Proof typed public inputs 的 Fr 字段使用 `FrHex64`：64 位小写 hex、32 字节 little-endian 编码、无 `0x` 前缀、规范域元素。该口径对照 `encoding.rs` 静态核验，未修改 Rust 实现。
-- `failure_code` 仅记录当前适配层 `Wire(...)` / `RootTrust(...)` / `ProofVerification(...)` 前缀，不是 C.0 冻结的公共错误码枚举；HTTP 状态码与外部错误映射留待 Web-1B2。
+- `failure_code` 记录当前适配层 `AdapterError::failure_code()` 全部五类前缀：`Wire(...)` / `UnknownVkSet(...)` / `RootTrust(...)` / `ProofVerification(...)` / `DuplicateVkSet(...)`，其中 `DuplicateVkSet(...)` 属于服务端 Registry 初始化错误而非请求失败；这不是 C.0 冻结的公共错误码枚举，HTTP 状态码与外部错误映射留待 Web-1B2。
 
 最终状态：
 
