@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -21,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import web.proof_cli as proof_cli  # noqa: E402
 from web.proof_cli import (  # noqa: E402
+    _default_launcher,
     ENV_MANIFEST_SIGNER_PUBKEY_HEX,
     ENV_REQUEST_ID,
     MAX_CLI_STDIN_BYTES,
@@ -77,6 +80,7 @@ class FakeLauncher:
         self.timeout = timeout
         self.calls = 0
         self.process: FakeProcess | None = None
+        self.stderr_target = None
 
     def __call__(
         self,
@@ -90,16 +94,24 @@ class FakeLauncher:
     ) -> FakeProcess:
         self.calls += 1
         stdin_bytes = stdin_file.read()
-        stdout_file.write(self.stdout)
-        stdout_file.flush()
-        stderr_file.write(self.stderr)
-        stderr_file.flush()
         process = FakeProcess(self.returncode, timeout=self.timeout)
         process.argv = list(argv)
         process.env = dict(env)
         process.shell = shell
         process.stdin_bytes = stdin_bytes
         self.process = process
+        self.stderr_target = stderr_file
+        if self.stdout:
+            for offset in range(0, len(self.stdout), 65536):
+                try:
+                    stdout_file.write(self.stdout[offset : offset + 65536])
+                except ProofCliOutputTooLarge:
+                    process.kill()
+                    break
+        stdout_file.flush()
+        if hasattr(stderr_file, "write") and self.stderr:
+            stderr_file.write(self.stderr)
+            stderr_file.flush()
         return process
 
 
@@ -260,8 +272,13 @@ class ProofCliAdapterTests(unittest.TestCase):
     def test_stdout_over_limit_is_rejected_before_reading(self) -> None:
         launcher = FakeLauncher(stdout=b"x" * (MAX_CLI_STDOUT_BYTES + 1))
         runner = ProofCliRunner(self.config, launcher=launcher)
-        with self.assertRaises(ProofCliOutputTooLarge):
+        with self.assertRaises(ProofCliOutputTooLarge) as caught:
             runner.verify(self.request, self.request_id)
+        self.assertEqual(caught.exception.status, "CLI_OUTPUT_TOO_LARGE")
+        self.assertIsNotNone(launcher.process)
+        assert launcher.process is not None
+        self.assertTrue(launcher.process.killed)
+        self.assertGreaterEqual(launcher.process.wait_calls, 1)
 
     def test_relative_paths_are_rejected(self) -> None:
         with self.assertRaises(ProofCliConfigError):
@@ -358,6 +375,170 @@ class ProofCliAdapterTests(unittest.TestCase):
             runner.verify(request, self.request_id)
         self.assertEqual(launcher.calls, 0)
 
+
+    def assert_clean_exception(self, exc: Exception, marker: str) -> None:
+        self.assertNotIn(marker, str(exc))
+        self.assertIsNone(exc.__cause__)
+        self.assertIsNone(exc.__context__)
+
+    def capture_launcher(self):
+        created = []
+
+        def launcher(*args, **kwargs):
+            process = _default_launcher(*args, **kwargs)
+            created.append(process)
+            return process
+
+        return launcher, created
+
+    def real_child_config(self, script: Path) -> ProofCliConfig:
+        return ProofCliConfig(
+            script, self.config_dir, self.state_dir, self.signer
+        )
+
+    def test_real_child_stdout_overflow_kills_and_reaps_process(self) -> None:
+        script = self.executable.parent / "overflow_child.py"
+        script.write_text(
+            "import sys, time\n"
+            "sys.stdout.buffer.write(b'x' * (1024 * 1024 + 1))\n"
+            "sys.stdout.buffer.flush()\n"
+            "time.sleep(30)\n",
+            encoding="utf-8",
+        )
+        launcher, created = self.capture_launcher()
+        runner = ProofCliRunner(self.real_child_config(script), launcher=launcher)
+        started = time.monotonic()
+        with self.assertRaises(ProofCliOutputTooLarge) as caught:
+            runner.verify(self.request, self.request_id)
+        elapsed = time.monotonic() - started
+        self.assertEqual(caught.exception.status, "CLI_OUTPUT_TOO_LARGE")
+        self.assertLess(elapsed, 10.0)
+        self.assertEqual(len(created), 1)
+        self.assertIsNotNone(created[0].poll())
+        self.assertNotEqual(created[0].returncode, 0)
+
+    def test_large_stderr_does_not_block_stdout_processing(self) -> None:
+        script = self.executable.parent / "stderr_child.py"
+        script.write_text(
+            "import json, os, sys\n"
+            "sys.stderr.buffer.write(b'E' * (2 * 1024 * 1024))\n"
+            "sys.stderr.buffer.flush()\n"
+            "payload = {\n"
+            "    'protocol_version': '1',\n"
+            "    'request_id': os.environ['P2_5_1_REQUEST_ID'],\n"
+            "    'outcome': 'VALID',\n"
+            "}\n"
+            "sys.stdout.buffer.write(json.dumps(payload).encode('utf-8'))\n"
+            "sys.stdout.buffer.flush()\n",
+            encoding="utf-8",
+        )
+        launcher, created = self.capture_launcher()
+        runner = ProofCliRunner(self.real_child_config(script), launcher=launcher)
+        result = runner.verify(self.request, self.request_id)
+        self.assertEqual(result.outcome, "VALID")
+        self.assertEqual(len(created), 1)
+        self.assertIsNotNone(created[0].poll())
+
+    def test_total_timeout_covers_stdout_reading_phase(self) -> None:
+        script = self.executable.parent / "slow_child.py"
+        script.write_text(
+            "import sys, time\n"
+            "sys.stdout.buffer.write(b'{}')\n"
+            "sys.stdout.buffer.flush()\n"
+            "time.sleep(10)\n",
+            encoding="utf-8",
+        )
+        launcher, created = self.capture_launcher()
+        runner = ProofCliRunner(self.real_child_config(script), launcher=launcher)
+        with mock.patch.object(proof_cli, "CLI_TOTAL_TIMEOUT_SECS", 1):
+            started = time.monotonic()
+            with self.assertRaises(ProofCliTimeout) as caught:
+                runner.verify(self.request, self.request_id)
+            elapsed = time.monotonic() - started
+        self.assertEqual(caught.exception.status, "CLI_TIMEOUT")
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(len(created), 1)
+        self.assertIsNotNone(created[0].poll())
+        self.assertNotEqual(created[0].returncode, 0)
+
+    def test_invalid_utf8_stdout_exception_chain_is_clean(self) -> None:
+        marker = "LEAK_MARKER_INVALID_UTF8_STDOUT"
+        stdout = b"\xff" + marker.encode("utf-8")
+        launcher = FakeLauncher(stdout=stdout)
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        with self.assertRaises(ProofCliProtocolError) as caught:
+            runner.verify(self.request, self.request_id)
+        self.assert_clean_exception(caught.exception, marker)
+        self.assertEqual(caught.exception.status, "CLI_PROTOCOL_ERROR")
+
+    def test_json_decode_exception_chain_is_clean(self) -> None:
+        marker = "LEAK_MARKER_JSON_DECODE"
+        launcher = FakeLauncher(stdout=b'{"outcome": ' + marker.encode("utf-8") + b"}")
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        with self.assertRaises(ProofCliProtocolError) as caught:
+            runner.verify(self.request, self.request_id)
+        self.assert_clean_exception(caught.exception, marker)
+
+    def test_invalid_utf8_request_exception_chain_is_clean(self) -> None:
+        marker = "LEAK_MARKER_INVALID_UTF8_REQUEST"
+        request = b'{"proof":"' + marker.encode("utf-8") + b'\xff"}'
+        launcher = self.launcher(self.response("VALID"))
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        with self.assertRaises(ProofCliInputError) as caught:
+            runner.verify(request, self.request_id)
+        self.assert_clean_exception(caught.exception, marker)
+        self.assertEqual(launcher.calls, 0)
+
+    def test_real_child_fast_exit_overflow_always_output_too_large(self) -> None:
+        script = self.executable.parent / "fast_exit_overflow_child.py"
+        script.write_text(
+            "import sys\n"
+            "sys.stdout.buffer.write(b'x' * (1024 * 1024 + 1))\n"
+            "sys.stdout.buffer.flush()\n",
+            encoding="utf-8",
+        )
+        for index in range(10):
+            with self.subTest(index=index):
+                launcher, created = self.capture_launcher()
+                runner = ProofCliRunner(self.real_child_config(script), launcher=launcher)
+                with self.assertRaises(ProofCliOutputTooLarge) as caught:
+                    runner.verify(self.request, self.request_id)
+                self.assertEqual(caught.exception.status, "CLI_OUTPUT_TOO_LARGE")
+                self.assertEqual(len(created), 1)
+                self.assertIsNotNone(created[0].poll())
+                self.assertNotEqual(created[0].returncode, 0)
+
+    def test_deeply_nested_request_is_input_error(self) -> None:
+        marker = "LEAK_MARKER_RECURSION_REQUEST"
+        nested = {"proof": marker}
+        for _ in range(20000):
+            nested = {"wrap": nested}
+        launcher = self.launcher(self.response("VALID"))
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        with self.assertRaises(ProofCliInputError) as caught:
+            runner.verify(nested, self.request_id)
+        self.assert_clean_exception(caught.exception, marker)
+        self.assertEqual(caught.exception.status, "CLI_INPUT_INVALID")
+        self.assertEqual(launcher.calls, 0)
+
+    def test_deeply_nested_stdout_is_protocol_error(self) -> None:
+        marker = "LEAK_MARKER_RECURSION_STDOUT"
+        stdout = b"[" * 20000 + b'"' + marker.encode("utf-8") + b'"' + b"]" * 20000
+        launcher = FakeLauncher(stdout=stdout)
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        with self.assertRaises(ProofCliProtocolError) as caught:
+            runner.verify(self.request, self.request_id)
+        self.assert_clean_exception(caught.exception, marker)
+        self.assertEqual(caught.exception.status, "CLI_PROTOCOL_ERROR")
+
+    def test_stderr_target_is_devnull(self) -> None:
+        marker = "LEAK_MARKER_STDERR_DEVNULL"
+        launcher = self.launcher(self.response("VALID"), stderr=marker.encode("utf-8"))
+        runner = ProofCliRunner(self.config, launcher=launcher)
+        result = runner.verify(self.request, self.request_id)
+        self.assertEqual(result.outcome, "VALID")
+        self.assertIs(launcher.stderr_target, subprocess.DEVNULL)
+        self.assertNotIn(marker, str(result.public_dict()))
 
 if __name__ == "__main__":
     unittest.main()

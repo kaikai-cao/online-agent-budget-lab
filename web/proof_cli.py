@@ -16,12 +16,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Mapping, Protocol
+from typing import Any, BinaryIO, Mapping, NoReturn, Protocol
 
 # Mirrors Rust limits.rs: MAX_CLI_STDIN_BYTES / MAX_CLI_STDOUT_BYTES /
 # CLI_TOTAL_TIMEOUT_SECS, and cli.rs: CLI_PROTOCOL_VERSION.
@@ -29,6 +31,13 @@ MAX_CLI_STDIN_BYTES = 8 * 1024 * 1024
 MAX_CLI_STDOUT_BYTES = 1024 * 1024
 CLI_TOTAL_TIMEOUT_SECS = 30
 CLI_PROTOCOL_VERSION = "1"
+
+# Bounded cleanup values. The reader join inside the 30s deadline is followed
+# by this bounded grace period only when cleanup is needed; the grace period is
+# not counted as part of the nominal 30s execution budget.
+READER_JOIN_GRACE_SECS = 2.0
+KILL_REAP_WAIT_SECS = 5.0
+STDOUT_READ_CHUNK_BYTES = 65536
 
 ENV_MANIFEST_SIGNER_PUBKEY_HEX = "P2_5_1_MANIFEST_SIGNER_PUBKEY_HEX"
 ENV_REQUEST_ID = "P2_5_1_REQUEST_ID"
@@ -87,6 +96,96 @@ class ProofCliOutputTooLarge(ProofCliOutputError):
 
 class ProofCliProtocolError(ProofCliOutputError):
     status = "CLI_PROTOCOL_ERROR"
+
+
+def _raise_clean(error: ProofCliError) -> NoReturn:
+    """Raise an adapter error with no exception chain or context."""
+    error.__cause__ = None
+    error.__context__ = None
+    error.__suppress_context__ = True
+    raise error
+
+
+def _fail(error_type: type[ProofCliError], message: str) -> NoReturn:
+    _raise_clean(error_type(message))
+
+
+def _kill_and_reap(process: "ProcessHandle", timeout: float = KILL_REAP_WAIT_SECS) -> bool:
+    """Best-effort kill plus bounded wait.
+
+    Returns True only when wait() confirmed termination. Callers never treat a
+    failed kill/wait as a confirmed reap.
+    """
+    try:
+        process.kill()
+    except Exception:
+        pass
+    try:
+        process.wait(timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+class BoundedStdoutSink:
+    """Bounded byte sink with a thread-safe terminal overflow state."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._buffer = bytearray()
+        self._lock = threading.Lock()
+        self._overflow_event = threading.Event()
+
+    @property
+    def overflow(self) -> bool:
+        return self._overflow_event.is_set()
+
+    def write(self, chunk: bytes) -> int:
+        with self._lock:
+            if self._overflow_event.is_set():
+                return len(chunk)
+            remaining = self._limit - len(self._buffer)
+            if len(chunk) > remaining:
+                self._overflow_event.set()
+                if remaining > 0:
+                    self._buffer.extend(chunk[:remaining])
+                raise ProofCliOutputTooLarge("CLI stdout exceeds 1 MiB")
+            self._buffer.extend(chunk)
+            return len(chunk)
+
+    def flush(self) -> None:
+        return None
+
+    def bytes(self) -> bytes:
+        with self._lock:
+            return bytes(self._buffer)
+
+
+def _drain_stdout(
+    pipe: BinaryIO,
+    sink: BoundedStdoutSink,
+    on_overflow,
+    done_event: threading.Event,
+) -> None:
+    """Read stdout while the child runs; never buffer beyond the limit."""
+    try:
+        while True:
+            chunk = pipe.read(STDOUT_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            try:
+                sink.write(chunk)
+            except ProofCliOutputTooLarge:
+                on_overflow()
+                break
+    except Exception:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except Exception:
+            pass
+        done_event.set()
 
 
 @dataclass(frozen=True)
@@ -165,8 +264,8 @@ class ProcessLauncher(Protocol):
         argv: list[str],
         env: dict[str, str],
         stdin_file: BinaryIO,
-        stdout_file: BinaryIO,
-        stderr_file: BinaryIO,
+        stdout_sink: BinaryIO | BoundedStdoutSink,
+        stderr_file: BinaryIO | int,
         *,
         shell: bool,
     ) -> ProcessHandle: ...
@@ -176,19 +275,25 @@ def _default_launcher(
     argv: list[str],
     env: dict[str, str],
     stdin_file: BinaryIO,
-    stdout_file: BinaryIO,
-    stderr_file: BinaryIO,
+    stdout_sink: BinaryIO | BoundedStdoutSink,
+    stderr_file: BinaryIO | int,
     *,
     shell: bool,
 ) -> ProcessHandle:
+    child_argv = list(argv)
+    executable = Path(child_argv[0])
+    if executable.suffix.lower() == ".py" and executable.is_file():
+        child_argv = [sys.executable, *child_argv]
+    stdout = subprocess.PIPE if isinstance(stdout_sink, BoundedStdoutSink) else stdout_sink
     return subprocess.Popen(
-        argv,
+        child_argv,
         env=env,
         stdin=stdin_file,
-        stdout=stdout_file,
+        stdout=stdout,
         stderr=stderr_file,
         shell=shell,
         close_fds=True,
+        bufsize=0,
     )
 
 
@@ -212,43 +317,63 @@ class ProofCliRunner:
 
     @staticmethod
     def _serialize_request(request_json: Mapping[str, Any] | str | bytes) -> tuple[bytes, dict[str, Any]]:
-        if isinstance(request_json, bytes):
-            payload = request_json
-        elif isinstance(request_json, str):
-            payload = request_json.encode("utf-8")
-        else:
-            payload = json.dumps(
-                request_json,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode("utf-8")
+        serialization_failed = False
+        try:
+            if isinstance(request_json, bytes):
+                payload = request_json
+            elif isinstance(request_json, str):
+                payload = request_json.encode("utf-8")
+            else:
+                payload = json.dumps(
+                    request_json,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode("utf-8")
+        except (TypeError, ValueError, UnicodeEncodeError, RecursionError):
+            serialization_failed = True
+            payload = b""
+        if serialization_failed:
+            _fail(ProofCliInputError, "CLI request could not be serialized")
 
         if len(payload) > MAX_CLI_STDIN_BYTES:
-            raise ProofCliInputTooLarge("serialized CLI request exceeds 8 MiB")
+            _fail(ProofCliInputTooLarge, "serialized CLI request exceeds 8 MiB")
 
+        decode_failed = False
+        parsed: Any = None
         try:
             parsed = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ProofCliInputError("CLI request must be one UTF-8 JSON object") from exc
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            decode_failed = True
+        if decode_failed:
+            _fail(ProofCliInputError, "CLI request must be one UTF-8 JSON object")
         if not isinstance(parsed, dict):
-            raise ProofCliInputError("CLI request must be a JSON object")
+            _fail(ProofCliInputError, "CLI request must be a JSON object")
         if "request_id" in parsed:
-            raise ProofCliInputError("request_id must not be embedded in the cryptographic request")
+            _fail(ProofCliInputError, "request_id must not be embedded in the cryptographic request")
         return payload, parsed
 
     @staticmethod
     def _parse_stdout(stdout_bytes: bytes) -> dict[str, Any]:
+        decode_failed = False
+        text = ""
         try:
             text = stdout_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ProofCliProtocolError("CLI stdout is not UTF-8") from exc
+        except UnicodeDecodeError:
+            decode_failed = True
+        if decode_failed:
+            _fail(ProofCliProtocolError, "CLI stdout is not UTF-8")
+
+        parse_failed = False
+        parsed: Any = None
         try:
             parsed = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ProofCliProtocolError("CLI stdout must contain exactly one JSON object") from exc
+        except (json.JSONDecodeError, RecursionError):
+            parse_failed = True
+        if parse_failed:
+            _fail(ProofCliProtocolError, "CLI stdout must contain exactly one JSON object")
         if not isinstance(parsed, dict):
-            raise ProofCliProtocolError("CLI stdout must be a JSON object")
+            _fail(ProofCliProtocolError, "CLI stdout must be a JSON object")
         return parsed
 
     def verify(
@@ -256,82 +381,114 @@ class ProofCliRunner:
         request_json: Mapping[str, Any] | str | bytes,
         request_id: str,
     ) -> ProofCliResult:
+        request_id_valid = True
         try:
             uuid.UUID(request_id)
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise ProofCliInputError("request_id must be a UUID string") from exc
+        except (ValueError, TypeError, AttributeError):
+            request_id_valid = False
+        if not request_id_valid:
+            _fail(ProofCliInputError, "request_id must be a UUID string")
 
         payload, parsed_request = self._serialize_request(request_json)
         expected_authorization_request_id = parsed_request.get("authorization_request_id")
 
         env = self._environment(request_id)
         argv = self.config.argv
+        sink = BoundedStdoutSink(MAX_CLI_STDOUT_BYTES)
+        reader_done = threading.Event()
 
-        try:
-            with tempfile.TemporaryFile() as stdin_file, tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-                stdin_file.write(payload)
-                stdin_file.seek(0)
-                started = time.monotonic()
-                try:
-                    process = self._launcher(
-                        argv,
-                        env,
-                        stdin_file,
-                        stdout_file,
-                        stderr_file,
-                        shell=False,
-                    )
-                except OSError as exc:
-                    raise ProofCliStartError("CLI process could not be started") from exc
-
-                remaining = max(
-                    0.0, CLI_TOTAL_TIMEOUT_SECS - (time.monotonic() - started)
+        # stderr never participates in the protocol and is never surfaced to a
+        # caller. DEVNULL removes both the PIPE-deadlock and disk-growth risks.
+        with tempfile.TemporaryFile() as stdin_file:
+            stdin_file.write(payload)
+            stdin_file.seek(0)
+            started = time.monotonic()
+            start_failed = False
+            process: ProcessHandle | None = None
+            try:
+                process = self._launcher(
+                    argv,
+                    env,
+                    stdin_file,
+                    sink,
+                    subprocess.DEVNULL,
+                    shell=False,
                 )
-                try:
-                    process.wait(timeout=remaining)
-                except subprocess.TimeoutExpired as exc:
-                    process.kill()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        pass
-                    raise ProofCliTimeout(
-                        f"CLI process exceeded the {CLI_TOTAL_TIMEOUT_SECS}s total timeout"
-                    ) from exc
+            except OSError:
+                start_failed = True
+            if start_failed or process is None:
+                _fail(ProofCliStartError, "CLI process could not be started")
 
-                if process.returncode != 0:
-                    raise ProofCliProcessError(process.returncode)
+            if sink.overflow:
+                _kill_and_reap(process)
+                _fail(ProofCliOutputTooLarge, "CLI stdout exceeds 1 MiB")
 
-                stdout_size = os.fstat(stdout_file.fileno()).st_size
-                if stdout_size > MAX_CLI_STDOUT_BYTES:
-                    raise ProofCliOutputTooLarge("CLI stdout exceeds 1 MiB")
-                stdout_file.seek(0)
-                stdout_bytes = stdout_file.read(stdout_size)
-        except ProofCliError:
-            raise
+            stdout_pipe = getattr(process, "stdout", None)
+            reader = None
+            if stdout_pipe is not None:
+                reader = threading.Thread(
+                    target=_drain_stdout,
+                    args=(
+                        stdout_pipe,
+                        sink,
+                        lambda: _kill_and_reap(process, 0.0),
+                        reader_done,
+                    ),
+                    daemon=True,
+                )
+                reader.start()
 
+            deadline = started + CLI_TOTAL_TIMEOUT_SECS
+            timed_out = False
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+
+            if reader is not None:
+                reader.join(timeout=max(0.0, deadline - time.monotonic()))
+                if not reader_done.is_set():
+                    _kill_and_reap(process)
+                    reader.join(timeout=READER_JOIN_GRACE_SECS)
+
+            # Overflow is a terminal state. It is checked only after the reader
+            # state is synchronized, so a fast-exiting child cannot be
+            # reclassified as a normal/timeout/process result.
+            if sink.overflow:
+                _kill_and_reap(process)
+                _fail(ProofCliOutputTooLarge, "CLI stdout exceeds 1 MiB")
+
+            if timed_out or (reader is not None and not reader_done.is_set()):
+                _kill_and_reap(process)
+                _fail(
+                    ProofCliTimeout,
+                    f"CLI process exceeded the {CLI_TOTAL_TIMEOUT_SECS}s total timeout",
+                )
+
+            if process.returncode != 0:
+                _raise_clean(ProofCliProcessError(process.returncode))
+
+        stdout_bytes = sink.bytes()
         response = self._parse_stdout(stdout_bytes)
         if response.get("protocol_version") != CLI_PROTOCOL_VERSION:
-            raise ProofCliProtocolError("CLI protocol_version is not '1'")
+            _fail(ProofCliProtocolError, "CLI protocol_version is not '1'")
         if response.get("request_id") != request_id:
-            raise ProofCliProtocolError("CLI request_id does not match the caller")
+            _fail(ProofCliProtocolError, "CLI request_id does not match the caller")
 
         outcome = response.get("outcome")
         if not isinstance(outcome, str) or outcome not in _SEMANTIC_OUTCOMES:
-            raise ProofCliProtocolError("CLI outcome is not a recognized semantic outcome")
+            _fail(ProofCliProtocolError, "CLI outcome is not a recognized semantic outcome")
 
         if "authorization_request_id" in response:
             returned_authorization = response["authorization_request_id"]
             if not isinstance(returned_authorization, str):
-                raise ProofCliProtocolError("CLI authorization_request_id has the wrong type")
+                _fail(ProofCliProtocolError, "CLI authorization_request_id has the wrong type")
             if returned_authorization != expected_authorization_request_id:
-                raise ProofCliProtocolError(
-                    "CLI authorization_request_id does not match the request"
-                )
+                _fail(ProofCliProtocolError, "CLI authorization_request_id does not match the request")
 
         failure_code = response.get("failure_code")
         if failure_code is not None and not isinstance(failure_code, str):
-            raise ProofCliProtocolError("CLI failure_code has the wrong type")
+            _fail(ProofCliProtocolError, "CLI failure_code has the wrong type")
 
         return ProofCliResult(
             status=outcome,
