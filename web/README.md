@@ -34,7 +34,9 @@ python .\run_web.py --host 127.0.0.1 --port 8080
 
 列表端点 `GET /agents`、`GET /delegations`、`GET /tasks` 是 Web-1A 为 Dashboard 提供的附加读取端点，不改变 C.0 OpenAPI 中已有字段语义。`GET /agents/{id}` 同样是为满足 by-id 验收而添加的附加端点。
 
-所有写操作要求 `Idempotency-Key` 请求头；`X-Request-ID` 可选，缺省由服务端生成。错误响应包含稳定 `code` 与 `request_id`。同一 `Idempotency-Key` 与同一请求体重放返回首次创建结果；同一键不同请求体返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
+所有写操作要求 `Idempotency-Key` 请求头；`X-Request-ID` 可选，缺省由服务端生成。错误响应包含稳定 `code` 与 `request_id`。
+
+幂等隔离范围是服务端可信 `actor_id` + operation + `Idempotency-Key`；请求指纹覆盖 `actor + operation + payload`。`actor_id` 只来自 `WEB_GATEWAY_ACTOR_ID` 环境变量，不接受请求体、查询参数或前端字段。不同 actor 可以使用相同 operation 与 key；同一 actor 使用相同 operation、key 与 payload 重放返回首次创建结果；同一 actor 使用相同 operation、key 但不同 payload 返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
 
 ## Delegation 与 Task 的证明边界
 
@@ -45,7 +47,9 @@ python .\run_web.py --host 127.0.0.1 --port 8080
 
 ## 持久化
 
-SQLite 开启外键和写事务，表包括 `agents`、`delegations`、`tasks`、`audit_events`、`idempotency_records`。默认数据库文件位于 `web/data/`，该目录已通过 `web/data/.gitignore` 排除，不应提交。
+SQLite 开启外键和写事务，表包括 `agents`、`delegations`、`tasks`、`audit_events`、`idempotency_records` 和记录幂等 schema 版本的 `web_gateway_schema`。`idempotency_records` 的主键为 `(actor, operation, idempotency_key)`，`actor` 为非空字段。默认数据库文件位于 `web/data/`，该目录已通过 `web/data/.gitignore` 排除，不应提交。
+
+旧版 Web-1A 数据库使用 `(operation, idempotency_key)` 作为幂等主键。新版代码在单个 SQLite 写事务内把旧 `idempotency_records` 重命名为 `idempotency_records_legacy`，再创建 actor 绑定的新表；业务记录、审计记录和旧幂等响应均被保留。旧记录无法确定可信 actor，因此不会被归属到任意新 actor，也不会参与新表的重放。迁移后，同一旧 `Idempotency-Key` 会被视为该 actor 的新键并创建新记录；迁移过程可重复执行，不会清空或覆盖 legacy 表。
 
 ## 测试
 

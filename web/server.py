@@ -61,6 +61,8 @@ class WebGateway:
     def __init__(self, config: GatewayConfig):
         if not config.token or not config.token.strip():
             raise ValueError("WEB_GATEWAY_TOKEN must be a non-empty environment value")
+        if not isinstance(config.actor_id, str) or not config.actor_id.strip():
+            raise ValueError("actor_id must be a non-empty server-side identity")
         if not re.fullmatch(r"[0-9a-fA-F]+", config.root_task_commitment):
             raise ValueError("root_task_commitment must be a hex string")
         self.config = config
@@ -145,6 +147,14 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(supplied, self.server.gateway.config.token):
             raise Unauthorized("invalid bearer credential")
 
+    def _drain_request_body(self, length: int) -> None:
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def _read_json(self) -> dict[str, Any]:
         content_lengths = self.headers.get_all("Content-Length", [])
         if len(content_lengths) != 1 or self.headers.get_all("Transfer-Encoding", []):
@@ -159,10 +169,12 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             raise BadRequest("request body length must be positive")
         if length > MAX_BODY_BYTES:
+            self._drain_request_body(length)
             self.close_connection = True
             raise PayloadTooLarge("request body exceeds configured limit")
         media_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
+            self._drain_request_body(length)
             self.close_connection = True
             raise UnsupportedMediaType("Content-Type must be application/json")
         raw = self.rfile.read(length)
@@ -191,11 +203,16 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         create_fn: Callable[[sqlite3.Connection, str], tuple[str, dict[str, Any]]],
     ) -> dict[str, Any]:
         key = self._idempotency_key()
-        fingerprint = sha256_hex(canonical_json_bytes(body))
         config = self.server.gateway.config
+        actor = config.actor_id
+        fingerprint = sha256_hex(
+            canonical_json_bytes({"actor": actor, "operation": operation, "payload": body})
+        )
         store = self.server.gateway.store
         with store.connection(immediate=True) as connection:
-            existing = store.get_idempotency(connection, operation, key)
+            existing = store.get_idempotency(
+                connection, actor=actor, operation=operation, key=key
+            )
             if existing is not None:
                 if existing["request_fingerprint"] != fingerprint:
                     raise IdempotencyConflict("Idempotency-Key was already used with a different request")
@@ -214,6 +231,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             response_json = json.dumps(response, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             store.insert_idempotency(
                 connection,
+                actor=actor,
                 operation=operation,
                 key=key,
                 entity_id=entity_id,
