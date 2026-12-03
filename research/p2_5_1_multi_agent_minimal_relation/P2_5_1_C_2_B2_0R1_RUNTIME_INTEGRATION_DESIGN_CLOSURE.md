@@ -1,5 +1,7 @@
 # P2.5.1-C.2-B2-0R1 — Runtime Integration Design Closure
 
+> **R1 最小修订说明（2026-12-03）**：本文件在 B2-0R1-R1 中按独立审查意见做了五处最小修订（ProofVerification 路径、HTTP 响应 CONDITIONAL、manifest 可信根开工门禁、CLI 协议边界、Anchor Store 并发测试场景）。R1 BASE `abb7dad97edd0eed89bf1c0a88e26637dc9579c9`，从该提交创建独立 worktree，唯一修改文件为本文件；未运行构建/测试，未改源码、契约、测试。原“不创建分支 / worktree；不提交、不推送”是 B2-0R1 当时的阶段约束；R1 由用户后续指令提交并推送，等待独立审查，不自动进入 B2-1。下方“设计参考 BASE”仍指 B2-0R1 原文取证基线。
+
 **阶段性质**：只读设计冻结。不实现 CLI、配置加载器、HTTP API 或数据库迁移；不修改 Rust / Python 源码；不修改 `DATA_MODEL.md`、`openapi.yaml` 或任何既有测试；不创建分支 / worktree；不提交、不推送。
 
 **Design reference BASE**：`636c53c9c14f00583524d66cc7f4f1e5ec696d54`（B1.5-R1，父提交 `a78bc35ac832c447b7e6f016930c8f4120404641`）。
@@ -53,6 +55,8 @@ verifier.verify_three_proof(trusted_bundle) → 得到 proof_result: Result<(), 
 
 关键：`proof_result = Err(..)` 时整体仍是 `Ok(...)`，且 `verified_root` **已存在**；RootTrust 失败则在 `verify_root_record` 的 `?` 处直接 `return Err(RootTrust)`，proof 验证**根本没有执行**。
 
+**R1 纠正 — ProofVerification 实际路径**：普通 Proof Invalid 的唯一现行路径是 `verify_three_proof_with_root_id()` 返回 `Ok(RootBoundProofVerification { verified_root, proof_result: Err(e) })`（`verifier_adapter.rs:240-245`），再由 `TrustedRuntime::verify()` 的 `match outcome.proof_result` 转成 `ProofVerification::Invalid(e)`（`lib.rs:175-178`）。`ThreeProofAdapterError::ProofVerification` 虽在 `verifier_adapter.rs:169-172` 有变体定义、在 `lib.rs:171-173` 有 match 分支，但 `verify_three_proof_with_root_id()` 的现有实现**从未构造该变体**（无 `From<ThreeProofVerificationError>`，且 `proof_result` 直接进入 `Ok`）。因此该分支只能作为防御性 / 未来路径保留，**不得描述成当前普通 Proof Invalid 的实际路径**。
+
 **第二层 — Adapter `TrustedRuntime::verify()`**
 （`experiments/p2_5_1_web_proof_adapter/src/lib.rs:147-183`）
 
@@ -61,7 +65,7 @@ verifier.verify_three_proof(trusted_bundle) → 得到 proof_result: Result<(), 
 | `Ok(outcome)` 且 `proof_result=Ok(())` | `Ok(RuntimeVerificationResult { verified_root, proof: Valid })` |
 | `Ok(outcome)` 且 `proof_result=Err(e)` | `Ok(RuntimeVerificationResult { verified_root, proof: Invalid(e) })` |
 | `Err(ThreeProofAdapterError::RootTrust(e))` | `Err(AdapterError::Trust(e))` |
-| `Err(ThreeProofAdapterError::ProofVerification(e))` | `Err(AdapterError::ProofVerification(e))` |
+| `Err(ThreeProofAdapterError::ProofVerification(e))` | `Err(AdapterError::ProofVerification(e))`（保留分支；当前 `verify_three_proof_with_root_id()` 不构造此输入，非普通 Invalid 路径） |
 | wire 解析失败 / 未知 VK 集 | `Err(AdapterError::Wire(..))` / `Err(AdapterError::UnknownVkSet(..))` |
 
 **第三层 — 结果类型定义**
@@ -72,22 +76,35 @@ verifier.verify_three_proof(trusted_bundle) → 得到 proof_result: Result<(), 
 ### 2.2 三类结果精确定义（冻结）
 
 - **A. 正常证明验证结果**：`Ok(RuntimeVerificationResult)`。
-  - `Valid`：`proof = Valid`，`verified_root` 存在。
-  - `Invalid`：`proof = Invalid(e)`，`verified_root` 仍存在（root trust 已成功），`failure_code = ProofVerification(e)`。
+  - `Valid`：`proof = Valid`，`verified_root` 存在；来自 `proof_result = Ok(())`。
+  - `Invalid`：`proof = Invalid(e)`，`verified_root` 仍存在（root trust 已成功），`failure_code = ProofVerification(e)`；来自 `proof_result = Err(e)` 经 `ProofVerification::Invalid` 转换，**不是** `Err(AdapterError::ProofVerification)`。
 - **B. Root Trust 失败**：`Err(AdapterError::Trust(TrustError))`（`errors.rs:51-58`、`lib.rs:125-127`）。**没有** `RuntimeVerificationResult`，**没有** `VerifiedRootRecord`，不得伪造可信 root commitment。
-- **C. Runtime / Adapter 错误**：`Wire(..)`、`UnknownVkSet(..)`、`AdapterError::ProofVerification(..)`、`DuplicateVkSet(..)`，以及 CLI 进程崩溃 / 超时 /  stdout 无效输出（后三者尚无 Rust 表达，属 B2-1/B2-2 新增）。
+- **C. Runtime / Adapter 错误**：`Wire(..)`、`UnknownVkSet(..)`、`AdapterError::ProofVerification(..)`、`DuplicateVkSet(..)`，以及 CLI 进程崩溃 / 超时 /  stdout 无效输出（后三者尚无 Rust 表达，属 B2-1/B2-2 新增）。其中 `AdapterError::ProofVerification(..)` 当前仅有 `lib.rs:171-173` 的防御性 match 分支，`verify_three_proof_with_root_id()` 不构造其输入；普通 Invalid 走 A 类。
 
-**硬边界**：`ProofVerification::Invalid`（`Ok` 内的正常结果）与 `AdapterError::ProofVerification`（`Err` 错误路径）不得混为同一类。前者是"验证计算完成且结论为不通过"，后者是"适配层错误路径"。对外映射可都归入 proof 失败族，但**服务端审计 / 日志必须保留区分**。
+**硬边界**：`ProofVerification::Invalid`（`Ok` 内的正常结果）与 `AdapterError::ProofVerification`（`Err` 错误路径）不得混为同一类。前者是"验证计算完成且结论为不通过"，后者是"适配层错误路径"。当前普通 Proof Invalid 仅走前者；后者的上游变体尚无构造路径，不得把它写成当前实际链路。对外映射可都归入 proof 失败族，但**服务端审计 / 日志必须保留区分**。
 
-### 2.3 HTTP 响应方案冻结（含 200 与 422 的裁决）
+### 2.3 HTTP 响应方案（CONDITIONAL，未冻结）
 
-**裁决：验证结论（Valid / Invalid / RootTrust 失败）统一使用 HTTP 200 + `VerificationResult`，`status` 取 `ACCEPTED` / `REJECTED`；422 保留给"请求语义不成立、无法进入验证计算"。** 理由：三条结果路径都是"runtime 成功完成一次计算并给出结论"，`VerificationResult.status` 的 `PENDING/ACCEPTED/REJECTED` 状态机（`openapi.yaml:871-877`）与 `ProofBundle` 三状态字段（`:771-792`）本来就是为在成功响应体内表达结论而设计；把正常的数学验证失败当作传输层错误会丢失结构化结论，且无法表达"root 已验证但 proof 不通过"。
+**状态：CONDITIONAL。** 倾向方案仍是“验证结论走 HTTP 200 + `VerificationResult`，422 保留给请求语义不成立”，理由：三条结果路径都是 runtime 成功完成一次计算并给出结论，把数学验证失败当传输层错误会丢失结构化结论；但实现该方案所需字段尚不全，故**不是已完成冻结**。下方表格是**候选映射**，不是冻结契约。
 
-| 结果类别 | 内部路径 | HTTP | 响应体 | 客户端可见 code |
+当前障碍（全部为 B2-2 开工门禁）：
+- `proof_id` 无现成数据来源：`VerificationResult` 必填 `proof_id`，而 `web/store.py` 无 proof 结果表（`openapi.yaml:856-869`）。
+- Adapter 不能拆分 8 项 `checks`：`proof_valid` / `cross_proof_anchors_valid` 无法从单一 `proof_result` 拆出；`allocation_cas_committed` / `executor_authorized` / `journal_intent_recorded` / `journal_result_recorded` 属 B2 范围外能力。
+- RootTrust 失败时没有 `VerifiedRootRecord`：不能从失败路径构造可信 root commitment 或已执行的 checks。
+- B2-2 必须先确定精简 outcome schema，或补齐全部字段的真实数据来源；二者未裁决前，HTTP 状态码与响应 schema **必须作为一个整体确定**，不得分别冻结。
+
+冻结原则（不可协商）：
+1. 不得伪造未执行的检查结果。
+2. 不得把未执行表示成 `false`（现有 `checks` 必填 boolean 正是 C1 阻塞点，不能靠填 `false` 绕过）。
+3. RootTrust 失败时不得携带 `trusted_resource_edge_root_commitment`，不得出现 `root_status=MATCHED` 或 `checks.trusted_root_matched=true`。
+4. 内部 `failure_code`（含 `{error:?}` 调试内容）不直接暴露给客户端；客户端只收稳定外部 code + `request_id`。
+5. HTTP 状态码与响应 schema 必须作为一个整体确定；不得先冻结 200 再回头补字段。
+
+| 结果类别 | 内部路径 | HTTP | 响应体（候选） | 客户端可见 code（候选） |
 | --- | --- | --- | --- | --- |
 | 验证通过 | `Ok(..Valid)` | 200 | `VerificationResult(status=ACCEPTED)` | — |
 | Invalid Proof | `Ok(..Invalid)` | 200 | `VerificationResult(status=REJECTED)` | `PROOF_INVALID` |
-| RootTrust 失败 | `Err(Trust)` | 200 | `VerificationResult(status=REJECTED)` | `ROOT_UNTRUSTED` |
+| RootTrust 失败 | `Err(Trust)` | 200（CONDITIONAL） | `VerificationResult(status=REJECTED)`，须先解决 C1 未执行字段问题 | `ROOT_UNTRUSTED` |
 | Wire / malformed | `Err(Wire)` | 400 | `Error` | `MALFORMED_REQUEST` |
 | Unknown VK Set | `Err(UnknownVkSet)` | 422 | `Error` | `UNKNOWN_VK_SET` |
 | Duplicate VK Set | `Err(DuplicateVkSet)` | 500（理想启动期 fail closed） | `Error` | `SERVER_CONFIGURATION_ERROR` |
@@ -96,23 +113,23 @@ verifier.verify_three_proof(trusted_bundle) → 得到 proof_result: Result<(), 
 | stdout 无效输出 | — | 500 | `Error` | `PROOF_RUNTIME_FAILURE` |
 | 认证失败 | — | 401 | `Error`（沿用） | `UNAUTHORIZED` |
 
-**与现有契约的关系**：`/proofs/verify` 当前只声明 200/400/401/422（`openapi.yaml:274-282`）；`components.responses` 定义了 `InternalError`（`:412-447`），但 `/proofs/verify` 未声明 500/503/504。因此 500/504 属**契约变更候选 C2**，B2-2 必须补响应声明，不得静默使用未声明状态码。422 的现有 description 是 "Proof or anchor verification failed"（`:438`），与本文"422 仅用于请求语义不成立"存在张力，列为**候选 C3**。本阶段不改契约。
+**与现有契约的关系**：`/proofs/verify` 当前只声明 200/400/401/422（`openapi.yaml:274-282`）；`components.responses` 定义了 `InternalError`（`:412-447`），但 `/proofs/verify` 未声明 500/503/504。因此 500/504 属**契约变更候选 C2**，B2-2 必须补响应声明，不得静默使用未声明状态码。422 的现有 description 是 "Proof or anchor verification failed"（`:438`），与本文"422 仅用于请求语义不成立"存在张力，列为**候选 C3**。表中 RootTrust 行若沿用现有 `VerificationResult.checks` 必填 boolean 则不可直接落地，须先按 C1 裁决 schema。本阶段不改契约。
 
 ### 2.4 七个必答问题
 
-1. **HTTP 200 与 422 的选择**：见 2.3。验证结论走 200；422 仅用于 `UnknownVkSet` 这类"请求可解析但业务前置条件不成立"。
-2. **RootTrust 失败时 VerificationResult 必填字段**：`status=REJECTED`；`checks.trusted_root_matched=false`；**不得**填 `trusted_resource_edge_root_commitment`（`TrustedRootCondition` 已机器校验：UNTRUSTED 禁止该属性，`:814-830`）；`failure_code` 因 UNTRUSTED 而必填（`FailureCodeCondition`，`:831-855`），对客户端只给外部 code。
-3. **验证失败时是否仍生成 ProofBundle**：可以且建议生成，用 `root_status=UNTRUSTED` + `proof_status=PENDING` + `anchor_status=PENDING` 表达。**关键**：源码中 root trust 在 proof 验证之前（`verifier_adapter.rs:227-240`），RootTrust 失败时 proof 从未运行，因此 `proof_status` 绝不能写成 `INVALID` 或 `VALID`；这正是不把 RootTrust 失败伪装成 Invalid Proof 的落地方式。
-4. **允许为空的字段**：仅 `trusted_resource_edge_root_commitment` 在 `root_status != MATCHED` 时 absent；`failure_code` 在非失败状态可 null；`VerificationResult.checks` 各布尔字段**不可为空**（见候选 C1）。
+1. **HTTP 200 与 422 的选择**：见 2.3，状态为 CONDITIONAL。倾向验证结论走 200、422 仅用于 `UnknownVkSet` 这类"请求可解析但业务前置条件不成立"；C1 裁决前不得作为冻结结论。
+2. **RootTrust 失败时 VerificationResult 必填字段**：CONDITIONAL，受 C1 阻塞。`status=REJECTED` 可保留；**不得**写 `checks.trusted_root_matched=false`，因为该检查从未执行，写 `false` 等于把未执行表示成未通过。必须等 B2-2 裁决精简 outcome schema（允许未执行状态 absent / null / 显式 NOT_RUN）后再定；**不得**填 `trusted_resource_edge_root_commitment`（`TrustedRootCondition` 已机器校验：UNTRUSTED 禁止该属性，`:814-830`）；`failure_code` 对客户端只给外部 code，内部串只写审计。
+3. **验证失败时是否仍生成 ProofBundle**：可以且建议生成，用 `root_status=UNTRUSTED` + `proof_status=PENDING` + `anchor_status=PENDING` 表达（PENDING 表示未执行，不得写成 `false` / `INVALID` / `VALID`）。**关键**：源码中 root trust 在 proof 验证之前（`verifier_adapter.rs:227-240`），RootTrust 失败时 proof 从未运行，因此 `proof_status` 绝不能写成 `INVALID` 或 `VALID`；这正是不把 RootTrust 失败伪装成 Invalid Proof 的落地方式。
+4. **允许为空的字段**：CONDITIONAL。`trusted_resource_edge_root_commitment` 在 `root_status != MATCHED` 时 absent；`failure_code` 在非失败状态可 null。现有 `VerificationResult.checks` 各布尔字段**不可为空**正是 C1 阻塞点：未执行检查不能靠填 `false` 满足必填，必须由 B2-2 精简 schema 或补齐真实数据源后统一确定。
 5. **失败响应不伪造已验证 root**：RootTrust 失败路径无 `VerifiedRootRecord`；外部响应不得出现可信 commitment、不得出现 `root_status=MATCHED`、不得出现 `checks.trusted_root_matched=true`；禁止从 R_auth.PI[12] 或 proof public input 回填。
 6. **内部 `failure_code` 是否原样返回客户端**：**否**。内部 `Wire(..)/RootTrust(..)/ProofVerification(..)/UnknownVkSet(..)/DuplicateVkSet(..)` 字符串含 `{error:?}` 调试内容（`errors.rs:88-98`、`lib.rs:114-123`），只写服务端审计日志；客户端只收稳定外部 code + `request_id`。
 7. **`request_id` 与日志关联**：Gateway 沿用现有 `request_id` 生成 / 透传逻辑（`web/server.py:132-139`）与审计事件记录；`request_id` 作为 CLI 调用的关联元数据传入 worker 并写入 worker stderr / 结构化日志（不进入 `ProofVerifyWireRequest`，保持 `deny_unknown_fields`），使 Gateway 审计、worker 日志、外部响应三者可用同一 `request_id` 关联。
 
 ### 2.5 契约变更候选（B2-2 前必须裁决，本阶段不改 schema）
 
-- **C1 — `VerificationResult` 必填字段数据源缺口**：`VerificationResult` 必填 `proof_id`、`status`、`checks`（`openapi.yaml:856-869`）；`checks` 含 8 个必填布尔（`:878-888`）。其中 `allocation_cas_committed`、`executor_authorized`、`journal_intent_recorded`、`journal_result_recorded` 属 B2 范围外能力；`proof_valid` 与 `cross_proof_anchors_valid` 无法从 Adapter 单一 `proof_result` 拆分；`proof_id` 依赖 ProofBundle 持久化，而 `web/store.py` 当前无 proof 结果表。B2-2 必须选择：新增精简 outcome schema，或补齐 ProofBundle 持久化与各 checks 的真实数据源。**在此之前不得声称可诚实产出 200 响应体。**
+- **C1 — `VerificationResult` 必填字段数据源缺口（BLOCKING）**：`VerificationResult` 必填 `proof_id`、`status`、`checks`（`openapi.yaml:856-869`）；`checks` 含 8 个必填布尔（`:878-888`）。其中 `allocation_cas_committed`、`executor_authorized`、`journal_intent_recorded`、`journal_result_recorded` 属 B2 范围外能力；`proof_valid` 与 `cross_proof_anchors_valid` 无法从 Adapter 单一 `proof_result` 拆分；`proof_id` 依赖 ProofBundle 持久化，而 `web/store.py` 当前无 proof 结果表。B2-2 必须选择：新增精简 outcome schema，或补齐 ProofBundle 持久化与各 checks 的真实数据源。**在此之前不得声称可诚实产出 200 响应体**；该项不是可延后小修，而是 B2-2 开工门禁。
 - **C2**：`/proofs/verify` 补声明 500 / 504（及适用的 503）。
-- **C3**：统一 422 description 与本文 200/422 裁决。
+- **C3**：统一 422 description 与本文 CONDITIONAL 的 200/422 方案。
 
 ---
 
@@ -172,6 +189,19 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 - 重复 ID / 冲突记录拒绝：VK 重复见上；Publisher Key 重复见第 3 节；RootRecord / Binding 同 ID 冲突一律加载失败，不得静默取一。
 - 加载失败 fail closed：任何校验失败 → worker 不进入服务状态 → 请求返回 `SERVER_CONFIGURATION_ERROR`（或启动期直接失败）。
 
+### 4.2.1 B2-1 开工门禁：manifest 可信根（冻结）
+
+本阶段不选定具体生产部署方案，但**冻结以下前置决策，B2-1 实现前必须逐项落地，不允许实现者自行默认**：
+
+1. **责任主体**：明确谁对 manifest 可信根负责（发布/部署主体），并在阶段任务包中具名；不得写“由配置文件保证”。
+2. **方案选择**：在 B2-1 开工前从“构建期注入的公钥签名 / 受控发布管道写入的只读挂载 / 硬件或平台根信任”中明确选定一种，并写入任务包；未选定即不得开工。
+3. **公钥与发布权限保护**：明确签名公钥的分发、轮换与发布权限控制方式；仅“文件里有 SHA-256”不构成发布权限保护。
+4. **配置版本、完整性校验与原子切换**：明确 manifest 版本号、完整性校验覆盖范围，以及配置切换的原子性规则（整体生效或整体不生效，禁止新旧混合状态）。
+5. **fail closed**：未能建立可信 manifest 时，Runtime 必须 fail closed，不进入服务状态，不得降级为“仅校验哈希后继续”。
+6. **不得误述**：不得将普通 SHA-256 文件校验描述成配置来源可信证明；哈希只能检测相对可信基线的内容变化，不能自证基线可信。
+
+以上任一项未完成，均列入 **B2-1 开工门禁（BLOCKING）**。
+
 ### 4.3 生命周期
 
 - **冻结：启动时整体加载 + 校验，运行期不可变配置快照。** 热更新不纳入 B2-1。
@@ -210,14 +240,49 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 
 ### 5.3 冻结的跨进程测试（B2-1 必须实现）
 
-1. 两个独立 worker 进程并发提交不同 RootRecord → 两者结果可预期（成功或明确 `ConcurrentAnchorUpdate`），DB 最终状态一致，无半绑定。
-2. 两个 worker 并发推进 trusted-clock high-water mark → 单调递增，任何进程内都不回退；复用并扩展现有 `concurrent_clock_observation_never_moves_backwards`（`:453-470`，当前是同进程两线程，需升级为两进程）。
-3. busy / locked 时返回明确 Runtime / Store error（`AnchorStoreUnavailable` / `ConcurrentAnchorUpdate`），不得超时静默成功。
-4. worker 在 `commit_identity` 事务中途异常退出，重启后 DB 一致：无半写的 identity / anchor，high-water mark 已提交值可解释。
-5. 连续跨进程请求不能绕过 rollback / freshness：任意进程提交的过期 `map_epoch` / `mapping_version` / `ledger_state_version` 都被 `StaleMapEpoch` / `MappingVersionRollback` / `LedgerStateVersionRollback` / `SameVersionContentConflict` 拒绝（`lib.rs:48-51`）。
-6. 不同配置版本不得意外共用 Anchor Store：manifest 版本标识不匹配的 worker 加载失败，不读写同一 DB。
+每项必须写明**测试前置状态、并发操作、最终数据库不变量**；通过条件不是“进程没有崩溃”，而是 DB 状态与错误分类均可解释。
 
-现有单进程测试 `clock_high_water_mark_advances_and_rejects_rollback`（`:423-433`）、`survives_reopen`（`:435-451`）作为底层基线保留；它们不足以证明跨进程性质。
+1. **同 scope 合法递增版本并发提交**
+   - 前置：scope `S` 的 anchor 已处于版本 `v0`，两个 worker 分别持有对 `v1`、`v2` 的合法签名与通过 freshness 的 RootRecord。
+   - 并发：worker A 提交 `v1`，worker B 提交 `v2`（均合法递增）。
+   - 最终不变量：DB 中 `S` 的 anchor 只能是 `v1` 或 `v2` 之一（由 SQLite 写锁串行顺序决定），另一请求返回明确 `ConcurrentAnchorUpdate` 或 `StaleMapEpoch`；不得出现半绑定（root_id 绑定与 anchor 版本不一致）；不得回退到 `v0`；trusted-clock high-water mark 单调递增，任何进程内都不回退（复用并扩展 `concurrent_clock_observation_never_moves_backwards`，`:453-470`，当前是同进程两线程，需升级为两进程）。
+
+2. **同 scope 旧版本与新版本并发提交（禁止回滚）**
+   - 前置：scope `S` 已处于版本 `v5`。
+   - 并发：worker A 提交 `v6`（合法递增），worker B 提交 `v3`（过期）。
+   - 最终不变量：DB 只能为 `v5` 或 `v6`，**绝不为 `v3`**；`v3` 必须被 `MappingVersionRollback` / `LedgerStateVersionRollback` / `SameVersionContentConflict` 拒绝（`lib.rs:48-51`）；即使 `v6` 因锁等待失败，也不得让 `v3` 成功。
+
+3. **不同 scope 独立更新（禁止跨 scope 误冲突）**
+   - 前置：`S1@u1`、`S2@u2` 两个互不相关的 scope，各自 anchor 独立。
+   - 并发：worker A 更新 `S1`，worker B 更新 `S2`。
+   - 最终不变量：两者均可成功（锁等待在 `busy_timeout` 内），各自 anchor 仅按各自 scope 的映射更新；不得因全局写锁把 `S2` 误判为 `S1` 的 rollback；若等待方超时，必须返回明确 Store error，不得静默成功。
+
+4. **同一 root_id 冲突 binding**
+   - 前置：`root_id=R` 已绑定 `S1`，`S2` 为另一合法 scope。
+   - 并发/顺序：worker A 提交 `R→S1` 合法记录，worker B 提交同 `R→S2` 冲突 binding。
+   - 最终不变量：DB 中 `R` 只绑定 `S1`；B 被拒绝且**没有**写入 `S2` 的 anchor；不得出现同一 `root_id` 对应两个 scope 的绑定。
+
+5. **SQLite busy / locked**
+   - 前置：测试进程持有 DB 写锁且超过 `busy_timeout`。
+   - 并发：worker 发起验证请求。
+   - 最终不变量：返回明确 `AnchorStoreUnavailable` / `ConcurrentAnchorUpdate`，Runtime 返回错误路径；**不得**产生 `VerificationResult(Valid)`，不得把锁错误当验证成功；审计记录该失败。
+
+6. **事务中途进程退出（崩溃恢复）**
+   - 前置：worker 已进入 `commit_identity` 的 `BEGIN IMMEDIATE` 事务，在 COMMIT 前被强制终止（SIGKILL）。
+   - 并发：重启 worker 并打开同一个 DB。
+   - 最终不变量：identity + anchor 要么全部存在、要么全部不存在（SQLite journal/WAL 回滚）；high-water mark 为已提交值；`reject_legacy_anchor_rows` 不把半写行当有效记录；不得出现半绑定或孤儿 anchor。
+
+7. **跨进程重复请求绕过检查**
+   - 前置：scope `S` 已处于版本 `v5`，两 worker 拿到同一 `root_id` + 同一版本的请求。
+   - 并发：两个 worker 同时提交该重复请求。
+   - 最终不变量：第一个成功后第二个被 `SameVersionContentConflict` / `ConcurrentAnchorUpdate` 拒绝；不得两次都成功覆盖；high-water mark 不被重复观察绕过；freshness / rollback 检查在跨进程下仍生效。
+
+8. **不同配置版本隔离**
+   - 前置：manifest 版本 `M1` 的 DB 已写入 anchor。
+   - 并发：用 manifest 版本 `M2` 启动 worker 并指向同一 DB 路径。
+   - 最终不变量：加载期因版本标识不匹配 fail closed，M2 worker 不读写该 DB；不得出现 M1/M2 配置状态混用。若未来允许共享，必须有显式迁移门禁，当前冻结为不允许。
+
+现有单进程测试 `clock_high_water_mark_advances_and_rejects_rollback`（`:423-433`）、`survives_reopen`（`:435-451`）作为底层基线保留；它们不足以证明上述跨进程性质，必须升级为两进程实现。
 
 ---
 
@@ -225,10 +290,21 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 
 ### B2-1 — Trusted Runtime Configuration + Rust CLI（仅设计，本阶段不实现）
 
-- 实现配置 manifest 与 SHA-256 校验，明确 manifest 可信根与保护方式（第 4.2 节）。
+- 开工前必须按 4.2.1 冻结 manifest 可信根、责任主体、公钥/发布权限保护、版本与原子切换规则；未完成选择则 B2-1 不得开工，Runtime 必须 fail closed。实现配置 manifest 与完整性校验（第 4.2 节）。
 - 服务端固定路径加载 VK / RootRecord / IdentityBinding / PublisherKey；Publisher 重复 ID 拒绝（第 3 节）；VK 重复 ID 沿用现有 `DuplicateVkSet`。
 - Anchor Store 固定 DB 路径 + 版本标识；跨进程并发策略与第 5 节测试。
-- 给 crate 增加 `[[bin]]`：stdin 读 `ProofVerifyWireRequest` JSON → `TrustedRuntime::verify()` → stdout 输出结构化结果；退出码语义（配置失败非零、验证结论零）与 stderr 处理（不回显内部错误给客户端）；`request_id` 作为关联元数据进入日志。
+- 给 crate 增加 `[[bin]]`：stdin 读 `ProofVerifyWireRequest` JSON → `TrustedRuntime::verify()` → stdout 输出结构化结果。**CLI 协议边界（冻结；具体数值由 B2-1 任务包填写）**：
+  1. 固定可执行文件路径与固定配置路径，均由服务端常量 / 启动参数给出；不得由请求或请求派生路径决定。
+  2. 禁止 shell 拼接调用：使用直接 argv / spawn 数组，不经 shell 解释。
+  3. stdin 只接收单个 JSON 请求；多余字节、非法 JSON 均 fail closed。
+  4. stdout 只输出单个 JSON 响应，不允许任何日志 / 提示混入。
+  5. stderr 只用于诊断；不得回显证明材料、密钥或完整敏感请求（可含 `request_id` 与脱敏错误类别）。
+  6. 明确请求与响应最大字节数（数值由 B2-1 任务包冻结）；超限即拒绝，不静默截断。
+  7. 明确退出码与 JSON 响应的一致性：配置 / 启动失败非零且不产出成功响应；验证结论正常时零且结论在 JSON 内；崩溃 / 超时非零且无 JSON 响应；不得出现“零退出但无 JSON”或“非零退出却含有效结论 JSON”。
+  8. 设置请求超时（数值由 B2-1 任务包冻结）。
+  9. 超时后清理子进程及其子进程（进程组终止），不得遗留孤儿进程继续持有 DB 锁或配置。
+  10. 使用受限环境变量白名单，不继承完整父环境。
+  11. 使用 `request_id` 关联 Gateway 与 CLI 日志（不进入 `ProofVerifyWireRequest`，保持 `deny_unknown_fields`）。
 - 不实现 HTTP；不修改冻结的三证明 verifier / C.1 / 电路。
 
 ### B2-2 — Python Gateway HTTP Integration（仅设计，本阶段不实现）
@@ -281,4 +357,4 @@ pub fn new(keys: Vec<PublisherKeyRecord>) -> Self {
 - `web/server.py`、`web/errors.py`、`web/store.py`
 - `web/spec/DATA_MODEL.md`、`web/spec/openapi.yaml`
 
-**声明**：本阶段只新增本文；未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试、未创建分支 / worktree、未提交、未推送。
+**声明（R1 修订后）**：B2-0R1 原文基于前序 BASE；本 R1 从 `abb7dad97edd0eed89bf1c0a88e26637dc9579c9` 创建独立 worktree，只修改本文。未修改任何 Rust / Python 源码、未修改 `DATA_MODEL.md` / `openapi.yaml`、未修改任何既有测试、未运行构建或测试。R1 已提交并推送，等待独立审查；不自动进入 B2-1。
