@@ -36,6 +36,8 @@
 
 本地检查与远端 SHA 检查分别执行，未把网络命令与本地检查拼成长命令。`git checkout -b` 时输出 `AUTO_MERGE.lock` 已存在的陈旧警告，分支切换成功、HEAD 正确；按冻结约束未删除、移动或清理任何 `.lock` 文件。
 
+**审计后发布记录（R1 补充）：** 审计完成时，报告尚未提交、未推送；后续报告通过独立提交 `307e33750b21544f911016d522eada035d5811da` 发布。该提交只新增本报告，不修改生产代码。上表「审计后 HEAD 未产生提交」「提交 / 推送：无」等均为审计完成时的历史事实，保持不变；本条记录的是其后发生的发布动作。本次 R1 勘误同样未运行任何测试，仅为静态表述修正，不构成测试验证。
+
 ---
 
 ## 2. 审计范围与证据方法
@@ -153,13 +155,13 @@ d10_budget_receipt, d11_transition_receipt, ...
 
 ### A.6 额外硬约束：Receipt 版本
 
-`src/online_budget/journal_receipt_validator.py:84-93` 强制 RESULT 内的 Execution Receipt `receipt_version == 2` 且字段集等于冻结的 `RECEIPT_FIELDS_V2`；而 `executor.py:332`：
+必须区分两类 Receipt，不能混为一谈：
 
-```python
-"receipt_version": 1 if authorization_digest is None else 2,
-```
+- `BudgetReceipt`：由 Coordinator 签发，`receipt_version` **固定为 1**（`coordinator.py:682-698` 写入 `receipt_version: 1`，`receipts.py:53` 要求 `p["receipt_version"] == 1`）。它不是 Journal RESULT 的校验对象。
+- `ExecutionReceipt`：由 Executor 在 `_dispatch_and_seal()` 中签发；`executor.py:332` 为 `1 if authorization_digest is None else 2`，即无 Executor Authorization 时为 v1，有 Authorization 时可以为 v2。
+- Journal RESULT 的 `execution_receipt` 字段由 `journal_receipt_validator.py:84-93` 强制要求 **ExecutionReceipt** 的 `receipt_version == 2` 且字段集等于冻结的 `RECEIPT_FIELDS_V2`。
 
-B1-2 默认路径产生 v1。即使忽略前述接口差异硬接，RESULT 追加也会被服务端拒绝。
+就当前证据而言，`tests/test_b1_2_agent_allocation_admission.py:139-146` 的 `make_runtime()` 未传入 Executor Authorization，因此**该测试配置**下 `execute()` 产生 v1 ExecutionReceipt；当前 Runtime 的 Authorization 为可选参数，未配置时只能产生 v1。此结论不能推广为所有可能的 B1-2 Runtime 配置。Journal 要求 ExecutionReceipt v2 的阻断事实不变：在现有配置下忽略前述接口差异硬接，RESULT 追加仍会被服务端拒绝。
 
 ### A 结论
 
@@ -259,9 +261,9 @@ B1-2 默认路径产生 v1。即使忽略前述接口差异硬接，RESULT 追�
 
 - **阻断 A-1（接口）**：`AgentToolRuntime.run_tool_call()` 调 `execute()`；`JournalBackedExecutor.execute_with_journal()` 只包装 `execute_e1()`；`execute()` 在 E1 模式被禁用（`executor.py:390-393`）。两层不能通过薄适配层直接替换。
 - **阻断 A-2（可信产物）**：`pending_execution` 和其 `dispatch_args` 所依赖的 Metering Attestation、quote digest、D_E、Halo2 proof、D11 Transition Receipt、metering policy、budget_scope 均不在 B1-2 Runtime 的可信输入集合内。
-- **阻断 B-1（凭证形态）**：Journal RESULT 服务端强制 Receipt v2（`journal_receipt_validator.py:84-93`），B1-2 默认产生 v1（`executor.py:332`）。
+- **阻断 B-1（凭证形态）**：Journal RESULT 服务端强制要求 `ExecutionReceipt` 为 v2（`journal_receipt_validator.py:84-93`）；Coordinator 签发的 `BudgetReceipt` 固定为 v1（`receipts.py:53`），二者不是同一凭证。当前 B1-2 测试配置的 `make_runtime()` 未传入 Executor Authorization，因而产生 v1 `ExecutionReceipt`（`executor.py:332`）；有 Authorization 时可以产生 v2，该限定不能推广为所有 B1-2 Runtime 配置。在现有配置下，RESULT 追加仍会被服务端拒绝。
 - **阻断 B-2（关联强度）**：只有 `operation_id` 一级关联和 Journal 内部 `ToolCallBinding.binding_digest` 二级关联成立；Allocation 参数未进入任何签名或 Journal envelope，不能形成 Allocation 专属可信审计链。
 - **阻断 B-3（准入路径）**：E1 前置流水线 `run_tool_call_e1()` 使用普通 `consume_for_grant(request_digest=D_E)`（`e1_runtime.py:555-567`），不是 Allocation `consume_with_allocation()`；两条准入路径当前不重合。
-- **阻断 C-1（窗口 3）**：Dispatch 已发生而 RESULT 未写入时，重试会再次 Dispatch；Journal 只能证明 INTENT，不能证明 Dispatch。本阶段不评估修复，也不改变冻结的 ExecutionStore 语义。
+- **阻断 C-1（窗口 3）**：当 Dispatch 已发生、Journal RESULT 尚未成功写入，且重试重新进入执行分支时，存在再次 Dispatch 的风险。Journal 此时只能证明 INTENT 存在，不能证明此前的 Dispatch 是否已经发生。该风险限于上述时序与分支，不表示所有执行器或所有工具都必然重复产生外部副作用。本阶段不评估修复，也不改变冻结的 ExecutionStore 语义。
 
 按任务包要求，本阶段在此停止，等待独立审查与下一阶段决策；不提交、不推送、不修改生产代码。
