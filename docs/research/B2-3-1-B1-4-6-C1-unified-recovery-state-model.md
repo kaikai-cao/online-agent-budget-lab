@@ -31,6 +31,8 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 
 门禁六项：HEAD 精确等于 BASE ✓；当前分支正确 ✓；worktree/index clean ✓；远端 BASE SHA 一致 ✓；新分支本地/远端均不存在 ✓；`.git/AUTO_MERGE.lock` 既有 warning 仅记录未触碰 ✓。
 
+**R1 勘误基线（C1-R1 Evidence-Level Correction）**：本报告在 C1 基础上做证据等级与状态转换语义勘误。R1 BASE = `31956c073592cb3c4fed028635af044e9f185869`（C1 提交）；R1 工作分支 = `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-evidence-correction`；R1 父提交 = `31956c0`。R1 只读生产源码、仅修改本报告，未改生产代码/测试/协议/schema，未运行任何测试，未进入 C2。完整修订记录见 §15。
+
 ### 1.3 证据等级（全文统一）
 
 | 等级 | 含义 |
@@ -158,23 +160,34 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 ## 5. 状态转换表
 
 > 字段完整列出；`Dispatch 许可` 取 允许 / 禁止 / 有条件允许。`Receipt 处理` 取 复用 / 恢复 / 拒绝 / 不可判断。
+> **重要（R1-03）**：下表区分「当前实现」（BASE 源码实际行为）与「冻结目标」（C1 定义、待 C2～C5 实现）。凡标注"冻结目标"的转换**当前代码尚未实现**，不得读作现状。
+
+### 5.1 当前实现（BASE 源码实际控制流）
 
 | 当前状态 | 触发事件 | 前置条件（证据/验证） | 持久化动作 | Dispatch 许可 | Receipt 处理 | 后继状态 | 失败处理 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S0 | 首次请求 | 绑定派生一致（725–731） | 无 | 允许（首次） | 无 | S1（先 append INTENT） | 派生不匹配 → fail closed |
 | S1 | Dispatch | 请求身份已核对（725–731） | `append_intent`(815) 已落 | 允许（有新 INTENT） | 无 | S3→S4（RESULT hook） | INTENT 失败 → fail closed |
-| S1 / S2 | 重试（无 RESULT） | `get_entry(RESULT)` 为 None（768） | 仅重发 INTENT（幂等返回原 entry） | **禁止自动重派**（见 §6） | 不可判断 | 停在 S2 | 保持不确定，fail closed |
-| S2 | 重试 + 有独立 Dispatch 事实 | 需外部事实证据（当前无） | — | 有条件允许 | 不可判断 | S4 | 无证据 → 不重派 |
-| S4 | RESULT 恢复（游标=0/不 BEHIND） | `validate_result_receipt` 通过（285） | `restore_completed`(777)+`put_status`(782)+`set_sync`(788) | 禁止 | **恢复原始**（不重签） | S5+S6+S7+S8 | 验签失败 → `E1CReceiptInvalid` |
+| **S1 / S2（当前实现）** | 重试、无 RESULT | 本地 `get_status` 未命中（757）、`get_entry(RESULT)` 为 None（768） | 重发 INTENT（幂等返回原 entry，815） | **允许——会再次 dispatch**（控制流 757→768→815→835） | 不可判断（不返回 receipt，继续 dispatch） | 进入 dispatch，尝试生成新 RESULT | 无 S2 拦截；无独立 Dispatch 事实验证 |
+| S4 | RESULT 恢复（游标=0/不 BEHIND） | `validate_result_receipt` 通过（285）；见 §8.4 输入来源说明 | `restore_completed`(777)+`put_status`(782)+`set_sync`(788) | 禁止 | **恢复原始**（不重签） | S5+S6+S7（S8 判定未实现） | 验签失败 → `E1CReceiptInvalid` |
 | S4→S7 | BEHIND replay | seq 连续/prev_digest/checkpoint/INTENT 顺序全过（668–706） | 仅 `put_status`(697) + `set_sync`(709) | 禁止 | 恢复原始到 **state only** | S6+S7（**S5 可能缺失**） | 任一失配 → `E1CStateDiverged` |
 | S6+S7（幂等命中） | 再次重试 | `get_status` 命中（757） | 无 | 禁止 | 复用 local receipt | 直接 return（**跳过 S5**） | 绑定冲突 → `BINDING_CONFLICT` |
-| S4+S5+S6+S7 | 一致性恢复完成 | 四视图交叉一致（设计定义） | 无新增 | 禁止 | 复用原始 | S8 | 不一致 → reconciliation（C2） |
 | S4 | 证据冲突/缺失 | 验签失败、D_E 失配、未知 Snapshot | 无 | 禁止 | 拒绝 | S9 | fail closed（`E1CReceiptInvalid`） |
 | S5/S6 | 游标不一致 | G2=DIVERGED/ROLLBACK（746–749） | 无 | 禁止 | 拒绝 | S9 | fail closed，不 dispatch |
 
+### 5.2 冻结目标（C1 定义，待 C2～C5 实现）
+
+| 当前状态 | 触发事件 | 冻结目标行为 | Dispatch 许可（目标） | Receipt 处理（目标） | 后继状态（目标） | 失败处理（目标） | 归属 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| S1 / S2 | 重试、RESULT 缺失 | **停在 S2**，等待可信 Dispatch 事实；无事实则不得进入 Dispatch | **禁止自动重派** | 不可判断，不返回新 receipt | 保持 S2（INDETERMINATE） | UNKNOWN/INDETERMINATE，fail closed | C3（I-4） |
+| S2 | 重试 + 有独立 Dispatch 事实证据 | 需可信事实证据才可判定可安全重试 | 有条件允许 | 视证据 | S4 或保持 S2 | 无证据 → 不重派 | C3 |
+| S4+S5+S6+S7 | 一致性恢复完成 | 四视图交叉一致后判定恢复完成 | 禁止 | 复用原始 | S8 | 不一致 → reconciliation | C2（I-2） |
+
 说明：
-- "S6+S7 幂等命中 → 直接 return" 是 P-10 的控制流：replay 先写 `put_status`（697）并推进游标（709），随后幂等检查（757）命中即返回（763），**永不执行** `restore_completed`（777）。等级 `CONTROL_FLOW_INFERRED`。
-- 上表中"S4 恢复"路径与"S4→S7 replay 路径"落库目标不同，是 C2 必须消解的分叉。
+- **S1/S2 行是当前实现与冻结目标分歧最大的一行**：当前代码会重发 INTENT 后再次 dispatch（`CONTROL_FLOW_INFERRED`，W02 未测重试计数）；冻结目标要求无 Dispatch 事实时停在 S2 不重派（`DESIGN_REQUIRED`）。二者不可混读。
+- "S6+S7 幂等命中 → 直接 return" 是 P-10 的控制流：replay 先写 `put_status`（697）并推进游标（709），随后幂等检查（757）命中即返回（763），**永不执行** `restore_completed`（777）。等级 `CONTROL_FLOW_INFERRED`，未动态故障注入复现。
+- "S4 恢复"路径与"S4→S7 replay 路径"落库目标不同，是 C2 必须消解的分叉。
+- §5.1 中"S5+S6+S7"未写 S8，因为 S8 统一判定本身尚未实现（`DESIGN_REQUIRED`，见 §11.2）。
 
 ---
 
@@ -185,7 +198,7 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 | 什么证据足以证明 Dispatch 尚未发生？ | 当前**没有**独立、可信的 Dispatch 事实记录；Journal 无 RESULT 不足以证明 | 源码无 dispatch 事实持久化字段 | `IMPLEMENTED_AND_CONFIRMED`（缺失） |
 | 什么证据只能证明 INTENT 已存在？ | `get_entry(phase="INTENT")` 命中（签名 entry） | `append_intent` 815、`get_entry` 144 | `IMPLEMENTED_AND_CONFIRMED` |
 | 哪些情况必须进入不确定状态？ | INTENT 有、RESULT 无、无独立 Dispatch 事实（S2）；G2=DIVERGED/ROLLBACK（S9） | W02 断言 dispatched=1 而 result 无（509–521） | `CONTROL_FLOW_INFERRED` |
-| 不确定状态能否自动重新 Dispatch？ | **不能**。当前 `execute_with_journal` 在无 RESULT 时会重发 INTENT（幂等）后再次 dispatch | 控制流 757→768→815→835；W02 未测重试计数 | `CONTROL_FLOW_INFERRED` |
+| 不确定状态能否自动重新 Dispatch？ | 当前实现：**会**——无 RESULT 时重发 INTENT（幂等）后再次 dispatch；冻结目标：**禁止**，无 Dispatch 事实不得重派 | 当前控制流 757→768→815→835（`CONTROL_FLOW_INFERRED`，W02 未测重试计数）；目标为 `DESIGN_REQUIRED`（I-4） | `CONTROL_FLOW_INFERRED`（现状）+ `DESIGN_REQUIRED`（目标） |
 | 什么情况下允许返回已有 Receipt？ | 本地幂等命中（757）、RESULT 恢复成功（768–792）、链 B get_operation 命中 | 757/768/423，`TESTED`（W03/W04） | `IMPLEMENTED_AND_CONFIRMED` |
 | 有外部副作用的工具，恢复保证是否成立？ | **不成立**。工具回调在 SQLite 事务内执行仅对确定性本地函数安全 | `execution_store.py` 类注释 18–23 | `IMPLEMENTED_AND_CONFIRMED` |
 
@@ -228,7 +241,7 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 | Execution Receipt（v2/v3） | Executor（Ed25519） | Journal RESULT envelope + `executions.receipt_json` | `validate_result_receipt`（285） | **是，原样**（302 返回 dict(receipt)） | `E1CReceiptInvalid`（293–294） |
 | Allocation Receipt | Coordinator（独立签名域） | RESULT envelope v2（v3 receipt 场景） | `_validate_allocation_evidence`（59–136） | 是（随 envelope 恢复） | `ALLOCATION_*` fail closed (68–136) |
 | Journal INTENT | Journal Service（Ed25519） | Journal | `verify_integrity`（739） | 幂等返回原 entry（269） | `IDEMPOTENCY_CONFLICT`/`INTEGRITY` |
-| Journal RESULT envelope | Journal Service（Ed25519） | Journal | `recover_result_from_entry`（249–302） | 是（原始 receipt） | envelope 版本/摘要/签名失配 → 拒绝 |
+| Journal RESULT envelope | Journal Service（Ed25519） | Journal | 写入：`_append_result`(175–220)；恢复：`recover_result_from_entry`（249–302） | 是（原始 receipt） | envelope 版本/摘要/签名失配 → 拒绝；输入来源差异见 §8.4 |
 | Replay checkpoint/cursor | 本地 `E1CLocalState` | `e1c_meta` + checkpoint | `judge_g2_state`（210）、`_replay_behind`（649） | 游标重算推进 | DIVERGED/ROLLBACK → fail closed |
 
 ### 8.1 envelope 版本与字段绑定（源码确认）
@@ -256,6 +269,18 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 4. `receipt`
 
 单独检查项（**不计入**共同字段）：ExecutionStore 的 `state`（是否符合该结果的完成状态）、原始 Receipt 是否恢复而非重签、游标/checkpoint 是否正确、重试是否幂等、是否无重复 Dispatch、是否无重复 RESULT。`state`、游标/checkpoint 属各自视图独有，不得并入四项。
+
+### 8.4 验证器 `intent_*` 输入来源：写入 vs 恢复（R1-01，源码核实）
+
+`validate_result_receipt()` 的 `intent_executor_id` / `intent_binding_digest` 必须来自签名 INTENT 而非客户端（validator 注释 153–155）。两条路径取值来源**不同**：
+
+| 路径 | 调用点 | `intent_executor_id` 来源 | `intent_binding_digest` 来源 | 等级 |
+| --- | --- | --- | --- | --- |
+| **写入路径** | `journal_service._append_result`(175–220) | `_signed_intent_for(op)` → `find_signed_entry`(335–336)，取签名 INTENT 的 `executor_id`(196) | 同一签名 INTENT 的 `envelope.binding_digest`(197) | `IMPLEMENTED_AND_CONFIRMED` |
+| **恢复路径（主）** | `recover_result_from_entry`(249–302) | `entry.get("executor_id")`(288)——RESULT entry 自身字段（该字段由 Journal append 时从签名 INTENT 继承，journal.py 317–337/401–436） | `binding_digest` 入参(289)——主路径由调用方 derive_request_identity 派生 | 独立 INTENT 锚定：`DESIGN_REQUIRED` |
+| **恢复路径（replay）** | `_replay_behind` → `recover_result_from_entry`(692–696) | 同上（RESULT entry 字段） | `bd = env.get("binding_digest")`(689)——取自 **RESULT envelope 自身** | 独立 INTENT 锚定：`DESIGN_REQUIRED` |
+
+**结论**：写入阶段从服务端签名 INTENT 独立取得 `intent_*` 并验证，已实现（`IMPLEMENTED_AND_CONFIRMED`）。恢复路径的 `intent_*` 取自 RESULT entry 自带字段与调用方/envelope 参数，**未在恢复验证入口处独立从签名 INTENT 取得并交叉校验**；不能把写入阶段的绑定验证等同于恢复阶段的独立锚定验证。恢复侧独立 INTENT 锚定为 C4 设计要求（`DESIGN_REQUIRED`，I-6），当前未实现。注：RESULT entry 的 executor_id 虽在 append 时继承自签名 INTENT，但恢复入口未独立重取 INTENT 做交叉校验，故不记为已实现锚定。
 
 ---
 
@@ -300,7 +325,7 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 
 - G2 四态判定与 fail-closed（746–749）；`IMPLEMENTED_AND_CONFIRMED`。
 - RESULT 恢复复用原始 receipt（249–302）并落 store+state+sync（777–792）；`IMPLEMENTED_AND_CONFIRMED`，`TESTED`（W03）。
-- 统一验证器 `validate_result_receipt`（v2/v3 + envelope v1/v2 + D_E + 历史 Snapshot）；`IMPLEMENTED_AND_CONFIRMED`。
+- 统一验证器 `validate_result_receipt`（v2/v3 + envelope v1/v2 + D_E + 历史 Snapshot）；`IMPLEMENTED_AND_CONFIRMED`。**限写入路径**：`_append_result`(193–210) 从签名 INTENT 独立取 `intent_*`；恢复路径的独立 INTENT 锚定未实现（§8.4，`DESIGN_REQUIRED`）。
 - 服务端 `(operation_id,phase)`+payload_digest 幂等；`IMPLEMENTED_AND_CONFIRMED`。
 - 链 B 查权威、不重签、不重扣、不 dispatch；`IMPLEMENTED_AND_CONFIRMED`。
 - A1 同库约束 `A1_DB_MISMATCH`；`IMPLEMENTED_AND_CONFIRMED`。
@@ -308,7 +333,8 @@ C1 只定义状态、权威来源、转换、Dispatch 许可与恢复入口语�
 ### 11.2 设计要求（当前未实现）
 
 - S8 统一"恢复完成"判定（多视图一致性）；`DESIGN_REQUIRED`。
-- S2 禁止自动重新 Dispatch 的规则；`DESIGN_REQUIRED`。
+- S2 禁止自动重新 Dispatch 的规则（当前代码会重派）；`DESIGN_REQUIRED`。
+- 恢复路径独立 INTENT 锚定（写入路径已实现，恢复路径未实现；§8.4 / I-6）；`DESIGN_REQUIRED`。
 - Replay 与幂等短路的先后顺序约束（§12 接口 I-1）；`DESIGN_REQUIRED`。
 - 链 A 生产入口与信任装配；`DESIGN_REQUIRED`。
 
@@ -366,8 +392,11 @@ C1（本阶段：冻结状态模型与入口语义）
 | D2 | S2（INTENT 有、RESULT 无）默认禁止自动重新 Dispatch，除非有独立 Dispatch 事实证据（当前无） | `DESIGN_REQUIRED` |
 | D3 | RESULT 已存在但本地不完整时，恢复须满足：验签通过 + 四项共同字段一致 + S5 落库 + 游标单调，且复用原始 receipt 不重签 | `DESIGN_REQUIRED`（部分已实现 `IMPLEMENTED_AND_CONFIRMED`） |
 | D4 | Replay 与幂等短路顺序须受 I-1 约束：幂等命中不得跳过必要的 S5 持久化修复 | `DESIGN_REQUIRED` |
-| D5 | 原始 Receipt 复用/验证/持久化：验签由签名 INTENT 提供 intent_*，恢复原样落 store+state，禁止重签 | `IMPLEMENTED_AND_CONFIRMED`（RESULT 直接恢复路径） |
-| D6 | 状态冲突（S9-binding）、证据不完整（ALLOCATION_*）、状态未知（S2/UNKNOWN）三类分别处理，均 fail closed | `IMPLEMENTED_AND_CONFIRMED` |
+| D5a | **写入阶段** INTENT 绑定锚定：`_append_result` 从服务端签名 INTENT 独立取 `intent_executor_id`/`intent_binding_digest` 传入验证器 | `IMPLEMENTED_AND_CONFIRMED`（journal_service 193–210） |
+| D5b | **恢复阶段**独立 INTENT 锚定：恢复验证入口未独立从签名 INTENT 取 `intent_*`（取自 RESULT entry 字段与调用方/envelope 参数），须在 C4 补齐 | `DESIGN_REQUIRED`（§8.4，I-6） |
+| D5c | 原始 Receipt 原样恢复落 store+state、禁止重签（RESULT 直接恢复路径） | `IMPLEMENTED_AND_CONFIRMED`（777–792，`TESTED` W03） |
+| D6a | 已有证据冲突/无效凭证 fail-closed：S9-binding（`BINDING_CONFLICT` 759）、`ALLOCATION_*`(632–637)、验签失败(`E1CReceiptInvalid` 293)、G2 DIVERGED/ROLLBACK(746–749) | `IMPLEMENTED_AND_CONFIRMED`（限上述明确范围） |
+| D6b | S2 未知状态阻断自动重派：当前**无**独立 Dispatch 事实证据，代码在 RESULT 缺失时重发 INTENT 后再次 dispatch，**未实现拦截**；须在 C3 实现 | `DESIGN_REQUIRED`（§5.1/§5.2，I-4） |
 | D7 | 当前代码已实现：G2/验签/RESULT 直接恢复/服务端幂等/链 B；设计要求（未实现）：S8 统一判定、S2 禁重派、I-1 顺序、链 A 生产入口 | 混合（逐项标注） |
 
 ### 13.2 未决问题（C1 不解决）
@@ -392,9 +421,12 @@ C1（本阶段：冻结状态模型与入口语义）
 
 | 项 | 值 |
 | --- | --- |
-| BASE SHA | `27ce879b6b1f928c924f058227359ff0920d1041` |
-| 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-recovery-state-model` |
-| 父提交 | `27ce879`（BASE） |
+| C1 BASE SHA | `27ce879b6b1f928c924f058227359ff0920d1041` |
+| C1 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-recovery-state-model` |
+| C1 父提交 | `27ce879`（BASE） |
+| R1 BASE SHA | `31956c073592cb3c4fed028635af044e9f185869`（C1 提交） |
+| R1 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-evidence-correction` |
+| R1 父提交 | `31956c0`（R1 BASE） |
 | HEAD | 承载本报告的唯一提交（提交后见最终汇报；完整 SHA 见 §1.2 说明） |
 | 唯一文件变更 | `docs/research/B2-3-1-B1-4-6-C1-unified-recovery-state-model.md` |
 | `git diff --check` | 提交前执行，结果见最终汇报 |
@@ -402,3 +434,44 @@ C1（本阶段：冻结状态模型与入口语义）
 | worktree | clean |
 
 状态标记：`B1-4.6-C1 RECOVERY STATE MODEL FROZEN — READY FOR INDEPENDENT REVIEW`
+
+---
+
+## 15. R1 修订记录 — Evidence-Level & Transition-Semantics Correction
+
+### 15.1 R1-01：拆分 D5 写入验证与恢复验证
+
+- **源码依据**：`journal_service._append_result`(175–220) 从 `_signed_intent_for`(335–336) 取得签名 INTENT，取 `intent_executor_id`(196)/`intent_binding`(197) 传入 `validate_result_receipt`(203–210)；恢复路径 `recover_result_from_entry`(285–292) 的 `intent_executor_id=entry.get("executor_id")`(288)、`intent_binding_digest=binding_digest`(289)，replay 时 `bd=env.get("binding_digest")`(689)。
+- **当前实现 vs 设计目标**：写入阶段 INTENT 绑定锚定 = `IMPLEMENTED_AND_CONFIRMED`；恢复阶段独立 INTENT 锚定 = `DESIGN_REQUIRED`（恢复入口未独立重取签名 INTENT 交叉校验）。
+- **修订落点**：新增 §8.4 三路径对照表；§8 表格 RESULT envelope 验证行补写入/恢复双调用点；§11.1 验证器条目限定"写入路径已实现"；§11.2 补恢复侧 INTENT 锚定；§13 D5 拆为 D5a/D5b/D5c。
+
+### 15.2 R1-02：修正 D6 对 S2 的证据等级
+
+- **源码依据**：`execute_with_journal` 控制流——本地 `get_status`(757) → `get_entry(RESULT)`(768) → `append_intent`(815) → `execute_e1` dispatch(835)。S2（INTENT 有、RESULT 无）无独立 Dispatch 事实字段；RESULT 缺失时代码重发 INTENT 后再次 dispatch。
+- **当前实现 vs 设计目标**：已有证据冲突/无效凭证 fail-closed = `IMPLEMENTED_AND_CONFIRMED`（限 S9-binding/`ALLOCATION_*`/验签失败/G2 异常明确范围）；S2 阻断自动重派 = `DESIGN_REQUIRED`（当前未实现拦截）。
+- **修订落点**：§13 D6 拆为 D6a/D6b；§6 Dispatch 决策表"不确定状态能否自动重派"行区分现状/目标；§5.2 冻结目标表明确 S2 拦截为待实现。
+
+### 15.3 R1-03：状态转换表区分当前实现与冻结目标
+
+- **修订落点**：§5 拆为 §5.1 当前实现（BASE 实际控制流）与 §5.2 冻结目标（C1 定义、C2～C5 实现）。S1/S2 行原把"禁止自动重派/停在 S2/fail closed"写成当前实现，现明确标注为冻结目标；当前实现行如实记录"允许——会再次 dispatch"。
+- **依据**：源码控制流 757→768→815→835（`CONTROL_FLOW_INFERRED`，未动态故障注入）；W02 断言崩溃态 dispatched=1，未测重试计数。
+
+### 15.4 全文一致性检查结果
+
+对 §1～§14 做有限范围检查，未发现需追加修正的同类错误；本次已修正项均限于上述三处及其关联交叉引用：
+
+| 检查项 | 结果 |
+| --- | --- |
+| `DESIGN_REQUIRED` 写成 `IMPLEMENTED_AND_CONFIRMED` | D5/D6 已修正；其余未发现 |
+| 写入时验证描述成恢复时验证 | §8.4 已明确区分；其余未发现 |
+| 测试构造路径描述成生产装配 | §3.2/§7 原文已正确标注"生产未接入"，未改动 |
+| `CONTROL_FLOW_INFERRED` 误写成动态复现 | §5/§6/§9/§13.3 均标注"未动态故障注入"，未改动 |
+| 状态目标描述成当前控制流 | §5 已拆分；D2 保留为 `DESIGN_REQUIRED` 未写成已实现 |
+| fail-closed 范围不当扩大 | D6a 已限定明确范围；D6b 归入设计要求 |
+
+### 15.5 未验证事项与边界声明
+
+- 本次**没有修改生产代码和测试**，**没有运行测试**，**没有进入 C2**。
+- `CONTROL_FLOW_INFERRED` 仍然**不是**动态故障注入复现；S2 重试重复 dispatch、R-10 组合场景均未动态验证。
+- 恢复路径独立 INTENT 锚定的准确实现等级为 `DESIGN_REQUIRED`（基于源码核实：恢复入口未独立查签名 INTENT）；RESULT entry 的 executor_id 在 append 时继承自签名 INTENT，但恢复入口未独立交叉校验，故不记为已实现锚定。
+- "TESTED" 仅指测试断言存在，非形式化证明。
