@@ -38,9 +38,15 @@
 
 ## 3. RESULT envelope v1/v2 契约
 
-### 3.1 v1 普通路径
+### 3.1 v1 普通路径（Receipt v2 / envelope v1）
 
-普通 Receipt v1/v2 继续使用精确四字段：
+这里必须先区分两层版本：
+
+- Execution Receipt 通用验证器 `verify_execution_receipt()` 支持 `receipt_version` 1/2/3；
+- B1-4.5 BASE 之前的 Journal Service RESULT 写入/恢复路径只接受 `receipt_version == 2` 的 Execution Receipt，并配套精确四字段的 envelope v1；
+- B1-4.5 新增 Receipt v3 ↔ envelope v2 路径，见 §3.2；没有把 Receipt v1 引入 Journal Service。
+
+因此本小节标题中的“v1”仅指 RESULT envelope v1，不表示 Journal 原本接受 Receipt v1。普通路径继续使用精确四字段：
 
 ```text
 operation_id
@@ -49,7 +55,7 @@ result
 execution_receipt
 ```
 
-domain 仍为 `e1-result-envelope-v1`；字段集合、payload digest、签名链和幂等行为保持兼容，普通 D10/E1 不要求携带 Allocation Receipt。
+domain 仍为 `e1-result-envelope-v1`；字段集合、payload digest、签名链和幂等行为保持兼容，普通 D10/E1 不要求携带 Allocation Receipt。Receipt v1 仅属于通用验证器支持范围，既不是 BASE Journal Service 接受的 RESULT 版本，也不是 B1-4.5 新增的写入/恢复版本。
 
 ### 3.2 v2 Allocation 路径
 
