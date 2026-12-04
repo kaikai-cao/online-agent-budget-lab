@@ -598,6 +598,8 @@ return None if row is None or row[0] is None else json.loads(row[0])
 
 ### 14.4 Receipt 签名者身份验证核查（C）
 
+> **R1-R2 勘误标记（见 §15）**：本节 R-C 的验签能力边界用 §15.7 的三层模型重新界定（Journal entry 完整性 / 服务端 per-executor 公钥查表 / 客户端恢复验签），并明确"单一 `_pubkey` 不能证明当前执行器身份"。原文保留为历史记录。
+
 | # | 核查点 | 源码事实 | 等级 |
 | --- | --- | --- | --- |
 | C1 | `executor_public_key` / `_pubkey` 来源 | **服务端写入**：`journal_service.py:201 public_key = self._config.public_key_for(executor_id)`，`journal_service_config.py:52,224-229` 从 `executor_public_keys: Mapping[str, Ed25519PublicKey]` 按 executor_id 查表，缺失 fail closed。**客户端恢复**：`journal_backed_executor.py:599` 构造参数 `executor_public_key` → `:614 self._pubkey = executor_public_key` 单一公钥，恢复调用 692/770 均传此单一值 | `SOURCE_CONFIRMED` |
@@ -630,6 +632,8 @@ return None if row is None or row[0] is None else json.loads(row[0])
 4. **当前证据是否足以冻结最终方案**：**不足以**。B5（多执行器是否共享 Store）、C5（单公钥在多执行器下的验签语义）均为 `UNKNOWN`，A5/B3 的缺口是 `DESIGN_REQUIRED`。本轮只界定属性边界与证据状态，**不选定** R-A/B/C 的具体组合实现，留待 C2/C4 决策并补证。
 
 ### 14.7 T16-A / B / C / D 修订矩阵
+
+> **R1-R2 勘误标记（见 §15）**：本节 T16-A 的"触发入口/当前行为"与 T16-B2 的验证边界由 §15.9、§15.8 重新界定——T16-A 在幂等命中（`:757-763`）时**根本到不了**身份比较逻辑（`:763` 直接 return），原表述未区分这一入口语义；T16-B2 需拆为 Journal entry 完整性 / 服务端写入授权 / 客户端可信注册表三层，原 T16-B-2 混为一层。原文保留为历史记录，正确性见 §15。
 
 撤回 §13.7 原单行 T16（已加勘误标记）。以下四项均为**测试设计，未编写、未执行**；"当前实现行为"列来自源码直接事实，非动态复现。
 
@@ -727,3 +731,192 @@ return None if row is None or row[0] is None else json.loads(row[0])
 **R1-R1 完成标记：B1-4.6-C2-A-R1-R1 REPORT CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW**
 
 （推送并 local/remote/ls-remote/tracking 四方 SHA 核验、parent=BASE、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段到此停止，等待通过 GitHub 独立核查，不自行进入 C2 实现。）
+
+---
+
+## 15. R1-R2 修订 — Trusted Recovery Identity Anchor & T16-B2 Correction
+
+### 15.1 R1-R2 基线、分支与核查范围
+
+| 项 | 值 |
+| --- | --- |
+| 仓库 | `kaikai-cao/online-agent-budget-lab`（发布仓 `D:\Research\_publish\online-agent-budget-lab`） |
+| BASE SHA | `ce10e4329ca5901bf8c979827deb89434e299d92` |
+| BASE branch | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-a-r1-r1-responsibility-model-correction` |
+| 新分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-a-r1-r2-trusted-recovery-identity` |
+| 提交前 HEAD | `ce10e43`（= BASE，创建分支后保持） |
+| 提交 parent | `ce10e43`（= BASE，精确） |
+| 唯一变更文件 | `docs/research/B2-3-1-B1-4-6-C2-A-recovery-reconciliation-audit.md` |
+
+只读门禁（开始前五项全过）：HEAD=BASE、当前分支=BASE branch、worktree/index clean、远端 BASE branch=`ce10e43`、新分支本地/远端均不存在。切分支时 `AUTO_MERGE.lock` 警告按约束**记录但不触碰**。
+
+核查范围（`SOURCE_CONFIRMED`，只读）：`journal_backed_executor.py`、`journal_client.py`、`journal_identity.py`、`journal_service.py`、`journal_service_config.py`、`journal.py`、`journal_receipt_validator.py`、`execution_store.py`、`tests/test_e1_9_c_integration.py`。**未运行任何测试**。本轮只修正"恢复身份可信来源""T16-B2 验证边界""T16-A 入口语义"三点；保留 §1–§14 历史，不重审 C1/P-01～P-10，不重复四字段分析。
+
+**本轮核心原则**："客户端声明了哪个 executor_id"≠"当前恢复进程已被可信认证为哪个 executor_id"。两者在源码中是不同对象（claim vs OS-backed identity），不得混用。
+
+### 15.2 当前恢复身份来源的源码证据
+
+必须区分四类身份对象，源码中它们并不相同：
+
+| 身份对象 | 源码来源 | 可信程度 | 等级 |
+| --- | --- | --- | --- |
+| ① 调用方声明的 executor_id（claim） | `JournalClient.__init__(..., executor_id)`（`journal_client.py:37-41`，仅校验非空字符串）；写入时随请求发送（`append_intent:85-89`、`append_result:137-141`） | **仅为 claim**。文件头 `journal_identity.py:5-7` 明确 "request-supplied executor_id is only a *claim*"；客户端可任意构造非空字符串 | `SOURCE_CONFIRMED` |
+| ② 服务端认证得到的 OS 身份 | `CallerIdentity(sid, account, via, is_os_backed)`（`journal_identity.py:40-50`）；生产由 Win32 `ImpersonateNamedPipeClient`/`GetNamedPipeClientProcessId`+`GetTokenInformation(TokenUser)` 取得（`journal_identity.py:5-6,151-167,175-225`），`is_os_backed=True` | OS token 认证，**不由请求体决定**；`require_os_backed=True` 时拒绝模拟身份（`journal_identity.py:304-305,327-328`） | `SOURCE_CONFIRMED` |
+| ③ OS 身份映射允许的 executor_id 集合 | `ServiceConfig.os_identity_to_executor_ids: Mapping[str, frozenset[str]]`（`journal_service_config.py:51`）；`authorize()` 按 account→sid 查 `allowed`，要求 claim ∈ allowed（`journal_identity.py:309-317`） | 部署方固定配置；**值是 frozenset**，即一个 OS 身份可允许多个 executor_id | `SOURCE_CONFIRMED` |
+| ④ 当前恢复进程实际所属的 executor_id | 客户端 `self._client.executor_id` 是构造参数（①）；`JournalBackedExecutor` 持有 client（`journal_backed_executor.py:602`）但恢复路径从不读取该字段（`:692/770`）；服务端读取请求不带 claim（§15.2 续） | **源码无认证绑定**。恢复进程"是"哪个 executor 未被 OS 身份锚定 | `SOURCE_CONFIRMED`（缺失事实）+ 部署形态 `UNKNOWN` |
+
+补充关键证据——**读取请求不携带身份声明**：`verify_integrity`（`journal_client.py:66-71`）、`get_entry`（144-157）、`get_checkpoint`（159-172）、`get_head`（174-179）、`get_entries_from`（181-193）的 `_call` 参数均只有 `operation_id`/`phase`/`seq` 或空，**无 executor_id claim**；服务端所有读取方法（`journal_service.py:272-332`）只调 `authorize_read(caller)`。因此 Replay/恢复读取阶段，服务端无法从请求知道客户端声称是哪个 executor，只能用 OS 身份判断"是否已知"。
+
+### 15.3 `authorize()` 与 `authorize_read()` 的差异
+
+| 维度 | `authorize(caller, claimed_executor_id)`（`journal_identity.py:302-323`） | `authorize_read(caller)`（`journal_identity.py:325-333`） |
+| --- | --- | --- |
+| 使用边界 | 写入（INTENT/RESULT append，`journal_service.py:162/183`） | 所有读取（get_entry/checkpoint/head/entries_from/verify_integrity，`journal_service.py:273/285/297/313/327`） |
+| OS-backed 校验 | 有（`require_os_backed` 时，304-305） | 有（327-328） |
+| 是否接收 executor_id claim | **接收**（claimed_executor_id 参数） | **不接收**（签名只有 caller） |
+| OS 身份映射检查 | 要求 claim ∈ OS 身份的 allowed 集合（309-317），无映射/不在集合 → fail closed | 只要求 OS 身份在映射表中有键（account 或 sid，329-333），**不检查具体 executor_id** |
+| 公钥注册表检查 | 强制 `public_key_for(claim)` 存在（318-322），缺失 fail closed | 无 |
+| 返回值 | 返回**认证后的** executor_id（323，= claim，但已通过 OS 映射绑定） | 返回 `None`（无身份绑定） |
+| 能否确定唯一执行器 | 若 allowed 集合为单元素 → 可；为多元素 → claim 只是从集合中选一个（见 §15.4） | **不能**，只确认"已知 OS 身份" |
+
+结论：`authorize()` 建立了"OS 身份 ↔ claim 执行器"的绑定（写入时），`authorize_read()` 仅建立"OS 身份已知"（读取时）。**恢复读取路径没有任何机制把 OS 身份绑定到唯一 executor_id**——这是 R-A2 缺口（`DESIGN_REQUIRED`）。两者不可互相替代：写入授权已实现不能推出读取/恢复身份已锚定。
+
+### 15.4 OS 身份与 executor_id 映射关系及多身份情形
+
+- `os_identity_to_executor_ids` 的值是 `frozenset[str]`（`journal_service_config.py:51`），**源码层面允许一个 OS 身份映射多个 executor_id**。
+- 在 `authorize()` 中，客户端 claim 只需 ∈ allowed 集合（`:314`）。若 allowed 含两个 executor_id（A、B），则持有该 OS 身份的进程**可分别 claim 为 A 或 B**，两者都会通过写入授权；`authorize()` 返回的只是 claim 本身（`:323`），不是从 OS 身份唯一推导的结果。
+- 在 `authorize_read()` 中，多身份情形更松：只要 OS 身份在映射表有键即放行（`:329-333`），**无法判断当前读取者应以 A 还是 B 的身份被恢复**。
+- 因此："OS 身份已认证"**不等于**"恢复进程身份唯一确定为某个 executor_id"。多身份映射下，若要有唯一恢复身份，必须另有可信绑定（见 §15.6）。
+- 是否存在"一个 OS 身份映射多个 executor_id"的实际部署 = `UNKNOWN`（配置形态不在源码中；源码只证明 schema 允许 frozenset）。
+
+### 15.5 R-A1 / R-A2 区分与属性表
+
+R1-R1 的 R-A（"客户端声明身份与签名 INTENT 身份比较"）实际混淆了两个不同属性，拆为：
+
+- **R-A1 Claimed Identity Consistency（声明身份一致性）**：客户端 `self._client.executor_id`（构造 claim）与签名 INTENT/RESULT entry 的 executor_id 字符串相等。这是**纯字符串/声明层**比较——由于 claim 可由调用方任意构造非空字符串（`journal_client.py:37-41`），此比较即使通过也**不证明**进程真属于该 executor。
+- **R-A2 Authenticated Recovery Identity（认证恢复身份）**：当前恢复进程的身份由**可信认证来源**（如 OS token 且映射到唯一 executor_id，或可信部署配置绑定）确定，再与签名 INTENT 身份比较。这才触及"当前进程是否有权恢复该 op"。
+
+两者不是同一属性：R-A1 通过而 R-A2 不成立时，任意进程只要构造匹配的 claim 字符串即可通过 R-A1。
+
+| 情况 | 是否足以证明恢复责任 | 依据 |
+| --- | --- | --- |
+| 只有 executor_id 字符串相等（R-A1） | **不足** | claim 可任意构造（`journal_client.py:37-41`），无认证 |
+| 有 OS 身份认证，但未绑定唯一 executor_id | **不足** | `authorize_read` 只认"OS 身份已知"（`:329-333`）；allowed 可为 frozenset（多身份） |
+| OS 身份可信映射到唯一 executor_id，且与 INTENT 身份相等 | **在映射可信、部署边界成立时可满足 R-A2** | `authorize():309-323` claim ∈ 单元素 allowed + 公钥查表；需 allowed 确为单元素（部署事实，`UNKNOWN`） |
+| OS 身份映射允许多个 executor_id | **还需要额外可信绑定** | frozenset 多身份下 claim 只是从集合选一（`:314`），非唯一推导 |
+| 可信部署配置明确绑定当前进程与 executor_id | **视配置完整性及部署威胁模型判断** | 源码无此绑定（§15.2④）；存在则属部署层保证，非当前实现 |
+
+**不提前冻结唯一方案**：上表是属性分析，不是选型。满足 R-A2 的具体机制（单元素 OS 映射 / 进程级绑定 / 会话票据）依赖部署事实，当前 `UNKNOWN`。
+
+### 15.6 最低可信身份条件分析
+
+要证明"当前恢复进程有权恢复该 op 到本地"，最低需要同时满足：
+1. **R-A2 成立的身份锚点**：存在一个可信来源把当前进程绑定到唯一 executor_id（单元素 OS 映射、或可信部署配置；不能是客户端 claim 字符串本身）。
+2. **身份锚点 == 签名 INTENT 身份**：该可信身份与从已验证签名 INTENT 继承的 executor_id 相等。
+3. **R-B 与 R-C 的配套（来自 §14）**：本地 Store 归属（R-B）与验签公钥按 executor_id 选取（R-C，多公钥场景）——R-A2 不替代二者。
+
+当前实现距最低条件的差距：条件 1 **缺失**（§15.2④/`UNKNOWN`）；条件 2 的"比较动作"当前不存在（`journal_backed_executor.py:692/770` 不读 client.executor_id，`DESIGN_REQUIRED`）；条件 3 见 §14.3/§14.4（`DESIGN_REQUIRED`）。
+
+因此：**当前证据不足以冻结 R-A 的具体实现方案**。可确定的只是"R-A1 字符串比较不足，必须是 R-A2 认证身份"这一安全要求；具体实现依赖部署层身份绑定（§15.4 `UNKNOWN`）。
+
+### 15.7 Journal entry 完整性 / 服务端 Receipt 验签 / 客户端恢复验签三层边界
+
+| 层 | 验证对象与源码 | 使用密钥 | 能证明 | 不能证明 |
+| --- | --- | --- | --- | --- |
+| **L1 Journal entry 完整性** | `_verify_entry`（`journal.py:537-570`）校验字段集 `_ENTRY_FIELDS`（含 executor_id/envelope/payload_digest，99-119）、operation_id 绑定、payload_digest 重算、entry_digest 重算、entry_signature 验签；`verify_integrity()`（572-）验证全前缀 + 连续性 + checkpoint 绑定。签名域为 Journal 密钥 | Journal 签名公钥（`journal.py:566-570`） | entry 未被篡改、链式完整、envelope 与 digest 一致、executor_id 字段在签名域内（`_UNSIGNED_ENTRY_FIELDS:112-119`） | 不验证 Receipt 签名者身份；不验证当前恢复进程身份 |
+| **L2 服务端写入授权 + per-executor 公钥** | `_append_result`（`journal_service.py:175-212`）：`authorize(caller, claim)`（183）、`_signed_intent_for(op)` 取签名 INTENT 的 executor_id（193-197）、`intent_executor_id == executor_id`（198-199）、`public_key_for(executor_id)`（201）、`validate_result_receipt(... executor_public_key=public_key)`（202-212） | 注册表按 executor_id 取公钥（`journal_service_config.py:224-229`） | 写入时：claim 经 OS 映射授权、Receipt 由该 executor 私钥签署、Receipt/INTENT 身份一致 | 不涉及客户端恢复进程身份；读取路径不复用此授权 |
+| **L3 客户端历史恢复验签** | `recover_result_from_entry`（`journal_backed_executor.py:249-302`）：`intent_executor_id=entry.get("executor_id")`（288，L1 已验签的 entry 字段）、`executor_public_key=self._pubkey`（290，**单一构造参数**，614）；`validate_result_receipt` 比较 Receipt.executor_id == intent_executor_id（`journal_receipt_validator.py:199-200`）并验签（208-221） | 单一 `_pubkey`（`journal_backed_executor.py:614`） | Receipt 由与 entry.executor_id 匹配的私钥签署、Receipt 字段与签名 INTENT 一致 | **无独立 executor_id→公钥注册表**（`DESIGN_REQUIRED`）；单一 `_pubkey` **不能证明当前执行器身份**；不比较 `self._client.executor_id` |
+
+三层拒绝点（对应 §15.8 场景）：
+- **未知/篡改 executor_id**：L1 拒绝——entry 篡改后 entry_signature/payload_digest 失配（`journal.py:560-570`），字段集或 operation_id 绑定失配（538-553）。
+- **Receipt 身份错配**：L2/L3 均拒绝——`validate_result_receipt:199-200` `EXECUTOR_ID_MISMATCH`。
+- **未注册公钥**：L2 拒绝——`public_key_for` fail closed（`journal_service_config.py:226-228`）；L3 当前**无等价检查**（单一 `_pubkey`，无注册表）→ `DESIGN_REQUIRED`。
+- **当前恢复进程身份 ≠ INTENT 身份**：三层**都不拒绝**（L3 无 R-A2 比较）→ `DESIGN_REQUIRED`。
+
+**不得**把 L2 的 `validate_result_receipt` 字段一致性检查（Receipt.executor_id == intent_executor_id）误称为"可信身份注册表查询"——它只是字段比对，注册表查表是 L2 的 `public_key_for` 调用（201），且 L3 完全没有注册表。
+
+### 15.8 T16-B2 场景重新分类
+
+按 §15.7 三层边界拆分 T16-B2（均**测试设计，未编写、未执行**；"当前可执行性"需源码确认）：
+
+| 场景 | 主要验证层 | 当前可执行性 | 当前实现行为（源码） | 预期安全行为 | 测试是否已存在 | 是否可直接构造 / 未来设计测试 |
+| --- | --- | --- | --- | --- | --- | --- |
+| entry executor_id 被篡改但签名未更新 | L1 Journal integrity | **可测** | `SOURCE_CONFIRMED`：`_verify_entry` 重算 entry_digest + 验签（`journal.py:563-570`），篡改导致 `JournalIntegrityError` | L1 拒绝，不返回 entry、不恢复、不推进游标 | 已有完整性测试类（verify_integrity 相关）；**本轮未运行** | 可直接构造（篡改 entry_json 的 executor_id） |
+| entry executor_id 与 Receipt.executor_id 不一致 | L3 Receipt/INTENT consistency（及 L2 写入） | **可测** | `SOURCE_CONFIRMED`：`validator:199-200` `EXECUTOR_ID_MISMATCH`（entry.executor_id 作 intent_executor_id，288） | 拒绝恢复，不补齐 Store/State、不写 RESULT、不推进游标 | 存在 Receipt 身份错配测试路径（wrong_key 类，`test_e1_9_c_integration.py:405-411` 为签名侧；身份字段错配专项未见） | 可直接构造（entry.executor_id 与 receipt.payload.executor_id 设不同值） |
+| executor_id 未在服务端公钥注册表 | L2 服务端写入授权 | **可测或引用已有测试，需核查** | `SOURCE_CONFIRMED`：`public_key_for` fail closed（`journal_service_config.py:226-228`）、`authorize` 强制查表（`journal_identity.py:318-322`） | 写入被拒（`ServiceConfigError`→`CallerIdentityError`/`ServiceError`） | 需核查具体用例（本轮只读定位，未逐条确认是否已有专门断言） | 可直接构造（配置中省略该 executor_id 公钥） |
+| 客户端恢复遇到未知 executor_id | L3 客户端可信身份注册 | **当前缺少等价检查** | `SOURCE_CONFIRMED`：客户端恢复只读单一 `_pubkey`（`:614/290`），**无 executor_id→公钥注册表**；无"未知 executor_id"判定 | 应有客户端注册表：未知 executor_id → fail closed | 未见 | `DESIGN_REQUIRED`（R-C 客户端化）；当前**不可**声称已有拒绝行为 |
+| 当前恢复身份与签名 INTENT 身份不一致 | R-A2 | **需先定义可信身份来源** | `SOURCE_CONFIRMED`：恢复路径不读 `self._client.executor_id`（`:692/770`）；无认证身份锚点 | R-A2 认证身份与 INTENT 身份不等 → fail closed | 未见 | `DESIGN_REQUIRED`（先定 §15.6 身份锚点）；当前**不可**直接构造出"可信身份"语义 |
+| OS 身份允许多个 executor_id | R-A2 / 部署模型 | **依赖部署模型，可能为设计测试** | `SOURCE_CONFIRMED`：schema 用 `frozenset[str]`（`journal_service_config.py:51`）允许多身份；`authorize_read` 无法区分（`:329-333`） | 多身份下须有额外可信绑定才能确定唯一恢复身份 | 未见 | `FUTURE_DESIGN_TEST`（依赖部署事实，`UNKNOWN`） |
+
+**明确**：表中后三行的"拒绝"行为当前**均未实现**，不得描述为已通过；前三行的检查当前存在，但本轮**未运行**测试。
+
+### 15.9 T16-A 实际入口、当前行为与修复后预期
+
+读取 `execute_with_journal()`（`journal_backed_executor.py:714-830`）完整控制流：
+
+1. 入口前置（723-731）：`derive_request_identity` 重算 operation_id/binding_digest 并交叉校验——这是**请求绑定一致性**，与 executor 身份无关。
+2. 事务内（735）：G2 判定与 BEHIND replay（743-754）。
+3. **本地幂等命中（757-763）**：`local = self._state.get_status(con, operation_id)`；若非 None，仅比较 binding_digest（759-762），随后 **763 行 `return dict(local["receipt"])` 直接返回**。
+4. **RESULT 恢复分支（768-792）**：仅当 `local is None`（幂等未命中）才执行；`get_entry(... RESULT)` → `recover_result_from_entry(..., executor_public_key=self._pubkey)`（770-774）→ `restore_completed`（777）→ `put_status`/`set_sync`（782-791）→ 返回 receipt（792）。
+
+**T16-A 入口语义修正（关键点）**：
+- R1-R1 的 T16-A 假设"身份不一致时进入恢复责任比较"。源码确认：若本地态已存在（幂等命中），执行在 `:763` 直接返回，**根本到不了** `:770-774` 的身份/验签逻辑——即无论 claim 身份是否与 INTENT 身份一致，幂等命中都直接返回本地 receipt，无任何身份比较。
+- 仅当本地态缺失（P-10 场景：Replay 只写 state 之外的情形，或 store/state 均未恢复）进入 RESULT 恢复分支，才会调用 `recover_result_from_entry`；但该调用只用 `_pubkey` 验签 + entry.executor_id，**仍不比较 `self._client.executor_id`**。
+
+**当前实现行为（身份不一致时，SOURCE_CONFIRMED）**：
+- 幂等命中路径：直接返回本地 receipt（`:763`），不校验身份、不补齐 Store、不推进游标（游标已在 replay/G2 阶段处理）。
+- RESULT 恢复路径：只要 `_pubkey` 能验过 entry 签名，即恢复 Store/State、推进游标、返回 receipt（`:777-792`）——**不会因 claim 身份不一致而拒绝**。
+- 结论：当前两路径均不会因"客户端身份 ≠ INTENT 身份"fail closed。
+
+**修复后预期（DESIGN_REQUIRED）**：
+- 幂等命中路径也应做 R-A2 责任校验（否则身份不一致可通过幂等命中直接拿到 receipt，绕过所有恢复责任检查）；身份锚点缺失/不等 → fail closed，不返回 receipt。
+- RESULT 恢复路径须按 R-A2 比较认证身份与 INTENT 身份，不等 → 不补齐 Store/State、不 Dispatch、不写 RESULT、不推进游标。
+- 两路径都不得因修复引入重签、重派、重复 RESULT 或游标回退。
+
+**测试状态**：T16-A 场景**未编写、未执行**。当前实现下该负向测试**预期失败**（两路径均无身份比较）；须先实现 R-A2 与可信身份锚点（§15.6）才能通过。
+
+### 15.10 R-C 当前实现能力与 DESIGN_REQUIRED
+
+**当前实现能力（`SOURCE_CONFIRMED`）**：
+- 服务端写入：per-executor 公钥注册表 `executor_public_keys` + `public_key_for`（`journal_service_config.py:52,224-229`），`authorize` 强制查表（缺失 fail closed，`journal_identity.py:318-322`），`_append_result` 按 executor_id 选公钥验签（`journal_service.py:201-212`）。
+- 客户端恢复：单一 `_pubkey` 构造参数（`journal_backed_executor.py:599/614`），`recover_result_from_entry` 用它验签（290），验证器比较 Receipt.executor_id == entry.executor_id（`journal_receipt_validator.py:199-200,208-221`）。
+
+**DESIGN_REQUIRED**：
+1. R-C 客户端化：恢复验签按 executor_id 从**可信注册表**选公钥，替代单一 `_pubkey`（多公钥部署下必需）。
+2. 客户端"未知 executor_id"判定与 fail closed（当前无注册表，§15.8 第 4 行）。
+3. 明确 `_pubkey` 的部署语义：单执行器独占时可退化为部署假设，但该假设必须由可信部署配置支撑，不能由客户端 claim 自证（`UNKNOWN`）。
+4. R-A2 与 R-C 的接口衔接：认证身份确定后，用同一 executor_id 选公钥并比较 INTENT 身份，避免"选公钥用一个身份、责任判定用另一个身份"。
+
+**边界**：R-C（无论服务端已实现部分还是客户端待实现部分）只解决"签名者身份验证"，**不证明**当前恢复进程身份（R-A2）或本地 Store 归属（R-B）。
+
+### 15.11 UNKNOWN 清单
+
+1. 生产环境 `JournalBackedExecutor` 的实际构造与 `_pubkey`/`client.executor_id` 注入路径（`src/` 无生产构造点）——`UNKNOWN`。
+2. 是否存在可信部署配置/认证会话把当前恢复进程绑定到唯一 executor_id——`UNKNOWN`（源码无此绑定）。
+3. `os_identity_to_executor_ids` 的实际形态：单 OS 身份是单元素还是多元素映射——`UNKNOWN`（schema 允许 frozenset，配置形态不在源码）。
+4. 多执行器是否共享同一本地 Store / 单一 `_pubkey` 在多执行器下的验签语义——`UNKNOWN`（沿用 §14.9）。
+5. 服务端公钥注册表"未注册 executor_id"是否已有专门测试用例——`UNKNOWN`（本轮只读定位，未逐条核查测试断言）。
+6. T16-B2"客户端恢复遇未知 executor_id"的拒绝行为对应哪层实现——`DESIGN_REQUIRED`（当前 L3 无此检查）。
+
+### 15.12 当前不能冻结的设计决策
+
+以下均**不在本轮冻结**，保留为 C2/C4 决策：
+1. R-A2 可信身份锚点的具体机制（单元素 OS 映射 / 进程级部署绑定 / 认证会话）——依赖 §15.11 的 `UNKNOWN`。
+2. R-A1 是否作为独立检查保留（若 R-A2 已锚定，R-A1 字符串比较是否冗余）——设计取舍。
+3. 幂等命中路径是否强制 R-A2 校验（§15.9 修复后预期要求，但会改变现有幂等语义）——须评估兼容性。
+4. R-C 客户端注册表的来源（复用服务端配置 / 独立部署配置）与多公钥部署形态。
+5. R-A2 / R-B / R-C 的最终组合与实现顺序。
+6. T16-A/B2 测试用例的具体构造（依赖上述身份锚点先定义）。
+
+### 15.13 本轮停止声明
+
+- 本轮**未修改任何生产代码、测试、协议、schema、配置或 API**，仅修订本报告并新增 §15。
+- **未运行**任何测试、pytest、Cargo、Rust、Halo2、冷编译或全仓检查；所有 T16 场景均为**设计，未编写、未执行**。
+- **未进入 C2 实现**，未实现 R-A/B/C，未重审 C1 或 P-01～P-10，未修改其他报告，未重复四字段分析。
+- 对 §14.4/§14.7 仅加简短勘误标记，未静默改写历史结论（§1–§14 全部保留）。
+- 未触碰 `AUTO_MERGE.lock`（仅记录警告）；未执行 reset/clean/gc/prune/rebase；未修改 Git 配置；未用 `git add -A`。
+- 证据不足处均标 `DESIGN_REQUIRED` / `UNKNOWN`，未提前冻结唯一方案。
+
+**R1-R2 完成标记：B1-4.6-C2-A-R1-R2 REPORT CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW**
+
+（推送并 local/remote/ls-remote/tracking 四方 SHA 核验、parent=BASE、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段到此停止，等待独立核查，不自行进入 C2 实现。）
