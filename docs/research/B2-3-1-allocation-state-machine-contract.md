@@ -1,6 +1,6 @@
 # B2-3.1-A — Allocation Semantics & State Machine Contract
 
-**阶段类型**：契约冻结 + R1/R2/R3/R4/R5/R6 边界修订（只做设计与文档，不实现、不改生产代码）
+**阶段类型**：契约冻结 + R1/R2/R3/R4/R5/R6/R7 边界修订（只做设计与文档，不实现、不改生产代码）
 **仓库**：`kaikai-cao/online-agent-budget-lab`
 **发布仓库**：`D:\Research\_publish\online-agent-budget-lab`（GIT-ENV-01 完整性验收通过；普通工作副本 + 独立分支，未建 Worktree）
 **A 版 BASE**：`8f95a6212690e4fed5fa1957583fec9e5d06388c`（B2-3.0-R2 报告提交）
@@ -10,17 +10,19 @@
 **R4 BASE**：`eb435e7765e9259101444c13c433d0b7835d3630`（B2-3.1-A-R3 epoch/recovery 契约提交）
 **R5 BASE**：`742fede0d5502461f25af822aa41f739d4b09d6a`（B2-3.1-A-R4 reconciliation 一致性契约提交）
 **R6 BASE**：`b10f270923899f6f615c824a5423dc8553538e92`（B2-3.1-A-R5 扫描完整性与 INDETERMINATE 归属契约提交）
+**R7 BASE**：`bd88dcb29802868b9c6a9ce7ec4305a841d055bb`（B2-3.1-A-R6 补偿扫描状态实体契约提交）
 **上游报告**：`docs/research/B2-3-0-resource-allocation-contract.md`
-**目标分支**：`p2-5-1-c-2-b2-3-1-a-r6-compensation-scan-state`
+**目标分支**：`p2-5-1-c-2-b2-3-1-a-r7-checkpoint-completeness`
 **R1 修订范围**：仅修订三处——(R1) RECLAIMED 安全条件与 NOT IMPLEMENTABLE 判定；(R2) AllocationRecord 与 DATA_MODEL.md §9 字段映射；(R3) Budget Consume → Allocation Reserve → Dispatch 跨事务崩溃恢复。其余 A 版冻结语义不变。
 **R2 修订范围**：仅修订四处——(R1) fencing/reconciliation 安全边界；(R2) `allocation_epoch` 正式数据模型定义；(R3) 外部执行幂等性；(R3/C1) 恢复发现机制与 `reconciliation_pending` 持久化生命周期。
 **R3 修订范围**：仅修订三处——(目标一) 冻结 `allocation_epoch` 作用域语义（Scope 级 fencing generation vs Allocation 级独立撤销，严格区分单笔撤销与整 scope 失效）；(目标二) 补全 C1 恢复发现的权威关联关系（方案 A/B/C 比较，`scope_id` 权威来源，正常 Consume 不被误判）；(目标三) 补全 `reconciliation_tasks` 唯一性/claim/CAS/游标/重试/人工处理的可发生命周期。其余冻结语义不变。
 **R4 修订范围**：仅修订五处——(R1) CLAIMED 过期接管 SQL 与状态机一致（含旧 worker fencing 与五种并发场景）；(R2) 独立持久化扫描游标实体与防漏扫语义；(R3) Intent 写入时机全文统一为 CANDIDATE/DESIGN_HOLD 并统一 H 编号清单；(R4) 活动 Allocation 计数口径全文唯一；(R5) Allocation token 撤销与资源实际释放证据边界区分。本轮严格限定文档契约修正，不冻结 Intent 事务方案，不改任何生产代码/测试/DATA_MODEL/Coordinator schema。
 **R5 修订范围**：仅修订两处——(R5-1) Intent 写入时机对扫描完整性的影响（情况 A/B/C、增量游标与历史 Operation 回扫/补偿发现职责分离、崩溃与并发语义、H1 继续 DESIGN_HOLD）；(R5-2) `INDETERMINATE` 归属统一为 Scope 健康状态（非 AllocationRecord 生命周期状态），守恒公式、活动统计与候选 schema 全文一致。保留 R4 已通过的全部设计，H1–H8 全部保持 DESIGN_HOLD。
 **R6 修订范围**：仅修订一处——(R6-1) 为历史 Operation 补偿发现补全独立的持久化进度实体 `reconciliation_compensation_state`（与增量游标 `reconciliation_scan_state` 职责分离），明确其 CAS/租约/checkpoint/恢复边界与任务创建进度提交的事务语义；同步 §6.2.6.3/§6.2.7/§7.1/§7.2/§9/§11/§12/§13。不选定具体补偿机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill 仍全部候选），不假定 H1/H5/H7 已解决，不改 INDETERMINATE 设计，不改 R4/R5 已通过的 claim/fencing、token/release 设计，H1–H8 全部保持 DESIGN_HOLD。
+**R7 修订范围**：仅修订一处——(R7-1) 明确区分 `checkpoint progress` 与 `discovery completeness`，把延迟 Intent 并发反例、checkpoint 推进完整性条件、候选完整性证据/状态字段与恢复矩阵写入契约；同步 §6.2.6.3/§6.2.7.2.1/§6.2.7.3/§6.2.7.4/§7.1/§7.2/§7.3/§9.13/§9.15/§11 T49–T55/§12/§13。不重做补偿扫描设计，不选定具体补偿算法，不提前冻结 Intent 写入时机，不改变 R4/R5/R6 已通过的设计，H1–H8 全部保持 DESIGN_HOLD。
 **证据口径**：设计以 R4 BASE 树真实源码为依据（R4 重新逐行核对：coordinator.py / client.py / http_api.py / adapter.py / execution_store.py / journal.py / receipts.py / grants.py / DATA_MODEL.md / test_web_contract_alignment.py）；凡本阶段新增机制均为候选设计，标 DESIGN / PROPOSED / DESIGN_ONLY / DESIGN_HOLD / NOT IMPLEMENTED / CANDIDATE，不声称已实现。不把测试通过等同于安全证明。C1 权威关联无法从现有源码证明的部分明确标记 `DESIGN_HOLD`，不强行选择；本轮不冻结 Intent 事务方案。
 
-> **一句话范围**：冻结轻量 Hybrid——预算消费沿用 Admission-based（不改 D9/E1），另建独立的 Allocation 容量状态机；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。R1：分账不等于消除跨事务部分成功，未知结果不等于资源已释放。R2：资源当前查询结果不等于旧执行者已失效的证明；fencing/reconciliation 必须给出可验证的旧 epoch 关闭效果；外部资源执行幂等尚未实现。R3：**一笔 Allocation 的独立撤销 ≠ 关闭整个 scope 的 fencing generation**，且**不能把每个 Budget Consume 都当作应产生 Allocation**——C1 权威关联若无可靠持久化证据则 DESIGN_HOLD，不伪造。R4：claim SQL 与状态机必须一致（过期 CLAIMED 有明确 CAS 接管路径、旧 worker 不可覆盖新 worker）；扫描游标是独立持久化实体，不是任务行的附属字段；Intent 事务时机全文保持 DESIGN_HOLD；token 撤销 ≠ 资源实际释放，二者证据边界不得混淆。R5：增量游标防漏扫仅在 Intent 前置或同事务时成立，延迟 Intent 须靠独立历史 Operation 回扫；`INDETERMINATE` 是 Scope 健康状态，不改变 AllocationRecord 的容量占用。R6：历史 Operation 补偿发现必须有自己的独立持久化进度实体（`reconciliation_compensation_state`），不得复用增量游标，也不得用 task 表重扫充当补偿进度；在机制仍为候选时先把持久化接口边界说清楚，不选定算法、不声称已实现。
+> **一句话范围**：冻结轻量 Hybrid——预算消费沿用 Admission-based（不改 D9/E1），另建独立的 Allocation 容量状态机；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。R1：分账不等于消除跨事务部分成功，未知结果不等于资源已释放。R2：资源当前查询结果不等于旧执行者已失效的证明；fencing/reconciliation 必须给出可验证的旧 epoch 关闭效果；外部资源执行幂等尚未实现。R3：**一笔 Allocation 的独立撤销 ≠ 关闭整个 scope 的 fencing generation**，且**不能把每个 Budget Consume 都当作应产生 Allocation**——C1 权威关联若无可靠持久化证据则 DESIGN_HOLD，不伪造。R4：claim SQL 与状态机必须一致（过期 CLAIMED 有明确 CAS 接管路径、旧 worker 不可覆盖新 worker）；扫描游标是独立持久化实体，不是任务行的附属字段；Intent 事务时机全文保持 DESIGN_HOLD；token 撤销 ≠ 资源实际释放，二者证据边界不得混淆。R5：增量游标防漏扫仅在 Intent 前置或同事务时成立，延迟 Intent 须靠独立历史 Operation 回扫；`INDETERMINATE` 是 Scope 健康状态，不改变 AllocationRecord 的容量占用。R6：历史 Operation 补偿发现必须有自己的独立持久化进度实体（`reconciliation_compensation_state`），不得复用增量游标，也不得用 task 表重扫充当补偿进度；在机制仍为候选时先把持久化接口边界说清楚，不选定算法、不声称已实现。R7：`checkpoint progress` 只说明扫描器处理到何处，`discovery completeness` 说明某范围内延迟 Intent 是否已被发现或不可能再出现；没有完整性证据，就不能把 checkpoint 当成完整发现的证明，也不能用 task 创建成功代替范围完整性。
 
 ---
 
@@ -643,10 +645,66 @@ R3 把 `cursor_seq` 放在每条 `reconciliation_tasks` 行上，无法表达"�
 
 **禁止混同**：`reconciliation_tasks` 的任务表重扫 ≠ 历史 Operation 回扫；它无法发现从未建过 task 的延迟 Intent 记录。`done=true` **仅表示本轮扫描到达当前最大 `global_sequence` 边界**，不表示永远没有新任务/延迟 Intent，也不表示所有任务已 `RESOLVED`。
 
+**R7 术语边界（§6.2.7.0）**：`checkpoint progress`、任务完成（`task completion`）、对账完成（`reconciliation completion`）与资源再对账（`resource reconciliation`）都不是 `discovery completeness`。补偿扫描推进 checkpoint 只说明处理进度；即使 task 创建成功，也不能推出该历史范围的延迟 Intent 已被完整发现。所有完整性判断必须回到 §6.2.7.0 的候选条件与 §6.2.7.2.1 的候选完整性字段，不得由进度字段自行推出。
+
 
 #### 6.2.7 Intent 时机与扫描完整性（R5 新增，DESIGN_HOLD）
 
-H1 未冻结，§6.2.6 的增量游标方案不能无条件宣称防漏扫。本节冻结"不同 Intent 时机下扫描器适用条件"的契约边界，**不选择 H1 的具体方案**，全部 DESIGN_HOLD。
+H1 未冻结，§6.2.6 的增量游标方案不能无条件宣称防漏扫。本节冻结"不同 Intent 时机下扫描器适用条件"的契约边界，**不选择 H1 的具体方案**，全部 DESIGN_HOLD。R7 进一步澄清：补偿扫描的进度推进与发现完整性是两种不同性质的状态，详见 §6.2.7.0。
+
+##### 6.2.7.0 术语、反例与 checkpoint 推进完整性条件（R7 新增，DESIGN_HOLD）
+
+**定义（冻结语义，R7）**：
+
+- `checkpoint progress`：补偿扫描器已经处理到的 Operation 位置或机制位点（例如时间窗口上界、事件索引位点、backfill 批次边界）。它只表示扫描进度，不表示该位置之前的延迟 Intent 已被完整发现。
+- `discovery completeness`：某个历史范围内的相关延迟 Intent 已被发现，或者依据所选机制可证明该范围不会再出现新的相关 Intent；也可由持续补偿发现机制保证即使迟到仍会被再次发现。它是对发现覆盖范围的完整性判断，不是扫描进度。
+- 两者是**不同性质的状态，不得相互推导**。`checkpoint progress` 可以由已处理位置直接表达；`discovery completeness` 必须依赖所选补偿机制自身的完整性证据或候选安全性质（见下文），不能由 checkpoint 数值自动生成。
+- **checkpoint 越过某条 Operation，不等于该 Operation 的 Intent 已经完整发现。**
+- **task 创建成功也不等于该历史范围的发现工作已经完整。** task 只证明已发现项被登记，不证明未发现项不存在。
+
+**明确禁止的推论（R7 冻结）**：
+
+```
+checkpoint >= operation.global_sequence
+    => Intent discovery complete
+```
+
+该推论不得出现在任何实现、测试断言、接口响应语义或恢复逻辑中。也不得以 `done=true`、task 已创建、增量游标已推进或补偿 checkpoint 已提交作为 `discovery completeness` 的等价证据。
+
+**延迟 Intent 并发反例（R7 冻结；时序标签 T1–T7 仅为反例步骤编号，不是 §11 测试矩阵编号）**：
+
+| 步骤 | 事件 | 完整性含义 |
+|---|---|---|
+| T1 | Operation O committed | O 进入历史 Operation 集合 |
+| T2 | Compensation scanner reads O | 扫描器读取 O 并准备按 C1 判据检查 |
+| T3 | Intent(O) does not exist yet | 判据读取时权威 Intent 尚不存在，不能据此判定 O 无需 Allocation |
+| T4 | Scanner skips O | 扫描器按「无 Intent 即普通消费」跳过 O，未建 task |
+| T5 | Intent(O) commits | 权威 Intent 在判据读取之后才提交 |
+| T6 | Scanner advances checkpoint beyond O | checkpoint 越过 O，但只表示处理进度，不表示发现完整 |
+| T7 | Ordinary resume starts after checkpoint | 普通恢复从新 checkpoint 继续，O 不再被本轮重访 |
+
+**结论（冻结）**：
+
+- 如果没有独立的完整性保障，普通 checkpoint resume 可能**永久漏掉** `Intent(O)`。
+- 同库 `BEGIN IMMEDIATE` 只能保证**同一事务内 task 创建与 checkpoint 进度提交**的原子性，不能自动保证 Intent 不会在判据读取之后提交；事务原子性不得被扩展为 Intent 到达完整性。
+- 跨库场景不得声称原子性或无漏项；跨库只能保证每库内原子，进度与 task 分离窗口必须由幂等与重扫边界处理。
+- 该时序必须纳入 §6.2.7.3 与 §6.2.7.4 的并发与崩溃分析；缺少完整性证据时，checkpoint 之后的范围保持 `UNKNOWN`/`INCOMPLETE`，不得自动解释为无遗漏。
+
+**checkpoint 推进的安全条件（候选性质，DESIGN_HOLD，未选定）**：
+
+checkpoint 只有在满足所选补偿机制自身的完整性条件时，才能推进其对应的完整扫描边界。以下三项是未来机制必须证明的属性，不代表本轮已假定成立，也不代表已选定具体算法：
+
+1. **封闭边界（Closed Boundary）**：能够证明边界之前不会再出现迟到 Intent。此时完整边界可由该证明支撑；证明范围之外仍不得外推。
+2. **持续补偿（Continuous Compensation）**：即使 Intent 在 checkpoint 推进后到达，仍存在独立机制再次发现它。此时 checkpoint 之后仍需保持补偿发现责任，不能因进度推进而停止。
+3. **安全重扫（Safe Rescan）**：保留足够的重扫范围，使延迟 Intent 不会因 checkpoint 推进而永久失去发现机会。此时必须持久化重扫边界或等价责任，且恢复时从该边界而非仅从 checkpoint 继续。
+
+**无法证明任一适用条件时（fail-closed，冻结）**：
+
+- 不得宣称该范围 `discovery complete`。
+- 不得仅凭 checkpoint 推进宣称扫描成功。
+- 必须保留未完成状态、延迟推进完整边界，或进入 `DESIGN_HOLD`；候选字段可表达为 `completeness_state=UNKNOWN` 或 `INCOMPLETE`，保留 `rescan_boundary`/`discovery_responsibility`。
+- 不得把不确定状态解释为无遗漏，也不得用 CAS 成功把 `UNKNOWN` 范围标记为 `COMPLETE`（见 T55）。
+- 具体补偿算法（时间窗口重扫 / Intent 事件索引 / 定期 backfill）仍全部候选；本轮只冻结「无完整性证据则不得把 checkpoint 当作完整发现证明」的停止条件。
 
 ##### 6.2.7.1 三种候选情况
 
@@ -665,61 +723,86 @@ H1 未冻结，§6.2.6 的增量游标方案不能无条件宣称防漏扫。本
 
 ##### 6.2.7.2.1 独立补偿扫描状态实体 `reconciliation_compensation_state`（候选 schema，见 §7.1；R6 新增，DESIGN / CANDIDATE / NOT IMPLEMENTED）
 
-R5 §6.2.7.3/§6.2.7.4 已要求补偿扫描具备 version CAS、可选租约、幂等建 task 与进度提交，但当时 §7.1 只定义了增量游标 `reconciliation_scan_state`（`scan_id='GLOBAL'`），没有为补偿扫描定义自己的持久化进度实体——存在契约缺口：文档要求补偿进度可 CAS、可恢复、可与 task 创建协调，却未说明该进度存于何处、由谁推进。R6 补全这一**抽象接口边界**，不选定具体补偿算法。
+R5 §6.2.7.3/§6.2.7.4 已要求补偿扫描具备 version CAS、可选租约、幂等建 task 与进度提交，但当时 §7.1 只定义了增量游标 `reconciliation_scan_state`（`scan_id='GLOBAL'`），没有为补偿扫描定义自己的持久化进度实体——存在契约缺口：文档要求补偿进度可 CAS、可恢复、可与 task 创建协调，却未说明该进度存于何处、由谁推进。R6 补全这一**抽象接口边界**，不选定具体补偿算法。**R7 进一步澄清：R6 的 `checkpoint` 只表达 `checkpoint progress`，不表达 `discovery completeness`；未来实现至少需要同时表达进度、完整性证据/状态与重扫责任，但本轮不创建生产 schema。**
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
 | `compensation_scan_id` | TEXT PK | 补偿扫描身份；至少标识被采纳机制的实例（如 `WINDOW:<window_id>` / `EVENT:<index_id>` / `BACKFILL:<batch_id>`），具体取值随机制候选（§6.2.7.2，DESIGN_HOLD） |
-| `checkpoint` | TEXT / INTEGER | 已完成的补偿进度边界（watermark/checkpoint）；语义依机制而定（时间窗口上界、事件索引位点或 backfill 批次边界），**不是** `operations.global_sequence` 增量游标 |
-| `version` | INTEGER | CAS 版本号；补偿进度推进必须带 version 条件 |
+| `checkpoint` | TEXT / INTEGER | 已完成的补偿**进度边界**（watermark/checkpoint），仅表示 `checkpoint progress`；语义依机制而定（时间窗口上界、事件索引位点或 backfill 批次边界），**不是** `operations.global_sequence` 增量游标，也不是完整性证明 |
+| `version` | INTEGER | CAS 版本号；补偿进度推进必须带 version 条件；CAS 成功不得自动把 `completeness_state` 改为 COMPLETE |
 | `comp_owner` / `comp_expiry` | TEXT / INTEGER | 可选租约：owner 为当前补偿扫描器身份，expiry 为过期时间；接管条件为 `comp_expiry < :now` 且 version CAS 成功（H5，DESIGN_HOLD） |
+| `last_processed_position` | TEXT / INTEGER | 最近一次成功处理位置（R7 CANDIDATE）；可与 `checkpoint` 相同或由其派生，但语义必须保持为「最近处理位置」，不得承载完整性含义 |
+| `completeness_evidence` | TEXT | 完整性证据引用或等价证明（R7 CANDIDATE）；例如封闭边界证明、持续补偿注册证据或安全重扫边界证据；具体格式未定，不冻结 |
+| `completeness_state` | TEXT | 候选完整性状态（R7 CANDIDATE），至少需能表达 `INCOMPLETE` / `COMPLETE` / `UNKNOWN`；**仅为候选设计，不冻结具体枚举**，COMPLETE 必须可追溯到 `completeness_evidence` |
+| `complete_boundary` | TEXT | 已确认完整的范围边界（R7 CANDIDATE）；只能由 `completeness_evidence` 支撑，不得由 `checkpoint >= operation.global_sequence` 推出 |
+| `rescan_boundary` | TEXT / INTEGER | 必须保留的重扫边界或等价起点（R7 CANDIDATE）；`completeness_state` 为 UNKNOWN/INCOMPLETE 时不得丢弃，恢复时须与该边界一起续扫 |
+| `discovery_responsibility` | TEXT | 补偿发现责任归属（R7 CANDIDATE）；用于持续补偿或安全重扫尚未闭合时记录谁负责再次发现迟到 Intent |
 | `updated_at` | INTEGER | 最近推进时间 |
 
 **接口边界冻结（不选定具体机制）**：
 - 本实体与 `reconciliation_scan_state` 是**两个不同职责的实体**：增量游标负责新 Operation 发现（§6.2.6），本实体负责历史 Operation 回扫的已完成边界（§6.2.7）。**增量扫描游标不得被复用为补偿扫描 checkpoint**，二者的 `version`、租约与恢复位置互不共享。
 - **不得把 `reconciliation_tasks` 表重扫当作补偿扫描进度**：任务表重扫是已发现任务的重试（§6.2.6.3 职责 3），不是历史 Operation 回扫的 checkpoint。
-- 补偿扫描的 CAS、租约接管与进度推进均以本实体的 `version` / `comp_owner` / `comp_expiry` 为持久化对象（§6.2.7.3）；恢复时**必须从本实体已持久化的 `checkpoint` 恢复，或安全地重做扫描**（幂等 + task 唯一约束，§6.2.7.4）。
-- `checkpoint` 的具体编码、机制实例 ID 的生成、窗口/位点来源均并入 H5/H7，保持 DESIGN_HOLD。本实体仅为 DESIGN / CANDIDATE / NOT IMPLEMENTED，**不创建生产 schema**，不得声称补偿扫描已实现。
+- 补偿扫描的 CAS、租约接管与进度推进均以本实体的 `version` / `comp_owner` / `comp_expiry` 为持久化对象（§6.2.7.3）；完整性状态若实现，也必须以本实体为对象并带独立证据条件，**不得借用增量游标 version，也不得用 CAS 成功替代完整性证据**。
+- `checkpoint` 仅表示进度；`complete_boundary` / `completeness_state` / `completeness_evidence` 表示发现完整性。二者**不得合并成同一个含义不明的字段**，也不得从进度字段自动生成完整性状态。
+- 恢复时**必须从本实体已持久化的 `checkpoint` 恢复，或安全地重做扫描**（幂等 + task 唯一约束，§6.2.7.4）；当 `completeness_state` 为 UNKNOWN/INCOMPLETE 时，还必须恢复 `rescan_boundary`/`discovery_responsibility`，**不得仅从新 checkpoint 继续而丢弃未完成重扫范围**。
+- R7 新增字段全部为 **DESIGN / CANDIDATE / NOT IMPLEMENTED**，不代表当前数据库已有该字段，不创建生产 schema；`checkpoint` 编码、机制实例 ID、窗口/位点来源与完整性证据格式均并入 H5/H7，保持 DESIGN_HOLD。不得声称补偿扫描已实现或某机制已选定。
 
 ##### 6.2.7.3 崩溃与并发语义（冻结契约，适用于任何被采纳的补偿机制）
 
-**进度持久化对象**：补偿扫描的进度统一持久化于 `reconciliation_compensation_state`（§6.2.7.2.1），不得存放在增量游标 `reconciliation_scan_state` 或 `reconciliation_tasks` 中。下表各场景的"进度提交/回滚/恢复"均指该实体。
+**进度持久化对象**：补偿扫描的进度统一持久化于 `reconciliation_compensation_state`（§6.2.7.2.1），不得存放在增量游标 `reconciliation_scan_state` 或 `reconciliation_tasks` 中。下表各场景的「进度提交/回滚/恢复」均指该实体；完整性状态与重扫边界同样以该实体为候选持久化对象。R7 要求该矩阵必须覆盖延迟 Intent 时序（§6.2.7.0 T1–T7），不得只分析 task 与 checkpoint 的事务原子性。
 
 | 场景 | 结果 / 唯一成功者 |
 |---|---|
-| Operation 已提交、Intent 未提交，扫描器先推进 cursor | 增量扫描按 §6.2.4 底线 1 跳过该普通 consume（不建 task、不补建）；游标推进合法，但该行的发现责任转交历史 Operation 回扫（§6.2.7.2）；不得据此声称该 operation 已被永久判定 |
-| Intent 提交后，补偿扫描发现旧 Operation | 补偿发现按 C1 真遗留判据（Intent ∧ receipt ∧ 无 Allocation）建 task；若同 operation 已有 task，唯一约束命中不重复创建 |
-| 补偿扫描创建 task 后崩溃 | task 已持久化；恢复后重扫命中 `UNIQUE(kind,operation_id,scope_id)` → 不重复建逻辑 task；未推进的补偿进度（`reconciliation_compensation_state.checkpoint`，§6.2.7.2.1）按 §6.2.7.4 回滚或重做 |
-| task 创建成功但补偿扫描进度未提交 | task 创建与补偿进度提交须置于同一数据库事务（§6.2.7.4：先建 task、后提交 `reconciliation_compensation_state.checkpoint`）；若进度与 task 分属不同数据库，则**不保证跨库原子**，恢复后重复扫描须幂等、唯一约束保证不产生第二条逻辑 task，且必须从持久化 checkpoint 恢复或安全重做，不得把"进度未提交"当作"task 未创建" |
-| 两个补偿扫描器并发处理同一 Operation | 以 `reconciliation_compensation_state.version` CAS + 可选 `comp_owner`/`comp_expiry` 租约（§6.2.7.2.1，H5）保证单一成功者；CAS 失败者放弃本轮、下轮从持久化 checkpoint 重试；task 唯一约束 `UNIQUE(kind,operation_id,scope_id)` 杜绝重复逻辑任务；**不得用增量游标 `reconciliation_scan_state` 的 version 充当补偿 CAS** |
-| 同一 Operation 被增量扫描与历史补偿扫描同时发现 | 两路都按 `UNIQUE(kind,operation_id,scope_id)` 幂等建 task，只有一条逻辑 task；增量进度写入 `reconciliation_scan_state.cursor_seq`、补偿进度写入 `reconciliation_compensation_state.checkpoint`，**两个实体各自独立按 version CAS 推进**，不得互相覆盖、回退或复用 |
-| Intent 与 Receipt 关联不完整或冲突 | **fail-closed**：不建 task、不补建 Allocation；按 §6.2.4 底线 4 以 `OPERATION_BINDING_CONFLICT`（409）拒绝或置 Scope 健康状态 `INDETERMINATE`（§4.5）；不得"先建后补" |
+| 判据读取时 Intent 尚不存在 | 不能证明完整；按普通消费跳过只说明当时无 Intent，不代表以后无 Intent。该行发现责任转历史补偿，checkpoint 越过不构成完整性证据 |
+| Intent 在读取后、checkpoint 提交前到达 | 必须有补偿发现路径或安全重扫边界；同库 `BEGIN IMMEDIATE` 仅保证 task 创建与 checkpoint 进度提交原子，不保证 Intent 不会在判据读取后提交；无独立路径时保持 UNKNOWN/INCOMPLETE |
+| Intent 在 checkpoint 提交后到达 | 必须由持续补偿或安全重扫发现；普通 checkpoint resume 不得自动覆盖该迟到 Intent；否则 §6.2.7.0 T1–T7 反例成立，可能永久漏项 |
+| task 创建前崩溃 | 可重做发现；同库下进度与 task 均未提交，从旧 checkpoint 与重扫边界重做；跨库下按每库已提交状态做幂等重做 |
+| task 创建后、checkpoint 提交前崩溃 | 依赖幂等 task 创建与事务边界；同库整体 rollback 后重做；跨库则进度未推进，重扫命中 `UNIQUE(kind,operation_id,scope_id)` 不产生第二条逻辑 task，补提进度后仍不得自动标记 COMPLETE |
+| checkpoint 提交后崩溃 | 不能把 checkpoint 当作 completeness 证据；恢复必须结合 `completeness_state`/`complete_boundary`/`rescan_boundary`，UNKNOWN/INCOMPLETE 时继续重扫或保持补偿责任 |
+| 两个补偿扫描器并发处理同一 Operation | 以本实体 `version` CAS + 可选 `comp_owner`/`comp_expiry` 租约保证单一成功者；**不得借用增量游标 `reconciliation_scan_state.version`**；CAS 成功不得把 UNKNOWN 范围错误标记 COMPLETE（T55） |
+| 同一 Operation 被增量扫描与历史补偿扫描同时发现 | 两路都按 `UNIQUE(kind,operation_id,scope_id)` 幂等建 task，只有一条逻辑 task；增量进度写 `reconciliation_scan_state.cursor_seq`、补偿进度写 `reconciliation_compensation_state.checkpoint`，两个实体各自独立按 version CAS 推进，不得互相覆盖、回退或复用 |
+| 补偿扫描重复执行 | `checkpoint` 边界 + task 唯一约束保证不重复产生有效 task，也不回退已提交进度；重复执行本身不是完整性证据，不得因此把范围标记为 COMPLETE |
+| 完整性证据无法验证 | `completeness_state=UNKNOWN`（或 INCOMPLETE）并保留 `rescan_boundary`/`discovery_responsibility`，不得推进 `complete_boundary`；标 DESIGN_HOLD（并入 H5/H7），不得自动解释为无遗漏 |
+| Operation 已提交、Intent 未提交，增量扫描先推进 cursor | 增量扫描按 §6.2.4 底线 1 跳过该普通 consume（不建 task、不补建）；游标推进合法，但该行的发现责任转交历史 Operation 回扫（§6.2.7.2）；不得据此声称该 operation 已被永久判定 |
+| Intent 与 Receipt 关联不完整或冲突 | **fail-closed**：不建 task、不补建 Allocation；按 §6.2.4 底线 4 以 `OPERATION_BINDING_CONFLICT`（409）拒绝或置 Scope 健康状态 `INDETERMINATE`（§4.5）；不得「先建后补」 |
 
-##### 6.2.7.4 补偿发现顺序、进度事务边界与恢复（R6 补全，冻结接口边界）
+**同库边界**：若 task 表与 `reconciliation_compensation_state` 位于同一数据库，`BEGIN IMMEDIATE` 只能保证同一事务内 task 创建与 checkpoint 进度提交的原子性；它**不能自动保证 Intent 不会在判据读取之后提交**，也不能把 checkpoint 提交转化为 `discovery completeness`。完整性边界推进必须由 §6.2.7.0 的候选性质与 `completeness_evidence` 驱动。
 
-补偿发现（任何被采纳的机制）必须按以下固定顺序执行，"进度"指 `reconciliation_compensation_state.checkpoint`（§6.2.7.2.1）：
+**跨库边界**：若 task 库与补偿进度库分属不同数据库，只能保证每库内原子，**不得声称跨 store 原子性或跨库无漏项窗口**（§6.2.4 底线 6、`execution_store.py:61-63`）。「task 已建、进度未提交」或「进度已提交、task 未建」均可能发生；依赖唯一约束 + 幂等重扫 + `rescan_boundary` 收敛，不得用 `execute_once` 冒充跨库幂等保证（§9.12）。
+
+##### 6.2.7.4 补偿发现顺序、进度事务边界与恢复（R6 补全，R7 澄清完整性边界）
+
+补偿发现（任何被采纳的机制）必须按以下 R6 固定顺序执行，「进度」指 `reconciliation_compensation_state.checkpoint`（§6.2.7.2.1）：
 
 1. **读取待补偿的历史 Operation**：按候选机制选定的范围读取（时间窗口 / 事件索引 / backfill 批次），不依赖增量游标 `cursor_seq`。
-2. **依据权威 Intent、Receipt、Allocation 判据检查**：按 §6.2.4 底线 1–4/9 的 C1 真遗留判据判定；关联不完整或冲突 → fail-closed（§6.2.7.3），不得补建。
-3. **幂等创建 reconciliation task**：按 `UNIQUE(kind,operation_id,scope_id)` + `ON CONFLICT DO NOTHING` 创建。
-4. **持久化补偿扫描进度**：提交 `reconciliation_compensation_state.checkpoint`（带 `version` CAS），标记本轮已完成边界。
+2. **依据权威 Intent、Receipt、Allocation 判据检查**：按 §6.2.4 底线 1–4/9 的 C1 真遗留判据判定；关联不完整或冲突 → fail-closed（§6.2.7.3），不得补建。判据读取时无 Intent，只能说明当时无 Intent（§6.2.7.0 T3）。
+3. **幂等创建 reconciliation task**：按 `UNIQUE(kind,operation_id,scope_id)` + `ON CONFLICT DO NOTHING` 创建；task 创建成功不等于该历史范围发现完整。
+4. **持久化补偿扫描进度**：提交 `reconciliation_compensation_state.checkpoint`（带 `version` CAS），标记本轮已处理边界。**该写入只表示 `checkpoint progress`，不是 `discovery completeness`。**
 
-**同库原子**：若 task 表与 `reconciliation_compensation_state` 位于**同一数据库**，步骤 3、4 须置于**同一 `BEGIN IMMEDIATE` 事务**：先建 task（幂等）后提交进度，整事务成功才 commit；任一步失败或崩溃 → 整体 rollback，恢复后从旧 checkpoint 重做，无"task 已建但进度未提交"的中间态。
+**R7 完整性约束（不改变 R6 四步顺序）**：`complete_boundary` / `completeness_state` / `completeness_evidence` 的推进不是第 4 步的自动副产物。只有当所选补偿机制满足 §6.2.7.0 的候选性质之一并提供 `completeness_evidence` 时，才允许把相应范围标记为 COMPLETE 并推进 `complete_boundary`。证据不可验证时保持 `UNKNOWN`/`INCOMPLETE`、保留 `rescan_boundary`/`discovery_responsibility`，延迟推进完整边界或进入 DESIGN_HOLD；不得自动把不确定状态解释为无遗漏。
 
-**跨库不保证原子**：若 task 库与补偿进度库**分属不同数据库**，只能保证"每库内原子"，**不得声称跨 store 原子性**（§6.2.4 底线 6、`execution_store.py:61-63`）。此时"task 已建、进度未提交"或"进度已提交、task 未建"均可能发生：依赖 task 唯一约束 + 幂等重扫收敛，且必须从持久化 checkpoint 恢复或安全重做；**不得声称跨库无漏项窗口**，标 DESIGN_HOLD（并入 H5/H7）。不得用 `execute_once` 冒充跨库幂等保证（§9.12）。
+**同库原子**：若 task 表与 `reconciliation_compensation_state` 位于**同一数据库**，步骤 3、4 须置于**同一 `BEGIN IMMEDIATE` 事务**：先建 task（幂等）后提交进度，整事务成功才 commit；任一步失败或崩溃 → 整体 rollback，恢复后从旧 checkpoint 与重扫边界重做，无「task 已建但进度未提交」的中间态。**该原子性仅覆盖 task 创建与 checkpoint 进度提交，不覆盖 Intent 到达完整性，也不把 checkpoint 提交转化为 completeness。**
+
+**跨库不保证原子**：若 task 库与补偿进度库**分属不同数据库**，只能保证「每库内原子」，**不得声称跨 store 原子性或跨库无漏项窗口**（§6.2.4 底线 6、`execution_store.py:61-63`）。此时「task 已建、进度未提交」或「进度已提交、task 未建」均可能发生：依赖 task 唯一约束 + 幂等重扫 + `rescan_boundary` 收敛，且必须从持久化 checkpoint 与重扫边界恢复或安全重做；不得用 `execute_once` 冒充跨库幂等保证（§9.12），不得仅凭 checkpoint 宣称发现完整。
 
 **崩溃与并发场景（进度对象 = `reconciliation_compensation_state`）**：
 
 | 场景 | 恢复语义 |
 |---|---|
-| task 创建前崩溃 | 进度与 task 均未提交；从旧 checkpoint 重扫，无残留 |
-| task 创建后、进度提交前崩溃 | 同库整体 rollback 后重做；跨库则进度未推进，重扫命中唯一约束不重复建 task，补提进度 |
-| 进度提交后崩溃 | checkpoint 已持久化；从新 checkpoint 继续，已覆盖 Operation 不再处理 |
-| 两个补偿扫描器并发 | `reconciliation_compensation_state.version` CAS + 可选 `comp_owner`/`comp_expiry` 租约保证单一成功者；失败者放弃本轮、下轮重试 |
+| 判据读取时 Intent 尚不存在 | 不能证明完整；按普通消费跳过仅表示当时状态，继续保留历史补偿责任，不得推进 complete_boundary |
+| Intent 在读取后、checkpoint 提交前到达 | 同库事务仍只覆盖 task 与进度；必须有补偿发现路径或安全重扫边界重新检查该 Operation，否则保持 UNKNOWN/INCOMPLETE |
+| Intent 在 checkpoint 提交后到达 | 必须由持续补偿或安全重扫发现；普通 checkpoint resume 不得假定已覆盖该迟到 Intent |
+| task 创建前崩溃 | 可重做发现；同库进度与 task 均未提交，从旧 checkpoint 与重扫边界重做，无残留 |
+| task 创建后、checkpoint 提交前崩溃 | 同库整体 rollback 后重做；跨库则进度未推进，重扫命中唯一约束不重复建 task，补提进度后仍不得自动标记 COMPLETE |
+| checkpoint 提交后崩溃 | checkpoint 已持久化但只代表 progress；恢复必须结合 `completeness_state`/`complete_boundary`/`rescan_boundary`，不得把 checkpoint 当作 completeness 证据 |
+| 两个补偿扫描器并发 | 本实体 `version` CAS + 可选 `comp_owner`/`comp_expiry` 租约保证单一成功者；失败者放弃本轮、下轮重试；不得借用增量游标 version，也不得用 CAS 把 UNKNOWN 标为 COMPLETE |
 | 增量扫描与补偿扫描同时发现同一 Operation | 两路幂等建同一逻辑 task；增量进度写 `cursor_seq`、补偿进度写 `checkpoint`，两实体各自 CAS 推进、互不覆盖 |
-| 补偿扫描重复执行 | checkpoint 边界 + task 唯一约束保证幂等；重复扫描不产生第二条逻辑 task，也不回退已提交进度 |
+| 补偿扫描重复执行 | `checkpoint` 边界 + task 唯一约束保证不重复产生有效 task，也不回退已提交进度；重复执行不是完整性证据 |
+| 完整性证据无法验证 | 保持 UNKNOWN/INCOMPLETE，不推进 complete_boundary，保留 rescan_boundary/discovery_responsibility；标 DESIGN_HOLD（H5/H7），不得解释为无遗漏 |
+| 补偿扫描创建 task 后、进度提交前崩溃（R6 保留） | task 已持久化；恢复后重扫命中 `UNIQUE(kind,operation_id,scope_id)` 不重复建逻辑 task；未推进的补偿进度按同库/跨库边界回滚或重做 |
+| Intent 与 Receipt 关联不完整或冲突（R6 保留） | fail-closed：不建 task、不补建 Allocation；409 拒绝或 Scope 健康状态 INDETERMINATE（§4.5） |
 
-**未决与限制**：checkpoint 编码、机制实例 ID 与窗口/位点来源并入 H5/H7，保持 DESIGN_HOLD；候选机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）均未选定，不假定 H1/H5/H7 已解决。本节全部机制为 DESIGN / CANDIDATE / NOT IMPLEMENTED；生产代码无补偿发现、无 `reconciliation_compensation_state`、无 `reconciliation_scan_state`、无 `reconciliation_tasks`（§6.2.5.5/§6.2.6.1），不得把本节语义当作现有能力。
+**未决与限制**：checkpoint 编码、机制实例 ID、窗口/位点来源与完整性证据格式并入 H5/H7，保持 DESIGN_HOLD；候选机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）均未选定，不假定 H1/H5/H7 已解决。R7 新增候选字段全部为 DESIGN / CANDIDATE / NOT IMPLEMENTED，不代表当前数据库已有该字段。本节全部机制为 DESIGN / CANDIDATE / NOT IMPLEMENTED；生产代码无补偿发现、无 `reconciliation_compensation_state`、无 `reconciliation_scan_state`、无 `reconciliation_tasks`（§6.2.5.5/§6.2.6.1），不得把本节语义当作现有能力。
 
 ## 7. SQLite 事务设计（`DESIGN`，仅候选）
 
@@ -797,12 +880,18 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化增�
   scan_expiry INTEGER,                           -- 可选扫描租约过期时间（H5）
   updated_at INTEGER NOT NULL
 )
-reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；独立补偿扫描进度，与增量游标职责分离
+reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增，R7 补候选完整性字段）；独立实体
   compensation_scan_id TEXT PRIMARY KEY,         -- 补偿扫描身份/机制实例（WINDOW/EVENT/BACKFILL，H5/H7 HOLD）
-  checkpoint TEXT,                               -- 已完成补偿边界（窗口上界/事件位点/批次）；非 global_sequence 游标
-  version INTEGER NOT NULL DEFAULT 1,            -- 补偿进度 CAS 版本号
+  checkpoint TEXT,                               -- 仅 checkpoint progress（窗口上界/事件位点/批次）；非 global_sequence，非完整性证据
+  version INTEGER NOT NULL DEFAULT 1,            -- 补偿 progress CAS 版本号；CAS 成功不自动推导 COMPLETE
   comp_owner TEXT,                               -- 可选补偿租约 owner（H5，DESIGN_HOLD）
   comp_expiry INTEGER,                           -- 可选补偿租约过期时间（H5）
+  last_processed_position TEXT,                  -- R7 CANDIDATE：最近一次成功处理位置
+  completeness_evidence TEXT,                    -- R7 CANDIDATE：完整性证据/等价证明引用，格式未定
+  completeness_state TEXT,                       -- R7 CANDIDATE：INCOMPLETE/COMPLETE/UNKNOWN 候选，不冻结枚举
+  complete_boundary TEXT,                        -- R7 CANDIDATE：已确认完整范围边界，只能由证据支撑
+  rescan_boundary TEXT,                          -- R7 CANDIDATE：必须保留的重扫边界/起点
+  discovery_responsibility TEXT,                 -- R7 CANDIDATE：持续补偿/安全重扫的责任归属
   updated_at INTEGER NOT NULL
 )
 ```
@@ -813,7 +902,7 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 - `allocation_epoch` 列为**可空缓存绑定**（§2.7 DESIGN_ONLY / NOT IMPLEMENTED）：当前恒 NULL，任何 reclaim/epoch 关闭路径在 NULL 时必须 fail-closed 拒绝；不得由 Coordinator 本地生成该值。
 - `reconciliation_tasks` 生命周期见 §6.2.5：`UNIQUE(kind,operation_id,scope_id)` 保证任务唯一；claim 用 `version` CAS + `claim_token`/`claim_expiry` 租约，过期 `CLAIMED` 经路径 B 接管、旧 worker CAS 失败返回 lost-claim 且不得覆盖；`done=true` 非永久完成，历史未完成任务按 state 重扫。创建/领取/推进各自独立事务（非 consume 事务），补建 Reservation 与任务推进在同一 reserve 事务内。
 - `reconciliation_scan_state` 见 §6.2.6：独立持久化扫描游标（`scan_id='GLOBAL'` 全局单游标），`cursor_seq` 从任务行移出；页内失败不推进、先建 task 后推进 cursor 同事务；多扫描器用 `version` CAS（扫描租约见 H5）。**R5 限定（§6.2.7）**：本游标仅负责增量发现；延迟 Intent 的历史 Operation 回扫/补偿发现为独立职责（候选机制 DESIGN_HOLD，不选定、不声称已实现）；`done=true` 非永久完成，防漏扫在 H1 未决时为有条件成立。
-- `reconciliation_compensation_state` 见 §6.2.7.2.1（R6 新增）：**独立**持久化补偿扫描进度实体（`compensation_scan_id` 为机制实例、`checkpoint` 为补偿边界、`version` CAS、可选 `comp_owner`/`comp_expiry` 租约），与增量游标 `reconciliation_scan_state` 职责分离；增量游标不得复用为补偿 checkpoint，task 表重扫不得充当补偿进度。恢复必须从持久化 checkpoint 续扫或幂等重做；同库时 task 创建与进度提交同一事务，跨库不保证原子（§6.2.7.4）。全部 DESIGN / CANDIDATE / NOT IMPLEMENTED，不创建生产 schema。
+- `reconciliation_compensation_state` 见 §6.2.7.2.1（R6 新增，R7 澄清）：**独立**持久化补偿扫描进度实体（`compensation_scan_id` 为机制实例、`checkpoint` 为补偿**进度**边界、`version` CAS、可选 `comp_owner`/`comp_expiry` 租约），与增量游标 `reconciliation_scan_state` 职责分离；增量游标不得复用为补偿 checkpoint，task 表重扫不得充当补偿进度。`checkpoint` 只表示 `checkpoint progress`；R7 新增 `last_processed_position`/`completeness_evidence`/`completeness_state`/`complete_boundary`/`rescan_boundary`/`discovery_responsibility` 均为 **DESIGN / CANDIDATE / NOT IMPLEMENTED**，代表当前数据库不存在这些字段、也不创建生产 schema。`completeness_state=COMPLETE` 必须有 `completeness_evidence` 且 `complete_boundary` 与证据范围一致；UNKNOWN/INCOMPLETE 时必须保留重扫边界/发现责任。恢复必须从持久化 checkpoint 与重扫边界续扫或幂等重做，不得仅凭 checkpoint 宣称发现完整；同库时 task 创建与进度提交同一事务，跨库不保证原子（§6.2.7.4）。全部 DESIGN / CANDIDATE / NOT IMPLEMENTED，不创建生产 schema。
 - `allocation_scopes.health_state` 为 R5 候选字段（§4.5）：`HEALTHY`/`INDETERMINATE` 是 **Scope 健康状态**，与 `allocations.state` 生命周期态严格分离；`INDETERMINATE` 不得加入 `allocations.state` 枚举，不改 RESERVED/COMMITTED 容量占用，且 fail-closed 禁止新 reserve。
 - `allocation_intents` 为 **CANDIDATE 事务结构 / DESIGN_HOLD / NOT IMPLEMENTED**（§6.2.3/§6.2.4，H1–H4）：`scope_id`/`amount`/`resource_root_id` 当前不在任何预算签名数据中（`receipts.py:47-58`、`coordinator.py:144-156`），只能由 Allocation 层显式持久化；**写入时机（是否 consume 前）为候选、未冻结**；无 Intent 的 consume 一律视为普通预算消费，不得补建 Allocation。
 
@@ -825,12 +914,14 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 - Intent / Reconciliation 事务边界（§6.2.3/§6.2.4/§6.2.5，**CANDIDATE / DESIGN_HOLD**）：Intent 的写入时机与事务边界未冻结（H1）——候选结构为 consume 前独立事务（与 consume **不跨事务原子**），也可能与 consume 同事务；任务创建/领取/推进各自独立短事务；补建 Reservation 与任务状态推进在同一 reserve 事务内。**schema 列仅为候选模型，不是现有 DATA_MODEL/Coordinator schema。**
 - **R5 扫描完整性事务边界（§6.2.7）**：task 创建与对应扫描/补偿进度优先置于同一数据库事务（先建 task、后推进进度）；增量扫描库与补偿进度库不同时不得声称跨 store 原子性，只能依赖 task 唯一约束 + 幂等重扫收敛，跨库无漏项窗口不可证明、标 DESIGN_HOLD（H5/H7）。
 - **R6 补偿进度事务边界（§6.2.7.4）**：补偿发现四步顺序为读取历史 Operation → Intent/Receipt/Allocation 判据检查 → 幂等建 task → 提交 `reconciliation_compensation_state.checkpoint`。进度持久化对象是该独立实体，**不是**增量游标或 task 表。task 与进度同库时置于同一 `BEGIN IMMEDIATE`（先建 task 后提进度，整事务提交）；分库时不保证跨 store 原子，靠唯一约束 + 幂等重扫 + 从 checkpoint 恢复收敛，不声称跨库无漏项窗口，标 DESIGN_HOLD（H5/H7）。
+- **R7 checkpoint 完整性事务边界（§6.2.7.0/§6.2.7.4）**：同一 `BEGIN IMMEDIATE` 仅覆盖 task 创建与 `checkpoint progress` 进度提交，**不覆盖 Intent 到达完整性**；`complete_boundary`/`completeness_state` 推进必须依赖 `completeness_evidence` 与 §6.2.7.0 候选性质。跨库仍不保证原子或跨库无漏项；证据不可验证时保持 UNKNOWN/INCOMPLETE、保留 `rescan_boundary`/`discovery_responsibility`，标 DESIGN_HOLD（H5/H7），不得把不确定状态解释为无遗漏。
 
 ### 7.3 不变量校验（候选 `assert_allocation_invariants()`）
 
 - 复用 `assert_invariants()` 的 fail-closed 风格（`coordinator.py:522-582`）：校验每个 scope 的 `Available = Total - Reserved - Committed >= 0`、`state` 与三计数一致（§2.6）、终态记录不再计入容量；不变量破坏则 **Scope 健康状态**置 `INDETERMINATE`（§4.5），拒绝新 reserve，AllocationRecord 状态不变。**活动 Allocation 计数口径全文唯一，见 §3.1**：活动状态集合仅 `RESERVED`/`COMMITTED`（**`INDETERMINATE` 是 Scope 健康状态、不是 AllocationRecord 状态、不计入活动记录数**，§4.5），按 `(scope_id, operation_id)` 分组，PENDING Intent/MANUAL_REVIEW 任务状态不计入，RELEASED/RECLAIMED 不计入，无每 scope 记录条数硬上限，唯一约束 `UNIQUE(scope_id, operation_id)`。另校验：无 RECLAIMED 记录由自动路径产生（§2.5）、无同一 operation 的多条活动记录（I2）、**`allocations.state` 不含 `INDETERMINATE`**。
 - **R5 补充校验（§6.2.7）**：H1 未决时不得把增量游标当作无条件防漏扫；若无法证明发现完整性，须存在历史 Operation 回扫/补偿发现路径或标 DESIGN_HOLD + fail-closed；task 唯一约束 `UNIQUE(kind,operation_id,scope_id)` 保证增量扫描与补偿发现不产生重复逻辑 task；`done=true` 不得解释为永久完成。
 - **R6 补偿进度状态分离校验（§6.2.7.2.1/§6.2.7.4）**：`reconciliation_compensation_state`（补偿进度）与 `reconciliation_scan_state`（增量游标）为两个独立实体，不得互相复用 checkpoint/version/租约；补偿 CAS 必须以 `compensation_scan_id`/`version` 为对象，task 表重扫不得充当补偿进度；同库时 task 创建与进度提交同事务，跨库时不得声称原子或无漏项窗口；机制与 H1/H5/H7 未决时保持 DESIGN_HOLD。
+- **R7 checkpoint/completeness 分离校验（§6.2.7.0/§6.2.7.2.1/§6.2.7.4）**：校验不得存在 `checkpoint >= operation.global_sequence => Intent discovery complete` 的正向断言；`completeness_state=COMPLETE` 必须有 `completeness_evidence`，且 `complete_boundary` 不得超出证据覆盖范围；UNKNOWN/INCOMPLETE 时不得推进 `complete_boundary` 且必须保留 `rescan_boundary`/`discovery_responsibility`。`task completion`、`reconciliation completion`、`resource reconciliation` 均不得替代 `discovery completeness`；同库事务原子性不得被扩展为 Intent 到达完整性，跨库不得声称无漏项窗口。
 - R3/R4 补充校验：每条 AllocationRecord 须有对应 Intent 绑定（§6.2.4，H1–H4 未决但安全底线冻结）；无重复 task（同 kind/operation_id/scope_id）；无 claim 未过期却被接管的 CLAIMED 任务（§6.2.5.2）；`reconciliation_scan_state` 游标与任务表独立、推进带 version CAS（§6.2.6）；epoch/token 为 NULL 时无 RECLAIMED/撤销写路径（§2.7，fail-closed）。
 
 ---
@@ -879,9 +970,9 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 10. **跨事务边界诚实**：consume 与 reserve 是独立事务，存在部分成功窗口（§6.1）；本契约不声称跨事务原子性，只给出幂等与对账策略。
 11. **查询不等于失效证明（R2）**：资源当前查询、无活动任务、Journal 无 RESULT 均不构成旧 allocation epoch 已失效的证明；回收须 §2.5 E1–E4 且 reconciliation 产生可验证的 fencing 等价关闭效果。
 12. **外部幂等诚实（R2，R5 归属澄清）**：外部资源执行幂等未实现；不得用 `ExecutionStore.execute_once`（`execution_store.py:17-23,140-158`）充当外部幂等依据；资源所有者不支持持久化 `operation_id` 时禁止重试外部 dispatch，所属 Scope 健康状态转 `INDETERMINATE`（§4.5）、AllocationRecord 保持 RESERVED。
-13. **恢复可发现与权威关联（R2/R3/R4/R5）**：C1/C5 遗留须经持久化 Intent 证明应创建 Allocation（§6.2.4 安全底线 1–4 与 9；写入时机 H1–H4 仍 DESIGN_HOLD），经可分页 `unresolved` 接口发现；**无 Intent 的 Budget Consume 不得误判为遗留 Allocation**；`scope_id`/`amount`/`resource_root_id` 只来自权威 Intent，不从 receipt 推导（receipt 不含这些字段，`receipts.py:47-58`）。**扫描完整性为有条件命题（§6.2.7）**：仅情况 A（Intent 前置/同事务）下增量游标可判定；情况 B（延迟提交）须独立历史 Operation 回扫/补偿发现；H1 未决（情况 C）不得声称全局单游标无条件防漏扫，也不得把 task 表重扫当作 Operation 回扫；**R6 补偿进度必须有独立持久化实体 `reconciliation_compensation_state`（§6.2.7.2.1），不得复用增量游标，也不得用 task 表重扫充当补偿进度；机制未决时保持 DESIGN_HOLD**。
+13. **恢复可发现与权威关联（R2/R3/R4/R5/R7）**：C1/C5 遗留须经持久化 Intent 证明应创建 Allocation（§6.2.4 安全底线 1–4 与 9；写入时机 H1–H4 仍 DESIGN_HOLD），经可分页 `unresolved` 接口发现；**无 Intent 的 Budget Consume 不得误判为遗留 Allocation**；`scope_id`/`amount`/`resource_root_id` 只来自权威 Intent，不从 receipt 推导（receipt 不含这些字段，`receipts.py:47-58`）。**扫描完整性为有条件命题（§6.2.7）**：仅情况 A（Intent 前置/同事务）下增量游标可判定；情况 B（延迟提交）须独立历史 Operation 回扫/补偿发现；H1 未决（情况 C）不得声称全局单游标无条件防漏扫，也不得把 task 表重扫当作 Operation 回扫；**R6 补偿进度必须有独立持久化实体 `reconciliation_compensation_state`（§6.2.7.2.1），不得复用增量游标，也不得用 task 表重扫充当补偿进度；机制未决时保持 DESIGN_HOLD**。 **R7 澄清（§6.2.7.0/§6.2.7.2.1）**：`checkpoint progress` 与 `discovery completeness` 严格分离；禁止 `checkpoint >= operation.global_sequence => Intent discovery complete`；task 创建成功不等于历史范围发现完整；无完整性证据时保持 UNKNOWN/INCOMPLETE 并保留重扫边界，不得把 checkpoint 当作完整发现证明。
 14. **单笔撤销与 scope fencing 分离（R3）**：关闭 scope generation（方案 A）**不是**单笔 Allocation 撤销；单笔撤销用 Allocation token（方案 B，`DESIGN_ONLY / NOT IMPLEMENTED`）；旧 token/旧 generation 不得经恢复或并发竞争重新获得有效权限（§2.7）。
-15. **任务竞争与游标诚实（R3/R4/R5）**：`reconciliation_tasks` 用 `UNIQUE(kind,operation_id,scope_id)` + claim 双路径 SQL（A：PENDING/RETRYING；B：CLAIMED 且 `claim_expiry<now`）+ version CAS + `claim_token` fencing 保证单任务单有效 worker，旧 worker 写结果 CAS 失败返回 lost-claim、不得覆盖（§6.2.5.2/§6.2.5.3）；扫描游标独立持久化于 `reconciliation_scan_state`（§6.2.6），页内失败不推进、先建 task 后推进 cursor 同事务；`done=true` 非永久完成，历史未完成任务按 state 重扫；**R5 三职责不得混同**：增量游标 / 历史 Operation 回扫（§6.2.7）/ task 重试各自独立；未知状态一律 fail-closed，不自动 RELEASED/RECLAIMED；**R6 补偿扫描 CAS 必须以 `reconciliation_compensation_state.version` + 可选 `comp_owner`/`comp_expiry` 为对象（§6.2.7.2.1），与增量游标 version 严格分离；恢复从持久化 checkpoint 续扫或幂等重做，同库原子、跨库不声称无漏项窗口（§6.2.7.4）**。
+15. **任务竞争与游标诚实（R3/R4/R5/R7）**：`reconciliation_tasks` 用 `UNIQUE(kind,operation_id,scope_id)` + claim 双路径 SQL（A：PENDING/RETRYING；B：CLAIMED 且 `claim_expiry<now`）+ version CAS + `claim_token` fencing 保证单任务单有效 worker，旧 worker 写结果 CAS 失败返回 lost-claim、不得覆盖（§6.2.5.2/§6.2.5.3）；扫描游标独立持久化于 `reconciliation_scan_state`（§6.2.6），页内失败不推进、先建 task 后推进 cursor 同事务；`done=true` 非永久完成，历史未完成任务按 state 重扫；**R5 三职责不得混同**：增量游标 / 历史 Operation 回扫（§6.2.7）/ task 重试各自独立；未知状态一律 fail-closed，不自动 RELEASED/RECLAIMED；**R6 补偿扫描 CAS 必须以 `reconciliation_compensation_state.version` + 可选 `comp_owner`/`comp_expiry` 为对象（§6.2.7.2.1），与增量游标 version 严格分离；恢复从持久化 checkpoint 续扫或幂等重做，同库原子、跨库不声称无漏项窗口（§6.2.7.4）**。 **R7 澄清（§6.2.7.0/§6.2.7.3/§6.2.7.4）**：补偿 CAS 只推进 progress/租约，不得把 UNKNOWN 范围标为 COMPLETE；(checkpoint 提交后崩溃、判据读取后迟到 Intent、完整性证据无法验证) 均按 UNKNOWN/INCOMPLETE + 重扫责任处理，不得由 checkpoint resume 自动推出无遗漏；三类术语（task completion / reconciliation completion / resource reconciliation）不等同于 discovery completeness。
 16. **token 撤销 ≠ 资源释放（R4）**：`Allocation token revoked` 只证明旧授权失效；`COMMITTED → RELEASED`／`RESERVED → RECLAIMED` 须 §2.8 B 类权威释放证据齐备（绑定身份、排除旧持有者重建/续占、可验证新鲜度）。缺证据时 AllocationRecord 保持占用（Scope 健康状态可置 `INDETERMINATE`、task 可置 `MANUAL_REVIEW`，§4.5），不得自动归还容量；关闭 scope generation（方案 A）不是单笔撤销（§2.7）。
 17. **INDETERMINATE 归属唯一（R5）**：`INDETERMINATE` 是 Scope 健康状态（§4.5），不是 AllocationRecord 生命周期状态；不进入守恒公式（§3）、不计入活动 Allocation 统计（§3.1）、不加入 `allocations.state` 枚举（§7.1）；Scope 为 INDETERMINATE 时 fail-closed 禁止新 reserve、不自动释放/回收，RESERVED/COMMITTED 仍占用容量；`allocations.state` 保持最后可确认状态。
 
@@ -960,6 +1051,15 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 | T46 | 两个补偿扫描器并发处理同一 Operation | `reconciliation_compensation_state.version` CAS + 可选 `comp_owner`/`comp_expiry` 租约保证单一成功者；CAS 失败者放弃本轮、下轮重试；不复用增量游标 version | §6.2.7.3, §6.2.7.4, §9.15 |
 | T47 | 增量扫描与补偿扫描同时发现同一 Operation；补偿扫描重复执行 | 两路幂等建同一逻辑 task（`UNIQUE(kind,operation_id,scope_id)`）；增量进度写 `cursor_seq`、补偿进度写 `checkpoint`，两实体各自 CAS 不互相覆盖；重复扫描不产生第二条逻辑 task | §6.2.7.3, §6.2.7.4 |
 | T48 | task 库与补偿进度库分属不同数据库 | 不保证跨库原子、不声称跨库无漏项窗口；靠唯一约束 + 幂等重扫 + 从 checkpoint 恢复收敛；标 DESIGN_HOLD（H5/H7）；不得用 `execute_once` 冒充跨库幂等 | §6.2.7.4, §7.2, §9.12 |
+| T49 | checkpoint 越过 Operation 不等于 discovery complete | 禁止 `checkpoint >= operation.global_sequence => Intent discovery complete`；checkpoint 只表示进度，task 创建成功也不代表范围发现完整 | §6.2.7.0, §9.13 |
+| T50 | Intent 在判据读取后、checkpoint 提交前到达 | 同库 `BEGIN IMMEDIATE` 只保证 task 创建与 checkpoint 进度原子；必须有补偿发现路径或安全重扫边界，否则保持 UNKNOWN/INCOMPLETE | §6.2.7.0, §6.2.7.3, §6.2.7.4 |
+| T51 | Intent 在 checkpoint 提交后到达 | 必须由持续补偿或安全重扫发现；普通 checkpoint resume 不得假定已覆盖该迟到 Intent，否则 T1–T7 反例成立 | §6.2.7.0, §6.2.7.3, §6.2.7.4 |
+| T52 | 缺少完整性证据时尝试标记 COMPLETE | 拒绝推进 `complete_boundary`；保持 UNKNOWN/INCOMPLETE 并保留 `rescan_boundary`/`discovery_responsibility`；不得仅凭 checkpoint 或 task 创建标记 COMPLETE | §6.2.7.0, §6.2.7.2.1, §7.3 |
+| T53 | 持续补偿或安全重扫重新发现延迟 Intent | 仅当候选机制满足对应完整性性质且提供 `completeness_evidence` 时才允许再次发现并建立同一逻辑 task；不声称某机制已选定或已实现 | §6.2.7.0, §6.2.7.2, §6.2.7.3 |
+| T54 | checkpoint 恢复时丢失未完成重扫范围 | 禁止；恢复必须带 `rescan_boundary`/`discovery_responsibility`，同库与跨库均不得仅从新 checkpoint 继续 | §6.2.7.2.1, §6.2.7.4, §7.2 |
+| T55 | 并发扫描器通过 CAS 将 UNKNOWN 范围错误标记 COMPLETE | 拒绝；本实体 `version` CAS 只推进 progress/租约，不替代 `completeness_evidence`；完整性状态推进需独立证据条件，且不得借用增量游标 version | §6.2.7.0, §6.2.7.3, §9.15 |
+
+> T49–T55 是未来测试要求，本轮未实现、未执行；T1–T7 在 §6.2.7.0 中是延迟 Intent 反例时序标签，不是本节测试编号。
 
 ---
 
@@ -977,6 +1077,7 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 - **任务与扫描生命周期 DESIGN（R3/R4/R5）**：`reconciliation_tasks` 的 claim 双路径 SQL/version CAS/`claim_token` fencing/过期接管/重试语义已冻结为契约，但生产无实现；`reconciliation_scan_state` 独立游标语义见 §6.2.6；R5 三个独立职责（增量游标 / 历史 Operation 回扫 / task 重试）不得混同（§6.2.6.3/§6.2.7）；R6 补偿进度独立持久化于 `reconciliation_compensation_state`、与增量游标分离（§6.2.7.2.1）；`MANUAL_REVIEW` 不能替代权威资源释放证明（§2.5/§2.8）；token 撤销与资源释放证据边界见 §2.8。
 - **R5 扫描完整性 DESIGN_HOLD**：H1 未冻结，增量游标防漏扫为有条件命题（§6.2.7.1）；情况 B 的补偿发现机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）均为候选、未选定、未实现；跨库无漏项窗口不可证明（H5/H7）；不得将 task 表重扫当作 Operation 回扫，也不得将缺失 Intent 的普通 Consume 自动推断为 Allocation。
 - **R6 补偿扫描进度实体 DESIGN / CANDIDATE / NOT IMPLEMENTED**：`reconciliation_compensation_state` 已补全为独立持久化进度实体的抽象接口边界（§6.2.7.2.1），但生产无实现；`checkpoint` 编码、机制实例 ID、窗口/位点来源并入 H5/H7 保持 DESIGN_HOLD；三种补偿机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）仍全部候选、不选定；不假定 H1/H5/H7 已解决；跨库不保证原子、不声称无漏项窗口；不得复用增量游标或把 task 表重扫当作补偿进度。
+- **R7 checkpoint 完整性 DESIGN / CANDIDATE / NOT IMPLEMENTED**：`checkpoint progress` 与 `discovery completeness` 严格分离；禁止 `checkpoint >= operation.global_sequence => Intent discovery complete`；§6.2.7.0 的 T1–T7 延迟 Intent 反例已纳入并发与崩溃分析；封闭边界、持续补偿、安全重扫只是未来机制必须证明的候选性质，未选定、未实现。`last_processed_position`/`completeness_evidence`/`completeness_state`/`complete_boundary`/`rescan_boundary`/`discovery_responsibility` 均为候选字段，不代表当前数据库已有该字段，不创建生产 schema；证据不可验证时保持 UNKNOWN/INCOMPLETE 并标 DESIGN_HOLD（H5/H7），不推进完整边界。H1–H8 全部保持 DESIGN_HOLD。
 - **R5 INDETERMINATE 归属 DESIGN / NOT IMPLEMENTED**：`INDETERMINATE` 归 Scope 健康状态（§4.5），`allocation_scopes.health_state` 为候选字段；`allocations.state` 不含该值；`HEALTHY`/`INDETERMINATE` 的状态转换与权威恢复条件为契约设计，生产无实现；不自动归还容量。
 - **consume↔reserve 跨事务部分成功**：§6.1 给出幂等+对账策略，不实现跨库原子；C5 容量预检/对账标记在 B2-3.1-B 前冻结。
 - **跨服务原子性不在范围**：Coordinator ↔ Web ↔ Executor ↔ Journal 无分布式事务（`execution_store.py:61-63`）；allocation 与 execution 的一致性靠状态查询与幂等，不宣称原子。
@@ -1016,6 +1117,9 @@ reconciliation_compensation_state(             -- §6.2.7.2.1（R6 新增）；�
 | R5.2 增量扫描 / 历史回扫 / task 重试三职责分离；并发与崩溃无永久漏项窗口；跨 store 不声称原子 | §6.2.6.3、§6.2.7.3/§6.2.7.4、§7.2、T36/T37 | 满足（DESIGN_HOLD） |
 | R5.3 INDETERMINATE 归属 Scope 健康状态；守恒公式与活动统计口径一致；scope 不确定 fail-closed | §2.1、§4.5、§3、§3.1、§7.1、§7.3、§9.8/§9.17、T39–T43 | 满足（DESIGN / NOT IMPLEMENTED） |
 | R6.1 独立补偿进度实体 `reconciliation_compensation_state`；与增量游标分离；补偿 CAS 有持久化对象；四步顺序与同库/跨库事务边界；崩溃并发无未经证明的无漏项承诺；H1–H8 全 HOLD | §6.2.7.2.1、§6.2.7.3/§6.2.7.4、§7.1/§7.2、§9.13/§9.15、T44–T48 | 满足（DESIGN_HOLD，机制未选定） |
-| 只修改指定文档 | docs/research/B2-3-1-allocation-state-machine-contract.md（R6 唯一变更） | git diff --name-only 核验 |
+| R7.1 checkpoint progress 与 discovery completeness 分离；禁止 `checkpoint >= operation.global_sequence => Intent discovery complete`；延迟 Intent T1–T7 反例完整 | §6.2.7.0、§9.13、T49–T51 | 满足 |
+| R7.2 checkpoint 推进完整性条件与候选完整性字段；恢复矩阵覆盖十个场景；同库/跨库事务边界未被扩展为完整性证明 | §6.2.7.0/§6.2.7.2.1/§6.2.7.3/§6.2.7.4、§7.1/§7.2/§7.3、T52–T55 | 满足（DESIGN_HOLD） |
+| R7.3 H1–H8 全 HOLD；R4/R5/R6 保留项完整；三种补偿机制仍全部候选 | §6.2.7.2、§12、§13 | 满足（HOLD 保留） |
+| 只修改指定文档 | docs/research/B2-3-1-allocation-state-machine-contract.md（R7 唯一变更） | git diff --name-only 核验 |
 
-**最终状态**：`READY_FOR_INDEPENDENT_REVIEW`（R6 修订完成）。R4 已通过的全部设计（claim 双路径 SQL 与旧 worker fencing、五种并发场景、独立扫描游标、H1–H8、单笔撤销 vs scope generation、token 撤销 ≠ 资源释放、RECLAIMED 写路径 NOT IMPLEMENTABLE）完整保留；R5 新增的 Intent 时机条件化契约（情况 A/B/C、三职责分离、补偿发现与并发崩溃语义）与 INDETERMINATE 归属 Scope 健康状态（守恒、活动统计、候选 schema 全文一致）完整保留。R6 补全唯一缺口：为历史 Operation 补偿发现新增**独立持久化进度实体 `reconciliation_compensation_state`**（§6.2.7.2.1），明确增量游标不得复用为补偿 checkpoint、task 表重扫不得充当补偿进度；补偿 CAS 有明确持久化对象（§6.2.7.3/§6.2.7.4）；补偿发现四步顺序、同库原子/跨库不保证原子、六类崩溃与并发场景恢复语义均已冻结为接口边界；同步 §7.1/§7.2/§7.3/§9/§11 T44–T48/§12/§13。epoch 作用域、C1 权威关联、fencing/token、Intent 权威关联、外部资源幂等、任务/扫描器/补偿发现实现均为未完成的前置能力，不得在 B2-3.1-B 假设其存在；防漏扫在 H1 未决时为有条件命题，补偿机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）仍全部候选、不选定，不声称无条件无漏项窗口、不假定 H1/H5/H7 已解决。H1–H8 全部 DESIGN_HOLD，待独立审查后冻结。本阶段停止，不进入 B2-3.1-B。
+**最终状态**：`READY_FOR_INDEPENDENT_REVIEW`（R7 修订完成）。R4 已通过的全部设计（claim 双路径 SQL 与旧 worker fencing、五种并发场景、独立扫描游标、H1–H8、单笔撤销 vs scope generation、token 撤销 ≠ 资源释放、RECLAIMED 写路径 NOT IMPLEMENTABLE）完整保留；R5 新增的 Intent 时机条件化契约（情况 A/B/C、三职责分离、补偿发现与并发崩溃语义）与 INDETERMINATE 归属 Scope 健康状态（守恒、活动统计、候选 schema 全文一致）完整保留；R6 补全的唯一缺口（独立持久化进度实体 `reconciliation_compensation_state`、与增量游标职责分离、补偿 CAS 有持久化对象、四步顺序与同库/跨库事务边界）完整保留。R7 补全唯一剩余缺口：明确 `checkpoint progress` 只表示扫描处理进度，`discovery completeness` 表示某范围延迟 Intent 已被发现或不可能再出现/有持续发现保障；禁止 `checkpoint >= operation.global_sequence => Intent discovery complete`，禁止把 task 创建成功当作范围完整；写入 T1–T7 延迟 Intent 并发反例，并纳入 §6.2.7.3/§6.2.7.4 恢复矩阵；定义封闭边界、持续补偿、安全重扫三项候选完整性性质，未选定算法、未假定已满足；为 `reconciliation_compensation_state` 增加候选完整性证据/状态/完整边界/重扫边界/发现责任字段（DESIGN / CANDIDATE / NOT IMPLEMENTED，不创建生产 schema）；新增 T49–T55 未来测试要求；同步 §6.2.6.3/§6.2.7.2.1/§6.2.7.3/§6.2.7.4/§7.1/§7.2/§7.3/§9.13/§9.15/§11/§12/§13。epoch 作用域、C1 权威关联、fencing/token、Intent 权威关联、外部资源幂等、任务/扫描器/补偿发现实现均为未完成的前置能力，不得在 B2-3.1-B 假设其存在；时间窗口重扫 / Intent 事件索引 / 定期 backfill 仍全部候选、不选定，不声称无条件无漏项窗口，同库事务原子性不被扩展为 Intent 到达完整性，跨库不保证原子或跨库无漏项；无完整性证据时保持 UNKNOWN/DESIGN_HOLD、不推进完整边界。H1–H8 全部 DESIGN_HOLD，待独立审查后冻结。本阶段停止，不进入 B2-3.1-B。
