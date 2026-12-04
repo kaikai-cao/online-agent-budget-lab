@@ -10,6 +10,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from online_budget import OnlineLeaseGrant, ToolPermission, issue_online_lease_grant
 from online_budget.allocation_authority import authority_from_mapping, load_allocation_authority
+from online_budget.allocation_receipts import (
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    verify_allocation_receipt,
+)
 from online_budget.canonical import b64encode, canonical_json_bytes, digest
 from online_budget.coordinator import OnlineBudgetCoordinator
 from online_budget.errors import (
@@ -135,13 +140,19 @@ class AllocationIntentCoordinatorTests(unittest.TestCase):
         c.register_lease("gateway-A", self.lease)
         return c
 
-    def request(self, c, operation_id, *, amount=1, scope_id="scope-1", root_id="root-1", request_digest=None):
+    def request_pair(self, c, operation_id, *, amount=1, scope_id="scope-1", root_id="root-1", request_digest=None):
         return c.consume_with_allocation(
             "gateway-A", self.lease, self.make_execution(operation_id),
             operation_id=operation_id,
             request_digest=request_digest or digest({"op": operation_id}),
             resource_root_id=root_id, scope_id=scope_id, amount=amount,
         )
+
+    def request(self, c, operation_id, *, amount=1, scope_id="scope-1", root_id="root-1", request_digest=None):
+        return self.request_pair(
+            c, operation_id, amount=amount, scope_id=scope_id,
+            root_id=root_id, request_digest=request_digest,
+        ).budget_receipt
 
     def rows(self, c, table):
         con = sqlite3.connect(c.database_path)
@@ -272,6 +283,139 @@ class AllocationIntentCoordinatorTests(unittest.TestCase):
         self.assertEqual(int(self.rows(c, "allocation_scopes")[0]["allocated"]), 4)
         c.assert_invariants()
 
+
+    def test_12_allocation_receipt_is_signed_verifiable_and_persisted(self):
+        c = self.ready()
+        request_digest = digest({"op": "op-b143-receipt"})
+        budget_receipt, allocation_receipt = self.request_pair(
+            c, "op-b143-receipt", amount=4, request_digest=request_digest
+        )
+        keys = {"coord-key": c.coordinator_public_key}
+        status = verify_allocation_receipt(
+            allocation_receipt,
+            trusted_keys=keys,
+            expected={
+                "coordinator_id": "coordinator-1",
+                "operation_id": "op-b143-receipt",
+                "request_digest": request_digest,
+                "budget_receipt_digest": budget_receipt.receipt_digest,
+                "resource_root_id": "root-1",
+                "scope_id": "scope-1",
+                "amount": 4,
+            },
+        )
+        self.assertIs(status, AllocationReceiptVerification.VALID)
+        p = allocation_receipt.payload
+        self.assertEqual(p["resource_owner_id"], "owner-1")
+        self.assertEqual(p["config_snapshot_id"], c.allocation_authority.config_snapshot_id)
+        self.assertEqual(p["coordinator_key_id"], "coord-key")
+        rows = self.rows(c, "allocation_receipts")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["operation_id"], "op-b143-receipt")
+        self.assertEqual(rows[0]["receipt_digest"], allocation_receipt.receipt_digest)
+        c.assert_invariants()
+
+    def test_13_same_operation_retry_returns_original_double_receipts(self):
+        c = self.ready()
+        first_budget, first_allocation = self.request_pair(c, "op-b143-idem", amount=2)
+        second_budget, second_allocation = self.request_pair(c, "op-b143-idem", amount=2)
+        self.assertEqual(first_budget.as_dict(), second_budget.as_dict())
+        self.assertEqual(first_allocation.as_dict(), second_allocation.as_dict())
+        self.assertEqual(first_allocation.receipt_digest, second_allocation.receipt_digest)
+        self.assertEqual(len(self.rows(c, "allocation_receipts")), 1)
+        self.assertEqual(len(self.rows(c, "allocation_intents")), 1)
+        self.assertEqual(int(self.rows(c, "allocation_scopes")[0]["allocated"]), 2)
+
+    def test_14_tampered_fields_or_signature_are_invalid(self):
+        c = self.ready()
+        budget, allocation = self.request_pair(c, "op-b143-tamper", amount=2)
+        keys = {"coord-key": c.coordinator_public_key}
+        self.assertIs(
+            verify_allocation_receipt(allocation, trusted_keys=keys),
+            AllocationReceiptVerification.VALID,
+        )
+        for name, value in (
+            ("operation_id", "op-other"),
+            ("request_digest", digest({"other": 1})),
+            ("budget_receipt_digest", digest({"other": 2})),
+            ("config_snapshot_id", digest({"other": 3})),
+            ("resource_root_id", "root-other"),
+            ("resource_owner_id", "owner-other"),
+            ("scope_id", "scope-other"),
+            ("amount", 5),
+        ):
+            with self.subTest(field=name):
+                payload = dict(allocation.payload)
+                payload[name] = value
+                tampered = AllocationReceipt(payload, allocation.signature_b64)
+                self.assertIs(
+                    verify_allocation_receipt(tampered, trusted_keys=keys),
+                    AllocationReceiptVerification.INVALID,
+                )
+        bad_signature = AllocationReceipt(dict(allocation.payload), "tampered")
+        self.assertIs(
+            verify_allocation_receipt(bad_signature, trusted_keys=keys),
+            AllocationReceiptVerification.INVALID,
+        )
+        self.assertIsNotNone(budget)
+
+    def test_15_cross_binding_expected_values_are_enforced(self):
+        c = self.ready()
+        budget, allocation = self.request_pair(c, "op-b143-cross", amount=2)
+        keys = {"coord-key": c.coordinator_public_key}
+        base = {
+            "operation_id": "op-b143-cross",
+            "request_digest": allocation.payload["request_digest"],
+            "budget_receipt_digest": budget.receipt_digest,
+            "resource_root_id": "root-1",
+            "scope_id": "scope-1",
+            "amount": 2,
+        }
+        for name in list(base):
+            with self.subTest(field=name):
+                expected = dict(base)
+                expected[name] = "cross-bound-value"
+                self.assertIs(
+                    verify_allocation_receipt(allocation, trusted_keys=keys, expected=expected),
+                    AllocationReceiptVerification.INVALID,
+                )
+
+    def test_16_allocation_receipt_write_failure_rolls_back_all_state(self):
+        c = self.ready()
+        con = sqlite3.connect(c.database_path)
+        try:
+            con.execute(
+                "CREATE TRIGGER fail_allocation_receipt BEFORE INSERT ON allocation_receipts "
+                "BEGIN SELECT RAISE(ABORT, 'simulated allocation receipt write failure'); END"
+            )
+            con.commit()
+        finally:
+            con.close()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.request_pair(c, "op-b143-rollback", amount=3)
+        self.assertEqual(self.rows(c, "operations"), [])
+        self.assertEqual(self.rows(c, "receipts"), [])
+        self.assertEqual(self.rows(c, "allocation_intents"), [])
+        self.assertEqual(self.rows(c, "allocation_receipts"), [])
+        self.assertEqual(int(self.rows(c, "allocation_scopes")[0]["allocated"]), 0)
+        self.assertEqual(int(self.rows(c, "budget_meta")[0]["global_used_count"]), 0)
+        self.assertEqual(int(self.rows(c, "leases")[0]["used_count"]), 0)
+
+    def test_17_unknown_key_and_missing_inputs_are_never_valid(self):
+        c = self.ready()
+        _, allocation = self.request_pair(c, "op-b143-unknown-key", amount=1)
+        self.assertIs(
+            verify_allocation_receipt(allocation, trusted_keys={"other-key": c.coordinator_public_key}),
+            AllocationReceiptVerification.UNKNOWN,
+        )
+        self.assertIs(
+            verify_allocation_receipt(allocation, trusted_keys={}),
+            AllocationReceiptVerification.UNKNOWN,
+        )
+        self.assertIs(
+            verify_allocation_receipt(None, trusted_keys={"coord-key": c.coordinator_public_key}),
+            AllocationReceiptVerification.INCOMPLETE,
+        )
 
 if __name__ == "__main__":
     unittest.main()

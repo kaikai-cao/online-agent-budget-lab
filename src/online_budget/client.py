@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .auth import sign_gateway_envelope
-from .canonical import canonical_json_bytes
+from .canonical import canonical_json_bytes, public_key_bytes
 from .errors import (
     AllocationAuthorityUnavailable, AllocationBindingConflict,
     AllocationCapacityExceeded, AllocationRootNotRegistered, AllocationScopeNotAuthorized,
@@ -18,6 +18,12 @@ from .errors import (
 )
 from .grants import LeaseRevocation, OnlineLeaseGrant, execution_grant_dict, execution_grant_digest
 from .receipts import BudgetReceipt, verify_budget_receipt
+from .allocation_receipts import (
+    AllocationAdmissionReceipts,
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    verify_allocation_receipt,
+)
 
 
 HTTP_ERRORS = {
@@ -47,6 +53,8 @@ class OnlineBudgetClient:
         self, *, base_url: str, gateway_id: str, gateway_private_key: Ed25519PrivateKey,
         coordinator_public_key: Ed25519PublicKey, coordinator_id: str, global_budget_id: str,
         timeout_seconds: float = 5.0,
+        coordinator_key_id: str | None = None,
+        trusted_coordinator_keys: Mapping[str, Ed25519PublicKey] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.gateway_id = gateway_id
@@ -60,6 +68,16 @@ class OnlineBudgetClient:
         self.gateway_private_key = gateway_private_key
         self.coordinator_public_key = coordinator_public_key
         self.timeout_seconds = timeout_seconds
+        self.coordinator_key_id = coordinator_key_id
+        self.trusted_coordinator_keys = dict(trusted_coordinator_keys or {})
+        if coordinator_key_id is not None:
+            if not isinstance(coordinator_key_id, str) or not coordinator_key_id.strip():
+                raise ValueError("coordinator_key_id must be non-empty when provided")
+            enrolled = self.trusted_coordinator_keys.get(coordinator_key_id)
+            if enrolled is None:
+                self.trusted_coordinator_keys[coordinator_key_id] = coordinator_public_key
+            elif public_key_bytes(enrolled) != public_key_bytes(coordinator_public_key):
+                raise ValueError("coordinator_key_id is bound to a different trusted key")
 
     def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         envelope = sign_gateway_envelope(self.gateway_id, "POST", path, payload, self.gateway_private_key)
@@ -142,7 +160,7 @@ class OnlineBudgetClient:
         self, online_grant: OnlineLeaseGrant, execution_grant: Any, *,
         operation_id: str, request_digest: str,
         resource_root_id: str, scope_id: str, amount: int,
-    ) -> BudgetReceipt:
+    ) -> AllocationAdmissionReceipts:
         grant_dict = execution_grant_dict(execution_grant)
         result = self._post("/v1/allocation/consume", {
             "online_lease_grant": online_grant.as_dict(),
@@ -153,8 +171,14 @@ class OnlineBudgetClient:
             "scope_id": scope_id,
             "amount": amount,
         })
-        receipt = BudgetReceipt.from_dict(result)
-        expected = {
+        if not isinstance(result, Mapping) or set(result) != {"budget_receipt", "allocation_receipt"}:
+            raise CoordinatorUnavailable("Allocation response is missing one or both signed receipts")
+        try:
+            receipt = BudgetReceipt.from_dict(result["budget_receipt"])
+            allocation_receipt = AllocationReceipt.from_dict(result["allocation_receipt"])
+        except (TypeError, ValueError) as exc:
+            raise CoordinatorUnavailable("Allocation response contains a malformed receipt") from exc
+        expected_budget = {
             "coordinator_id": self.coordinator_id,
             "global_budget_id": online_grant.global_budget_id,
             "gateway_id": self.gateway_id,
@@ -164,9 +188,27 @@ class OnlineBudgetClient:
             "request_digest": request_digest,
             "execution_grant_digest": execution_grant_digest(grant_dict),
         }
-        if not verify_budget_receipt(receipt, self.coordinator_public_key, expected=expected):
+        if not verify_budget_receipt(receipt, self.coordinator_public_key, expected=expected_budget):
             raise CoordinatorIndeterminate("Allocation Budget Receipt signature or binding is invalid")
-        return receipt
+        expected_allocation = {
+            "coordinator_id": self.coordinator_id,
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+            "budget_receipt_digest": receipt.receipt_digest,
+            "resource_root_id": resource_root_id,
+            "scope_id": scope_id,
+            "amount": amount,
+        }
+        status = verify_allocation_receipt(
+            allocation_receipt,
+            trusted_keys=self.trusted_coordinator_keys,
+            expected=expected_allocation,
+        )
+        if status is not AllocationReceiptVerification.VALID:
+            raise CoordinatorIndeterminate(
+                f"Allocation Receipt verification failed: {status.value}"
+            )
+        return AllocationAdmissionReceipts(receipt, allocation_receipt)
 
     def lookup_operation(self, operation_id: str) -> BudgetReceipt | None:
         result = self._post("/v1/budget/lookup", {"operation_id": operation_id})

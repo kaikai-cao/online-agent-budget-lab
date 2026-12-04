@@ -148,7 +148,12 @@ class AllocationHTTPTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertEqual(body["result"]["payload"]["operation_id"], "http-op-success")
+        self.assertEqual(
+            body["result"]["budget_receipt"]["payload"]["operation_id"], "http-op-success"
+        )
+        self.assertEqual(
+            body["result"]["allocation_receipt"]["payload"]["operation_id"], "http-op-success"
+        )
         intents = self.rows(coordinator, "allocation_intents")
         self.assertEqual(len(intents), 1)
         self.assertEqual(intents[0]["operation_id"], "http-op-success")

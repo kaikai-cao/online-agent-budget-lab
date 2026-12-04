@@ -24,6 +24,13 @@ from .grants import (
     validate_execution_grant_v2, verify_online_lease_grant, verify_revocation,
 )
 from .receipts import BudgetReceipt, sign_budget_receipt
+from .allocation_receipts import (
+    AllocationAdmissionReceipts,
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    sign_allocation_receipt,
+    verify_allocation_receipt,
+)
 
 
 class OnlineBudgetCoordinator:
@@ -199,6 +206,14 @@ class OnlineBudgetCoordinator:
                     FOREIGN KEY(scope_id) REFERENCES allocation_scopes(scope_id)
                 );
                 CREATE INDEX IF NOT EXISTS ix_allocation_intents_scope ON allocation_intents(scope_id);
+                CREATE TABLE IF NOT EXISTS allocation_receipts (
+                    operation_id TEXT PRIMARY KEY,
+                    receipt_json TEXT NOT NULL,
+                    signature_b64 TEXT NOT NULL,
+                    receipt_digest TEXT NOT NULL,
+                    FOREIGN KEY(operation_id) REFERENCES operations(operation_id),
+                    FOREIGN KEY(operation_id) REFERENCES allocation_intents(operation_id)
+                );
             """)
 
     def _initialize_meta(self) -> None:
@@ -572,7 +587,7 @@ class OnlineBudgetCoordinator:
         resource_root_id: str,
         scope_id: str,
         amount: int,
-    ) -> BudgetReceipt:
+    ) -> AllocationAdmissionReceipts:
         """与 Budget Receipt 同事务提交 Allocation Intent，Intent 提交即占用额度。"""
         auth = self.allocation_authority
         if auth is None:
@@ -633,15 +648,45 @@ class OnlineBudgetCoordinator:
                     if actual_intent != expected_intent:
                         raise AllocationBindingConflict("operation_id is already bound to a different Allocation Intent")
                     rec = con.execute("SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?", (operation_id,)).fetchone()
-                    if rec is None:
+                    allocation_rec = con.execute(
+                        "SELECT receipt_json,signature_b64,receipt_digest FROM allocation_receipts WHERE operation_id=?",
+                        (operation_id,),
+                    ).fetchone()
+                    if rec is None or allocation_rec is None:
                         con.execute("UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
-                                    ("committed operation is missing its receipt",))
+                                    ("committed allocation operation is missing a signed receipt",))
                         con.commit()
-                        raise CoordinatorIndeterminate("committed operation is missing its receipt")
+                        raise CoordinatorIndeterminate("committed allocation operation is missing a signed receipt")
                     payload = json.loads(rec["receipt_json"])
                     signature = rec["signature_b64"]
+                    budget_receipt = BudgetReceipt(payload, signature)
+                    allocation_receipt = AllocationReceipt(
+                        json.loads(allocation_rec["receipt_json"]), allocation_rec["signature_b64"]
+                    )
+                    expected_allocation = {
+                        "coordinator_id": self.coordinator_id,
+                        "operation_id": operation_id,
+                        "request_digest": request_digest,
+                        "budget_receipt_digest": budget_receipt.receipt_digest,
+                        "config_snapshot_id": auth.config_snapshot_id,
+                        "resource_root_id": resource_root_id,
+                        "resource_owner_id": intent["resource_owner_id"],
+                        "scope_id": scope_id,
+                        "amount": amount,
+                    }
+                    status = verify_allocation_receipt(
+                        allocation_receipt,
+                        trusted_keys={self.coordinator_key_id: self.coordinator_public_key},
+                        expected=expected_allocation,
+                    )
+                    if (status is not AllocationReceiptVerification.VALID
+                            or allocation_receipt.receipt_digest != allocation_rec["receipt_digest"]):
+                        con.execute("UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
+                                    ("stored Allocation Receipt failed verification",))
+                        con.commit()
+                        raise CoordinatorIndeterminate("stored Allocation Receipt failed verification")
                     con.commit()
-                    return BudgetReceipt(payload, signature)
+                    return AllocationAdmissionReceipts(budget_receipt, allocation_receipt)
 
                 lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (online_grant.lease_id,)).fetchone()
                 if lease is None:
@@ -698,6 +743,23 @@ class OnlineBudgetCoordinator:
                 receipt = sign_budget_receipt(receipt_payload, self.coordinator_private_key)
 
                 # 容量 CAS 先占位；后续任何失败都由同一事务回滚。
+                allocation_payload = {
+                    "receipt_version": 1,
+                    "coordinator_id": self.coordinator_id,
+                    "coordinator_key_id": self.coordinator_key_id,
+                    "operation_id": operation_id,
+                    "request_digest": request_digest,
+                    "budget_receipt_digest": receipt.receipt_digest,
+                    "config_snapshot_id": auth.config_snapshot_id,
+                    "resource_root_id": resource_root_id,
+                    "resource_owner_id": root.resource_owner_id,
+                    "scope_id": scope_id,
+                    "amount": amount,
+                }
+                allocation_receipt = sign_allocation_receipt(
+                    allocation_payload, self.coordinator_private_key
+                )
+
                 occupied = con.execute(
                     "UPDATE allocation_scopes SET allocated=allocated+? "
                     "WHERE scope_id=? AND config_snapshot_id=? AND allocated+?<=capacity",
@@ -728,8 +790,14 @@ class OnlineBudgetCoordinator:
                     (operation_id, scope_id, resource_root_id, root.resource_owner_id, amount,
                      auth.config_snapshot_id, binding_digest, committed_at),
                 )
+                con.execute(
+                    "INSERT INTO allocation_receipts(operation_id,receipt_json,signature_b64,receipt_digest) "
+                    "VALUES(?,?,?,?)",
+                    (operation_id, canonical_json_bytes(allocation_payload).decode("utf-8"),
+                     allocation_receipt.signature_b64, allocation_receipt.receipt_digest),
+                )
                 con.commit()
-                return receipt
+                return AllocationAdmissionReceipts(receipt, allocation_receipt)
             except Exception:
                 if con.in_transaction:
                     con.rollback()
@@ -834,6 +902,42 @@ class OnlineBudgetCoordinator:
                         allocation_ok = False
                     op = con.execute("SELECT 1 FROM operations WHERE operation_id=?", (row["operation_id"],)).fetchone()
                     if op is None:
+                        allocation_ok = False
+                receipt_rows = con.execute("SELECT * FROM allocation_receipts").fetchall()
+                if len(receipt_rows) != len(intent_rows):
+                    allocation_ok = False
+                for row in receipt_rows:
+                    op_receipt = con.execute(
+                        "SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?",
+                        (row["operation_id"],),
+                    ).fetchone()
+                    if op_receipt is None:
+                        allocation_ok = False
+                        continue
+                    budget_receipt = BudgetReceipt(
+                        json.loads(op_receipt["receipt_json"]), op_receipt["signature_b64"]
+                    )
+                    allocation_receipt = AllocationReceipt(
+                        json.loads(row["receipt_json"]), row["signature_b64"]
+                    )
+                    expected_allocation = {
+                        "coordinator_id": self.coordinator_id,
+                        "operation_id": row["operation_id"],
+                        "request_digest": budget_receipt.payload["request_digest"],
+                        "budget_receipt_digest": budget_receipt.receipt_digest,
+                        "config_snapshot_id": allocation_receipt.payload.get("config_snapshot_id"),
+                        "resource_root_id": allocation_receipt.payload.get("resource_root_id"),
+                        "resource_owner_id": allocation_receipt.payload.get("resource_owner_id"),
+                        "scope_id": allocation_receipt.payload.get("scope_id"),
+                        "amount": allocation_receipt.payload.get("amount"),
+                    }
+                    status = verify_allocation_receipt(
+                        allocation_receipt,
+                        trusted_keys={self.coordinator_key_id: self.coordinator_public_key},
+                        expected=expected_allocation,
+                    )
+                    if (status is not AllocationReceiptVerification.VALID
+                            or allocation_receipt.receipt_digest != row["receipt_digest"]):
                         allocation_ok = False
             if not allocation_ok:
                 with self._db() as write:

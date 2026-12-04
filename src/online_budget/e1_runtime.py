@@ -36,7 +36,13 @@ from typing import Any, Mapping
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import e1_encoding as enc
+from .allocation_receipts import (
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    verify_allocation_receipt,
+)
 from .canonical import public_key_bytes
+from .receipts import BudgetReceipt
 from .cross_layer_bridge import BridgeUnavailable, ServiceError
 from .executor_authorization import (
     ExecutorAuthorization,
@@ -135,6 +141,7 @@ class PendingExecution:
     recovered: bool = False
     d10_charged: bool = True
     d11_committed: bool = True
+    allocation_receipt: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -149,6 +156,7 @@ class _AdmissionArtifacts:
     d10_budget_receipt: dict[str, Any]
     prove_witness: dict[str, Any]
     instance: list[str]
+    allocation_receipt: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -274,6 +282,57 @@ def _check_transition_receipt(
         raise E1FailClosed("D11 receipt is not signed")
 
 
+def _verify_allocation_receipt_for_e1(
+    *, gateway_adapter: Any, operation_id: str,
+    d10_receipt: dict[str, Any], allocation_admission: E1AllocationAdmission,
+) -> dict[str, Any]:
+    """Verify the second Coordinator credential before any D11 work.
+
+    The adapter cache is only an index; this check parses and verifies the
+    Allocation Receipt with the trusted key-id mapping and the exact D_E used
+    for this E1 operation. It never treats the credential as an Execution
+    Receipt or a Journal receipt.
+    """
+    accessor = getattr(gateway_adapter, "allocation_receipt_for_operation", None)
+    if not callable(accessor):
+        raise E1FailClosed("adapter cannot provide a verified Allocation Receipt")
+    value = accessor(operation_id)
+    if value is None:
+        raise E1FailClosed("Coordinator Allocation Receipt is unavailable")
+    try:
+        allocation_receipt = AllocationReceipt.from_dict(value)
+        budget_receipt = BudgetReceipt.from_dict(d10_receipt)
+    except (TypeError, ValueError) as exc:
+        raise E1FailClosed(f"Coordinator receipts have invalid shapes: {exc}") from exc
+    expected = {
+        "coordinator_id": budget_receipt.payload.get("coordinator_id"),
+        "operation_id": operation_id,
+        "request_digest": operation_digest_from_budget(budget_receipt),
+        "budget_receipt_digest": budget_receipt.receipt_digest,
+        "resource_root_id": allocation_admission.resource_root_id,
+        "scope_id": allocation_admission.scope_id,
+        "amount": allocation_admission.amount,
+    }
+    trusted_keys = getattr(getattr(gateway_adapter, "client", None), "trusted_coordinator_keys", None)
+    status = verify_allocation_receipt(
+        allocation_receipt, trusted_keys=trusted_keys, expected=expected
+    )
+    if status is not AllocationReceiptVerification.VALID:
+        raise E1FailClosed(f"Allocation Receipt verification failed: {status.value}")
+    return allocation_receipt.as_dict()
+
+
+def operation_digest_from_budget(receipt: BudgetReceipt) -> str:
+    """Return the Budget Receipt request digest used as E1 D_E."""
+    try:
+        value = receipt.payload["request_digest"]
+    except (KeyError, TypeError) as exc:
+        raise E1FailClosed("Budget Receipt is missing request_digest") from exc
+    if not isinstance(value, str):
+        raise E1FailClosed("Budget Receipt request_digest has an invalid type")
+    return value
+
+
 # --------------------------------------------------------------------------- #
 # Recovery: E1.0 §B.5 / §B.6 idempotent lookup on ambiguous service errors
 # --------------------------------------------------------------------------- #
@@ -335,6 +394,7 @@ def _pending_from_stored_receipt(
         d10_budget_receipt=artifacts.d10_budget_receipt,
         d11_transition_receipt=receipt,
         recovered=True,
+        allocation_receipt=artifacts.allocation_receipt,
     )
 
 
@@ -372,6 +432,7 @@ def _recover_submit(
             d10_budget_receipt=artifacts.d10_budget_receipt,
             d11_transition_receipt=dict(stored),
             recovered=True,
+            allocation_receipt=artifacts.allocation_receipt,
         )
     # D11 did not commit. The original attestation is frozen; if it has expired
     # we must fail closed and report the one-sided (D10-charged) state.
@@ -441,6 +502,7 @@ def _recover_submit(
         d10_budget_receipt=artifacts.d10_budget_receipt,
         d11_transition_receipt=dict(receipt),
         recovered=True,
+        allocation_receipt=artifacts.allocation_receipt,
     )
 
 
@@ -619,6 +681,21 @@ def run_tool_call_e1(
         raise E1FailClosed("Coordinator Budget Receipt is unavailable")
     if d10_receipt.get("payload", {}).get("request_digest") != d_e:
         raise E1FailClosed("Coordinator Budget Receipt request_digest != D_E")
+    allocation_receipt = None
+    if allocation_admission is not None:
+        try:
+            allocation_receipt = _verify_allocation_receipt_for_e1(
+                gateway_adapter=gateway_adapter,
+                operation_id=operation_id,
+                d10_receipt=d10_receipt,
+                allocation_admission=allocation_admission,
+            )
+        except E1FailClosed:
+            raise
+        except Exception as exc:
+            raise E1FailClosed(
+                f"Allocation Receipt verification failed: {type(exc).__name__}"
+            ) from exc
     artifacts = _AdmissionArtifacts(
         operation_id=operation_id,
         binding_digest=binding.binding_digest,
@@ -626,6 +703,7 @@ def run_tool_call_e1(
         metering_quote_digest=quote_digest,
         cross_layer_digest=d_e,
         d10_budget_receipt=d10_receipt,
+        allocation_receipt=allocation_receipt,
         prove_witness=prove_witness,
         instance=instance,
     )
@@ -683,6 +761,7 @@ def run_tool_call_e1(
             d10_budget_receipt=recovered_pending.d10_budget_receipt,
             d11_transition_receipt=recovered_pending.d11_transition_receipt,
             recovered=True,
+            allocation_receipt=recovered_pending.allocation_receipt,
         )
     _check_transition_receipt(receipt, artifacts, budget_scope=budget_scope)
     return PendingExecution(
@@ -696,6 +775,7 @@ def run_tool_call_e1(
         d10_budget_receipt=d10_receipt,
         d11_transition_receipt=dict(receipt),
         recovered=recovered,
+        allocation_receipt=allocation_receipt,
     )
 
 

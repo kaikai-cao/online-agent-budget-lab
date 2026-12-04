@@ -15,6 +15,11 @@ from .client import OnlineBudgetClient
 from .errors import GrantRejected, OperationBindingConflict
 from .grants import OnlineLeaseGrant, execution_grant_dict, execution_grant_digest, verify_online_lease_grant, validate_execution_grant_v2
 from .receipts import BudgetReceipt, verify_budget_receipt
+from .allocation_receipts import (
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    verify_allocation_receipt,
+)
 from .receipt_chain import build_online_receipt_chain
 
 
@@ -30,6 +35,8 @@ class OnlineBudgetExecutionReceipt:
     global_lease_grant_digest: str
     coordinator_receipt_digest: str
     coordinator_receipt: dict[str, Any]
+    allocation_receipt: dict[str, Any] | None = None
+    allocation_receipt_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,13 @@ class OnlineBudgetExecutionAdapter:
                 "operation_id TEXT PRIMARY KEY, resource_root_id TEXT NOT NULL, scope_id TEXT NOT NULL, "
                 "amount INTEGER NOT NULL, request_digest TEXT NOT NULL, "
                 "allocation_binding_digest TEXT NOT NULL)"
+            )
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS allocation_receipts ("
+                "operation_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL, signature_b64 TEXT NOT NULL, "
+                "receipt_digest TEXT NOT NULL, resource_root_id TEXT NOT NULL, resource_owner_id TEXT NOT NULL, "
+                "scope_id TEXT NOT NULL, amount INTEGER NOT NULL, config_snapshot_id TEXT NOT NULL, "
+                "request_digest TEXT NOT NULL, budget_receipt_digest TEXT NOT NULL)"
             )
 
     def _persist_binding(self, execution: dict[str, Any], online_grant: OnlineLeaseGrant) -> None:
@@ -258,16 +272,63 @@ class OnlineBudgetExecutionAdapter:
             return None
         return (row[0], row[1], int(row[2]), row[3], row[4])
 
-    def _persist_allocation_receipt(
-        self, receipt: BudgetReceipt, *, resource_root_id: str, scope_id: str,
-        amount: int, request_digest: str,
+    def _cached_allocation_receipt(self, operation_id: str) -> AllocationReceipt | None:
+        with self._cache_db() as con:
+            row = con.execute(
+                "SELECT receipt_json,signature_b64,receipt_digest,resource_root_id,resource_owner_id,"
+                "scope_id,amount,config_snapshot_id,request_digest,budget_receipt_digest "
+                "FROM allocation_receipts WHERE operation_id=?", (operation_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        receipt = AllocationReceipt(json.loads(row[0]), row[1])
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "operation_id": operation_id,
+            "request_digest": row[8],
+            "budget_receipt_digest": row[9],
+            "config_snapshot_id": row[7],
+            "resource_root_id": row[3],
+            "resource_owner_id": row[4],
+            "scope_id": row[5],
+            "amount": int(row[6]),
+        }
+        status = verify_allocation_receipt(
+            receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+        )
+        if (status is not AllocationReceiptVerification.VALID
+                or receipt.receipt_digest != row[2]):
+            raise GrantRejected("locally cached Allocation Receipt failed signature or binding verification")
+        return receipt
+
+    def _persist_allocation_receipts(
+        self, budget_receipt: BudgetReceipt, allocation_receipt: AllocationReceipt, *,
+        resource_root_id: str, scope_id: str, amount: int, request_digest: str,
     ) -> None:
-        p = receipt.payload
+        p = budget_receipt.payload
         allocation_digest = self._allocation_binding_digest(
             operation_id=p["operation_id"], request_digest=request_digest,
             resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,
         )
+        allocation_payload = allocation_receipt.payload
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "operation_id": p["operation_id"],
+            "request_digest": request_digest,
+            "budget_receipt_digest": budget_receipt.receipt_digest,
+            "resource_root_id": resource_root_id,
+            "scope_id": scope_id,
+            "amount": amount,
+        }
+        status = verify_allocation_receipt(
+            allocation_receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+        )
+        if status is not AllocationReceiptVerification.VALID:
+            raise GrantRejected("Coordinator Allocation Receipt failed independent verification")
         receipt_json = json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        allocation_json = json.dumps(
+            allocation_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
         with self._cache_db() as con:
             con.execute("BEGIN IMMEDIATE")
             try:
@@ -276,7 +337,7 @@ class OnlineBudgetExecutionAdapter:
                     "FROM coordinator_receipts WHERE operation_id=?", (p["operation_id"],),
                 ).fetchone()
                 if row is not None:
-                    if row != (receipt.receipt_digest, p["execution_grant_digest"], p["request_digest"]):
+                    if row != (budget_receipt.receipt_digest, p["execution_grant_digest"], p["request_digest"]):
                         raise OperationBindingConflict("local receipt cache has a conflicting operation binding")
                 else:
                     con.execute(
@@ -285,7 +346,7 @@ class OnlineBudgetExecutionAdapter:
                         "VALUES(?,?,?,?,?,?,?,?,?)",
                         (p["operation_id"], p["gateway_id"], p["lease_id"], p["global_lease_grant_digest"],
                          p["execution_grant_digest"], p["request_digest"], receipt_json,
-                         receipt.signature_b64, receipt.receipt_digest),
+                         budget_receipt.signature_b64, budget_receipt.receipt_digest),
                     )
                 alloc_row = con.execute(
                     "SELECT resource_root_id,scope_id,amount,request_digest,allocation_binding_digest "
@@ -300,6 +361,27 @@ class OnlineBudgetExecutionAdapter:
                         "INSERT INTO allocation_receipt_bindings(operation_id,resource_root_id,scope_id,amount,"
                         "request_digest,allocation_binding_digest) VALUES(?,?,?,?,?,?)",
                         (p["operation_id"], resource_root_id, scope_id, amount, request_digest, allocation_digest),
+                    )
+                alloc_receipt_row = con.execute(
+                    "SELECT receipt_digest,budget_receipt_digest FROM allocation_receipts WHERE operation_id=?",
+                    (p["operation_id"],),
+                ).fetchone()
+                expected_receipt_row = (
+                    allocation_receipt.receipt_digest, budget_receipt.receipt_digest
+                )
+                if alloc_receipt_row is not None:
+                    if tuple(alloc_receipt_row) != expected_receipt_row:
+                        raise OperationBindingConflict("local Allocation Receipt cache has a conflicting binding")
+                else:
+                    con.execute(
+                        "INSERT INTO allocation_receipts(operation_id,receipt_json,signature_b64,receipt_digest,"
+                        "resource_root_id,resource_owner_id,scope_id,amount,config_snapshot_id,request_digest,"
+                        "budget_receipt_digest) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (p["operation_id"], allocation_json, allocation_receipt.signature_b64,
+                         allocation_receipt.receipt_digest, resource_root_id,
+                         allocation_payload["resource_owner_id"], scope_id, amount,
+                         allocation_payload["config_snapshot_id"], request_digest,
+                         budget_receipt.receipt_digest),
                     )
                 con.commit()
             except Exception:
@@ -420,6 +502,7 @@ class OnlineBudgetExecutionAdapter:
             operation_id=operation_id, request_digest=request_digest,
             resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,
         )
+        allocation_receipt: AllocationReceipt | None = None
         cached = self._cached_receipt(operation_id)
         if cached is not None:
             coordinator_receipt, metadata = cached
@@ -433,15 +516,36 @@ class OnlineBudgetExecutionAdapter:
             expected_allocation = (resource_root_id, scope_id, amount, request_digest, allocation_digest)
             if actual_allocation != expected_allocation:
                 raise OperationBindingConflict("operation_id is cached without a matching Allocation Admission binding")
+            allocation_receipt = self._cached_allocation_receipt(operation_id)
+            if allocation_receipt is None:
+                raise GrantRejected("operation_id is cached without a verified Allocation Receipt")
         else:
-            coordinator_receipt = self.client.consume_with_allocation(
+            receipts = self.client.consume_with_allocation(
                 pair[1], execution, operation_id=operation_id, request_digest=request_digest,
                 resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,
             )
-            self._persist_allocation_receipt(
-                coordinator_receipt, resource_root_id=resource_root_id, scope_id=scope_id,
-                amount=amount, request_digest=request_digest,
+            coordinator_receipt = receipts.budget_receipt
+            allocation_receipt = receipts.allocation_receipt
+            self._persist_allocation_receipts(
+                coordinator_receipt, allocation_receipt, resource_root_id=resource_root_id,
+                scope_id=scope_id, amount=amount, request_digest=request_digest,
             )
+        if allocation_receipt is None:
+            raise GrantRejected("Allocation Receipt is unavailable")
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+            "budget_receipt_digest": coordinator_receipt.receipt_digest,
+            "resource_root_id": resource_root_id,
+            "scope_id": scope_id,
+            "amount": amount,
+        }
+        status = verify_allocation_receipt(
+            allocation_receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+        )
+        if status is not AllocationReceiptVerification.VALID:
+            raise GrantRejected(f"Allocation Receipt failed verification: {status.value}")
         p = coordinator_receipt.payload
         return OnlineBudgetExecutionReceipt(
             lease_id=p["lease_id"], operation_id=p["operation_id"], request_digest=p["request_digest"],
@@ -450,12 +554,19 @@ class OnlineBudgetExecutionAdapter:
             global_lease_grant_digest=p["global_lease_grant_digest"],
             coordinator_receipt_digest=coordinator_receipt.receipt_digest,
             coordinator_receipt=coordinator_receipt.as_dict(),
+            allocation_receipt=allocation_receipt.as_dict(),
+            allocation_receipt_digest=allocation_receipt.receipt_digest,
         )
 
     def coordinator_receipt_for_operation(self, operation_id: str) -> dict[str, Any] | None:
         """Return the locally cached, signature-verified Coordinator receipt."""
         cached = self._cached_receipt(operation_id)
         return None if cached is None else cached[0].as_dict()
+
+    def allocation_receipt_for_operation(self, operation_id: str) -> dict[str, Any] | None:
+        """Return the locally cached, independently verified Allocation Receipt."""
+        receipt = self._cached_allocation_receipt(operation_id)
+        return None if receipt is None else receipt.as_dict()
 
     def build_receipt_chain(self, operation_id: str, gateway_execution_receipt: dict[str, Any]) -> dict[str, Any]:
         """Sign a link binding the E4.8.3 receipt to the verified Coordinator receipt."""

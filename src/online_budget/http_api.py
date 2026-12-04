@@ -158,13 +158,16 @@ class CoordinatorRequestHandler(BaseHTTPRequestHandler):
             return {"found": receipt is not None, "receipt": receipt.as_dict() if receipt else None}
         if path == "/v1/allocation/consume":
             grant = OnlineLeaseGrant.from_dict(payload["online_lease_grant"])
-            receipt = c.consume_with_allocation(
+            budget_receipt, allocation_receipt = c.consume_with_allocation(
                 gateway_id, grant, payload["execution_grant"],
                 operation_id=payload["operation_id"], request_digest=payload["request_digest"],
                 resource_root_id=payload["resource_root_id"], scope_id=payload["scope_id"],
                 amount=payload["amount"],
             )
-            return receipt.as_dict()
+            return {
+                "budget_receipt": budget_receipt.as_dict(),
+                "allocation_receipt": allocation_receipt.as_dict(),
+            }
         raise ValueError("unhandled endpoint")
 
 

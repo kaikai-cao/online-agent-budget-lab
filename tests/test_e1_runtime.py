@@ -939,6 +939,8 @@ class E1AllocationAdmissionWiringTests(unittest.TestCase):
             coordinator_public_key=self.coordinator_key.public_key(),
             coordinator_id=COORDINATOR_ID,
             global_budget_id=GLOBAL,
+            coordinator_key_id="coord-b141-key",
+            trusted_coordinator_keys={"coord-b141-key": self.coordinator_key.public_key()},
         )
         self.adapter = _RecordingAdapter(
             client=client,

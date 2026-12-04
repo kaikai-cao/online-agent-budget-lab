@@ -203,47 +203,38 @@ A 是可实现的低复杂度基线，密码学上并非不足；但其代价是
 
 ```text
 receipt_version: 1
-receipt_type: "allocation"                  # 可选但建议，便于 domain 分离
 coordinator_id
 coordinator_key_id
-global_budget_id
-gateway_id
-lease_id
 operation_id
 request_digest                              # 必须等于 E1 的 D_E
 budget_receipt_digest                       # 与同事务 BudgetReceipt 交叉绑定
+config_snapshot_id
 resource_root_id
 resource_owner_id
 scope_id
 amount
-config_snapshot_id
-authority_binding_digest                    # 下方定义
-global_sequence                             # 与 BudgetReceipt 相同提交序号
-committed_at
-signature_b64
 ```
 
 计算属性：
 
 ```text
-allocation_receipt_digest = digest({payload, signature_b64})
-authority_binding_digest = digest({
-  domain: "agent-allocation-receipt-v1",
-  operation_id, request_digest, resource_root_id, resource_owner_id,
-  scope_id, amount, config_snapshot_id
+allocation_receipt_digest = digest({
+  "domain": "agent-coordinator-allocation-receipt-v1",
+  "payload": payload,
+  "signature_b64": signature_b64
 })
 ```
 
-签名建议采用域分离：
+签名采用域分离：
 
 ```text
 signature = CoordinatorKey.sign(canonical_json_bytes({
-  "domain": "agent-allocation-receipt-v1",
+  "domain": "agent-coordinator-allocation-receipt-v1",
   "payload": payload
 }))
 ```
 
-严格字段集 + 域分离可防止把 Budget Receipt 当作 Allocation Receipt 提交，反之亦然。
+严格字段集 + 独立签名域可防止把 Budget Receipt 当作 Allocation Receipt 提交，反之亦然。第一期不把 `global_budget_id`、`gateway_id`、`lease_id`、`global_sequence`、`committed_at`、`authority_binding_digest` 放进独立凭证：它们已由被交叉引用的 BudgetReceipt v1 签名，重复复制会扩大版本耦合；若未来要求独立离线验证这些字段，可在 v2 中扩展。
 
 ### 6.2 签发与持久化
 
@@ -511,3 +502,62 @@ verify_allocation_execution(inputs):
 5. **下一阶段实现范围建议：** 只做 B 的凭证层最小闭环——Coordinator 同事务签发并持久化 AllocationReceipt；Client/Adapter 验证双 Receipt；E1 Allocation 模式携带双 Receipt；新增独立验证器。ExecutionReceipt v3 与 Journal envelope 扩展应拆为后续独立阶段，避免重演一次性大改。
 
 本报告不宣称 Journal × Allocation 集成已完成，不宣称跨库原子性或 exactly-once，不宣称任何 ZKP 安全性质已经实现。
+
+
+---
+
+## 15. B1-4.3 实现边界与验证结果
+
+### 15.1 实现范围
+
+B1-4.3 按方案 B 落地第一期凭证层，但没有扩大到 ExecutionReceipt v3、Journal envelope 或 Rust 侧：
+
+| 文件 | 变更 |
+| --- | --- |
+| `src/online_budget/allocation_receipts.py` | 新增独立 `AllocationReceipt`；严格字段集、规范化序列化、独立签名域、签名/验证状态 `VALID/INVALID/INCOMPLETE/UNKNOWN` |
+| `src/online_budget/coordinator.py` | `consume_with_allocation()` 改为返回双凭证；新增 `allocation_receipts` 表；Budget Receipt 与 Allocation Receipt 在同一个 `BEGIN IMMEDIATE` 事务中写入；启动时完整性检查纳入新表 |
+| `src/online_budget/http_api.py` | `/v1/allocation/consume` 返回 `budget_receipt` 与 `allocation_receipt` |
+| `src/online_budget/client.py` | 解析双凭证、独立验证 BudgetReceipt 和 AllocationReceipt；“可信 Coordinator key-id 映射”由调用方显式提供 |
+| `src/online_budget/adapter.py` | Gateway 本地缓存独立凭证；缓存只做幂等与冲突检测，不替代签名验证；新增 `allocation_receipt_for_operation()` |
+| `src/online_budget/e1_runtime.py` | Allocation 分支在 D11 之前独立验证 AllocationReceipt；普通 D10 分支不改变 |
+| `tests/test_allocation_receipt.py` | 7 项纯凭证层测试：无数据库、无 HTTP、无 Coordinator |
+| `tests/test_online_coordinator_allocation.py` | 6 项新增测试：签名/绑定、幂等、篡改、交叉绑定、事务回滚、未知 key/缺失输入 |
+| `tests/test_online_coordinator_allocation_http.py` | HTTP 双凭证响应断言 |
+| `tests/test_e1_runtime.py` | 既有 B1-4.1 9 项测试显式提供可信 key-id 映射；行为断言不变 |
+
+### 15.2 性质与边界
+
+已实现：
+
+1. Allocation Receipt 的 Ed25519 签名覆盖 §6.1 的全部字段，并使用独立域 `agent-coordinator-allocation-receipt-v1`。
+2. `budget_receipt_digest` 把独立凭证与同事务 BudgetReceipt v1 交叉绑定；`request_digest` 保持 E1 原始 D_E。
+3. Coordinator 对同一 `operation_id` 的重试返回原始双凭证，不重新签名。
+4. Allocation Receipt 写入失败会让整个 Operation/Budget Receipt/Intent/Allocation Receipt 事务回滚。
+5. Client、Adapter、E1 Runtime 均独立验证凭证；未知 key-id 返回 `UNKNOWN`，缺失凭证返回 `INCOMPLETE`，字段或签名错误返回 `INVALID`，均不得解释为 `VALID`。
+6. BudgetReceipt v1 字段集、普通 D10 consume、D11 原始字段、Journal INTENT/RESULT envelope 均不变。
+
+未实现、不得对外声称：
+
+- 没有新增 ExecutionReceipt v3，因此 ExecutionReceipt 尚未直接包含 `allocation_receipt_digest`；
+- 没有 Journal envelope v2，因此 Journal 记录尚未直接承诺 Allocation Receipt；
+- 没有 Rust / e1_service 改动；E1 集成测试仍因 `e1_service` 未构建而跳过 12 项；
+- 没有引入 ZKP 或字段隐藏；Root/Scope/Amount 在凭证中公开；
+- 没有跨数据库原子性、exactly-once 或外部副作用真实完成的声明。
+
+### 15.3 测试证据
+
+执行环境：Python 3.13，依赖 `cryptography 50.0.2`；发布仓源码与测试路径显式加入 `PYTHONPATH`；测试临时目录隔离。
+
+| 测试集合 | 结果 |
+| --- | --- |
+| `test_allocation_receipt` | 7/7 PASS |
+| `test_online_coordinator_allocation`（含 6 项 B1-4.3 新增测试） | 20/20 PASS |
+| `test_online_coordinator_allocation_http` | 3/3 PASS |
+| `test_online_coordinator` + `test_online_coordinator_adversarial` | 31/31 PASS |
+| `test_e1_runtime` B1-4.1 Allocation 分支 | 9/9 PASS；另 12 项因 `e1_service` 未构建而 SKIP |
+
+上述结果只说明 Python 侧凭证层、Coordinator/HTTP/Adapter/E1 Runtime 编排路径通过测试；不把协议 fake 描述为真实 Halo2 证明验证，不把 Journal 合法 ExecutionReceipt 描述为 Allocation 授权凭证。
+
+### 15.4 阶段结论
+
+B1-4.3 状态：**PASS（第一期凭证层实现完成）**。下一阶段若要把 Allocation Receipt 接入签名执行回执或 Journal envelope，必须另开阶段，重新定义版本、验证点与兼容性测试；本阶段不直接推进。
