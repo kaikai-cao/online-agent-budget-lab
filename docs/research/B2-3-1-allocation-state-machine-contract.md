@@ -8,15 +8,17 @@
 **R2 BASE**：`9427ddf25c9a772658b4a37979871179dd1ec5f3`（B2-3.1-A-R1 契约修订提交）
 **R3 BASE**：`7439b52938523822345b06cfc88ef6e9feba2a18`（B2-3.1-A-R2 fencing/recovery 契约提交）
 **R4 BASE**：`eb435e7765e9259101444c13c433d0b7835d3630`（B2-3.1-A-R3 epoch/recovery 契约提交）
+**R5 BASE**：`742fede0d5502461f25af822aa41f739d4b09d6a`（B2-3.1-A-R4 reconciliation 一致性契约提交）
 **上游报告**：`docs/research/B2-3-0-resource-allocation-contract.md`
-**目标分支**：`p2-5-1-c-2-b2-3-1-a-r4-reconciliation-consistency`
+**目标分支**：`p2-5-1-c-2-b2-3-1-a-r5-scan-state-consistency`
 **R1 修订范围**：仅修订三处——(R1) RECLAIMED 安全条件与 NOT IMPLEMENTABLE 判定；(R2) AllocationRecord 与 DATA_MODEL.md §9 字段映射；(R3) Budget Consume → Allocation Reserve → Dispatch 跨事务崩溃恢复。其余 A 版冻结语义不变。
 **R2 修订范围**：仅修订四处——(R1) fencing/reconciliation 安全边界；(R2) `allocation_epoch` 正式数据模型定义；(R3) 外部执行幂等性；(R3/C1) 恢复发现机制与 `reconciliation_pending` 持久化生命周期。
 **R3 修订范围**：仅修订三处——(目标一) 冻结 `allocation_epoch` 作用域语义（Scope 级 fencing generation vs Allocation 级独立撤销，严格区分单笔撤销与整 scope 失效）；(目标二) 补全 C1 恢复发现的权威关联关系（方案 A/B/C 比较，`scope_id` 权威来源，正常 Consume 不被误判）；(目标三) 补全 `reconciliation_tasks` 唯一性/claim/CAS/游标/重试/人工处理的可发生命周期。其余冻结语义不变。
 **R4 修订范围**：仅修订五处——(R1) CLAIMED 过期接管 SQL 与状态机一致（含旧 worker fencing 与五种并发场景）；(R2) 独立持久化扫描游标实体与防漏扫语义；(R3) Intent 写入时机全文统一为 CANDIDATE/DESIGN_HOLD 并统一 H 编号清单；(R4) 活动 Allocation 计数口径全文唯一；(R5) Allocation token 撤销与资源实际释放证据边界区分。本轮严格限定文档契约修正，不冻结 Intent 事务方案，不改任何生产代码/测试/DATA_MODEL/Coordinator schema。
+**R5 修订范围**：仅修订两处——(R5-1) Intent 写入时机对扫描完整性的影响（情况 A/B/C、增量游标与历史 Operation 回扫/补偿发现职责分离、崩溃与并发语义、H1 继续 DESIGN_HOLD）；(R5-2) `INDETERMINATE` 归属统一为 Scope 健康状态（非 AllocationRecord 生命周期状态），守恒公式、活动统计与候选 schema 全文一致。保留 R4 已通过的全部设计，H1–H8 全部保持 DESIGN_HOLD。
 **证据口径**：设计以 R4 BASE 树真实源码为依据（R4 重新逐行核对：coordinator.py / client.py / http_api.py / adapter.py / execution_store.py / journal.py / receipts.py / grants.py / DATA_MODEL.md / test_web_contract_alignment.py）；凡本阶段新增机制均为候选设计，标 DESIGN / PROPOSED / DESIGN_ONLY / DESIGN_HOLD / NOT IMPLEMENTED / CANDIDATE，不声称已实现。不把测试通过等同于安全证明。C1 权威关联无法从现有源码证明的部分明确标记 `DESIGN_HOLD`，不强行选择；本轮不冻结 Intent 事务方案。
 
-> **一句话范围**：冻结轻量 Hybrid——预算消费沿用 Admission-based（不改 D9/E1），另建独立的 Allocation 容量状态机；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。R1：分账不等于消除跨事务部分成功，未知结果不等于资源已释放。R2：资源当前查询结果不等于旧执行者已失效的证明；fencing/reconciliation 必须给出可验证的旧 epoch 关闭效果；外部资源执行幂等尚未实现。R3：**一笔 Allocation 的独立撤销 ≠ 关闭整个 scope 的 fencing generation**，且**不能把每个 Budget Consume 都当作应产生 Allocation**——C1 权威关联若无可靠持久化证据则 DESIGN_HOLD，不伪造。R4：claim SQL 与状态机必须一致（过期 CLAIMED 有明确 CAS 接管路径、旧 worker 不可覆盖新 worker）；扫描游标是独立持久化实体，不是任务行的附属字段；Intent 事务时机全文保持 DESIGN_HOLD；token 撤销 ≠ 资源实际释放，二者证据边界不得混淆。
+> **一句话范围**：冻结轻量 Hybrid——预算消费沿用 Admission-based（不改 D9/E1），另建独立的 Allocation 容量状态机；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。R1：分账不等于消除跨事务部分成功，未知结果不等于资源已释放。R2：资源当前查询结果不等于旧执行者已失效的证明；fencing/reconciliation 必须给出可验证的旧 epoch 关闭效果；外部资源执行幂等尚未实现。R3：**一笔 Allocation 的独立撤销 ≠ 关闭整个 scope 的 fencing generation**，且**不能把每个 Budget Consume 都当作应产生 Allocation**——C1 权威关联若无可靠持久化证据则 DESIGN_HOLD，不伪造。R4：claim SQL 与状态机必须一致（过期 CLAIMED 有明确 CAS 接管路径、旧 worker 不可覆盖新 worker）；扫描游标是独立持久化实体，不是任务行的附属字段；Intent 事务时机全文保持 DESIGN_HOLD；token 撤销 ≠ 资源实际释放，二者证据边界不得混淆。R5：增量游标防漏扫仅在 Intent 前置或同事务时成立，延迟 Intent 须靠独立历史 Operation 回扫；`INDETERMINATE` 是 Scope 健康状态，不改变 AllocationRecord 的容量占用。
 
 ---
 
@@ -60,6 +62,7 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 - `Committed`：已提交且**仍占用**容量的分配（不是已释放资源）。
 - `Released` 不计入等式右端——释放即从 Reserved/Committed 移出、回到 Available。
 - **不是** `B_available + B_reserved + B_consumed = B_total`（那是 R2 §6.3 预算守恒，含 `consumed`）；Allocation 守恒只针对独立容量，避免与预算账混同。
+- **INDETERMINATE 不进入守恒公式（R5 冻结）**：它是 Scope 健康状态（§4.5），不是第四项容量分量。Scope 为 INDETERMINATE 时，其下 RESERVED/COMMITTED 仍按原状态计入右端，容量不自动归还也不自动新增；公式恒为 `Total = Available + Reserved + Committed`。
 
 ---
 
@@ -73,6 +76,8 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 | `COMMITTED` | 分配已确认生效，仍占用容量 | 计入 Committed | 否 | 任务包 §1/§4；`DATA_MODEL.md:239` 含 `COMMITTED` |
 | `RELEASED` | 分配已释放，容量回到 Available | 不计入 | **是** | 任务包 §4；`DATA_MODEL.md:239` 含 `RELEASED` |
 | RECLAIMED（DESIGN；**当前 NOT IMPLEMENTABLE**，见 §2.5） | 仅在取得**权威资源状态证据**并经 fencing 后回收的容量 | 不计入 | **是** | DATA_MODEL.md:239 枚举含 RECLAIMED；但当前源码无资源状态/fencing 机制，缺充分安全条件，故 R1 判定不可实现 |
+
+**Scope 健康状态 vs AllocationRecord 生命周期状态（R5 冻结，二者严格分离）**：本节表格是 **AllocationRecord 生命周期状态**，**不含** `INDETERMINATE`。`INDETERMINATE` 属于 **Allocation Scope 健康状态**（§4.5），含义为该 scope 的容量账/对账健康度不可确定；它不是一笔 allocation 的生命周期状态，也不改变任何 RESERVED/COMMITTED 记录的容量占用。Scope 进入 INDETERMINATE 时 fail-closed：禁止新 reserve，禁止依赖不确定证据的 release/reclaim；已有 RESERVED/COMMITTED 继续占用容量。AllocationRecord 保持其最后一个可确认状态（RESERVED/COMMITTED/权威证明的终态），不因 Scope 健康状态变化而改写。
 
 ### 2.2 状态转换图
 
@@ -147,7 +152,7 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 **Reconciliation 的严格定义（R2）**：
 - Reconciliation **不是**"读取资源当前状态"；只读查询无法关闭旧 epoch，不构成回收依据。
 - 它必须调用资源所有者的关闭/协调操作，产生与 fencing 等价的效果：关闭后旧 epoch 的一切写入/提交/分配被拒绝，并返回可验证确认。
-- 若资源所有者不支持 epoch 关闭或等价操作，记录必须保持 `RESERVED`/`COMMITTED` 或转入 `INDETERMINATE`（§6.1），**不得释放容量**。
+- 若资源所有者不支持 epoch 关闭或等价操作，AllocationRecord 必须保持 `RESERVED`/`COMMITTED`（其最后可确认的生命周期状态），所属 Scope 的健康状态转 `INDETERMINATE`（§4.5/§6.1），**不得释放容量**。
 - Reconciliation 的结论与证据引用必须持久化，供审计；不得由调用方自述"已协调"。
 
 **双花反例（R1）**：① Executor 已成功分配资源；② Coordinator 在写 COMMITTED 前崩溃；③ 重启后记录仍为 RESERVED；④ 控制面以"崩溃+授权+原因码"或对资源的只读查询执行 reclaim，容量回到 Available；⑤ 新请求再次分配同一容量 → 真实资源被两方占用，账面却显示已释放。R2 补充：即便第 ④ 步查到"当前无活动任务"，也不能排除旧执行者稍后写入，故仍不安全。
@@ -184,7 +189,7 @@ A 版候选 schema 声称对齐 `DATA_MODEL.md:226-239`，但实际有 7 处不�
 
 **计数字段语义冻结（消除歧义）**：`reserved` / `committed` / `released` 是**该 AllocationRecord 的当前分项占用快照**（非负整数，单位与 `amount` 一致），**不是**当前容量合计、**不是**状态标志、**不是**历史累计量。约束：三者至多一个非零，且 `reserved + committed + released = amount`；状态与计数字段须一致（RESERVED→reserved=amount；COMMITTED→committed=amount；RELEASED/RECLAIMED→released=amount）。**Scope 层**的 `allocation_scopes.reserved/committed` 才是当前全局占用聚合（SUM over active records），与记录层同名字段语义不同，不得混用。历史累计量由 CAS log / Journal 追溯，不在这三字段中表达。
 
-**`PENDING` 状态**：DATA_MODEL §9 已定义，A 版状态机未纳入。R1 决定：保留为 DATA_MODEL 合法枚举，B2-3.1-B 的原子 reserve 事务要么原子进入 RESERVED、要么无记录，**不产生 PENDING 记录**；若读取到 PENDING 记录，视为 `INDETERMINATE` 并 fail-closed。是否移除/保留 PENDING 的 DATA_MODEL 修订留待 B2-3.3 评审，本阶段不改 DATA_MODEL 文件。
+**`PENDING` 状态**：DATA_MODEL §9 已定义，A 版状态机未纳入。R1 决定：保留为 DATA_MODEL 合法枚举，B2-3.1-B 的原子 reserve 事务要么原子进入 RESERVED、要么无记录，**不产生 PENDING 记录**；若读取到 PENDING 记录，所属 Scope 健康状态视为 `INDETERMINATE` 并 fail-closed（该记录本身不改写为 INDETERMINATE）。是否移除/保留 PENDING 的 DATA_MODEL 修订留待 B2-3.3 评审，本阶段不改 DATA_MODEL 文件。
 
 **必要的后续 DATA_MODEL 变更（仅登记，不执行）**：`allocation_state_commitment` 的派生规则、`owner_agent_id`/`resource_root_id` 的来源约束、`PENDING` 的最终处置，需在 B2-3.3/B2-3.5 由 DATA_MODEL owner 统一修订；本阶段以本表为兼容口径。
 
@@ -224,7 +229,7 @@ A 版候选 schema 声称对齐 `DATA_MODEL.md:226-239`，但实际有 7 处不�
 | 拒绝规则 | 资源所有者对携带已撤销 token 的任何写入/提交/分配请求**拒绝**，返回可验证拒绝确认。 |
 | 撤销确认 | 资源所有者签发的 token 撤销确认（含 token 值、绑定 tuple、时间戳、签发凭据）；Coordinator 自身 DB 记录不构成确认。 |
 | 多恢复者竞争 | 多个恢复者同时撤销同一 token：资源所有者以 `token` 为幂等键，首次撤销成功、后续返回同一撤销确认（幂等）；Coordinator 侧用 `reconciliation_tasks` 的 claim/CAS 保证只有一个 worker 发起撤销（§6.2）。撤销是**单调不可逆**操作，不存在"后写覆盖先写"。 |
-| 恢复 | Coordinator 崩溃重启后从资源所有者**重新读取 token 撤销状态**并与记录绑定值比对：已撤销且无确定结果 → 按 §2.5 取证，不自动改容量；状态未知 → `INDETERMINATE`。 |
+| 恢复 | Coordinator 崩溃重启后从资源所有者**重新读取 token 撤销状态**并与记录绑定值比对：已撤销且无确定结果 → 按 §2.5 取证，不自动改容量；状态未知 → 所属 Scope 健康状态 `INDETERMINATE`，AllocationRecord 保持最后可确认状态。 |
 
 #### 2.7.4 明确禁止的借用（沿用 R2）
 
@@ -260,7 +265,7 @@ A 类证据只能证明：**旧授权不再有效**。它不能证明资源已�
 
 - 以下推理**不成立**：`Allocation token revoked ⇒ resource released`。
 - token 撤销确认只能证明旧授权失效；**只有 B 类证据齐备**才允许考虑 `COMMITTED → RELEASED` 或 `RESERVED → RECLAIMED`（且 RECLAIMED 当前仍 NOT IMPLEMENTABLE，§2.5）。
-- 缺乏 B 类证据时，状态必须保持 `RESERVED`/`COMMITTED` 占用，或进入 `INDETERMINATE`/`MANUAL_REVIEW`，**不得自动归还容量**。
+- 缺乏 B 类证据时，AllocationRecord 必须保持 `RESERVED`/`COMMITTED` 占用；所属 Scope 健康状态可置 `INDETERMINATE`、对应 task 可置 `MANUAL_REVIEW`，但**不得自动归还容量**，也不得把 AllocationRecord 改写为 INDETERMINATE。
 - Coordinator SQLite 不是外部资源权威状态源；timeout、5xx、transport failure、查询结果、授权+原因码均不构成 B 类证据（§2.5、§9.4）。
 - 与 R3 冻结语义一致：**Allocation 级 token = 单笔撤销**（A 类作用于单笔）；**Scope 级 generation = 整 scope 紧急冻结**（方案 A），关闭 generation **不能**被描述为单笔 Allocation 撤销（§2.7.1-2.7.2）。
 ---
@@ -285,14 +290,14 @@ A 类证据只能证明：**旧授权不再有效**。它不能证明资源已�
 - `I1`：`Available = Total - SUM(active RESERVED.amount) - SUM(active COMMITTED.amount)`，恒 >= 0。
 - `I2`：`COUNT(active allocations by (scope_id, operation_id)) <= 1`（同一 operation 至多一条活动 Allocation；活动状态集合与统计口径见 §3.1，全文唯一）。
 - `I3`：终态（RELEASED/RECLAIMED）记录不再参与守恒，但保留审计与 `operation_id` 绑定。
-- `I4`：启动 fail-closed——若 `I1`/`I2` 破坏，标记 scope `INDETERMINATE`（类比 `coordinator.py:423-426,574-579`），拒绝新 reserve。
+- `I4`：启动 fail-closed——若 `I1`/`I2` 破坏，标记 **Scope 健康状态** `INDETERMINATE`（§4.5；类比 `coordinator.py:423-426,574-579`），拒绝新 reserve；AllocationRecord 状态保持不变。
 - **禁止**：用 `used_count`（`coordinator.py:134`）代替上述任何一项；两套账互不相抵。
 
 ### 3.1 活动 Allocation 统计口径（R4 冻结，全文唯一）
 
 消除 §3 与 §7.3 历史表述冲突（曾有「每 scope 活动记录数 <= 2」的无依据约束，现删除）。以下口径为全文唯一定义，§6.2/§7.1/§7.3/§9/§11 均引用本节：
 
-1. **活动状态集合**：`RESERVED`、`COMMITTED` 为活动状态；`RELEASED`、`RECLAIMED` 为终态不活动；`INDETERMINATE` 视为占用（不归还容量），计入活动口径的容量但需 fail-closed。
+1. **活动状态集合**：`RESERVED`、`COMMITTED` 为活动状态；`RELEASED`、`RECLAIMED` 为终态不活动。**`INDETERMINATE` 不是 AllocationRecord 状态**（R5，§4.5），不计入活动记录数；它是 Scope 健康状态，Scope 为 INDETERMINATE 时其下 RESERVED/COMMITTED 记录仍按原状态计入容量，容量不自动归还且 fail-closed 禁止新 reserve。
 2. **分组维度**：按 `(scope_id, operation_id)` 计数；不按纯 `scope_id` 设置记录条数硬上限。
 3. **PENDING Intent 不计入**：`allocation_intents` 是独立意图记录（DESIGN_HOLD），不是 AllocationRecord，不参与活动计数与守恒。
 4. **MANUAL_REVIEW 不计入**：它是 `reconciliation_tasks` 的任务状态，不是 AllocationRecord 状态；但其对应的 Allocation 若仍为 RESERVED/COMMITTED 则按活动状态计入容量。
@@ -343,6 +348,20 @@ BEGIN IMMEDIATE
 - 绑定 tuple（类比 `coordinator.py:415`）：`(gateway_id, scope_id, operation_id, amount, resource_snapshot_digest, request_digest)`；重复请求须完全一致，否则 `OPERATION_BINDING_CONFLICT`。
 - 幂等键：REST 层可复用 `Idempotency-Key`（`web/server.py:219-223`），但**权威幂等以 `(scope_id, operation_id)` 为准**，Header 只作传输层别名。
 
+### 4.5 Scope 健康状态与状态转换（R5 冻结，DESIGN / NOT IMPLEMENTED）
+
+R4 把 `INDETERMINATE` 同时用于 AllocationRecord 与 Scope，归属冲突。R5 冻结：**`INDETERMINATE` 只属于 Allocation Scope 健康状态**，AllocationRecord 生命周期状态（§2.1）不含该值。
+
+| Scope 健康状态 | 语义 | 对 Allocation 生命周期状态的影响 | 新 reserve |
+|---|---|---|---|
+| `HEALTHY` | 容量账与对账健康，正常准入 | 无 | 允许（受容量 CAS 约束） |
+| `INDETERMINATE` | 容量账/对账不可确定（I1/I2 破坏、外部幂等不可用、三态长期不一致、权威证据缺失等） | **不改变**其下任何 RESERVED/COMMITTED 记录的状态与容量占用 | **禁止**（fail-closed，§9.8） |
+
+- 候选字段：`allocation_scopes.health_state TEXT NOT NULL CHECK(health_state IN ('HEALTHY','INDETERMINATE')) DEFAULT 'HEALTHY'`（§7.1）；AllocationRecord 的 `state` CHECK **不含** `INDETERMINATE`。
+- 转换：`HEALTHY → INDETERMINATE` 由不变量破坏/对账不确定触发（同一 `BEGIN IMMEDIATE` 事务）；`INDETERMINATE → HEALTHY` 仅在取得符合 §2.5/§2.8 的权威证据、且三态一致后由控制面显式执行，禁止自动恢复。
+- Scope 为 INDETERMINATE 时：已有 RESERVED/COMMITTED 继续占用容量；禁止依赖不确定证据的 release/reclaim；只有权威资源释放证据（§2.8 B 类）才允许推进 AllocationRecord 到终态；`RECLAIMED` 写路径仍 NOT IMPLEMENTABLE。
+- 未知/冲突一律 fail-closed；不得通过把 AllocationRecord 改写为 INDETERMINATE 来表达 Scope 不确定。
+
 ---
 
 ## 5. 幂等语义（FROZEN）
@@ -357,7 +376,7 @@ BEGIN IMMEDIATE
 - 幂等返回的是**同一份持久化记录**（含 `status` 与 `version`），不是重新计算（参照 `coordinator.py:427-430` 返回原 receipt）。
 - 终态幂等：`RELEASED`/`RECLAIMED` 上重复 commit/release 幂等返回，不改状态（终态不可变）。
 - 冲突分类沿用 `errors.py`：`OperationBindingConflict` = 409（44-46）；`CoordinatorIndeterminate` = 503（49-51）。
-- **三类幂等不可混用（R2）**：上表仅覆盖 Budget Consume 幂等（已实现）与 Allocation 操作幂等（待实现，§4.4/§5）；**外部资源执行幂等当前未实现**，`ExecutionStore.execute_once`（`execution_store.py:17-23,140-158`）仅限确定性本地函数、禁用于网络/API 工具，不得作为外部资源幂等依据（§6.1）。资源所有者不支持持久化 `operation_id` 时，重试外部 dispatch 不被允许，转 `INDETERMINATE`。
+- **三类幂等不可混用（R2）**：上表仅覆盖 Budget Consume 幂等（已实现）与 Allocation 操作幂等（待实现，§4.4/§5）；**外部资源执行幂等当前未实现**，`ExecutionStore.execute_once`（`execution_store.py:17-23,140-158`）仅限确定性本地函数、禁用于网络/API 工具，不得作为外部资源幂等依据（§6.1）。资源所有者不支持持久化 `operation_id` 时，重试外部 dispatch 不被允许，所属 Scope 健康状态转 `INDETERMINATE`（AllocationRecord 保持 RESERVED）。
 
 ---
 
@@ -384,7 +403,7 @@ BEGIN IMMEDIATE
 **问题界定**：任务包冻结的链路为 `consume()` → `reserve()` → `dispatch`。`consume()` 在 Coordinator SQLite 单事务内提交（`coordinator.py:409-500`），`reserve()` 是**另一独立事务**（§4.2），两者不在同一事务；`agent_runtime.py:82-98` 显示现有链路为 `prepare_tool_call` → `consume_for_grant`（commit）→ `executor.execute`，中间**尚无 reserve**。因此存在部分成功窗口。**本阶段不要求跨库分布式事务，也不声称跨事务原子性**；以下给出逐崩溃点的可执行恢复/对账策略。
 
 **现有幂等基础（源码事实，非设计假设）**：
-- Coordinator 侧：`consume()` 对同 `operation_id` + 相同绑定幂等返回既有 signed receipt；若 operations 存在但 receipt 缺失 → 标记 `INDETERMINATE` 并抛 `CoordinatorIndeterminate`（`coordinator.py:414-430,502-510`）。
+- Coordinator 侧：`consume()` 对同 `operation_id` + 相同绑定幂等返回既有 signed receipt；若 operations 存在但 receipt 缺失 → 所属 Scope 健康状态标记 `INDETERMINATE` 并抛 `CoordinatorIndeterminate`（`coordinator.py:414-430,502-510`）。
 - Adapter 侧：`consume_for_grant` 命中本地缓存 receipt 时不重发 consume，仅校验绑定一致性（`adapter.py:293-315,326-329`）；`coordinator_receipt_for_operation` 返回签名验证后的缓存 receipt（`adapter.py:326-329`）。
 - 客户端侧：`CoordinatorUnavailable` = transport failure with unknown outcome，调用方必须以同 `operation_id` 重试（`client.py:34-35,70-84`）。
 - **三类幂等必须严格区分（R2）**：
@@ -399,7 +418,7 @@ BEGIN IMMEDIATE
 - `ExecutionStore.execute_once`（`execution_store.py:140-158`）及其类注释（`execution_store.py:17-23`）**明确限定**：callback 必须是"deterministic local function without external side effects"，且明令 "Do not use this transaction pattern for network/API tools"。它把本地 callback 与结果记录在**同一 SQLite 事务**内，只对确定性本地函数安全。
 - **禁止**把 `execute_once` 描述为外部资源执行幂等的实现依据或先例。外部工具/网络/API 有真实副作用，无法回滚，"事务内执行 + 事务内落账"对它们不成立。
 - **未来资源所有者协议至少需支持**（DESIGN，未来接口要求，当前均不存在）：① 接收稳定 `operation_id`；② 同 `operation_id` + 相同绑定返回原操作结果；③ 同 `operation_id` + 不同绑定拒绝请求；④ 资源状态变更与幂等记录之间提供**原子性**；⑤ 支持查询操作最终状态；⑥ 支持旧 epoch fencing（§2.7）。
-- **若资源所有者不支持上述能力**：不得声称重试不会重复分配；不得直接重新 dispatch；不得自动释放 RESERVED；记录必须进入 `INDETERMINATE`，等待权威对账（§2.5、§6.1 C3）。
+- **若资源所有者不支持上述能力**：不得声称重试不会重复分配；不得直接重新 dispatch；不得自动释放 RESERVED；所属 Scope 健康状态必须转 `INDETERMINATE`，AllocationRecord 保持 RESERVED 并等待权威对账（§2.5、§4.5、§6.1 C3）。
 
 **逐崩溃点恢复矩阵**：
 
@@ -407,14 +426,14 @@ BEGIN IMMEDIATE
 |---|---|---|---|---|---|
 | C1. Consume COMMIT 后、Reserve 前崩溃 | Budget 已消费；Allocation 无记录 | 否（Coordinator+Adapter 幂等） | 否（未 reserve） | 否（未 dispatch） | 由恢复发现机制（§6.2）检出：同 `operation_id` 幂等 consume 返回既有 receipt，补建 Reservation（同绑定、同 amount）。此窗口是 Admission-based 固有部分成功，允许存在但须有持久化恢复标记（§6.2）。 |
 | C2. Reserve COMMIT 后、Dispatch 前崩溃 | Budget 已消费；Allocation=RESERVED | 否 | 否（reserve 幂等） | 否（未 dispatch） | 重试同 `operation_id`：reserve 幂等返回既有 RESERVED（§4.2 步骤 2）；从 RESERVED 继续 dispatch，**不重新 reserve**。 |
-| C3. Dispatch 后结果未知（timeout/5xx/transport） | Budget 已消费；Allocation=RESERVED | 否 | 否 | **未知——不得假设幂等** | 按 unknown outcome：保留 RESERVED，禁止 release/reclaim，禁止盲目重新 dispatch（外部执行幂等未实现）；用 `get allocation` + 资源所有者状态查询（当前不可用，故转 `INDETERMINATE`）等待权威结果。不得因 timeout 判定失败或资源释放。 |
-| C4. 相同 operation_id 重试 | 视首尝试进度 | 否（consume 幂等） | 否（reserve 幂等） | **仅当资源所有者持久化 operation_id 才安全** | 单一权威键 `(scope_id, operation_id)` + `version` CAS；consume 用既有 receipt；reserve/commit/release 幂等返回；**外部 dispatch 由资源所有者幂等保证，不由本地 `execute_once` 保证**；绑定不一致 → 409。资源所有者不支持幂等时禁止重试外部执行，转 `INDETERMINATE`。 |
+| C3. Dispatch 后结果未知（timeout/5xx/transport） | Budget 已消费；Allocation=RESERVED | 否 | 否 | **未知——不得假设幂等** | 按 unknown outcome：保留 RESERVED，禁止 release/reclaim，禁止盲目重新 dispatch（外部执行幂等未实现）；用 `get allocation` + 资源所有者状态查询（当前不可用，故所属 Scope 健康状态转 `INDETERMINATE`）等待权威结果。不得因 timeout 判定失败或资源释放。 |
+| C4. 相同 operation_id 重试 | 视首尝试进度 | 否（consume 幂等） | 否（reserve 幂等） | **仅当资源所有者持久化 operation_id 才安全** | 单一权威键 `(scope_id, operation_id)` + `version` CAS；consume 用既有 receipt；reserve/commit/release 幂等返回；**外部 dispatch 由资源所有者幂等保证，不由本地 `execute_once` 保证**；绑定不一致 → 409。资源所有者不支持幂等时禁止重试外部执行，所属 Scope 健康状态转 `INDETERMINATE`。 |
 | C5. 容量不足但 Budget 已消费 | Budget 已消费；Allocation 无记录（reserve 被 409 拒绝） | 否 | 否 | 否 | reserve 前置**只读**容量预检；若并发下仍失败，写 `reconciliation_pending` 持久化标记（§6.2），保留 receipt 供对账；不得重复扣费或占用未获容量。 |
-| C6. 重复请求 | 不变 | 否 | 否 | **外部执行不自动去重** | 全链路：consume（Coordinator+Adapter）、reserve/commit/release（§5）幂等；外部执行幂等仅当资源所有者支持（否则转 `INDETERMINATE`）；只有不同参数才 409。 |
+| C6. 重复请求 | 不变 | 否 | 否 | **外部执行不自动去重** | 全链路：consume（Coordinator+Adapter）、reserve/commit/release（§5）幂等；外部执行幂等仅当资源所有者支持（否则所属 Scope 健康状态转 `INDETERMINATE`）；只有不同参数才 409。 |
 
 **对账策略（可执行，不依赖跨库原子）**：
 - 以 `operation_id` 为对账主键，周期性比对三类状态：Coordinator receipt（预算已消费）、AllocationRecord（RESERVED/COMMITTED/终态）、ExecutionStore/Journal RESULT（执行结果）。
-- 三态不一致时**不自动修改容量**，标记 `INDETERMINATE` / `reconciliation_pending`（§6.2），走受控流程；与 `coordinator.py:423-426,574-579` 的 health fail-closed 风格一致。
+- 三态不一致时**不自动修改容量**，标记 Scope 健康状态 `INDETERMINATE`（§4.5）/ `reconciliation_pending`（§6.2），走受控流程；AllocationRecord 状态不变。与 `coordinator.py:423-426,574-579` 的 health fail-closed 风格一致。
 - C1/C5 的补建 Reservation 必须是同 `operation_id`、同绑定、同 amount 的幂等操作；若原 reserve 因容量不足从未成功，补建仍受容量约束，不得绕过。
 - 不得用"预算已消费"推断"资源已分配"，也不得用"资源已释放"推断"预算应退款"——两账独立（§1.3、§9.6）。
 - 所有 unknown outcome 一律 fail-closed：保留容量、不自动释放、不自动 reclaim、不盲目重试外部执行（§2.5、§8.2）。
@@ -466,6 +485,7 @@ BEGIN IMMEDIATE
 - **Intent 与 Consume 不跨事务原子**：在候选结构下 [1] 与 [2] 是两个事务，中间崩溃留下"无 receipt 的 Intent"，由上表处理；**不得声称原子**。若 H1 最终选择"与 consume 同事务"，本节崩溃点须整体重定义。
 - **客户端重试不是系统级恢复保证**：调用方重试只是幂等安全网（§6.1），系统级发现必须靠 Intent 扫描（本节 `DESIGN_HOLD` 设计），不得因客户端会重试就声称系统具备自动恢复能力。
 - **schema 字段是候选模型**：`allocation_intents` 的列（§7.1）是候选模型，不是现有 `DATA_MODEL.md` 或 Coordinator schema 的字段；不得在示例或接口中暗示已有生产实现。
+- **R5 关键补充——Intent 时机决定扫描可见性**：上述 `[1]→[2]` 顺序是否成立直接影响 §6.2.6 增量游标能否发现 C1 遗留。若 Intent 在 consume 前/同事务提交（情况 A），扫描到该 operation 时 Intent 已可见；若允许 consume 后延迟提交（情况 B），operation 可能在 Intent 出现前被扫描、按§6.2.4 底线 1 跳过并推进游标，之后增量扫描不再重访该行。因此 **H1 未决时不得无条件声称单游标防漏扫**；三种情况的适用条件与补偿发现要求见 §6.2.7。
 
 #### 6.2.4 冻结安全底线与唯一待决项清单（DESIGN_HOLD）
 
@@ -473,17 +493,18 @@ BEGIN IMMEDIATE
 1. **无权威 Intent 不得推断**：没有权威、经认证的 Allocation Intent，不得推断某个普通 Budget Consume 应产生 Allocation；无 Intent 一律视为普通预算消费（对应 6.2.1.5）。
 2. **Intent 绑定字段**：Intent 必须绑定 `operation_id`、`scope_id`、`amount`、`resource_root_id` 与规范化 `request_digest`，缺一即 fail-closed。
 3. **Receipt 不能单独证明**：现有签名 Budget Receipt（`receipts.py:47-58`）不含 `scope_id`/`amount`/`resource_root_id`，不能单独证明 Allocation 字段；`operations` 表亦无 `scope_id`（`coordinator.py:144-156`）。
-4. **关联不完整即 fail-closed**：Intent、Receipt、Allocation 之间关联不完整或冲突时，拒绝补建/释放，标记 fail-closed；不一致以 `OPERATION_BINDING_CONFLICT`（409）或 `INDETERMINATE` 处理。
+4. **关联不完整即 fail-closed**：Intent、Receipt、Allocation 之间关联不完整或冲突时，拒绝补建/释放，标记 fail-closed；不一致以 `OPERATION_BINDING_CONFLICT`（409）拒绝，或将所属 Scope 健康状态置 `INDETERMINATE`（§4.5）并 fail-closed。
 5. **重试不等于自动恢复**：不得因为客户端重试就声称系统具备自动恢复能力；系统级发现依赖持久化 Intent 扫描。
 6. **不声称跨库原子**：不得声称跨独立 SQLite 数据库事务（Coordinator ↔ Allocation ↔ ExecutionStore/Journal）原子性（`execution_store.py:61-63`）。
 7. **C1 真遗留判据**：`Intent 存在 ∧ receipt 存在 ∧ 对应 (scope_id, operation_id) 的 AllocationRecord 不存在`；三者缺一即非 C1。
 8. **关键字段权威来源**：`scope_id`/`amount`/`resource_root_id`/`request_digest` 只来自经认证的 Intent；`operation_id` 与 receipt 的绑定一致性用 `request_digest`/`execution_grant_digest`/`global_lease_grant_digest`（`receipts.py:47-58`、`coordinator.py:415-418`）交叉校验。
+9. **扫描完整性依赖 Intent 时机（R5）**：增量游标防漏扫仅在 Intent 前置/同事务（情况 A）下成立；延迟 Intent（情况 B）必须有独立历史 Operation 回扫/补偿发现（§6.2.7）；H1 未决（情况 C）时当前扫描方案为**有条件成立**，未证明发现完整性的路径一律 fail-closed 或 DESIGN_HOLD；不得把缺失 Intent 的普通 Consume 自动推断为 Allocation。
 
 **唯一待决项清单（H1–H8，全文引用；§6.2/§12/§13 编号一致）**：
 
 | 编号 | 待决项 | 状态 |
 |---|---|---|
-| **H1** | Intent 精确**写入时机与事务边界**：consume 前独立事务 / 与 consume 同事务 / 其他候选——前者留 [1]↔[2] 窗口，后者需改 D9 consume 事务，取舍未定 | DESIGN_HOLD |
+| **H1** | Intent 精确**写入时机与事务边界**：情况 A（consume 前独立事务或与 consume 同事务）/ 情况 B（consume 后延迟提交）/ 情况 C（未决定）——前者留 [1]↔[2] 窗口，后者需改 D9 consume 事务，且**直接决定 §6.2.6 增量游标是否漏扫**（§6.2.7）；取舍未定 | DESIGN_HOLD |
 | **H2** | Intent **身份认证与权威性**：是否复用 Gateway envelope 签名（`auth.py:11-59`）、签名主体、字段 digest 口径、是否进 `DATA_MODEL.md` | DESIGN_HOLD |
 | **H3** | Intent 与 **Receipt 的稳定关联**：交叉校验字段口径、关联持久化位置、冲突分类，未定 | DESIGN_HOLD |
 | **H4** | **悬空 Intent 与过期处理**：无 receipt 的 Intent、TTL、清理策略与 `MANUAL_REVIEW` 触发，未定 | DESIGN_HOLD |
@@ -581,9 +602,9 @@ UPDATE reconciliation_tasks
 
 **当前状态**：`reconciliation_tasks` 为 **DESIGN / NOT IMPLEMENTED**；生产代码无此表、无 claim/CAS 实现。B2-3.1-B 不得实现为"已具备"能力；退避上限/人工条件见 H6，多 worker 语义见 H5，Intent 认证见 H2。
 
-#### 6.2.6 独立持久化扫描游标与防漏扫（R4 新增，DESIGN / NOT IMPLEMENTED）
+#### 6.2.6 独立持久化扫描游标与防漏扫（R4 新增，R5 补充完整性条件，DESIGN / NOT IMPLEMENTED）
 
-R3 把 `cursor_seq` 放在每条 `reconciliation_tasks` 行上，无法表达"权威扫描进度"，且可能导致多任务各持一个游标而互相覆盖。R4 新增**独立**扫描状态实体，与任务表职责分离。
+R3 把 `cursor_seq` 放在每条 `reconciliation_tasks` 行上，无法表达"权威扫描进度"，且可能导致多任务各持一个游标而互相覆盖。R4 新增**独立**扫描状态实体，与任务表职责分离。**R5 重要限定**：本节的"防漏扫"仅在 §6.2.7 情况 A（Intent 前置/同事务）下无条件成立；延迟提交（情况 B）或 H1 未决（情况 C）时必须叠加历史 Operation 回扫/补偿发现，单靠本游标不能声称无漏项窗口。
 
 ##### 6.2.6.1 独立实体 `reconciliation_scan_state`（候选 schema，见 §7.1）
 
@@ -600,25 +621,64 @@ R3 把 `cursor_seq` 放在每条 `reconciliation_tasks` 行上，无法表达"�
 ##### 6.2.6.2 游标推进规则（十问，冻结语义）
 
 1. **扫描页如何读取**：`SELECT ... FROM operations WHERE global_sequence > :cursor ORDER BY global_sequence LIMIT :page_size`，在 `BEGIN IMMEDIATE`（或只读一致性快照）事务内按稳定单调序列读取。
-2. **哪些记录需创建 task**：按 §6.2.4 C1 真遗留判据（`Intent 存在 ∧ receipt 存在 ∧ 无 Allocation`）或 C5 容量标记筛出；无 Intent 的普通 consume 跳过（§6.2.4）。
+2. **哪些记录需创建 task**：按 §6.2.4 C1 真遗留判据（`Intent 存在 ∧ receipt 存在 ∧ 无 Allocation`）或 C5 容量标记筛出；无 Intent 的普通 consume 跳过（§6.2.4）。**该判据仅在 §6.2.7 情况 A 下可直接判定**；情况 B/C 下「扫描时无 Intent」不等于「永远无 Intent」，须由补偿发现重新检查（§6.2.7）。
 3. **task 创建与游标推进如何关联**：在**同一 `BEGIN IMMEDIATE` 事务**内先按 `UNIQUE(kind,operation_id,scope_id)` 幂等创建 task（`ON CONFLICT DO NOTHING`），再推进 `cursor_seq`（带 `version` CAS）；整页成功才 commit。
 4. **页面中部分记录处理失败是否推进**：**不推进**游标（整页回滚），下一轮重扫；因 task 幂等唯一约束，重扫不会重复创建逻辑任务。
 5. **task 创建后、游标推进前崩溃**：二者在同一事务 → 全部 rollback，任务未创建、游标未推进；下一轮从旧游标重扫，无窗口。
 6. **游标推进后、task 创建前崩溃**：不存在此窗口——契约规定顺序为"先建 task、后推进 cursor"且同事务；若实现采用相反顺序即违反本契约。
-7. **新 operation 插入如何避免漏扫**：新 operation 的 `global_sequence` 单调更大，游标只前进到已处理页的最大 sequence，新记录必在后续页被扫到，不被跳过。
+7. **新 operation 插入如何避免漏扫**：新 operation 的 `global_sequence` 单调更大，游标只前进到已处理页的最大 sequence，**新增 operation 行本身**必在后续页被扫到；但这**不保证其 Intent 在扫描时已可见**（§6.2.7 情况 B）——无 Intent 被跳过的行不会由增量扫描重访，须靠历史 Operation 回扫/补偿发现（§6.2.7）。
 8. **多扫描器并发如何用 version CAS**：游标推进带 `version` 条件，`changed != 1` → 本轮放弃、下轮重试；可选 `scan_owner`/`scan_expiry` 租约保证同一时刻只有一个扫描器推进（H5，DESIGN_HOLD）。
 9. **系统重启后如何恢复扫描**：从 `reconciliation_scan_state.cursor_seq` 续扫；扫描状态与任务表各自独立持久化、各自恢复。
-10. **历史未完成任务如何周期性重扫**：独立于 sequence 游标，按 `state IN ('PENDING','RETRYING') AND next_attempt_at <= now` 查询任务表重扫；不依赖游标位置。
+10. **历史未完成任务如何周期性重扫**：独立于 sequence 游标，按 `state IN ('PENDING','RETRYING') AND next_attempt_at <= now` 查询 `reconciliation_tasks` 重扫；不依赖游标位置。**这是已发现任务的重试，不是历史 Operation 回扫**——它无法发现「曾因无 Intent 被跳过、后来 Intent 才提交」的 operation；该类补偿发现见 §6.2.7。
 
 **序列单调性的设计限制（不得直接假定）**：`operations.global_sequence` 由 `next_global_sequence` 分配（`coordinator.py:113,457,482`），在**单一 Coordinator store、正常写入路径**下 UNIQUE 且单调；源码无更新/回退该列的代码路径，可视为稳定、单调、不可变。但**跨 store 回滚、数据库快照恢复、外部导入**场景下的单调性无源码证明 → 标记 DESIGN_HOLD（并入 H5），不得直接假定成立。
 
-##### 6.2.6.3 防漏扫三职责（冻结）
+##### 6.2.6.3 三个独立职责（R5 冻结，不得混同）
 
-- **扫描游标**：负责发现新记录（推进到当前边界），仅此一项职责。
-- **`reconciliation_tasks`**：负责追踪已发现任务的重试、claim/fencing 与证据。
-- **周期性历史重扫**：负责发现此前遗漏或状态变化的记录（按任务状态查询，不看游标）。
-- `done=true` **仅表示本轮扫描到达当前最大 `global_sequence` 边界**，不表示永远没有新任务，也不表示所有任务已 `RESOLVED`；历史未完成任务仍在任务表中待重扫。
+1. **增量扫描游标**：仅负责发现进入扫描可见范围的新 Operation 行（`global_sequence > cursor_seq`），推进到当前边界；**不负责发现延迟提交的 Intent**。
+2. **历史 Operation 回扫 / 补偿发现**：负责发现游标已越过、但之后才出现 Intent 的记录（§6.2.7 情况 B/C）；按时间窗口/状态重扫历史 Operation，或由 Intent 写入事件/索引驱动，独立于增量游标。
+3. **`reconciliation_tasks`**：负责追踪**已发现**任务的重试、claim/fencing 与证据（§6.2.5）；按 `state IN ('PENDING','RETRYING')` 的任务表重扫属于本职责。
 
+**禁止混同**：`reconciliation_tasks` 的任务表重扫 ≠ 历史 Operation 回扫；它无法发现从未建过 task 的延迟 Intent 记录。`done=true` **仅表示本轮扫描到达当前最大 `global_sequence` 边界**，不表示永远没有新任务/延迟 Intent，也不表示所有任务已 `RESOLVED`。
+
+
+#### 6.2.7 Intent 时机与扫描完整性（R5 新增，DESIGN_HOLD）
+
+H1 未冻结，§6.2.6 的增量游标方案不能无条件宣称防漏扫。本节冻结"不同 Intent 时机下扫描器适用条件"的契约边界，**不选择 H1 的具体方案**，全部 DESIGN_HOLD。
+
+##### 6.2.7.1 三种候选情况
+
+| 情况 | Intent 时机 | 增量扫描适用性 | 前提与限制 |
+|---|---|---|---|
+| **A. Intent 前置/同事务** | Intent 在 consume 前已提交，或与 consume 在同一原子事务内提交 | Operation 被扫描时 Intent 已可见；§6.2.6 增量扫描可依 Intent+Receipt+无 Allocation 判定建 task；C1 真遗留判据（§6.2.4 底线 7）成立 | 须明确同一数据库、事务隔离与持久化前提；若跨库则不声称原子（§6.2.4 底线 6）；不得把不同 store 的可见性当作已证明 |
+| **B. Intent 延迟提交** | consume 先提交，Intent 之后才提交 | Operation 可能在 Intent 出现前被扫描并按 §6.2.4 底线 1 跳过、游标已越过；**单靠 `global_sequence > cursor_seq` 无法发现延迟出现的 Intent** | 必须有独立补偿发现机制（§6.2.7.2）；不得把普通 task 重试查询或 task 表重扫当作历史 Operation 回扫 |
+| **C. 时机未决定（当前）** | H1 = DESIGN_HOLD | 当前扫描方案为**有条件成立**，不得声称全局单游标已无条件解决防漏扫 | 任何不能证明发现完整性的路径必须 fail-closed 或标 DESIGN_HOLD；不得将缺失 Intent 的普通 Consume 自动推断为 Allocation |
+
+##### 6.2.7.2 补偿发现机制（候选，DESIGN_HOLD，不选定）
+
+- 候选 1：按时间窗口/状态周期性重扫历史 Operation（例如扫描 `committed_at` 落在窗口内且"有 receipt、无 Intent、无 Allocation"的行）；窗口与时钟源并入 H7（DESIGN_HOLD）。
+- 候选 2：Intent 写入事件/索引驱动——Intent 提交时插入一条补偿发现项，由 §6.2.5 任务机制处理；事件与索引的持久化位置未定（H2/H3）。
+- 候选 3：定期执行 reconciliation backfill，可证明覆盖延迟 Intent 窗口（覆盖边界依赖 H7）。
+- 三者均为候选，**不得在 H1/H7 冻结前声称任一已选定或已实现**；补偿发现本身也须满足 task 唯一约束与 fencing（§6.2.7.3/§6.2.7.4）。
+
+##### 6.2.7.3 崩溃与并发语义（冻结契约，适用于任何被采纳的补偿机制）
+
+| 场景 | 结果 / 唯一成功者 |
+|---|---|
+| Operation 已提交、Intent 未提交，扫描器先推进 cursor | 增量扫描按 §6.2.4 底线 1 跳过该普通 consume（不建 task、不补建）；游标推进合法，但该行的发现责任转交历史 Operation 回扫（§6.2.7.2）；不得据此声称该 operation 已被永久判定 |
+| Intent 提交后，补偿扫描发现旧 Operation | 补偿发现按 C1 真遗留判据（Intent ∧ receipt ∧ 无 Allocation）建 task；若同 operation 已有 task，唯一约束命中不重复创建 |
+| 补偿扫描创建 task 后崩溃 | task 已持久化；恢复后重扫命中 `UNIQUE(kind,operation_id,scope_id)` → 不重复建逻辑 task；未推进的扫描/补偿进度按 §6.2.7.4 回滚或重做 |
+| task 创建成功但补偿扫描进度未提交 | 进度与 task 创建优先置于同一数据库事务（§6.2.7.4）；若进度独立提交，恢复后重复扫描须幂等，唯一约束保证不产生第二条逻辑 task；不得把"进度未提交"当作"task 未创建" |
+| 两个补偿扫描器并发处理同一 Operation | `version` CAS + 可选 `scan_owner`/`scan_expiry` 租约（H5）保证单一成功者；CAS 失败者放弃本轮，下轮重试；task 唯一约束杜绝重复逻辑任务 |
+| 同一 Operation 被增量扫描与历史补偿扫描同时发现 | 两路都按 `UNIQUE(kind,operation_id,scope_id)` 幂等建 task，只有一条逻辑 task；各自扫描进度独立按 CAS 推进，不得互相覆盖或回退 |
+| Intent 与 Receipt 关联不完整或冲突 | **fail-closed**：不建 task、不补建 Allocation；按 §6.2.4 底线 4 以 `OPERATION_BINDING_CONFLICT`（409）拒绝或置 Scope 健康状态 `INDETERMINATE`（§4.5）；不得"先建后补" |
+
+##### 6.2.7.4 任务唯一约束与扫描进度的事务关系（冻结）
+
+- 任务唯一约束沿用 `UNIQUE(kind, operation_id, scope_id)`（§6.2.5/§7.1）：允许重复扫描，但不允许重复创建逻辑任务；增量扫描与补偿发现共用该约束。
+- task 创建与对应扫描/补偿进度优先置于**同一数据库事务**：先建 task（`ON CONFLICT DO NOTHING`）后推进进度，整事务成功才提交；跨库时不得声称跨 store 原子性（§6.2.4 底线 6、`execution_store.py:61-63`）。
+- 若增量扫描库与补偿进度库不同：只能保证"每库内原子"，依赖 task 唯一约束 + 幂等重扫收敛；不得声称两库间原子，也不能证明跨库无漏项窗口，须标 DESIGN_HOLD（并入 H5/H7）。
+- 本节全部机制为 DESIGN / NOT IMPLEMENTED；生产代码无补偿发现、无 `reconciliation_scan_state`、无 `reconciliation_tasks`（§6.2.5.5/§6.2.6.1），不得把本节语义当作现有能力。
 
 ## 7. SQLite 事务设计（`DESIGN`，仅候选）
 
@@ -630,6 +690,7 @@ allocation_scopes(
   total INTEGER NOT NULL CHECK(total > 0),
   reserved INTEGER NOT NULL DEFAULT 0 CHECK(reserved >= 0),
   committed INTEGER NOT NULL DEFAULT 0 CHECK(committed >= 0),
+  health_state TEXT NOT NULL DEFAULT 'HEALTHY' CHECK(health_state IN ('HEALTHY','INDETERMINATE')),  -- §4.5 R5：Scope 健康状态，与 AllocationRecord.state 分离
   CHECK(reserved + committed <= total)
 )
 allocations(
@@ -648,7 +709,7 @@ allocations(
   resource_root_id TEXT NOT NULL,                -- DATA_MODEL 必填；绑定 ResourceEdgeRoot.id
   cas_history_id TEXT,                           -- DATA_MODEL 可选；CAS log 引用
   allocation_epoch TEXT,                         -- §2.7 DESIGN_ONLY；资源所有者 epoch 绑定缓存；当前恒 NULL 且 fail-closed，不参与守恒
-  state TEXT NOT NULL CHECK(state IN ('PENDING','RESERVED','COMMITTED','RELEASED','RECLAIMED')),
+  state TEXT NOT NULL CHECK(state IN ('PENDING','RESERVED','COMMITTED','RELEASED','RECLAIMED')),  -- R5：不含 INDETERMINATE（那是 Scope 健康状态，§4.5）
   request_digest TEXT NOT NULL,
   resource_snapshot_digest TEXT,
   created_at INTEGER NOT NULL,
@@ -702,7 +763,8 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 - CAS 由 `version` + `state` 条件实现（`UPDATE ... WHERE allocation_id=? AND version=? AND state=?`），`changed != 1` → 冲突/不确定。
 - `allocation_epoch` 列为**可空缓存绑定**（§2.7 DESIGN_ONLY / NOT IMPLEMENTED）：当前恒 NULL，任何 reclaim/epoch 关闭路径在 NULL 时必须 fail-closed 拒绝；不得由 Coordinator 本地生成该值。
 - `reconciliation_tasks` 生命周期见 §6.2.5：`UNIQUE(kind,operation_id,scope_id)` 保证任务唯一；claim 用 `version` CAS + `claim_token`/`claim_expiry` 租约，过期 `CLAIMED` 经路径 B 接管、旧 worker CAS 失败返回 lost-claim 且不得覆盖；`done=true` 非永久完成，历史未完成任务按 state 重扫。创建/领取/推进各自独立事务（非 consume 事务），补建 Reservation 与任务推进在同一 reserve 事务内。
-- `reconciliation_scan_state` 见 §6.2.6：独立持久化扫描游标（`scan_id='GLOBAL'` 全局单游标），`cursor_seq` 从任务行移出；页内失败不推进、先建 task 后推进 cursor 同事务；多扫描器用 `version` CAS（扫描租约见 H5）。
+- `reconciliation_scan_state` 见 §6.2.6：独立持久化扫描游标（`scan_id='GLOBAL'` 全局单游标），`cursor_seq` 从任务行移出；页内失败不推进、先建 task 后推进 cursor 同事务；多扫描器用 `version` CAS（扫描租约见 H5）。**R5 限定（§6.2.7）**：本游标仅负责增量发现；延迟 Intent 的历史 Operation 回扫/补偿发现为独立职责（候选机制 DESIGN_HOLD，不选定、不声称已实现）；`done=true` 非永久完成，防漏扫在 H1 未决时为有条件成立。
+- `allocation_scopes.health_state` 为 R5 候选字段（§4.5）：`HEALTHY`/`INDETERMINATE` 是 **Scope 健康状态**，与 `allocations.state` 生命周期态严格分离；`INDETERMINATE` 不得加入 `allocations.state` 枚举，不改 RESERVED/COMMITTED 容量占用，且 fail-closed 禁止新 reserve。
 - `allocation_intents` 为 **CANDIDATE 事务结构 / DESIGN_HOLD / NOT IMPLEMENTED**（§6.2.3/§6.2.4，H1–H4）：`scope_id`/`amount`/`resource_root_id` 当前不在任何预算签名数据中（`receipts.py:47-58`、`coordinator.py:144-156`），只能由 Allocation 层显式持久化；**写入时机（是否 consume 前）为候选、未冻结**；无 Intent 的 consume 一律视为普通预算消费，不得补建 Allocation。
 
 ### 7.2 事务边界（与 §4.2 一致）
@@ -711,10 +773,12 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 - 同步参数：`synchronous=FULL`、`busy_timeout=30000`、`foreign_keys=ON`（复用 `coordinator.py:87-93`）。
 - 不承诺与 Journal / ExecutionStore 跨库原子（`execution_store.py:61-63` 显式声明限制）。
 - Intent / Reconciliation 事务边界（§6.2.3/§6.2.4/§6.2.5，**CANDIDATE / DESIGN_HOLD**）：Intent 的写入时机与事务边界未冻结（H1）——候选结构为 consume 前独立事务（与 consume **不跨事务原子**），也可能与 consume 同事务；任务创建/领取/推进各自独立短事务；补建 Reservation 与任务状态推进在同一 reserve 事务内。**schema 列仅为候选模型，不是现有 DATA_MODEL/Coordinator schema。**
+- **R5 扫描完整性事务边界（§6.2.7）**：task 创建与对应扫描/补偿进度优先置于同一数据库事务（先建 task、后推进进度）；增量扫描库与补偿进度库不同时不得声称跨 store 原子性，只能依赖 task 唯一约束 + 幂等重扫收敛，跨库无漏项窗口不可证明、标 DESIGN_HOLD（H5/H7）。
 
 ### 7.3 不变量校验（候选 `assert_allocation_invariants()`）
 
-- 复用 `assert_invariants()` 的 fail-closed 风格（`coordinator.py:522-582`）：校验每个 scope 的 `Available = Total - Reserved - Committed >= 0`、`state` 与三计数一致（§2.6）、终态记录不再计入容量；破坏则 scope `INDETERMINATE`，拒绝新 reserve。**活动 Allocation 计数口径全文唯一，见 §3.1**：活动状态集合 `RESERVED`/`COMMITTED`（`INDETERMINATE` 视为占用），按 `(scope_id, operation_id)` 分组，PENDING Intent/MANUAL_REVIEW 任务状态不计入，RELEASED/RECLAIMED 不计入，无每 scope 记录条数硬上限，唯一约束 `UNIQUE(scope_id, operation_id)`。另校验：无 RECLAIMED 记录由自动路径产生（§2.5）、无同一 operation 的多条活动记录（I2）。
+- 复用 `assert_invariants()` 的 fail-closed 风格（`coordinator.py:522-582`）：校验每个 scope 的 `Available = Total - Reserved - Committed >= 0`、`state` 与三计数一致（§2.6）、终态记录不再计入容量；不变量破坏则 **Scope 健康状态**置 `INDETERMINATE`（§4.5），拒绝新 reserve，AllocationRecord 状态不变。**活动 Allocation 计数口径全文唯一，见 §3.1**：活动状态集合仅 `RESERVED`/`COMMITTED`（**`INDETERMINATE` 是 Scope 健康状态、不是 AllocationRecord 状态、不计入活动记录数**，§4.5），按 `(scope_id, operation_id)` 分组，PENDING Intent/MANUAL_REVIEW 任务状态不计入，RELEASED/RECLAIMED 不计入，无每 scope 记录条数硬上限，唯一约束 `UNIQUE(scope_id, operation_id)`。另校验：无 RECLAIMED 记录由自动路径产生（§2.5）、无同一 operation 的多条活动记录（I2）、**`allocations.state` 不含 `INDETERMINATE`**。
+- **R5 补充校验（§6.2.7）**：H1 未决时不得把增量游标当作无条件防漏扫；若无法证明发现完整性，须存在历史 Operation 回扫/补偿发现路径或标 DESIGN_HOLD + fail-closed；task 唯一约束 `UNIQUE(kind,operation_id,scope_id)` 保证增量扫描与补偿发现不产生重复逻辑 task；`done=true` 不得解释为永久完成。
 - R3/R4 补充校验：每条 AllocationRecord 须有对应 Intent 绑定（§6.2.4，H1–H4 未决但安全底线冻结）；无重复 task（同 kind/operation_id/scope_id）；无 claim 未过期却被接管的 CLAIMED 任务（§6.2.5.2）；`reconciliation_scan_state` 游标与任务表独立、推进带 version CAS（§6.2.6）；epoch/token 为 NULL 时无 RECLAIMED/撤销写路径（§2.7，fail-closed）。
 
 ---
@@ -758,15 +822,16 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 5. **终态不可变**：`RELEASED`/`RECLAIMED` 不可再转换；`RECLAIMED` 仅可由 §2.5 五条件满足时产生，当前 NOT IMPLEMENTABLE。
 6. **账目分离**：Allocation 容量账与 Budget 消费账互不替代、互不抵销；不改 D9 `+1`（`coordinator.py:458-459`），不合并 E1 加权（`e1_runtime.py:175-178`）。
 7. **认证与证据**：所有写操作经 Gateway envelope 签名（`auth.py`）；控制面操作需额外授权；COMMITTED→RELEASED 与 reclaim 另需权威资源状态证据（§2.5），授权不能替代证据。
-8. **fail-closed**：不变量破坏 → scope `INDETERMINATE`，拒绝新 reserve（类比 `coordinator.py:70-85,574-579`）。
+8. **fail-closed（R5）**：不变量破坏 → **Scope 健康状态** `INDETERMINATE`（§4.5），拒绝新 reserve（类比 `coordinator.py:70-85,574-579`）；AllocationRecord 保持最后可确认状态，容量不自动归还；`INDETERMINATE` 不属于 AllocationRecord 生命周期状态。
 9. **Proof 隔离**：本阶段不接入 Proof Outcome；不把客户端 `VALID` 字段当授权（B2-3.0-R2 §8、B2-3.4 范畴）。
 10. **跨事务边界诚实**：consume 与 reserve 是独立事务，存在部分成功窗口（§6.1）；本契约不声称跨事务原子性，只给出幂等与对账策略。
 11. **查询不等于失效证明（R2）**：资源当前查询、无活动任务、Journal 无 RESULT 均不构成旧 allocation epoch 已失效的证明；回收须 §2.5 E1–E4 且 reconciliation 产生可验证的 fencing 等价关闭效果。
-12. **外部幂等诚实（R2）**：外部资源执行幂等未实现；不得用 `ExecutionStore.execute_once`（`execution_store.py:17-23,140-158`）充当外部幂等依据；资源所有者不支持持久化 `operation_id` 时禁止重试外部 dispatch，转 `INDETERMINATE`。
-13. **恢复可发现与权威关联（R2/R3/R4）**：C1/C5 遗留须经持久化 Intent 证明应创建 Allocation（§6.2.4 安全底线 1–4；写入时机 H1–H4 仍 DESIGN_HOLD），经可分页 `unresolved` 接口发现；**无 Intent 的 Budget Consume 不得误判为遗留 Allocation**；`scope_id`/`amount`/`resource_root_id` 只来自权威 Intent，不从 receipt 推导（receipt 不含这些字段，`receipts.py:47-58`）。
+12. **外部幂等诚实（R2，R5 归属澄清）**：外部资源执行幂等未实现；不得用 `ExecutionStore.execute_once`（`execution_store.py:17-23,140-158`）充当外部幂等依据；资源所有者不支持持久化 `operation_id` 时禁止重试外部 dispatch，所属 Scope 健康状态转 `INDETERMINATE`（§4.5）、AllocationRecord 保持 RESERVED。
+13. **恢复可发现与权威关联（R2/R3/R4/R5）**：C1/C5 遗留须经持久化 Intent 证明应创建 Allocation（§6.2.4 安全底线 1–4 与 9；写入时机 H1–H4 仍 DESIGN_HOLD），经可分页 `unresolved` 接口发现；**无 Intent 的 Budget Consume 不得误判为遗留 Allocation**；`scope_id`/`amount`/`resource_root_id` 只来自权威 Intent，不从 receipt 推导（receipt 不含这些字段，`receipts.py:47-58`）。**扫描完整性为有条件命题（§6.2.7）**：仅情况 A（Intent 前置/同事务）下增量游标可判定；情况 B（延迟提交）须独立历史 Operation 回扫/补偿发现；H1 未决（情况 C）不得声称全局单游标无条件防漏扫，也不得把 task 表重扫当作 Operation 回扫。
 14. **单笔撤销与 scope fencing 分离（R3）**：关闭 scope generation（方案 A）**不是**单笔 Allocation 撤销；单笔撤销用 Allocation token（方案 B，`DESIGN_ONLY / NOT IMPLEMENTED`）；旧 token/旧 generation 不得经恢复或并发竞争重新获得有效权限（§2.7）。
-15. **任务竞争与游标诚实（R3/R4）**：`reconciliation_tasks` 用 `UNIQUE(kind,operation_id,scope_id)` + claim 双路径 SQL（A：PENDING/RETRYING；B：CLAIMED 且 `claim_expiry<now`）+ version CAS + `claim_token` fencing 保证单任务单有效 worker，旧 worker 写结果 CAS 失败返回 lost-claim、不得覆盖（§6.2.5.2/§6.2.5.3）；扫描游标独立持久化于 `reconciliation_scan_state`（§6.2.6），页内失败不推进、先建 task 后推进 cursor 同事务；`done=true` 非永久完成，历史未完成任务按 state 重扫；未知状态一律 fail-closed，不自动 RELEASED/RECLAIMED。
-16. **token 撤销 ≠ 资源释放（R4）**：`Allocation token revoked` 只证明旧授权失效；`COMMITTED → RELEASED`／`RESERVED → RECLAIMED` 须 §2.8 B 类权威释放证据齐备（绑定身份、排除旧持有者重建/续占、可验证新鲜度）。缺证据时保持占用或转 `INDETERMINATE`/`MANUAL_REVIEW`，不得自动归还容量；关闭 scope generation（方案 A）不是单笔撤销（§2.7）。
+15. **任务竞争与游标诚实（R3/R4/R5）**：`reconciliation_tasks` 用 `UNIQUE(kind,operation_id,scope_id)` + claim 双路径 SQL（A：PENDING/RETRYING；B：CLAIMED 且 `claim_expiry<now`）+ version CAS + `claim_token` fencing 保证单任务单有效 worker，旧 worker 写结果 CAS 失败返回 lost-claim、不得覆盖（§6.2.5.2/§6.2.5.3）；扫描游标独立持久化于 `reconciliation_scan_state`（§6.2.6），页内失败不推进、先建 task 后推进 cursor 同事务；`done=true` 非永久完成，历史未完成任务按 state 重扫；**R5 三职责不得混同**：增量游标 / 历史 Operation 回扫（§6.2.7）/ task 重试各自独立；未知状态一律 fail-closed，不自动 RELEASED/RECLAIMED。
+16. **token 撤销 ≠ 资源释放（R4）**：`Allocation token revoked` 只证明旧授权失效；`COMMITTED → RELEASED`／`RESERVED → RECLAIMED` 须 §2.8 B 类权威释放证据齐备（绑定身份、排除旧持有者重建/续占、可验证新鲜度）。缺证据时 AllocationRecord 保持占用（Scope 健康状态可置 `INDETERMINATE`、task 可置 `MANUAL_REVIEW`，§4.5），不得自动归还容量；关闭 scope generation（方案 A）不是单笔撤销（§2.7）。
+17. **INDETERMINATE 归属唯一（R5）**：`INDETERMINATE` 是 Scope 健康状态（§4.5），不是 AllocationRecord 生命周期状态；不进入守恒公式（§3）、不计入活动 Allocation 统计（§3.1）、不加入 `allocations.state` 枚举（§7.1）；Scope 为 INDETERMINATE 时 fail-closed 禁止新 reserve、不自动释放/回收，RESERVED/COMMITTED 仍占用容量；`allocations.state` 保持最后可确认状态。
 
 ---
 
@@ -828,6 +893,16 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 | T31 | 关闭 scope generation 后同 scope 其他 Allocation | 全部失效（方案 A 粗粒度，预期行为）；不得把它当作单笔撤销；单笔撤销用 token（方案 B） | §9.14, §2.7 |
 | T32 | Allocation token 已撤销，但无资源所有者权威释放证据，尝试 COMMITTED→RELEASED / RESERVED→RECLAIMED | 拒绝，保持占用（或 INDETERMINATE/MANUAL_REVIEW）；`token revoked` 不推出 `resource released`（§2.8 A/B） | §9.16, §2.8 |
 | T33 | token 撤销确认绑定身份、资源释放证据绑定 allocation identity + resource_root + operation_id 且新鲜 | 仅当 §2.8 B 类证据齐备才允许释放/回收；证据绑定冲突或过期 → fail-closed | §9.16, §2.8 |
+| T34 | Consume 已提交、Intent 延迟提交，增量扫描先越过 cursor | 增量扫描按 §6.2.4 底线 1 跳过普通 consume；游标推进合法但不代表永久判定；发现责任转历史 Operation 回扫（§6.2.7.3） | §9.13, §6.2.7.1 情况 B |
+| T35 | Intent 延迟提交后，历史补偿扫描仍可发现对应 Operation | 补偿发现按 C1 真遗留判据建 task，不重复创建逻辑 task；候选机制 DESIGN_HOLD，不声称已实现 | §9.13, §6.2.7.2/§6.2.7.3 |
+| T36 | 增量扫描与补偿扫描并发发现同一 Operation | `UNIQUE(kind,operation_id,scope_id)` + version CAS/租约保证仅一条逻辑 task，单一成功者，失败者放弃本轮 | §9.15, §6.2.7.3/§6.2.7.4 |
+| T37 | 补偿扫描中途崩溃，恢复后不会永久漏项 | task 已持久化 + 幂等重扫 + 进度回滚/重做；不得把「进度未提交」当作「task 未创建」；跨库时标 DESIGN_HOLD | §9.15, §6.2.7.3/§6.2.7.4 |
+| T38 | Intent/Receipt 关联不完整或冲突 | fail-closed：不建 task、不补建 Allocation；409 拒绝或 Scope 健康状态 INDETERMINATE（§4.5） | §6.2.4 底线 4, §6.2.7.3 |
+| T39 | Scope 进入 INDETERMINATE 后拒绝新 reserve | fail-closed 拒绝（即使容量账满足），AllocationRecord 状态不变；Scope 健康状态与生命周期态分离（§4.5） | §9.8, §9.17 |
+| T40 | Scope INDETERMINATE 不会自动释放现有 RESERVED | RESERVED 保持占用，容量不自动归还；不因 Scope 健康态变化改写记录状态 | §9.17, §3, §4.5 |
+| T41 | Scope INDETERMINATE 不会自动释放现有 COMMITTED | COMMITTED 保持占用，容量不自动归还；COMMITTED→RELEASED 仍需 §2.8 B 类证据 | §9.17, §2.8, §4.5 |
+| T42 | Scope 恢复前，缺少权威资源证据时不得自动 release/reclaim | 拒绝，保持占用或转 MANUAL_REVIEW（任务态）；INDETERMINATE→HEALTHY 须显式且有权威证据（§4.5） | §9.17, §4.5, §2.5 |
+| T43 | Scope 健康状态与 AllocationRecord 生命周期状态分别校验，不产生非法状态组合 | `allocations.state` 不含 INDETERMINATE；`allocation_scopes.health_state` 独立校验；活动统计不含 INDETERMINATE | §9.17, §7.1, §7.3, §3.1 |
 
 ---
 
@@ -839,10 +914,12 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 - **reclaim 当前 NOT IMPLEMENTABLE**：缺权威资源状态证据与 fencing/独立信任域（§2.5）；授权模型、证据格式、fencing 协议留待 B2-3.3/B2-3.4/B2-3.5，B2-3.1-B 只预留 fail-closed 接口。
 - **`allocation_epoch` 未实现（DESIGN_ONLY）**：无资源所有者 epoch 生成/关闭接口，不得借用 `map_epoch`/`ledger_state_version` 或 budget epoch（§2.7）；`AllocationRecord.allocation_epoch` 当前恒 NULL。
 - **外部资源执行幂等未实现**：`ExecutionStore.execute_once` 仅限确定性本地函数、禁用于网络/API 工具（`execution_store.py:17-23,140-158`）；资源所有者协议（持久化 operation_id、原子状态变更、最终状态查询、旧 epoch fencing）为未来前置能力（§6.1）。
-- **恢复发现接口未实现**：`/v1/allocation/unresolved` 分页查询、`allocation_intents`、`reconciliation_tasks`、§6.2.6 `reconciliation_scan_state`（独立游标）均尚未存在；稳定窗口阈值（H7）、退避上限（H6）、时钟源需在 B2-3.1-B 前冻结；Intent 写入时机/事务边界（H1）、认证（H2）、与 Receipt 关联（H3）、悬空处理（H4）、多 worker 语义（H5）仍 DESIGN_HOLD（§6.2.4）。
+- **恢复发现接口未实现**：`/v1/allocation/unresolved` 分页查询、`allocation_intents`、`reconciliation_tasks`、§6.2.6 `reconciliation_scan_state`（独立游标）、§6.2.7 历史 Operation 回扫/补偿发现均尚未存在；稳定窗口阈值（H7）、退避上限（H6）、时钟源需在 B2-3.1-B 前冻结；Intent 写入时机/事务边界（H1）、认证（H2）、与 Receipt 关联（H3）、悬空处理（H4）、多 worker 语义（H5）仍 DESIGN_HOLD（§6.2.4）。
 - **C1 权威关联 DESIGN_HOLD（R3/R4）**：现有 `operations` 无 `scope_id`（全文件 0 次）、receipt 不含 `scope_id`/`amount`/`resource_root_id`（`receipts.py:47-58`），无法证明哪些 consume 应产生 Allocation；方案 B 的 Intent 为推荐方向但未落地，**唯一待决清单 H1–H8**（写入时机/事务边界 H1、认证权威 H2、与 Receipt 稳定关联 H3、悬空 Intent 处理 H4、多 worker/重复请求/扫描单调性 H5、退避上限与人工 H6、稳定窗口与时钟 H7、方案取舍 H8）待独立审查后冻结（§6.2.4）。
 - **epoch 作用域 DESIGN_ONLY（R3）**：方案 B 单笔撤销 token 为目标语义、方案 A scope generation 仅粗粒度冻结，均 NOT IMPLEMENTED；无资源所有者 token/fencing 接口（§2.7）。
-- **任务与扫描生命周期 DESIGN（R3/R4）**：`reconciliation_tasks` 的 claim 双路径 SQL/version CAS/`claim_token` fencing/过期接管/重试语义已冻结为契约，但生产无实现；`reconciliation_scan_state` 独立游标语义见 §6.2.6；`MANUAL_REVIEW` 不能替代权威资源释放证明（§2.5/§2.8）；token 撤销与资源释放证据边界见 §2.8。
+- **任务与扫描生命周期 DESIGN（R3/R4/R5）**：`reconciliation_tasks` 的 claim 双路径 SQL/version CAS/`claim_token` fencing/过期接管/重试语义已冻结为契约，但生产无实现；`reconciliation_scan_state` 独立游标语义见 §6.2.6；R5 三个独立职责（增量游标 / 历史 Operation 回扫 / task 重试）不得混同（§6.2.6.3/§6.2.7）；`MANUAL_REVIEW` 不能替代权威资源释放证明（§2.5/§2.8）；token 撤销与资源释放证据边界见 §2.8。
+- **R5 扫描完整性 DESIGN_HOLD**：H1 未冻结，增量游标防漏扫为有条件命题（§6.2.7.1）；情况 B 的补偿发现机制（时间窗口重扫 / Intent 事件索引 / 定期 backfill）均为候选、未选定、未实现；跨库无漏项窗口不可证明（H5/H7）；不得将 task 表重扫当作 Operation 回扫，也不得将缺失 Intent 的普通 Consume 自动推断为 Allocation。
+- **R5 INDETERMINATE 归属 DESIGN / NOT IMPLEMENTED**：`INDETERMINATE` 归 Scope 健康状态（§4.5），`allocation_scopes.health_state` 为候选字段；`allocations.state` 不含该值；`HEALTHY`/`INDETERMINATE` 的状态转换与权威恢复条件为契约设计，生产无实现；不自动归还容量。
 - **consume↔reserve 跨事务部分成功**：§6.1 给出幂等+对账策略，不实现跨库原子；C5 容量预检/对账标记在 B2-3.1-B 前冻结。
 - **跨服务原子性不在范围**：Coordinator ↔ Web ↔ Executor ↔ Journal 无分布式事务（`execution_store.py:61-63`）；allocation 与 execution 的一致性靠状态查询与幂等，不宣称原子。
 - **Proof Outcome 不接入**：信任绑定属 B2-3.4（B2-3.0-R2 §8）；本阶段不接 `POST /proofs/verify`，不消费 `VALID`。
@@ -877,6 +954,9 @@ reconciliation_scan_state(                     -- §6.2.6；独立持久化扫�
 | R4.3 Intent 写入时机全文 DESIGN_HOLD；H1–H8 全文一致 | §6.2.3/§6.2.4、§12、§8、§9、§13 | 满足（HOLD 保留） |
 | R4.4 活动 Allocation 统计口径全文唯一 | §3.1、I2、§7.3、§11（测试矩阵） | 满足 |
 | R4.5 token 撤销与资源释放证据区分 | §2.8、§9.16、T32/T33 | 满足 |
+| R5.1 Intent 时机与扫描完整性：情况 A/B/C 明确；H1 继续 DESIGN_HOLD；延迟 Intent 有独立补偿发现；task 重扫 ≠ Operation 回扫 | §6.2.3、§6.2.4 H1/底线 9、§6.2.7、§9.13、T34–T38 | 满足（HOLD 保留，机制 DESIGN_HOLD） |
+| R5.2 增量扫描 / 历史回扫 / task 重试三职责分离；并发与崩溃无永久漏项窗口；跨 store 不声称原子 | §6.2.6.3、§6.2.7.3/§6.2.7.4、§7.2、T36/T37 | 满足（DESIGN_HOLD） |
+| R5.3 INDETERMINATE 归属 Scope 健康状态；守恒公式与活动统计口径一致；scope 不确定 fail-closed | §2.1、§4.5、§3、§3.1、§7.1、§7.3、§9.8/§9.17、T39–T43 | 满足（DESIGN / NOT IMPLEMENTED） |
 | 只修改指定文档 | docs/research/B2-3-1-allocation-state-machine-contract.md（R4 唯一变更） | git diff --name-only 核验 |
 
-**最终状态**：`READY_FOR_INDEPENDENT_REVIEW`（R4 修订完成）。epoch 作用域、C1 权威关联、claim 双路径 SQL 与旧 worker fencing、独立扫描游标与防漏扫、活动 Allocation 计数口径、token 撤销与资源释放证据边界均已给出冻结语义或 DESIGN_HOLD 清单；Intent 写入时机与事务边界（H1）继续 DESIGN_HOLD，H1–H8 待独立审查后冻结；fencing/token、Intent 权威关联、外部资源幂等、任务与扫描器实现均为未完成的前置能力，不得在 B2-3.1-B 假设其存在。本阶段停止，不进入 B2-3.1-B。
+**最终状态**：`READY_FOR_INDEPENDENT_REVIEW`（R5 修订完成）。R4 已通过的全部设计（claim 双路径 SQL 与旧 worker fencing、五种并发场景、独立扫描游标、H1–H8、单笔撤销 vs scope generation、token 撤销 ≠ 资源释放、RECLAIMED 写路径 NOT IMPLEMENTABLE）完整保留；R5 新增：Intent 时机对扫描完整性的条件化契约（情况 A/B/C、三职责分离、补偿发现与并发崩溃语义，H1 继续 DESIGN_HOLD）与 INDETERMINATE 归属 Scope 健康状态（守恒、活动统计、候选 schema 全文一致）。epoch 作用域、C1 权威关联、fencing/token、Intent 权威关联、外部资源幂等、任务/扫描器/补偿发现实现均为未完成的前置能力，不得在 B2-3.1-B 假设其存在；防漏扫在 H1 未决时为有条件命题，不声称无条件无漏项窗口。H1–H8 全部 DESIGN_HOLD，待独立审查后冻结。本阶段停止，不进入 B2-3.1-B。
