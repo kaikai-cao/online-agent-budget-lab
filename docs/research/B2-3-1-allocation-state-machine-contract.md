@@ -1,14 +1,16 @@
 # B2-3.1-A — Allocation Semantics & State Machine Contract
 
-**阶段类型**：契约冻结（只做设计与文档，不实现、不改生产代码）
+**阶段类型**：契约冻结 + R1 边界修订（只做设计与文档，不实现、不改生产代码）
 **仓库**：`kaikai-cao/online-agent-budget-lab`
 **发布仓库**：`D:\Research\_publish\online-agent-budget-lab`（GIT-ENV-01 完整性验收通过；普通工作副本 + 独立分支，未建 Worktree）
-**BASE**：`8f95a6212690e4fed5fa1957583fec9e5d06388c`（B2-3.0-R2 报告提交）
-**上游报告**：`docs/research/B2-3-0-resource-allocation-contract.md`（同一 BASE 树）
-**目标分支**：`p2-5-1-c-2-b2-3-1-a-allocation-contract`
-**证据口径**：设计以 BASE 树真实源码为依据（`coordinator.py` / `errors.py` / `http_api.py` / `client.py` / `adapter.py` / `DATA_MODEL.md`）；凡本阶段新增的机制均为**候选设计**，标 `DESIGN` / `PROPOSED`，不声称已实现。不把测试通过等同于安全证明。
+**A 版 BASE**：`8f95a6212690e4fed5fa1957583fec9e5d06388c`（B2-3.0-R2 报告提交）
+**R1 BASE**：`eceb450ceff4e43aedfd5da8f631cceca5311c28`（B2-3.1-A 契约提交）
+**上游报告**：`docs/research/B2-3-0-resource-allocation-contract.md`
+**目标分支**：`p2-5-1-c-2-b2-3-1-a-r1-corrections`
+**R1 修订范围**：仅修订三处——(R1) RECLAIMED 安全条件与 NOT IMPLEMENTABLE 判定；(R2) AllocationRecord 与 DATA_MODEL.md §9 字段映射；(R3) Budget Consume → Allocation Reserve → Dispatch 跨事务崩溃恢复。其余 A 版冻结语义不变。
+**证据口径**：设计以 R1 BASE 树真实源码为依据（coordinator.py / errors.py / http_api.py / client.py / adapter.py / journal.py / execution_store.py / DATA_MODEL.md）；凡本阶段新增机制均为候选设计，标 DESIGN / PROPOSED，不声称已实现。不把测试通过等同于安全证明。
 
-> **一句话范围**：冻结"轻量 Hybrid"——**预算消费沿用 Admission-based（不改 D9/E1）**，另建**独立的 Allocation 容量状态机**；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。
+> **一句话范围**：冻结轻量 Hybrid——预算消费沿用 Admission-based（不改 D9/E1），另建独立的 Allocation 容量状态机；两者分账、分状态字段、分事务语义。本文只定规则，不写代码。R1 进一步明确：分账不等于消除跨事务部分成功，未知结果不等于资源已释放。
 
 ---
 
@@ -20,15 +22,15 @@
 |---|---|---|---|
 | 执行准入成功 | **立即消费**（Admission-based，`consume()` 在 dispatch 前 commit） | **建立 RESERVED**（`DESIGN`：在准入链路内新增 reserve 调用，与 consume 分账） | `agent_runtime.py:86-90` 注释 “Budget admission commits before any tool dispatch”；`coordinator.py:495` commit |
 | 执行成功，分配确认 | **不重复扣费**（同 `operation_id` 幂等返回既有 receipt） | **RESERVED → COMMITTED**（唯一一次状态推进，同 `operation_id` 幂等） | `coordinator.py:414-430` 幂等；`adapter.py:302-315` 缓存 |
-| 执行前明确失败，未发生分配 | **不退款准入费用**（无 refund 路径） | **RESERVED → RELEASED**（明确失败 + 从未 dispatch，允许显式释放） | D9.1 §11:192 “No ... refunds or quota reclamation”；`src/online_budget` 无 refund/unconsume |
-| 执行失败，但可能已分配资源 | **不退款** | **保留 RESERVED，等待核实**（不得自动释放） | §7 场景 C；`DESIGN` |
-| 执行结果未知或超时 | **不退款** | **不允许直接释放**（保留占用直到可靠结果或受控恢复） | `client.py:34-35,70-84` 5xx/transport = unknown outcome；D9.1 §7 |
+| 执行前明确失败，未发生分配 | **不退款准入费用**（无 refund 路径） | RESERVED → RELEASED（明确失败 + **可证未 dispatch**，允许显式释放；未 dispatch 须由控制面记录证明，不能由调用方自述） | D9.1 §11:192 No refunds or quota reclamation；src/online_budget 无 refund/unconsume |
+| 执行失败，但可能已分配资源 | **不退款** | **保留 RESERVED，等待核实**（不得自动释放，也不得 reclaim） | §7 场景 C；§2.5 R1；DESIGN |
+| 执行结果未知或超时 | **不退款** | **保留占用，不释放、不 reclaim**（授权与原因码不构成资源状态证明） | client.py:34-35,70-84 5xx/transport = unknown outcome；§2.5 R1 |
 
 ### 1.2 三条核心原则（FROZEN）
 
 1. **预算消费按 Admission-based 执行**：保持 `agent_runtime.py:82-94` 现有行为——`prepare_tool_call` → `consume_for_grant`（commit）→ `execute`。不改 D9 固定 `+1` 语义（`coordinator.py:458-459`）。
 2. **资源分配独立 Reserve / Commit / Release**：预留不等于消费。Allocation 容量账与 Budget 消费账是两套独立计数。
-3. **不确定结果不得自动释放**：timeout / 5xx / transport 失败一律视为 unknown（`client.py:34-35`），保留 RESERVED，禁止隐式 RELEASED；否则出现"资源实际已占用、账面却恢复可用"的双花窗口。
+3. **不确定结果不得自动释放**：timeout / 5xx / transport 失败一律视为 unknown（client.py:34-35），保留 RESERVED，禁止隐式 RELEASED，也禁止以授权+原因码直接 RECLAIMED；否则出现资源实际已占用、账面却恢复可用的双花窗口（§2.5 R1 给出严格条件）。
 
 ### 1.3 三个概念不得共用一个状态字段（FROZEN）
 
@@ -64,7 +66,7 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 | `RESERVED` | 容量已预留，等待执行结果 | 计入 Reserved | 否 | 任务包 §4；`DATA_MODEL.md:239` status 枚举含 `RESERVED` |
 | `COMMITTED` | 分配已确认生效，仍占用容量 | 计入 Committed | 否 | 任务包 §1/§4；`DATA_MODEL.md:239` 含 `COMMITTED` |
 | `RELEASED` | 分配已释放，容量回到 Available | 不计入 | **是** | 任务包 §4；`DATA_MODEL.md:239` 含 `RELEASED` |
-| `RECLAIMED`（`DESIGN`，论证见 2.3） | 结果未知/进程崩溃后经**受控恢复**回收的容量 | 不计入 | **是** | `DATA_MODEL.md:239` 契约枚举已含 `RECLAIMED`；任务包 §4 允许额外状态但须给必要性 |
+| RECLAIMED（DESIGN；**当前 NOT IMPLEMENTABLE**，见 §2.5） | 仅在取得**权威资源状态证据**并经 fencing 后回收的容量 | 不计入 | **是** | DATA_MODEL.md:239 枚举含 RECLAIMED；但当前源码无资源状态/fencing 机制，缺充分安全条件，故 R1 判定不可实现 |
 
 ### 2.2 状态转换图
 
@@ -85,21 +87,22 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
                     │  └───────────┘   → RELEASED（见 2.4）     │
                     │                                          │
                     │  ┌────────────┐                          │
-                    │  │ RECLAIMED  │◀── 受控恢复（仅结果未知后）│
-                    │  │ (终态)     │                          │
+                    │  │ RECLAIMED  │◀── 权威资源状态证据+fencing │
+                    │  │ (终态)     │  当前 NOT IMPLEMENTABLE   │
                     │  └────────────┘                          │
                     └──────────────────────────────────────────┘
 
   禁止：RELEASED/RECLAIMED → 任何状态（终态不可变）
-  禁止：RESERVED --自动--> RELEASED（结果未知时不得自动释放）
+  禁止：RESERVED --自动--> RELEASED/RECLAIMED（未知结果不得自动释放）
+  禁止：崩溃/timeout/5xx/transport/授权+原因码作为 reclaim 充分条件（§2.5）
 ```
 
-### 2.3 `RECLAIMED` 必要性证明（`DESIGN`，非为复杂而加）
+### 2.3 `RECLAIMED` 必要性证明与 R1 安全条件（`DESIGN`）
 
-- **事实依据**：`DATA_MODEL.md:239` 的 `status` 枚举已包含 `RECLAIMED`，契约层先于实现存在；若三状态不含它，B2-3.1-B 落地时会与 DATA_MODEL 不一致。
-- **恢复语义依据**：任务包 §4/§7 要求"结果未知不得自动释放，保留占用直到可靠结果或受控恢复"。若只有 `RELEASED`，则受控恢复回收与正常失败释放会写入同一终态，**无法区分"确定失败而释放"与"不确定后人工/受控回收"**，审计与不变量追溯丢失原因。
-- **状态转换证明**：`RECLAIMED` 只能由 RESERVED（或 COMMITTED）经**带授权与原因码的显式 reclaim 操作**进入，不能由自动路径进入；进入后不可再变。它释放容量（计入 Available），但保留审计差异。
-- **结论**：`RECLAIMED` 是区分"确定失败释放"与"不确定受控回收"的**最小必要**第四态，不引入更多状态。
+- **必要性（保留状态定义）**：`DATA_MODEL.md:239` 的 `status` 枚举已包含 `RECLAIMED`；契约层先于实现存在。若只有 `RELEASED`，确定失败释放与不确定后受控回收会写入同一终态，审计无法追溯原因。
+- **R1 关键修正——A 版表述不安全，现予推翻**：A 版允许带授权与原因码的显式 reclaim 从 RESERVED/COMMITTED 回收容量，并把结果 unknown 或 Coordinator 崩溃列为触发背景。这是不安全的：Coordinator 崩溃不证明资源分配未发生。
+- **双花反例**：① Executor 已成功分配资源；② Coordinator 在写 COMMITTED 前崩溃；③ 重启后记录仍为 RESERVED；④ 控制面以崩溃+授权+原因码执行 reclaim，容量回到 Available；⑤ 新请求再次分配同一容量 → 真实资源被两方占用，账面却显示已释放。
+- **结论**：Coordinator 崩溃、timeout、5xx、transport failure、授权与原因码，均不是回收的充分条件。
 
 ### 2.4 转换前置条件表（FROZEN）
 
@@ -107,18 +110,65 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 |---|---|---|---|
 | `(none) → RESERVED` | ① 合法 Gateway envelope（`auth.py:33-59`）；② Scope 存在且 `Available >= amount`；③ `operation_id` 未绑定其他 allocation；④ 参数绑定一致 | `Reserved += amount`，`Available -= amount` | 同 `operation_id`+相同参数 → 返回既有记录；不同参数 → `OPERATION_BINDING_CONFLICT`（409，类比 `errors.py:44-46`） |
 | `RESERVED → COMMITTED` | ① 状态仍为 RESERVED；② 执行结果**确定成功**（非 unknown）；③ 调用者 `operation_id` 与 reserve 时一致 | `Reserved -= amount`，`Committed += amount`（总量不变） | 重复 commit → 返回既有 COMMITTED 记录，不二次推进 |
-| `RESERVED → RELEASED` | ① 状态仍为 RESERVED；② **明确**失败且未 dispatch；③ 显式 release 调用（非自动） | `Reserved -= amount`，`Available += amount` | 重复 release → 返回既有 RELEASED 记录，不二次释放 |
-| `COMMITTED → RELEASED` | ① 状态仍为 COMMITTED；② 显式 release 且有撤销/回滚依据；③ 授权主体为控制面（非普通 Gateway） | `Committed -= amount`，`Available += amount` | 重复 release → 幂等返回 |
-| `RESERVED/COMMITTED → RECLAIMED` | ① 结果 unknown 或 Coordinator 进程崩溃后；② 经**受控恢复流程**（带授权+原因码）；③ 不得自动触发 | 同 release（释放容量） | 重复 reclaim → 幂等返回 |
+| RESERVED → RELEASED | ① 状态仍为 RESERVED；② **明确**失败且**可证未 dispatch**（控制面记录，非调用方自述）；③ 显式 release 调用（非自动） | Reserved -= amount，Available += amount | 重复 release → 返回既有 RELEASED 记录，不二次释放 |
+| COMMITTED → RELEASED | ① 状态仍为 COMMITTED；② **权威资源撤销/释放证据**（§2.5 条件 1/3），授权+原因码不充分；③ 授权主体为控制面。当前 NOT IMPLEMENTABLE（无证据来源） | Committed -= amount，Available += amount | 重复 release → 幂等返回 |
+| RESERVED/COMMITTED → RECLAIMED | ① §2.5 五项条件**全部**满足（含权威资源状态证据 + fencing）；② 崩溃/timeout/5xx/transport/授权+原因码**均不充分**；③ 仅控制面显式，非自动。当前 NOT IMPLEMENTABLE | 同 release（释放容量） | 重复 reclaim → 幂等返回；证据缺失 → fail-closed 拒绝 |
 | 任何 → 非法转换 | 状态不匹配 / 参数绑定冲突 | 无 | 抛 `INVALID_STATE_TRANSITION`（`DESIGN`，409）或 `OPERATION_BINDING_CONFLICT`（409） |
 
 明确回答任务包 §4 的六问：
 - **谁能创建 RESERVED**：经认证的 Gateway，在准入链路内（第一层 consume 成功后）；`DESIGN` 不限定必须用同一 HTTP 请求，但必须同一 `operation_id`。
 - **RESERVED → COMMITTED 条件**：收到确定成功结果且 `operation_id` 一致。
 - **RESERVED → RELEASED 条件**：明确失败且未 dispatch，**显式**调用；结果未知时禁止。
-- **COMMITTED → RELEASED**：允许，但需控制面授权与撤销依据（§2.4）。
-- **RELEASED 是否终态**：是；`RECLAIMED` 同为终态。
-- **重复/非法处理**：重复幂等返回；非法转换 409 拒绝，状态不变。
+- **COMMITTED → RELEASED**：条件性允许——需权威资源撤销/释放证据，授权+原因码不充分；当前无证据来源，NOT IMPLEMENTABLE（§2.5）。
+- **RELEASED 是否终态**：是；RECLAIMED 同为终态。
+- **RECLAIMED 是否允许**：语义定义保留，但当前 NOT IMPLEMENTABLE；不得用崩溃/timeout 触发。
+- **重复/非法处理**：重复幂等返回；非法转换 409 拒绝，状态不变；reclaim 证据缺失时 fail-closed 拒绝（§2.5）。
+
+### 2.5 `RECLAIMED` 严格安全条件与 NOT IMPLEMENTABLE 判定（R1 新增，FROZEN）
+
+本节是 §2.1/§2.3/§2.4 中 RECLAIMED 与 COMMITTED→RELEASED 约束的权威出处。
+
+**核心原则**：结果未知（Coordinator 崩溃 / timeout / 5xx / transport failure）**不是**资源已释放的证据；授权与原因码**不能**替代资源状态证明。无法确认资源已释放时，**继续保留 RESERVED/COMMITTED 占用**，宁可损失可用性也不牺牲容量安全（避免双花）。
+
+**权威资源状态证据要求（全部满足才允许回收）**：
+- **E1 证据来源**：必须由**资源所有者**（Resource Owner / Executor 侧的权威资源管理器）签发或维护，绑定 `(operation_id, resource_root_id, allocation_epoch)`，明确表明该 epoch 的占用已不存在或已撤销。调用方自述、Gateway 声明、Coordinator 自身记录均不构成资源证据。
+- **E2 排除 Journal 冒充**：Journal 的 RESULT 信封只记录 `{operation_id, binding_digest, result, execution_receipt}`（`journal.py:154-161`），是执行结果证据，**不是资源释放证据**；不得用 RESULT 存在直接推断资源已释放。
+- **E3 信任域要求**：证据必须来自足够新鲜且独立的信任域。`journal.py:35-44` 明确"独立文件+独立密钥"仅提供组件隔离与原地篡改检测，**不证明抗回滚**；抗回滚需远程权威服务 / 独立 OS principal / WORM / 单调 anchor。本单主机原型不具备，故当前无法满足 E3。
+- **E4 fencing/reconciliation 安全前提**：回收前须对旧 `allocation_epoch` 执行 fencing（使旧持有者失效）并确认成功；或经 reconciliation 逐项核对资源所有者状态，取得一致结论后才释放容量。无 fencing 的纯"查表 + 授权"不可直接回收。
+
+**五项充分必要条件（缺任一即禁止）**：
+1. 记录仍为 RESERVED 或 COMMITTED，且 `operation_id` / 绑定参数一致（幂等与冲突语义见 §5）。
+2. 持有满足 E1–E4 的权威资源状态证据（含 fencing 或 reconciliation 结论）。
+3. 由控制面主体显式发起，携带授权、原因码与证据引用；**任何自动路径禁止**（timeout/崩溃/5xx 不得触发）。
+4. 证据在回收时刻仍新鲜有效（含有效期/epoch 校验）。
+5. 事务内在同一 `BEGIN IMMEDIATE` 中完成状态推进与容量归还，CAS 失败则 rollback。
+
+**当前判定**：`RECLAIMED` 状态定义保留（对齐 `DATA_MODEL.md:239`），但**当前源码与单主机部署下 NOT IMPLEMENTABLE**——全仓无资源状态查询接口、无 fencing/epoch 机制（`execution_store.py:61-63` 明确无跨库原子；`journal.py:35-44` 明确无独立信任域）。B2-3.1-B **不得实现 reclaim 写路径**；接口可预留但必须 fail-closed 拒绝（§8.1）。`COMMITTED → RELEASED` 同样受 E1/E3 约束；唯一例外是可证从未 dispatch 的 RESERVED（无资源可分配），允许显式 RELEASED。
+
+### 2.6 AllocationRecord 与 DATA_MODEL §9 字段映射（R1 新增，FROZEN）
+
+A 版候选 schema 声称对齐 `DATA_MODEL.md:226-239`，但实际有 7 处不一致。本冻结映射表为权威口径；**不修改 DATA_MODEL 文件**，仅声明兼容/暂缓/后续变更需求。
+
+| DATA_MODEL §9 字段 | 类型/必填 | A 版候选 | R1 映射决定 | 兼容性 |
+|---|---|---|---|---|
+| `id` | string(uuid) / 是 / 唯一 | `allocation_id` | 数据库主键命名 `allocation_id`，**API 对外字段为 `id`**；二者一一对应，不可出现两个不同 id | 重命名对齐，需 B2-3.1-B 明确映射 |
+| `allocation_state_commitment` | string(hex) / **是** | `TEXT` 且**允许 NULL** | **必须为 NOT NULL**；由分配状态确定性派生（`version`/`state`/`amount`/绑定 digest 的 canonical digest 候选），不接入 proof | 修正必填性；后续需 DATA_MODEL 生成规则说明 |
+| `parent_allocation_id` | string(uuid) / 否 | 缺失 | 候选新增 nullable 字段，指向父 AllocationRecord.id；B2-3.1-B 可留空，不参与守恒 | 新增字段，不改 DATA_MODEL |
+| `owner_agent_id` | string(uuid) / 是 | 缺失 | **必须新增且必填**，来自 Trusted Runtime Config（非 planner 数据）；与 §4.4 绑定 tuple 关联 | 新增字段 |
+| `resource_root_id` | string(uuid) / 是 | 缺失（仅 `resource_snapshot_digest`） | **必须新增且必填**，绑定 ResourceEdgeRoot.id；`resource_snapshot_digest` 为其内容摘要，二者并存 | 新增字段 |
+| `version` | integer(int64) / 是 / CAS | `version` DEFAULT 1 | 对齐；CAS 条件 `WHERE allocation_id=? AND version=? AND state=?` | 已对齐 |
+| `reserved` | integer(int64) / 是 / allocation state | `reserved` DEFAULT 0 | **当前占用快照**，非状态标志、非历史累计；见下方计数字段语义 | 语义冻结 |
+| `committed` | integer(int64) / 是 / allocation state | `committed` DEFAULT 0 | 同上；当前占用快照 | 语义冻结 |
+| `released` | integer(int64) / 是 / allocation state | `released` DEFAULT 0 | 同上；当前占用快照（记录自身释放量，非全局累计） | 语义冻结 |
+| `status` | enum / 是 | `state` CHECK IN (RESERVED/COMMITTED/RELEASED/RECLAIMED) | 外键名 `state`，**API 对外为 `status`**；**必须补 `PENDING` 枚举值** | 重命名 + 补枚举 |
+| `cas_history_id` | string / 否 | 缺失 | 候选新增 nullable，指向 CAS log；B2-3.1-B 可留空 | 新增字段 |
+| `updated_at` | string(date-time) / 是 | `updated_at INTEGER` | 存储为 epoch int，API 序列化为 date-time string；必填 | 类型映射，语义对齐 |
+
+**计数字段语义冻结（消除歧义）**：`reserved` / `committed` / `released` 是**该 AllocationRecord 的当前分项占用快照**（非负整数，单位与 `amount` 一致），**不是**当前容量合计、**不是**状态标志、**不是**历史累计量。约束：三者至多一个非零，且 `reserved + committed + released = amount`；状态与计数字段须一致（RESERVED→reserved=amount；COMMITTED→committed=amount；RELEASED/RECLAIMED→released=amount）。**Scope 层**的 `allocation_scopes.reserved/committed` 才是当前全局占用聚合（SUM over active records），与记录层同名字段语义不同，不得混用。历史累计量由 CAS log / Journal 追溯，不在这三字段中表达。
+
+**`PENDING` 状态**：DATA_MODEL §9 已定义，A 版状态机未纳入。R1 决定：保留为 DATA_MODEL 合法枚举，B2-3.1-B 的原子 reserve 事务要么原子进入 RESERVED、要么无记录，**不产生 PENDING 记录**；若读取到 PENDING 记录，视为 `INDETERMINATE` 并 fail-closed。是否移除/保留 PENDING 的 DATA_MODEL 修订留待 B2-3.3 评审，本阶段不改 DATA_MODEL 文件。
+
+**必要的后续 DATA_MODEL 变更（仅登记，不执行）**：`allocation_state_commitment` 的派生规则、`owner_agent_id`/`resource_root_id` 的来源约束、`PENDING` 的最终处置，需在 B2-3.3/B2-3.5 由 DATA_MODEL owner 统一修订；本阶段以本表为兼容口径。
 
 ---
 
@@ -132,7 +182,7 @@ Total_{scope} = Available_{scope} + Reserved_{scope} + Committed_{scope}
 | RESERVED→COMMITTED | 0 | `-a` | `+a` | 总和不变 |
 | RESERVED→RELEASED | `+a` | `-a` | 0 | 总和不变 |
 | COMMITTED→RELEASED | `+a` | 0 | `-a` | 总和不变 |
-| →RECLAIMED | `+a` | `-a` 或 0 | 0 或 `-a` | 总和不变 |
+| →RECLAIMED（NOT IMPLEMENTABLE，需 §2.5 五条件） | `+a` | `-a` 或 0 | 0 或 `-a` | 总和不变；当前禁止写路径 |
 | 容量不足 reserve | 0 | 0 | 0 | 拒绝，不变（`Available < a` → 409） |
 | 非法状态转换 | 0 | 0 | 0 | 拒绝，不变 |
 | 进程崩溃（事务内） | 0 | 0 | 0 | rollback，不变 |
@@ -214,13 +264,42 @@ BEGIN IMMEDIATE
 |---|---|---|---|---|---|
 | **A. Reserve 前失败**（签名无效/容量不足/绑定冲突） | 无记录（未创建） | 否 | 不适用 | 是（修正后同 `operation_id`） | rollback 无副作用；错误码按 §8 |
 | **B. Reserve 后、dispatch 前失败**（明确失败，未 dispatch） | `RESERVED` | 是（直到 release） | **是，显式 release** | 可重试执行（同 `operation_id` 幂等） | 调用 release → `RELEASED`，容量归还；预算准入费不退款 |
-| **C. Dispatch 后明确执行失败**（可能已分配资源） | `RESERVED`（保留） | **是** | **否（不得自动）** | 可核实后走受控流程 | 保留占用；人工/受控确认无资源占用后才可 `RELEASED`/`RECLAIMED` |
-| **D. Dispatch 后结果未知/超时** | `RESERVED`（保留） | **是** | **否** | 是（同 `operation_id` 查询/重试） | 按 unknown outcome 处理（`client.py:34-35,70-84`）；`get allocation` 查权威状态；不得因 timeout 判定失败 |
-| **E. Commit/release 重复或进程崩溃** | 视 commit 是否跨越 commit 点 | 视情况 | 视情况 | 是（同 `operation_id` 幂等查询） | 事务内崩溃 → rollback 仍 RESERVED；commit 后崩溃 → 记录已持久化，重试幂等返回；用 `get allocation` 判定，不猜测 |
+| **C. Dispatch 后明确执行失败**（可能已分配资源） | RESERVED（保留） | 是 | 否（不得自动，也不得 reclaim） | 可核实后走受控流程 | 保留占用；须取得 §2.5 权威资源状态证据才能释放/回收 |
+| **D. Dispatch 后结果未知/超时** | RESERVED（保留） | 是 | 否 | 是（同 operation_id 查询/重试） | 按 unknown outcome 处理（client.py:34-35,70-84）；get allocation 查权威状态；**不得因 timeout 判定失败或资源释放** |
+| **E. Commit/release 重复或进程崩溃** | 视 commit 是否跨越 commit 点 | 视情况 | 视情况 | 是（同 operation_id 幂等查询） | 事务内崩溃 → rollback 仍 RESERVED；commit 后崩溃 → 记录已持久化，重试幂等返回；用 get allocation 判定，不猜测 |
+
+**R3 补充——Budget Consume 与 Allocation Reserve 的跨事务崩溃窗口见 §6.1（R1 新增）。上述矩阵只描述 Allocation 单存储内事务边界，不声称跨事务原子。**
 
 - **timeout ≠ 确定失败**（FROZEN）：任何 timeout/5xx/transport 失败都不得触发自动 release（§1.2 原则 3）。
 - 崩溃边界：与 `coordinator.py:497-500`（rollback）和 `test_coordinator_process_termination_inside_transaction_rolls_back_then_retry_commits_once` 同类语义。
 - 恢复过程不退款预算（D9.1 §11:192）。
+
+### 6.1 Budget Consume → Allocation Reserve → Dispatch 跨事务崩溃恢复（R1 新增，FROZEN）
+
+**问题界定**：任务包冻结的链路为 `consume()` → `reserve()` → `dispatch`。`consume()` 在 Coordinator SQLite 单事务内提交（`coordinator.py:409-500`），`reserve()` 是**另一独立事务**（§4.2），两者不在同一事务；`agent_runtime.py:82-98` 显示现有链路为 `prepare_tool_call` → `consume_for_grant`（commit）→ `executor.execute`，中间**尚无 reserve**。因此存在部分成功窗口。**本阶段不要求跨库分布式事务，也不声称跨事务原子性**；以下给出逐崩溃点的可执行恢复/对账策略。
+
+**现有幂等基础（源码事实，非设计假设）**：
+- Coordinator 侧：`consume()` 对同 `operation_id` + 相同绑定幂等返回既有 signed receipt；若 operations 存在但 receipt 缺失 → 标记 `INDETERMINATE` 并抛 `CoordinatorIndeterminate`（`coordinator.py:414-430,502-510`）。
+- Adapter 侧：`consume_for_grant` 命中本地缓存 receipt 时不重发 consume，仅校验绑定一致性（`adapter.py:293-315,326-329`）；`coordinator_receipt_for_operation` 返回签名验证后的缓存 receipt（`adapter.py:326-329`）。
+- 客户端侧：`CoordinatorUnavailable` = transport failure with unknown outcome，调用方必须以同 `operation_id` 重试（`client.py:34-35,70-84`）。
+- 结论：**consume 的重复调用有双层幂等（Coordinator + Adapter），重试同 operation_id 不会重复扣费**；reserve 的幂等为 §4.2/§5 候选设计（待 B2-3.1-B 实现验证）。
+
+**逐崩溃点恢复矩阵**：
+
+| 崩溃点 | 已提交状态 | 是否重复扣费 | 是否重复占容量 | 恢复/对账策略 |
+|---|---|---|---|---|
+| C1. Consume COMMIT 后、Reserve 前崩溃 | Budget 已消费；Allocation 无记录 | 否（Coordinator+Adapter 幂等） | 否（未 reserve） | 重试用同 `operation_id`：consume 幂等返回既有 receipt，adapter 从缓存取 receipt（`adapter.py:302-315`）；**补建 Reservation**（同 operation_id、同绑定、同 amount）。此窗口是 Admission-based 的固有部分成功，允许存在，但须有对账标记。 |
+| C2. Reserve COMMIT 后、Dispatch 前崩溃 | Budget 已消费；Allocation=RESERVED | 否 | 否（reserve 幂等） | 重试同 operation_id：reserve 幂等返回既有 RESERVED（§4.2 步骤 2、`adapter` 缓存）；从 RESERVED 继续 dispatch，**不重新 reserve**。 |
+| C3. Dispatch 后结果未知（timeout/5xx/transport） | Budget 已消费；Allocation=RESERVED | 否 | 否 | 按 unknown outcome：保留 RESERVED，禁止 release/reclaim；用 `get allocation` + Executor/Journal RESULT 查询权威结果；同 operation_id 重试由幂等保证不重复执行/不重复消费（`execution_store.py:140-171` 的 execute_once 同类语义）。 |
+| C4. 相同 operation_id 重试 | 视首尝试进度 | 否 | 否 | 单一权威键 `(scope_id, operation_id)` + `version` CAS；consume 用既有 receipt；reserve/commit/release 幂等返回既有记录；绑定不一致 → `OPERATION_BINDING_CONFLICT` 409。 |
+| C5. 容量不足但 Budget 已消费 | Budget 已消费；Allocation 无记录（reserve 被 409 拒绝） | 否 | 否 | **必须显式处理**：Admission-based 不退款，但不能静默丢失。候选策略（B2-3.1-B 前冻结）：① reserve 前置容量预检——在 consume 前先以**只读** `get capacity` 检查 Available，不足则拒绝整个准入（**不改变 consume 语义，仅前置检查**）；② 若并发下 reserve 仍因容量不足失败，写入 `reconciliation_pending` 标记（DESIGN 字段，非本次 schema），保留 receipt 供对账；③ 不得重复扣费、不得占用未获容量。 |
+| C6. 重复请求 | 不变 | 否 | 否 | 全链路幂等：consume（Coordinator+Adapter）、reserve/commit/release（§5）、execute（`execute_once`）；只有不同参数才 409。 |
+
+**对账策略（可执行，不依赖跨库原子）**：
+- 以 `operation_id` 为对账主键，周期性比对三类状态：Coordinator receipt（预算已消费）、AllocationRecord（RESERVED/COMMITTED/终态）、ExecutionStore/Journal RESULT（执行结果）。
+- 三态不一致时**不自动修改容量**，标记 `INDETERMINATE` / `reconciliation_pending`（DESIGN），走受控流程；与 `coordinator.py:423-426,574-579` 的 health fail-closed 风格一致。
+- C1/C5 的补建 Reservation 必须是同 `operation_id`、同绑定、同 amount 的幂等操作；若原 reserve 因容量不足从未成功，补建仍受容量约束，不得绕过。
+- 不得用"预算已消费"推断"资源已分配"，也不得用"资源已释放"推断"预算应退款"——两账独立（§1.3、§9.6）。
 
 ---
 
@@ -242,12 +321,16 @@ allocations(
   scope_id TEXT NOT NULL,
   gateway_id TEXT NOT NULL,
   amount INTEGER NOT NULL CHECK(amount > 0),
-  state TEXT NOT NULL CHECK(state IN ('RESERVED','COMMITTED','RELEASED','RECLAIMED')),
   version INTEGER NOT NULL DEFAULT 1,          -- DATA_MODEL.version / CAS
   reserved INTEGER NOT NULL DEFAULT 0,         -- DATA_MODEL 三计数
   committed INTEGER NOT NULL DEFAULT 0,
   released INTEGER NOT NULL DEFAULT 0,
-  allocation_state_commitment TEXT,            -- DATA_MODEL 字段；不接入 proof
+  allocation_state_commitment TEXT NOT NULL,    -- DATA_MODEL 必填；由状态确定性派生，不接入 proof；不变量见 §2.6
+  parent_allocation_id TEXT,                     -- DATA_MODEL 可选；父分配
+  owner_agent_id TEXT NOT NULL,                  -- DATA_MODEL 必填；来自 Trusted Runtime Config
+  resource_root_id TEXT NOT NULL,                -- DATA_MODEL 必填；绑定 ResourceEdgeRoot.id
+  cas_history_id TEXT,                           -- DATA_MODEL 可选；CAS log 引用
+  state TEXT NOT NULL CHECK(state IN ('PENDING','RESERVED','COMMITTED','RELEASED','RECLAIMED')),
   request_digest TEXT NOT NULL,
   resource_snapshot_digest TEXT,
   created_at INTEGER NOT NULL,
@@ -257,7 +340,8 @@ allocations(
 )
 ```
 - 与现有 `coordinator.py:103-173` 的 6 张表**并列新增**，不改动既有表。
-- `DATA_MODEL.md` 的 `allocation_state_commitment` / `version` / 三计数直接对齐，避免 B2-3.1-B 与契约漂移。
+- **三计数语义（§2.6 冻结）**：记录层 `reserved`/`committed`/`released` 是当前分项占用快照（至多一个非零、和=`amount`），不是状态标志也不是历史累计；scope 层同名列是当前全局聚合，二者不得混用。
+- `DATA_MODEL.md` 的字段对齐以 §2.6 映射表为准；`allocation_state_commitment` 必填、`PENDING` 枚举补齐、`owner_agent_id`/`resource_root_id` 必填新增。
 - CAS 由 `version` + `state` 条件实现（`UPDATE ... WHERE allocation_id=? AND version=? AND state=?`），`changed != 1` → 冲突/不确定。
 
 ### 7.2 事务边界（与 §4.2 一致）
@@ -268,7 +352,7 @@ allocations(
 
 ### 7.3 不变量校验（候选 `assert_allocation_invariants()`）
 
-- 复用 `assert_invariants()` 的 fail-closed 风格（`coordinator.py:522-582`）：校验每个 scope 的 `Available = Total - Reserved - Committed >= 0`、活动记录数 <= 2、`state` 与三计数一致、终态记录不再计入容量；破坏则 scope `INDETERMINATE`，拒绝新 reserve。
+- 复用 `assert_invariants()` 的 fail-closed 风格（`coordinator.py:522-582`）：校验每个 scope 的 `Available = Total - Reserved - Committed >= 0`、活动记录数 <= 2、`state` 与三计数一致（§2.6）、终态记录不再计入容量；破坏则 scope `INDETERMINATE`，拒绝新 reserve。另校验：无 RECLAIMED 记录由自动路径产生（§2.5）、无同一 operation_id 的多条活动记录。
 
 ---
 
@@ -280,20 +364,20 @@ allocations(
 |---|---|---|---|---|
 | reserve | `POST /v1/allocation/reserve` | `scope_id`、`operation_id`、`amount`、`resource_snapshot_digest`、`request_digest` | `AllocationRecord` 快照（RESERVED、version） | 400 BAD_REQUEST / 401 GATEWAY_UNAUTHENTICATED / 403 GRANT_INVALID / 409 ALLOCATION_CAPACITY_EXHAUSTED / 409 OPERATION_BINDING_CONFLICT / 503 COORDINATOR_INDETERMINATE |
 | commit | `POST /v1/allocation/commit` | `allocation_id`/`operation_id`、`version`（CAS）、结果确定成功标志 | `AllocationRecord`（COMMITTED） | 409 INVALID_STATE_TRANSITION / 409 OPERATION_BINDING_CONFLICT / 404 NOT_FOUND |
-| release | `POST /v1/allocation/release` | 同上 + 原因码（明确失败/撤销） | `AllocationRecord`（RELEASED） | 409 INVALID_STATE_TRANSITION / 403（COMMITTED→RELEASED 需控制面授权） |
-| reclaim | `POST /v1/allocation/reclaim`（`DESIGN`） | 同上 + 授权凭据 + 原因码 | `AllocationRecord`（RECLAIMED） | 403 未授权 / 409 非法转换 |
+| release | `POST /v1/allocation/release` | 同上 + 原因码；COMMITTED→RELEASED 另需权威资源撤销证据（§2.5，当前 NOT IMPLEMENTABLE） | `AllocationRecord`（RELEASED） | 409 INVALID_STATE_TRANSITION / 403（控制面授权） |
+| reclaim | `POST /v1/allocation/reclaim`（`DESIGN`；**当前 fail-closed 拒绝**，NOT IMPLEMENTABLE） | 同上 + 授权凭据 + 原因码 + §2.5 权威资源状态证据引用 + epoch/fencing 结论 | `AllocationRecord`（RECLAIMED） | 403 未授权 / 409 非法转换 / **证据缺失 409/422 拒绝** |
 | get | `POST /v1/allocation/lookup`（仿 `/v1/budget/lookup`，`http_api.py:156-158`） | `allocation_id` 或 `operation_id` | `{found, record}` | 404 NOT_FOUND |
 
 ### 8.2 认证与错误映射
 
 - 所有写接口强制 Gateway envelope 签名（`auth.py:11-59`），签名绑定 `method/path/payload`；`method`/`path` 不匹配即 401（`auth.py:46-47`）。
 - 错误码沿用 `errors.py`（401/403/404/409/503）+ 新增 `DESIGN` 码：`ALLOCATION_CAPACITY_EXHAUSTED`(409)、`INVALID_STATE_TRANSITION`(409)。HTTP 映射仿 `http_api.py:126-133`。
-- 未知/5xx 响应客户端按 `CoordinatorUnavailable`（`client.py:34-35,70-84`）= unknown outcome 处理，不自动 release。
+- 未知/5xx/transport 响应客户端按 `CoordinatorUnavailable`（`client.py:34-35,70-84`）= unknown outcome 处理，不自动 release，也不自动 reclaim（§2.5）。
 - **不提前接入 Proof Outcome**：`allocation_state_commitment` 只是 DATA_MODEL 对齐字段，reserve/commit 不校验、不消费 proof 结果（B2-3.4 范畴）。
 
 ### 8.3 数据模型字段（候选，对齐 DATA_MODEL §9）
 
-`id`/`operation_id`/`scope_id`/`amount`/`state`/`version`/三计数/`created_at`/`updated_at`/`allocation_state_commitment`/幂等键/资源快照 digest——与 §7.1 表一一对应；本阶段只定字段语义，不改 `web/spec/DATA_MODEL.md`。
+字段清单以 §2.6 映射表为准：`id`/`operation_id`/`scope_id`/`amount`/`status`/`version`/三计数/`created_at`/`updated_at`/`allocation_state_commitment`(必填)/`parent_allocation_id`/`owner_agent_id`/`resource_root_id`/`cas_history_id`/幂等键/资源快照 digest。`state` 为数据库列名，`status` 为 API 对外名；三计数语义见 §2.6。本阶段只定字段语义，不改 `web/spec/DATA_MODEL.md`。
 
 ---
 
@@ -302,12 +386,13 @@ allocations(
 1. **守恒**：`Total = Available + Reserved + Committed` 在所有合法转换后成立；`Available >= 0` 恒成立；释放只回到 Available。
 2. **并发无超额**：并发 reserve 争抢最后容量单位，只有一个成功（复用 `BEGIN IMMEDIATE` + CAS）。
 3. **幂等**：同一 `(scope_id, operation_id)` 重复请求不二次改变状态/容量；不同参数冲突 409。
-4. **未知不释放**：timeout/5xx/transport/unknown 不自动触发 `RELEASED`/`RECLAIMED`。
-5. **终态不可变**：`RELEASED`/`RECLAIMED` 不可再转换。
+4. **未知不释放/不回收**：timeout/5xx/transport/unknown 不自动触发 `RELEASED`/`RECLAIMED`；崩溃与结果未知不是资源释放证据（§2.5）。
+5. **终态不可变**：`RELEASED`/`RECLAIMED` 不可再转换；`RECLAIMED` 仅可由 §2.5 五条件满足时产生，当前 NOT IMPLEMENTABLE。
 6. **账目分离**：Allocation 容量账与 Budget 消费账互不替代、互不抵销；不改 D9 `+1`（`coordinator.py:458-459`），不合并 E1 加权（`e1_runtime.py:175-178`）。
-7. **认证**：所有写操作经 Gateway envelope 签名（`auth.py`），控制面操作（COMMITTED→RELEASED、reclaim）需额外授权。
+7. **认证与证据**：所有写操作经 Gateway envelope 签名（`auth.py`）；控制面操作需额外授权；COMMITTED→RELEASED 与 reclaim 另需权威资源状态证据（§2.5），授权不能替代证据。
 8. **fail-closed**：不变量破坏 → scope `INDETERMINATE`，拒绝新 reserve（类比 `coordinator.py:70-85,574-579`）。
 9. **Proof 隔离**：本阶段不接入 Proof Outcome；不把客户端 `VALID` 字段当授权（B2-3.0-R2 §8、B2-3.4 范畴）。
+10. **跨事务边界诚实**：consume 与 reserve 是独立事务，存在部分成功窗口（§6.1）；本契约不声称跨事务原子性，只给出幂等与对账策略。
 
 ---
 
@@ -349,6 +434,11 @@ allocations(
 | T14 | 未签名/错 path 的写请求 | 401 GATEWAY_UNAUTHENTICATED | §9.7 |
 | T15 | 启动不变量破坏 | fail-closed，INDETERMINATE | §9.8 |
 | T16 | 终态重复 commit/release | 幂等返回，状态不变 | §9.5 |
+| T17 | 崩溃/timeout 后尝试 reclaim（证据缺失） | 拒绝，保留容量，NOT IMPLEMENTABLE | §9.4, §9.5 |
+| T18 | COMMITTED→RELEASED 无权威资源撤销证据 | 拒绝，保留容量 | §9.7 |
+| T19 | 权威证据+fencing 齐备的受控回收 | 仅当未来实现 reclaim 时验证；当前跳过 | §2.5 |
+| T20 | DATA_MODEL 字段映射（id/status/必填 commitment/owner_agent_id/resource_root_id/PENDING） | 映射一致，三计数快照约束成立 | §2.6 |
+| T21 | C1/C5 跨事务恢复：consume 成功后 reserve 前崩溃 / 容量不足 | 同 operation_id 幂等补建，不重复扣费/占容量 | §6.1 |
 
 ---
 
@@ -357,7 +447,8 @@ allocations(
 - **Scope 的权威来源未定**（`DESIGN` 未决）：Allocation Scope 应绑定 `global_budget_id`、per-Lease `quota_limit`（`coordinator.py:133`）还是独立 capacity 注册表？本阶段只定义 `scope_id` 抽象，不选定。
 - **amount 单位未定**：与 D9 固定 `+1` 还是 E1 `cost`（`e1_runtime.py:175`）的关系未定；本阶段 `amount` 为抽象整数，不换算。
 - **"确定成功结果"的判定来源未定**：由 Executor 结果、Journal RESULT 还是调用方声明？B2-3.1-A 只要求"确定"，不指定来源（B2-3.5 集成范畴）。
-- **受控 reclaim 的授权模型未定**：谁可执行 reclaim、需何种凭据，留待 B2-3.3。
+- **reclaim 当前 NOT IMPLEMENTABLE**：缺权威资源状态证据与 fencing/独立信任域（§2.5）；授权模型、证据格式、fencing 协议留待 B2-3.3/B2-3.4/B2-3.5，B2-3.1-B 只预留 fail-closed 接口。
+- **consume↔reserve 跨事务部分成功**：§6.1 给出幂等+对账策略，不实现跨库原子；C5 容量预检/对账标记在 B2-3.1-B 前冻结。
 - **跨服务原子性不在范围**：Coordinator ↔ Web ↔ Executor ↔ Journal 无分布式事务（`execution_store.py:61-63`）；allocation 与 execution 的一致性靠状态查询与幂等，不宣称原子。
 - **Proof Outcome 不接入**：信任绑定属 B2-3.4（B2-3.0-R2 §8）；本阶段不接 `POST /proofs/verify`，不消费 `VALID`。
 - **不合并 D9/E1**：两套预算机制保持独立；E1 加权 cost 不进入 Allocation 容量账。
@@ -375,9 +466,10 @@ allocations(
 | 守恒公式覆盖全部合法转换 | §3 守恒表（含并发/崩溃/重复） | 满足 |
 | 并发 reserve 不超额 | §4.2/§4.3 CAS + `BEGIN IMMEDIATE` | 设计满足（待实现） |
 | 重复请求不重复改变状态 | §5 幂等语义 | 设计满足（待实现） |
-| 结果未知不错误释放 | §1.2 原则 3、§6 D、§9.4 | 满足 |
+| 结果未知不错误释放/不回收 | §1.2 原则 3、§2.5、§6 D、§9.4 | 满足 |
 | 与 D9 Budget Consumption 兼容 | §1.1/§1.2/§9.6 不改 consume | 满足 |
 | Proof Outcome 不提前引入 | §8.2/§9.9/§12 | 满足 |
-| 只修改指定文档 | 本提交仅新增本文 | 满足（见发布记录） |
+| 三问题修订（回收条件/数据映射/跨事务恢复） | §2.5/§2.6/§6.1 | 满足 |
+| 只修改指定文档 |
 
-**最终状态**：`READY_FOR_IMPLEMENTATION_REVIEW`。本阶段停止，不进入 B2-3.1-B。
+**最终状态**：`READY_FOR_IMPLEMENTATION_REVIEW`（R1 修订完成）。本阶段停止，不进入 B2-3.1-B。
