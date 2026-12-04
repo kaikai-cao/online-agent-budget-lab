@@ -8,12 +8,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from dataclasses import fields as _dataclass_fields
 
-from .canonical import digest, public_key_bytes
+from .canonical import digest, is_sha256, public_key_bytes
 from .e1_receipts import E1ExecutionDenied, verify_e1_transition_receipt
 from .e1_runtime import compute_cross_layer_admission_digest
 from .executor_authorization import (
     ExecutorAuthorization, ExecutorAuthorizationError, executor_admission_digest,
     verify_executor_authorization,
+)
+from .allocation_receipts import (
+    AllocationReceipt, AllocationReceiptVerification, verify_allocation_receipt,
 )
 from .execution_receipts import ExecutionReceipt, sign_execution_receipt, verify_execution_receipt
 from .execution_store import ExecutionStore
@@ -126,6 +129,9 @@ class TrustedToolExecutor:
         authorization_policy: str = "legacy_allowed",
         e1_required: bool = False,
         d11_coordinator_public_keys: Mapping[str, Ed25519PublicKey] | None = None,
+        allocation_required: bool = False,
+        trusted_allocation_keys: Mapping[str, Ed25519PublicKey] | None = None,
+        trusted_allocation_config_snapshot_id: str | None = None,
     ) -> None:
         if authorization_policy not in ("legacy_allowed", "authorization_required"):
             raise ValueError("authorization_policy must be 'legacy_allowed' or 'authorization_required'")
@@ -133,6 +139,26 @@ class TrustedToolExecutor:
             raise ValueError("executor_id must be non-empty")
         if isinstance(e1_required, bool) is False:
             raise ValueError("e1_required must be a bool")
+        if isinstance(allocation_required, bool) is False:
+            raise ValueError("allocation_required must be a bool")
+        # B1-4.4: Allocation policy is fixed at deployment time. An Executor
+        # that signs v3 must be E1-configured; Planner/request fields cannot
+        # switch this mode at runtime.
+        if allocation_required and not e1_required:
+            raise ValueError("allocation_required requires e1_required")
+        if allocation_required:
+            if not isinstance(trusted_allocation_keys, Mapping) or not trusted_allocation_keys:
+                raise ValueError("allocation_required requires a non-empty trusted_allocation_keys mapping")
+            if not all(
+                isinstance(key_id, str) and key_id
+                and isinstance(key, Ed25519PublicKey)
+                for key_id, key in trusted_allocation_keys.items()
+            ):
+                raise ValueError("trusted_allocation_keys values must be Ed25519PublicKey")
+            if not isinstance(trusted_allocation_config_snapshot_id, str) or not is_sha256(
+                trusted_allocation_config_snapshot_id
+            ):
+                raise ValueError("allocation_required requires a valid trusted_allocation_config_snapshot_id")
         # E1 strict mode: no fallback to the D10-only path, authorization
         # required, and a trusted D11 Coordinator key table configured.
         if e1_required:
@@ -158,6 +184,11 @@ class TrustedToolExecutor:
         self._d11_coordinator_public_keys = (
             dict(d11_coordinator_public_keys) if d11_coordinator_public_keys is not None else {}
         )
+        self._allocation_required = allocation_required
+        self._trusted_allocation_keys = (
+            dict(trusted_allocation_keys) if trusted_allocation_keys is not None else {}
+        )
+        self._trusted_allocation_config_snapshot_id = trusted_allocation_config_snapshot_id
 
     @property
     def authorization_policy(self) -> str:
@@ -296,6 +327,7 @@ class TrustedToolExecutor:
     def _dispatch_and_seal(
         self, *, binding: ToolCallBinding, safe_arguments: dict[str, Any],
         receipt: BudgetReceipt, authorization_digest: str | None,
+        allocation_receipt_digest: str | None = None,
         _capability: _DispatchCapability | None = None,
         store_con=None, before_store_commit=None,
     ) -> dict[str, Any]:
@@ -329,7 +361,10 @@ class TrustedToolExecutor:
         def make_receipt(state: str, result: Any, error: str | None, completed_at: int) -> dict[str, Any]:
             result_digest = digest({"domain": "agent-tool-result-v1", "result": result})
             payload = {
-                "receipt_version": 1 if authorization_digest is None else 2,
+                "receipt_version": (
+                    3 if allocation_receipt_digest is not None
+                    else (2 if authorization_digest is not None else 1)
+                ),
                 "executor_id": self.executor_id,
                 "coordinator_id": binding.coordinator_id,
                 "global_budget_id": binding.global_budget_id,
@@ -348,6 +383,9 @@ class TrustedToolExecutor:
             }
             if authorization_digest is not None:
                 payload["executor_authorization_digest"] = authorization_digest
+            if allocation_receipt_digest is not None:
+                # Only the digest of the verified credential, never a caller string.
+                payload["allocation_receipt_digest"] = allocation_receipt_digest
             return sign_execution_receipt(payload, self.executor_private_key).as_dict()
 
         state, result, error, execution_receipt, _created = self.store.execute_once(
@@ -375,6 +413,8 @@ class TrustedToolExecutor:
         # constraint only; the ExecutionStore schema/API is untouched.
         if authorization_digest is not None:
             expected["executor_authorization_digest"] = authorization_digest
+        if allocation_receipt_digest is not None:
+            expected["allocation_receipt_digest"] = allocation_receipt_digest
         if not verify_execution_receipt(
             execution_receipt, self.executor_private_key.public_key(), expected=expected,
         ):
@@ -424,6 +464,39 @@ class TrustedToolExecutor:
             authorization_digest=authorization_digest, _capability=capability,
         )
 
+    def _verify_allocation_receipt_for_execution(
+        self, value: Any, *, binding: ToolCallBinding, d_e: str,
+        budget_receipt: BudgetReceipt,
+    ) -> str:
+        """Re-verify the Coordinator Allocation Receipt at the final boundary.
+
+        ``value`` is untrusted PendingExecution data. Trust comes only from the
+        deployment-installed key-id table and config snapshot on this Executor;
+        neither the credential nor any cache can install a trust root.
+        """
+        if value is None:
+            raise ToolExecutionDenied("E1 Allocation Receipt is unavailable")
+        try:
+            receipt = AllocationReceipt.from_dict(value)
+        except (TypeError, ValueError) as exc:
+            raise ToolExecutionDenied("E1 Allocation Receipt is malformed") from exc
+        expected = {
+            "coordinator_id": binding.coordinator_id,
+            "operation_id": binding.operation_id,
+            "request_digest": d_e,
+            "budget_receipt_digest": budget_receipt.receipt_digest,
+            "config_snapshot_id": self._trusted_allocation_config_snapshot_id,
+        }
+        status = verify_allocation_receipt(
+            receipt,
+            trusted_keys=self._trusted_allocation_keys,
+            expected=expected,
+        )
+        if status is not AllocationReceiptVerification.VALID:
+            raise ToolExecutionDenied(f"E1 Allocation Receipt verification failed: {status.value}")
+        # The digest committed by v3 is the true digest of the verified object.
+        return receipt.receipt_digest
+
     def execute_e1(
         self, *, pending_execution: Any, online_lease_grant: OnlineLeaseGrant,
         execution_grant: Mapping[str, Any],
@@ -443,6 +516,9 @@ class TrustedToolExecutor:
         """
         if not self._e1_required:
             raise ToolExecutionDenied("execute_e1 requires an E1-configured Executor")
+        pending_receipt = getattr(pending_execution, "allocation_receipt", None)
+        if not self._allocation_required and pending_receipt is not None:
+            raise ToolExecutionDenied("E1 Allocation Receipt is not allowed by executor policy")
         if executor_authorization is None:
             raise ToolExecutionDenied("E1 requires an Executor Authorization (v2)")
         now = int(self.clock())
@@ -571,16 +647,28 @@ class TrustedToolExecutor:
         except E1ExecutionDenied as exc:
             raise ToolExecutionDenied(f"E1 D11 Transition Receipt rejected: {exc}") from exc
 
+        # Gate 5 (Allocation mode): independently re-verify the Coordinator
+        # credential at the final execution boundary. The mode comes from the
+        # Executor's deployment policy, never from receipt presence.
+        allocation_receipt_digest = None
+        if self._allocation_required:
+            allocation_receipt_digest = self._verify_allocation_receipt_for_execution(
+                pending_receipt,
+                binding=binding, d_e=d_e, budget_receipt=budget_receipt,
+            )
+
         # All four gates passed: construct the one-shot capability inline for
         # this verified binding + receipt (no reusable issuer method), then
-        # dispatch once and seal the D10 Execution Receipt v2 (which commits
-        # both the Budget Receipt digest and the verified authorization digest).
+        # dispatch once and seal the Execution Receipt: v2 for ordinary E1,
+        # v3 for Allocation mode (which additionally commits the verified
+        # Allocation Receipt digest).
         capability = _DispatchCapability(
             self, binding.binding_digest, budget_receipt.receipt_digest, _DISPATCH_CAPABILITY_SEAL
         )
         return self._dispatch_and_seal(
             binding=binding, safe_arguments=safe_arguments, receipt=budget_receipt,
-            authorization_digest=auth.authorization_digest, _capability=capability,
+            authorization_digest=auth.authorization_digest,
+            allocation_receipt_digest=allocation_receipt_digest, _capability=capability,
             store_con=store_con, before_store_commit=before_store_commit,
         )
 

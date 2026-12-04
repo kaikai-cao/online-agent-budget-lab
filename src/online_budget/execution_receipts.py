@@ -16,6 +16,10 @@ RECEIPT_FIELDS_V1 = {
 # D10.7: Receipt v2 commits to the exact ExecutorAuthorization used. It keeps
 # every v1 field and adds the signed authorization digest.
 RECEIPT_FIELDS_V2 = RECEIPT_FIELDS_V1 | {"executor_authorization_digest"}
+# B1-4.4: Receipt v3 commits to the exact verified Allocation Receipt used by
+# the E1 Allocation execution path. It keeps every v2 field and adds the
+# Coordinator-signed credential digest.
+RECEIPT_FIELDS_V3 = RECEIPT_FIELDS_V2 | {"allocation_receipt_digest"}
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,9 @@ def verify_execution_receipt(
         elif version == 2:
             if set(p) != RECEIPT_FIELDS_V2:
                 return False
+        elif version == 3:
+            if set(p) != RECEIPT_FIELDS_V3:
+                return False
         else:
             return False
         if p["status"] not in {"SUCCEEDED", "FAILED"}:
@@ -66,8 +73,10 @@ def verify_execution_receipt(
             "binding_digest", "budget_receipt_digest", "tool_schema_hash",
             "arguments_digest", "result_digest",
         )
-        if version == 2:
+        if version in (2, 3):
             digest_fields += ("executor_authorization_digest",)
+        if version == 3:
+            digest_fields += ("allocation_receipt_digest",)
         for field in digest_fields:
             if not isinstance(p[field], str) or len(p[field]) != 71 or not p[field].startswith("sha256:"):
                 return False

@@ -19,7 +19,10 @@ from online_budget.executor import LocalToolRegistry, ToolExecutionDenied, Trust
 from online_budget.executor_authorization import (
     executor_admission_digest, issue_executor_authorization,
 )
-from online_budget.execution_receipts import verify_execution_receipt
+from online_budget.execution_receipts import (
+    RECEIPT_FIELDS_V1, RECEIPT_FIELDS_V2, RECEIPT_FIELDS_V3,
+    sign_execution_receipt, verify_execution_receipt,
+)
 from online_budget.receipts import sign_budget_receipt
 from online_budget.tool_binding import (
     CANONICALIZATION_VERSION, ToolCallBinding, arguments_digest,
@@ -784,6 +787,86 @@ class D10ToolExecutionTests(unittest.TestCase):
                 executor_authorization=authorization,
             )
         self.assertIsNone(self.executor.store.get_receipt(binding.operation_id))
+
+
+class ExecutionReceiptV3Tests(unittest.TestCase):
+    """Strict versioned receipt field sets; no Coordinator or network."""
+
+    def setUp(self):
+        self.key = Ed25519PrivateKey.generate()
+        self.result = {"invoice_id": "INV-V3", "decision": "APPROVED"}
+        self.base = {
+            "executor_id": "executor-v3-test",
+            "coordinator_id": "coordinator-v3-test",
+            "global_budget_id": "budget-v3-test",
+            "gateway_id": "gateway-v3-test",
+            "lease_id": "lease-v3-test",
+            "operation_id": "op-v3-test",
+            "binding_digest": digest({"kind": "binding"}),
+            "budget_receipt_digest": digest({"kind": "budget"}),
+            "tool_name": "invoice_review",
+            "tool_schema_hash": digest({"kind": "schema"}),
+            "arguments_digest": digest({"kind": "arguments"}),
+            "status": "SUCCEEDED",
+            "result_digest": digest({"domain": "agent-tool-result-v1", "result": self.result}),
+            "result": self.result,
+            "completed_at": 1_800_000_000,
+        }
+        self.auth_digest = digest({"kind": "authorization"})
+        self.allocation_digest = digest({"kind": "allocation"})
+
+    def _payload(self, version):
+        payload = dict(self.base)
+        payload["receipt_version"] = version
+        if version >= 2:
+            payload["executor_authorization_digest"] = self.auth_digest
+        if version >= 3:
+            payload["allocation_receipt_digest"] = self.allocation_digest
+        self.assertEqual(set(payload), {1: RECEIPT_FIELDS_V1, 2: RECEIPT_FIELDS_V2, 3: RECEIPT_FIELDS_V3}[version])
+        return payload
+
+    def _verify(self, payload, *, tamper_signature=False):
+        receipt = sign_execution_receipt(payload, self.key).as_dict()
+        if tamper_signature:
+            receipt["signature_b64"] = "tampered"
+        return verify_execution_receipt(receipt, self.key.public_key())
+
+    def test_receipt_v1_remains_valid(self):
+        self.assertTrue(self._verify(self._payload(1)))
+
+    def test_receipt_v2_remains_valid(self):
+        self.assertTrue(self._verify(self._payload(2)))
+
+    def test_receipt_v3_is_valid(self):
+        self.assertTrue(self._verify(self._payload(3)))
+
+    def test_receipt_v3_without_allocation_digest_is_rejected(self):
+        payload = self._payload(3)
+        del payload["allocation_receipt_digest"]
+        self.assertFalse(self._verify(payload))
+
+    def test_receipt_v3_with_malformed_allocation_digest_is_rejected(self):
+        payload = self._payload(3)
+        payload["allocation_receipt_digest"] = "not-a-sha256-digest"
+        self.assertFalse(self._verify(payload))
+
+    def test_receipt_v3_tampered_signature_is_rejected(self):
+        self.assertFalse(self._verify(self._payload(3), tamper_signature=True))
+
+    def test_receipt_v2_with_v3_field_is_rejected(self):
+        payload = self._payload(2)
+        payload["allocation_receipt_digest"] = self.allocation_digest
+        self.assertFalse(self._verify(payload))
+
+    def test_receipt_v3_missing_v2_field_is_rejected(self):
+        payload = self._payload(3)
+        del payload["executor_authorization_digest"]
+        self.assertFalse(self._verify(payload))
+
+    def test_unknown_receipt_version_is_rejected(self):
+        payload = self._payload(2)
+        payload["receipt_version"] = 4
+        self.assertFalse(self._verify(payload))
 
 if __name__ == "__main__":
     unittest.main()
