@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -30,11 +31,18 @@ from online_budget import (
     ToolPermission,
     issue_online_lease_grant,
 )
+from online_budget.allocation_authority import authority_from_mapping
 from online_budget.canonical import b64encode, canonical_json_bytes, digest
 from online_budget.cross_layer_bridge import BridgeTimeout, CrossLayerBridge, ServiceError
-from online_budget.e1_encoding import canonical_digest, fp_from_hex, fp_to_hex
+from online_budget.e1_encoding import (
+    canonical_digest,
+    fp_from_hex,
+    fp_to_hex,
+    proof_b64_encode,
+)
 from online_budget.e1_runtime import (
     CROSS_LAYER_ADMISSION_DOMAIN,
+    E1AllocationAdmission,
     E1FailClosed,
     E1SubmitIndeterminate,
     PendingExecution,
@@ -777,6 +785,369 @@ class E1RuntimeIntegrationTests(unittest.TestCase):
             )
         self.assertIn("expired", str(ctx.exception))
         self.assertFalse(hasattr(fake, "excuse"))
+
+
+class _FakeE1Bridge:
+    """Protocol-only bridge fake for B1-4.1 wiring tests.
+
+    It returns structurally valid prove/submit objects so Runtime orchestration
+    can be exercised without the Rust binary. It never generates or verifies a
+    Halo2 proof; no test using it claims cryptographic proof verification.
+    """
+
+    def __init__(self, budget_id: str, period_id: str) -> None:
+        self.budget_id = budget_id
+        self.period_id = period_id
+        self.prove_calls = 0
+        self.submit_calls: list[dict[str, object]] = []
+
+    def prove(self, witness: dict[str, object]) -> dict[str, object]:
+        self.prove_calls += 1
+        return {
+            "proof_b64": proof_b64_encode(b"b141-protocol-fake-proof"),
+            "instance": [
+                witness["budget_id"],
+                witness["period_id"],
+                fp_to_hex(int(witness["quota"])),
+                fp_to_hex(int(witness["cost"])),
+                fp_to_hex(11),
+                fp_to_hex(13),
+                fp_to_hex(17),
+                witness["policy"],
+            ],
+        }
+
+    def submit_transition_e1(self, payload: dict[str, object]) -> dict[str, object]:
+        self.submit_calls.append(dict(payload))
+        return {
+            "operation_id": payload["operation_id"],
+            "binding_digest": payload["binding_digest"],
+            "metering_quote_digest": payload["metering_quote_digest"],
+            "budget_id": self.budget_id,
+            "period_id": self.period_id,
+            "transition_digest": "sha256:" + "a" * 64,
+            "coordinator_signature": "protocol-fake-signature",
+        }
+
+    def restart(self) -> None:
+        return None
+
+    def get_operation(self, **kwargs: object) -> None:
+        return None
+
+
+class _RecordingAdapter(OnlineBudgetExecutionAdapter):
+    """Records which admission branch the Runtime selected, then delegates."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.allocation_calls: list[dict[str, object]] = []
+        self.plain_calls: list[dict[str, object]] = []
+
+    def consume_with_allocation(self, execution_grant, **kwargs):  # type: ignore[no-untyped-def]
+        self.allocation_calls.append(dict(kwargs))
+        return super().consume_with_allocation(execution_grant, **kwargs)
+
+    def consume_for_grant(self, execution_grant, **kwargs):  # type: ignore[no-untyped-def]
+        self.plain_calls.append(dict(kwargs))
+        return super().consume_for_grant(execution_grant, **kwargs)
+
+
+class E1AllocationAdmissionWiringTests(unittest.TestCase):
+    """B1-4.1: real Coordinator/HTTP/SQLite plus a protocol-only bridge fake.
+
+    These tests verify Runtime wiring, D_E preservation, receipt retrieval and
+    Allocation Intent persistence. They do not verify Halo2 proofs and do not
+    describe the bridge fake as a proof verifier.
+    """
+
+    NOW = 1_800_000_100
+    OPERATION_ID = "op-b141-1"
+    ROOT_ID = "root-b141"
+    SCOPE_ID = "scope-b141"
+    AMOUNT = 2
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="b141-e1-allocation-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.issuer = _seed(7)
+        self.gateway_key = _seed(5)
+        self.coordinator_key = _seed(4)
+        self.executor_key = _seed(9)
+        self.registry = LocalToolRegistry()
+        self.schema_hash = self.registry.schema_hash("invoice_review")
+        self.context_digest = digest({"tenant": "b141", "purpose": "allocation-admission"})
+
+        self.lease = issue_online_lease_grant(
+            self.issuer,
+            issuer_id=ISSUER_ID,
+            grant_id="grant-b141",
+            lease_id=LEASE,
+            nonce="nonce-b141",
+            global_budget_id=GLOBAL,
+            quota_limit=20,
+            issued_at=self.NOW - 30,
+            expires_at=self.NOW + 900,
+            coordinator_audience=COORDINATOR_ID,
+            allowed_gateway_ids=(GATEWAY_ID,),
+            subject_id="agent-b141",
+            context_digest=self.context_digest,
+            allowed_tools=(ToolPermission("invoice_review", self.schema_hash),),
+        )
+        self.execution = self._make_execution()
+        authority = authority_from_mapping(
+            {
+                "version": 1,
+                "resource_owners": ["owner-b141"],
+                "resource_roots": [
+                    {"resource_root_id": self.ROOT_ID, "resource_owner_id": "owner-b141"}
+                ],
+                "scopes": [
+                    {
+                        "scope_id": self.SCOPE_ID,
+                        "resource_root_id": self.ROOT_ID,
+                        "capacity": 10,
+                    }
+                ],
+            }
+        )
+        self.authority_snapshot_id = authority.config_snapshot_id
+        self.coordinator = OnlineBudgetCoordinator(
+            coordinator_id=COORDINATOR_ID,
+            global_budget_id=GLOBAL,
+            global_quota_limit=20,
+            issuer_public_key=self.issuer.public_key(),
+            coordinator_private_key=self.coordinator_key,
+            coordinator_key_id="coord-b141-key",
+            database_path=self.root / "coordinator.sqlite3",
+            gateways={GATEWAY_ID: self.gateway_key.public_key()},
+            allocation_authority=authority,
+            clock=lambda: self.NOW,
+        )
+        self.coordinator.register_lease(GATEWAY_ID, self.lease)
+        self.server = CoordinatorHTTPServer(("127.0.0.1", 0), self.coordinator)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+        client = OnlineBudgetClient(
+            base_url=f"http://127.0.0.1:{self.server.server_address[1]}",
+            gateway_id=GATEWAY_ID,
+            gateway_private_key=self.gateway_key,
+            coordinator_public_key=self.coordinator_key.public_key(),
+            coordinator_id=COORDINATOR_ID,
+            global_budget_id=GLOBAL,
+        )
+        self.adapter = _RecordingAdapter(
+            client=client,
+            issuer_public_key=self.issuer.public_key(),
+            global_budget_id=GLOBAL,
+            global_quota_limit=20,
+            coordinator_id=COORDINATOR_ID,
+            receipt_cache_path=self.root / "gateway-cache.sqlite3",
+        )
+        self.adapter.bind_lease(self.execution, self.lease)
+        self.executor = TrustedToolExecutor(
+            executor_id=EXECUTOR_ID,
+            issuer_public_key=self.issuer.public_key(),
+            coordinator_public_key=self.coordinator_key.public_key(),
+            executor_private_key=self.executor_key,
+            database_path=self.root / "executor.sqlite3",
+            registry=self.registry,
+            clock=lambda: self.NOW,
+            authorization_policy="authorization_required",
+        )
+
+        self.policy = sign_metering_policy(
+            self.issuer,
+            issuer_id=ISSUER_ID,
+            policy_version="v-b141-1",
+            P=fp_to_hex(P_N),
+            entries=[
+                {
+                    "tool_name": "invoice_review",
+                    "tool_schema_hash": self.schema_hash,
+                    "cost": COST,
+                }
+            ],
+        )
+        self.budget_scope = BudgetScope(
+            global_budget_id=GLOBAL,
+            lease_id=LEASE,
+            budget_id=fp_to_hex(BUDGET_ID_N),
+            period_id=fp_to_hex(PERIOD_ID_N),
+            Q=Q,
+            P=fp_to_hex(P_N),
+        )
+        self.authorization = issue_executor_authorization(
+            self.issuer,
+            issuer_id=ISSUER_ID,
+            authorization_id="auth-b141-1",
+            online_lease_grant=self.lease,
+            execution_grant=self.execution,
+            gateway_id=GATEWAY_ID,
+            coordinator_id=COORDINATOR_ID,
+            executor_id=EXECUTOR_ID,
+            executor_public_key=self.executor_key.public_key(),
+            tool_name="invoice_review",
+            tool_schema_hash=self.schema_hash,
+            issued_at=self.NOW - 15,
+            expires_at=self.NOW + 600,
+            arguments=ARGS,
+        )
+        self.bridge = _FakeE1Bridge(
+            self.budget_scope.budget_id, self.budget_scope.period_id
+        )
+
+    def _stop_server(self) -> None:
+        if getattr(self, "server", None) is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=3)
+            self.server = None
+
+    def _make_execution(self) -> dict:
+        unsigned = {
+            "version": 2,
+            "issuer_id": self.lease.issuer_id,
+            "grant_id": self.lease.grant_id,
+            "lease_id": self.lease.lease_id,
+            "subject_id": self.lease.subject_id,
+            "audience": GATEWAY_ID,
+            "context_digest": self.lease.context_digest,
+            "issued_at": self.lease.issued_at,
+            "expires_at": self.lease.expires_at,
+            "quota_limit": self.lease.quota_limit,
+            "nonce": self.lease.nonce,
+            "allowed_tools": [p.as_dict() for p in self.lease.allowed_tools],
+            "parent_authorization_digest": hashlib.sha256(b"parent-b141").hexdigest(),
+            "parent_authorization_nonce": "parent-b141-nonce",
+            "operation_id": self.OPERATION_ID,
+        }
+        return {**unsigned, "signature_b64": b64encode(self.issuer.sign(canonical_json_bytes(unsigned)))}
+
+    def _allocation(self, *, scope_id: str | None = None) -> E1AllocationAdmission:
+        return E1AllocationAdmission(
+            resource_root_id=self.ROOT_ID,
+            scope_id=self.SCOPE_ID if scope_id is None else scope_id,
+            amount=self.AMOUNT,
+        )
+
+    def _run(self, *, allocation=None, bridge=None) -> PendingExecution:
+        return run_tool_call_e1(
+            bridge=bridge or self.bridge,
+            gateway_adapter=self.adapter,
+            executor=self.executor,
+            online_lease_grant=self.lease,
+            execution_grant=self.execution,
+            executor_id=EXECUTOR_ID,
+            executor_authorization=self.authorization,
+            metering_policy=self.policy,
+            issuer_public_key=self.issuer.public_key(),
+            budget_scope=self.budget_scope,
+            prover_state=PROVER_STATE,
+            tool_name="invoice_review",
+            arguments=ARGS,
+            now=self.NOW,
+            issued_at=self.NOW - 10,
+            expires_at=self.NOW + 600,
+            allocation_admission=allocation,
+        )
+
+    def _rows(self, table: str) -> list[dict[str, object]]:
+        con = sqlite3.connect(self.coordinator.database_path)
+        try:
+            con.row_factory = sqlite3.Row
+            return [dict(row) for row in con.execute(f"SELECT * FROM {table}").fetchall()]
+        finally:
+            con.close()
+
+    def test_b141_01_allocation_config_selects_allocation_admission(self):
+        pending = self._run(allocation=self._allocation())
+        self.assertEqual(len(self.adapter.allocation_calls), 1)
+        self.assertEqual(len(self.adapter.plain_calls), 0)
+        call = self.adapter.allocation_calls[0]
+        self.assertEqual(call["operation_id"], self.OPERATION_ID)
+        self.assertEqual(call["request_digest"], pending.cross_layer_digest)
+        self.assertEqual(call["resource_root_id"], self.ROOT_ID)
+        self.assertEqual(call["scope_id"], self.SCOPE_ID)
+        self.assertEqual(call["amount"], self.AMOUNT)
+        self.assertIsInstance(pending, PendingExecution)
+
+    def test_b141_02_allocation_request_digest_is_exact_original_d_e(self):
+        pending = self._run(allocation=self._allocation())
+        call = self.adapter.allocation_calls[0]
+        self.assertEqual(call["request_digest"], pending.cross_layer_digest)
+        self.assertEqual(pending.d10_budget_receipt["payload"]["request_digest"], pending.cross_layer_digest)
+        operations = self._rows("operations")
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["request_digest"], pending.cross_layer_digest)
+
+    def test_b141_03_allocation_mode_never_calls_ordinary_consume(self):
+        self._run(allocation=self._allocation())
+        self.assertEqual(self.adapter.plain_calls, [])
+
+    def test_b141_04_missing_config_keeps_ordinary_admission_compatible(self):
+        pending = self._run()
+        self.assertEqual(len(self.adapter.plain_calls), 1)
+        self.assertEqual(self.adapter.allocation_calls, [])
+        self.assertIsInstance(pending, PendingExecution)
+
+    def test_b141_05_invalid_config_fails_closed_before_d11(self):
+        with self.assertRaises(E1FailClosed):
+            E1AllocationAdmission(resource_root_id=self.ROOT_ID, scope_id="", amount=1)
+        bypassed = object.__new__(E1AllocationAdmission)
+        object.__setattr__(bypassed, "resource_root_id", self.ROOT_ID)
+        object.__setattr__(bypassed, "scope_id", self.SCOPE_ID)
+        object.__setattr__(bypassed, "amount", True)
+        with self.assertRaises(E1FailClosed):
+            self._run(allocation=bypassed)
+        self.assertEqual(self.bridge.submit_calls, [])
+        self.assertEqual(self.adapter.allocation_calls, [])
+        self.assertEqual(self.adapter.plain_calls, [])
+
+    def test_b141_06_coordinator_rejection_produces_no_pending_execution(self):
+        with self.assertRaises(E1FailClosed) as ctx:
+            self._run(allocation=self._allocation(scope_id="scope-unknown-b141"))
+        self.assertIn("Allocation Admission failed", str(ctx.exception))
+        self.assertEqual(self.bridge.submit_calls, [])
+        self.assertEqual(self.adapter.plain_calls, [])
+        self.assertEqual(self._rows("allocation_intents"), [])
+
+    def test_b141_07_receipt_available_through_existing_lookup(self):
+        pending = self._run(allocation=self._allocation())
+        receipt = self.adapter.coordinator_receipt_for_operation(self.OPERATION_ID)
+        self.assertIsNotNone(receipt)
+        self.assertEqual(receipt, pending.d10_budget_receipt)
+        self.assertEqual(receipt["payload"]["request_digest"], pending.cross_layer_digest)
+
+    def test_b141_08_d11_submission_keeps_original_operation_fields(self):
+        pending = self._run(allocation=self._allocation())
+        self.assertEqual(len(self.bridge.submit_calls), 1)
+        submit = self.bridge.submit_calls[0]
+        self.assertEqual(submit["operation_id"], self.OPERATION_ID)
+        self.assertEqual(
+            submit["binding_digest"],
+            pending.metering_attestation["attestation"]["binding_digest"],
+        )
+        self.assertEqual(submit["metering_quote_digest"], pending.metering_quote_digest)
+
+    def test_b141_09_real_coordinator_persists_one_matching_allocation_intent(self):
+        pending = self._run(allocation=self._allocation())
+        intents = self._rows("allocation_intents")
+        self.assertEqual(len(intents), 1)
+        intent = intents[0]
+        self.assertEqual(intent["operation_id"], self.OPERATION_ID)
+        self.assertEqual(intent["amount"], self.AMOUNT)
+        self.assertEqual(intent["scope_id"], self.SCOPE_ID)
+        self.assertEqual(intent["resource_root_id"], self.ROOT_ID)
+        self.assertEqual(intent["config_snapshot_id"], self.authority_snapshot_id)
+        scopes = self._rows("allocation_scopes")
+        self.assertEqual(len(scopes), 1)
+        self.assertEqual(int(scopes[0]["allocated"]), self.AMOUNT)
+        self.assertEqual(pending.d10_budget_receipt["payload"]["request_digest"], pending.cross_layer_digest)
 
 
 if __name__ == "__main__":

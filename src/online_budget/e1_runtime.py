@@ -86,6 +86,35 @@ class E1SubmitIndeterminate(E1RuntimeError):
 
 
 @dataclass(frozen=True)
+class E1AllocationAdmission:
+    """Trusted Allocation Admission configuration for one E1 operation.
+
+    These values are supplied by the trusted Runtime caller, never read from
+    Planner arguments, tool arguments or any untrusted request field. Invalid
+    configuration fails closed before any admission or D11 work is attempted.
+    """
+
+    resource_root_id: str
+    scope_id: str
+    amount: int
+
+    def validate(self) -> None:
+        if (
+            not isinstance(self.resource_root_id, str)
+            or not self.resource_root_id.strip()
+            or not isinstance(self.scope_id, str)
+            or not self.scope_id.strip()
+            or isinstance(self.amount, bool)
+            or not isinstance(self.amount, int)
+            or self.amount <= 0
+        ):
+            raise E1FailClosed("Allocation Admission parameters are invalid")
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+
+@dataclass(frozen=True)
 class PendingExecution:
     """Both budgets committed; ready for the E1.5 final binding gate.
 
@@ -436,14 +465,23 @@ def run_tool_call_e1(
     now: int,
     issued_at: int,
     expires_at: int,
+    allocation_admission: E1AllocationAdmission | None = None,
 ) -> PendingExecution:
     """Run frozen steps 1-5 and return a pending (not executed) operation.
 
     ``now`` and the attestation validity window come from trusted runtime
     configuration, never from planner-supplied data. ``executor`` is used only
     for its registry/schema and ``prepare_tool_call`` precheck; ``execute`` is
-    never called.
+    never called. ``allocation_admission``, when present, is trusted Runtime
+    configuration: it selects the Coordinator Allocation Admission path and
+    never falls back silently to ordinary ``consume_for_grant()``.
     """
+    if allocation_admission is not None and not isinstance(
+        allocation_admission, E1AllocationAdmission
+    ):
+        raise E1FailClosed("allocation_admission must be E1AllocationAdmission or None")
+    if allocation_admission is not None:
+        allocation_admission.validate()
     if isinstance(executor_authorization, Mapping):
         authorization = ExecutorAuthorization.from_dict(executor_authorization)
     else:
@@ -552,19 +590,35 @@ def run_tool_call_e1(
         instance=instance,
     )
 
-    # -- 5. D10 admission with request_digest == D_E ------------------------
-    try:
-        gateway_adapter.consume_for_grant(
-            execution_grant, operation_id=operation_id, request_digest=d_e
-        )
-    except Exception as exc:
-        # D10 did not admit; no budget was consumed, so re-issue is allowed.
-        raise E1FailClosed(f"D10 admission failed: {type(exc).__name__}") from exc
+    # -- 5. Admission with request_digest == D_E ---------------------------
+    # Allocation mode and ordinary D10 mode are mutually exclusive. A failure
+    # in Allocation mode must fail closed; it never silently falls back to
+    # consume_for_grant().
+    if allocation_admission is not None:
+        try:
+            gateway_adapter.consume_with_allocation(
+                execution_grant,
+                operation_id=operation_id,
+                request_digest=d_e,
+                resource_root_id=allocation_admission.resource_root_id,
+                scope_id=allocation_admission.scope_id,
+                amount=allocation_admission.amount,
+            )
+        except Exception as exc:
+            raise E1FailClosed(f"Allocation Admission failed: {type(exc).__name__}") from exc
+    else:
+        try:
+            gateway_adapter.consume_for_grant(
+                execution_grant, operation_id=operation_id, request_digest=d_e
+            )
+        except Exception as exc:
+            # D10 did not admit; no budget was consumed, so re-issue is allowed.
+            raise E1FailClosed(f"D10 admission failed: {type(exc).__name__}") from exc
     d10_receipt = gateway_adapter.coordinator_receipt_for_operation(operation_id)
     if d10_receipt is None:
-        raise E1FailClosed("D10 Budget Receipt is unavailable")
+        raise E1FailClosed("Coordinator Budget Receipt is unavailable")
     if d10_receipt.get("payload", {}).get("request_digest") != d_e:
-        raise E1FailClosed("D10 Budget Receipt request_digest != D_E")
+        raise E1FailClosed("Coordinator Budget Receipt request_digest != D_E")
     artifacts = _AdmissionArtifacts(
         operation_id=operation_id,
         binding_digest=binding.binding_digest,
@@ -650,6 +704,7 @@ __all__ = [
     "E1RuntimeError",
     "E1FailClosed",
     "E1SubmitIndeterminate",
+    "E1AllocationAdmission",
     "PendingExecution",
     "compute_cross_layer_admission_digest",
     "run_tool_call_e1",
