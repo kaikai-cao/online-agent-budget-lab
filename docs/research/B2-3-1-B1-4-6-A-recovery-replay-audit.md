@@ -17,6 +17,8 @@
 
 本阶段**没有修改任何生产代码、测试或已关闭报告**；唯一新增文件为本报告。未运行全仓测试、Cargo、Rust、Halo2 或任何性能实验；所有结论均来自实际源码与测试定义的静态阅读，不进行任何测试执行。
 
+> **R1 修订（报告补充与勘误）**：由独立源码核查发现需补入 P-10（非空同步游标下 Replay 可能先写入 `E1CLocalState`，后续幂等命中直接返回，绕过 `ExecutionStore.restore_completed()`）。R1 基线为 A 阶段报告提交 `670226609f8f34bbaa31a2aa2ab6a89d7dfca924`，独立分支 `p2-5-1-c-2-b2-3-1-b1-4-6-a-r1-report-correction`。R1 仍为**纯报告修订**：未修改生产代码、测试、协议、Receipt 格式或任何已关闭报告，未运行任何测试；P-01～P-09 原文保留，仅新增交叉引用与 P-10 / R-10。完整修订见文末 `## R1 Correction — P-10`。
+
 ## 2. 范围、方法与诚实边界
 
 审计方法：先以实际源码定位文件（不按文件名推断行为），再沿真实调用链逐层阅读，最后只读核对测试断言。实际检查的文件与函数：
@@ -81,6 +83,7 @@
 - **能，主路径已验证**：步骤 6 `recover_result_from_entry()` 对 envelope + Receipt + Allocation 证据完整重验后，`restore_completed()` 把**原始 receipt 逐字写入真实 ExecutionStore**，`put_status()` + `set_sync()` 同步游标，返回原 receipt。W03/W04、R01、AV3_02 断言 dispatch=0 且 store receipt 与 Journal 原 receipt 相等。
 - **不一致的子路径**：若本地游标同时落后（G2=BEHIND），先走 `_replay_behind()`，它只把 receipt 恢复到 `E1CLocalState`，**不写 ExecutionStore**（W05 明确承认）。随后步骤 5 本地幂等命中即返回，ExecutionStore 可能仍无该 op 的行。对"由本执行器执行但 RESULT 后本地提交失败且游标落后"的组合，store 行缺失与否取决于先命中 replay 还是步骤 6。
 - 证据等级：`CONFIRMED`（两条路径行为差异来自源码与 W05 断言）。
+- **R1 补充**：上述组合在非空游标下会稳定落入"幂等命中即返回、跳过步骤 6 `restore_completed()`"的分支；该控制流已单列为 **P-10**（`CONFIRMED_CONTROL_FLOW`），完整推导、测试边界与验收场景见文末 `## R1 Correction — P-10`。本条原结论不变。
 
 ### 问题 3 — Replay：重复读取、重复提交、乱序、缺失、状态回退
 
@@ -217,15 +220,32 @@
 - 需 B1-4.6 修改：需决策（记录为既有设计取舍）。
 - 证据等级：`CONFIRMED`（代码行为），是否缺陷 `UNKNOWN`。
 
+**P-10 — 非空同步游标下 Replay 可能绕过 ExecutionStore 恢复（R1 新增）**
+- 源码：`journal_backed_executor.py::execute_with_journal()`（步骤 1 G2→步骤 1.5 `_replay_behind()`→步骤 2 本地幂等→步骤 3 RESULT 恢复）、`_replay_behind()`、`E1CLocalState.put_status()/get_status()/get_sync()`、`execution_store.py::restore_completed()`
+- 行为：`local_seq > 0` 且 G2=`LOCAL_STATE_BEHIND` 时，先执行 `_replay_behind()` 把历史 RESULT 的 receipt 写入 `E1CLocalState` 并推进游标；随后步骤 2 本地幂等检查命中该 op，直接 `return dict(local["receipt"])`，**不再进入步骤 3 的 `get_entry(RESULT)` + `restore_completed()` 分支**。
+- 测试证据：W03/W04 使用全新 DB、`get_sync()` 默认为 0、走步骤 3 直接 RESULT 恢复并断言 `store.get_receipt()`；W05 显式设 `last_applied_seq=1` 但 replay 的是其他 Executor 的历史 op，仅断言 `E1CLocalState.get_status()`、明确不 fabricate ExecutionStore 行。**无"非空游标 + 本执行器自身 W03/W04 崩溃后重试"的组合测试**。
+- 安全影响：`E1CLocalState` 有完成状态与 receipt，但 `ExecutionStore.executions` 可能缺对应完成记录；依赖 store 查询的上层视图与本地状态不一致。不重新 dispatch（步骤 2 已返回），但本地持久化恢复不完整。
+- B1-4.5 覆盖：否（B1-4.5 覆盖证据验证一致性，不覆盖 replay 与 RESULT 恢复两条落库路径的组合状态）。
+- 需 B1-4.6 修改：是（与 P-03 统一处理；见 R-10 验收场景）。
+- 证据等级：`CONFIRMED_CONTROL_FLOW`（源码控制流确认；**未运行专门的非空游标故障注入测试，实际故障结果尚未动态验证**）。
+- 完整推导见文末 `## R1 Correction — P-10`。
+
 ## 8. B1-4.6 推荐实现顺序
 
 1. **冻结恢复入口语义（P-02）**：先决定是否存在独立恢复/重放入口、由谁触发、是否允许 replay-only 恢复；这是其余修改的前提。
 2. **处理 INTENT-only 重复 Dispatch（P-01、P-08）**：明确"dispatch 已发生"的可判定条件（本地副作用记录 / 工具确定性证明 / 禁止外部副作用的代码级门），并为 W02 重试补充断言。
 3. **统一写入与恢复的 INTENT 锚定（P-04）**：replay 恢复时从权威签名 INTENT 独立取 binding_digest，补齐负向测试。
-4. **统一 ExecutionStore 恢复语义（P-03）**：明确 replay 恢复是否必须落真实 store，并补测试。
+4. **统一 ExecutionStore 恢复语义（P-03、P-10）**：明确 replay 恢复是否必须落真实 store；重点处理非空游标下 replay 先写 `E1CLocalState`、幂等命中绕过 `restore_completed()` 的分支（P-10），并以 **Scenario R-10** 为验收场景（见下）。
 5. **恢复侧信任配置生产装配与同源校验（P-05）**：把历史 Snapshot 注册表接入生产构造路径，加入未知 Snapshot 的恢复 fail-closed 测试。
 6. **游标单调性与恢复异常分类（P-06、P-07）**：按需加入 `set_sync` 单调断言与结构化恢复状态。
 7. **G2 virgin 行为决策（P-09）**：明确是否回放历史前缀，写入设计文档与测试。
+
+**Scenario R-10（R1 新增，未来实现阶段验收用；本阶段不实现、不运行）— Non-empty Cursor + RESULT Committed + Local Store Rollback**
+
+- 初始状态：本地已有至少一条已完成操作，同步游标 `last_applied_seq > 0`；新操作尚无 ExecutionStore 完成记录。
+- 故障注入：新操作 Dispatch 成功、Journal RESULT 成功写入、ExecutionStore 本地事务提交前失败。
+- 恢复后必须验证：① 返回 Journal 中原始 Receipt；② 不重新 Dispatch；③ ExecutionStore 对应完成记录存在；④ `E1CLocalState` 与 `ExecutionStore` 中的 `operation_id`、`binding_digest`、`result`、`receipt` 一致；⑤ 同步游标推进到正确的 Journal 序号；⑥ 再次重试保持幂等；⑦ 不产生重复 RESULT 或新的签名 Receipt。
+- 该场景用于封住 P-03/P-10 的落库分歧；本阶段仅记录为验收要求，不新增代码或测试。
 
 上述为**设计顺序建议**，本阶段不启动任何实现。
 
@@ -240,9 +260,103 @@
 - Journal 与 ExecutionStore 的跨库原子性不成立；RESULT 后本地提交失败是 Saga window，本阶段不声称已解决。
 - 生产环境中恢复侧 `allocation_trust_snapshots` 的实际来源、历史 Snapshot 的轮换/撤销机制、密钥未知时的运维流程均 `UNKNOWN`。
 - 重复投递同一 `operation_id` 且外部副作用工具的场景未构建、未验证。
+- **（R1 新增）P-10 的非空游标故障注入测试未构建、未运行**：P-10 为 `CONFIRMED_CONTROL_FLOW`（源码控制流确认），"Replay 写 E1CLocalState → 幂等命中 → 绕过 `restore_completed()` → ExecutionStore 缺行"这一后果尚未动态复现；Scenario R-10 仅为未来实现阶段的验收要求。
+- **（R1 新增）W03/W04（全新 DB、游标 0）与 W05（非空游标、replay 他人 op）两条路径的组合状态一致性未验证**：不能由两条测试分别通过推断组合场景已通过。
 
 ## 10. 停止条件与状态
 
 本报告已完成、已精确暂存并提交、已推送并核验三方 SHA 后，立即停止；**不启动 B1-4.6 实现阶段**。
 
 状态标记：`B1-4.6-A AUDIT PUSHED — READY FOR INDEPENDENT REVIEW`
+
+---
+
+## R1 Correction — P-10: Non-empty Cursor Replay Recovery
+
+> 本节为 B1-4.6-A-R1 对原审计报告的补充与勘误。基线报告提交 `670226609f8f34bbaa31a2aa2ab6a89d7dfca924`（AUDIT）；R1 分支 `p2-5-1-c-2-b2-3-1-b1-4-6-a-r1-report-correction`。**本阶段只修订本报告，不修改生产代码、测试、协议或 Receipt 格式，未运行任何测试。** P-01～P-09 保留，不删除、不弱化。
+
+### R1.1 问题编号与名称
+
+- **问题编号**：P-10
+- **问题名称**：Non-empty Cursor Replay May Bypass ExecutionStore Recovery（非空同步游标下 Replay 可能绕过 ExecutionStore 恢复）
+
+### R1.2 涉及源码函数（BASE `6702266` 实际路径与行号）
+
+| 文件 | 函数 / 行号 | 本次核查用途 |
+| --- | --- | --- |
+| `src/online_budget/journal_backed_executor.py` | `E1CLocalState`（99）、`get_status`（151）、`put_status`（164）、`get_sync`（186）、`set_sync`（192）、`judge_g2_state`（210）、`recover_result_from_entry`（249）、`_replay_behind`（649）、`execute_with_journal`（714） | P-10 控制流主链 |
+| `src/online_budget/execution_store.py` | `restore_completed`（178）、`get_receipt`（173）、`write_transaction` | 确认完成记录写入 `executions` 表 |
+| `tests/test_e1_9_c_integration.py` | `setUp`（173）、W03（523）、W04（546）、W05（566） | 测试覆盖边界核对 |
+| `docs/research/B2-3-1-B1-4-6-A-recovery-replay-audit.md` | 问题 2、P-03、§8、§9 | 勘误对象 |
+
+### R1.3 当前实际控制流（源码已确认，非动态复现）
+
+`execute_with_journal()` 在 A1 事务内按以下顺序执行（行号对应 BASE）：
+
+1. **步骤 0**：`verify_integrity()` 完整性门（737–741）。
+2. **步骤 1**：`sync = self._state.get_sync(con)` → `judge_g2_state(client, sync.last_applied_seq, sync.last_checkpoint_digest)`（744–745）。`judge_g2_state`（216–241）中 `local_seq==0` 直接返回 `OK`；`local_seq > 0` 且 `local_seq < head_seq` 且同 seq checkpoint 摘要一致时返回 `LOCAL_STATE_BEHIND`。
+3. **步骤 1.5**：若为 `LOCAL_STATE_BEHIND`，调用 `_replay_behind()`（750–754）。
+4. **Replay 内部**：`_replay_behind()`（649–712）逐条校验 seq 连续、`prev_digest` 链接、checkpoint/entry_digest 绑定、INTENT-before-RESULT 与 `recover_result_from_entry()`；对 RESULT 只调用 `self._state.put_status(...)`（697–702）写入 `E1CLocalState`，**不调用** `ExecutionStore.restore_completed()`；循环末尾 `self._state.set_sync(head)`（709–712）推进游标。docstring 明确 "NO dispatch occurs here"。
+5. **步骤 2**：`local = self._state.get_status(con, operation_id)`（757）。若 `local is not None` 且 binding 一致，`return dict(local["receipt"])`（763）——**直接返回，函数结束**。
+6. **步骤 3**：仅当步骤 2 未命中，才 `get_entry(RESULT)`（768）→ `recover_result_from_entry()`（770）→ `self._store.restore_completed()`（777–781）→ `put_status()`（782）→ `set_sync()`（788）→ 返回。
+
+**关键结论（CONFIRMED_CONTROL_FLOW）**：步骤 1.5 在步骤 2 之前；Replay 已在步骤 1.5 把该 op 的 receipt 写入 `E1CLocalState`；因此步骤 2 必然命中并提前返回，步骤 3 的 `restore_completed()` 不会执行。Replay 与 RESULT 恢复两条路径对同一 op 的落库目标不同：前者只写 `e1c_status` 表，后者同时写 `executions` 表。
+
+### R1.4 触发条件
+
+同时满足以下条件时进入该缺陷分支：
+
+1. 本地此前已有成功执行记录，`last_applied_seq > 0`（若 `==0`，`judge_g2_state` 返回 `OK`，不触发 replay；W03/W04 即此情形）。
+2. 新操作已完成 Dispatch，Journal RESULT 已成功写入。
+3. ExecutionStore 本地事务提交前发生崩溃（RESULT 已落权威 Journal、本地 `executions` 表尚未插入）。
+4. 重试时 G2 判定为 `LOCAL_STATE_BEHIND`（本地游标落后于 Journal head，且同 seq checkpoint 摘要一致）。
+5. Replay 窗口覆盖该 op 的 RESULT entry（该 op 的 RESULT seq 位于 `local_seq+1 .. head_seq`）。
+6. 重试使用相同 `operation_id` 与相同 `binding_digest`。
+
+### R1.5 潜在状态不一致（源码推导，未动态验证）
+
+- `E1CLocalState.e1c_status`：存在该 op 的完成状态、原始 receipt、binding_digest。
+- `ExecutionStore.executions`：**可能缺少**该 op 的完成行（`restore_completed()` 未被调用）。
+- `e1c_meta.last_applied_seq`：已被 replay 推进到 head。
+- Dispatch：步骤 2 提前返回，**不应重新 dispatch**。
+- 上层影响：若上层通过 `ExecutionStore.get_receipt()` / `executions` 查询执行结果，将观察到"本地同步状态显示完成、Store 无记录"的不一致；本地持久化恢复未完整完成。
+- **诚实边界**：以上为源码控制流推导的潜在后果。**未运行专门的非空游标故障注入测试**，实际故障结果尚未动态验证；不得描述为已复现故障。
+
+### R1.6 已有测试覆盖及其边界（只读核对）
+
+| 测试 | 数据库 / 初始游标 | 覆盖路径 | 对 ExecutionStore 的断言 | 与 P-10 的关系 |
+| --- | --- | --- | --- | --- |
+| **W03**（523–544）`test_W03_result_written_local_commit_not_done_then_retry_recovers` | `setUp`（173–197）创建的全新共享 DB；`e1c_meta` 为空，`get_sync()` 默认 `last_applied_seq=0` | 游标 0 → G2=`OK` → **不触发 replay** → 步骤 2 未命中 → 走步骤 3 直接 RESULT 恢复 | 有：`self.store.get_receipt(op.operation_id) == original`（544） | 只验证空游标直接恢复路径；**不覆盖非空游标** |
+| **W04**（546–564）`test_W04_local_commit_failure_retry_recovers` | 同 W03，全新 DB、游标 0 | 首次重试走步骤 3 恢复写入；第二次重试命中步骤 2 幂等返回 | 无直接对 `get_receipt` 的断言，仅 `first == second`、`dispatch_count==1` | **未覆盖非空游标**；未覆盖 replay 后幂等命中；未断言 Store 恢复结果 |
+| **W05**（566–593）`test_W05_behind_multi_entry_replay_recovers_originals` | 独立 `exec-replay.sqlite3`；显式 `set_sync(last_applied_seq=1)`（577–579） | 非空游标触发 BEHIND replay；replay 的是**其他 Executor 预置的历史 op**（`_seed_result_in_journal`），新 op 正常 dispatch | 明确不创建其他 op 的 ExecutionStore 行（注释 585–587）；只断言 `state2.get_status()`（588–592） | 验证"replay 只恢复 E1CLocalState"，但**不覆盖同一 Executor 自身 W03/W04 崩溃后、该 op 的 RESULT 被 replay 再被幂等命中**的组合 |
+
+**覆盖边界结论**：W03/W04 与 W05 分别验证了"空游标直接 RESULT 恢复"与"非空游标 replay 只写本地状态"两条**不同路径**；不能据此推断两条路径组合后的状态一致性已得到验证。**"测试未覆盖"不等于"代码必然失败"**——本项仅指出验证缺口，故障后果仍为 `CONFIRMED_CONTROL_FLOW` 推导、未动态验证。
+
+### R1.7 是否属于 B1-4.5 覆盖范围
+
+**否。** B1-4.5（含 R1/R1-R2/R1-R2-R1）覆盖的是写入侧与恢复侧**证据验证的一致性**（统一 `validate_result_receipt()`、v2 envelope、Receipt v3、D_E 重算、历史 Snapshot 信任表与预检快照共享），不覆盖"Replay 恢复路径"与"RESULT 直接恢复路径"在**落库目标**上的组合状态，也不覆盖 G2 游标状态对幂等分支选择的影响。P-10 与 P-03 同属落库语义问题，需由 B1-4.6 处理。
+
+### R1.8 是否需要 B1-4.6 实现阶段处理
+
+**是。** 与 P-03 统一处理：明确 replay 恢复是否必须落真实 ExecutionStore；若要求一致，需保证非空游标下该 op 的完成记录同样通过 `restore_completed()` 写入，并以 **Scenario R-10**（§8）为验收场景。本阶段仅记录要求，不实现、不运行。
+
+### R1.9 证据等级
+
+`CONFIRMED_CONTROL_FLOW` —— 控制流顺序（步骤 1.5 replay 先于步骤 2 幂等、步骤 3 含 `restore_completed()`、Replay 只写 `put_status()`）已在 BASE 源码逐行确认；**但无专门的非空游标故障注入测试，后果未动态验证**。不得表述为已复现故障或形式化证明。
+
+### R1.10 与既有问题项的关系
+
+- P-10 是 P-03（replay 不写 ExecutionStore）在**非空游标 + 本执行器自身崩溃恢复**场景下的具体化与放大：P-03 描述路径差异，P-10 指出该差异在重试控制流中会被幂等分支固化，使 `restore_completed()` 被稳定跳过。
+- P-10 不替代 P-01（INTENT-only 重复 Dispatch）；P-10 场景中 Dispatch 已完成且步骤 2 提前返回，不重新 Dispatch。
+- P-01～P-09 的全部结论、证据等级与修改建议保持不变。
+
+### R1.11 R-10 验收场景（未来实现阶段，本阶段不实现不运行）
+
+见 §8 「Scenario R-10」：非空游标 + RESULT 已提交 + 本地 Store 回滚，恢复后须满足 7 项断言（原始 Receipt、不重复 Dispatch、Store 完成记录存在、两状态五字段一致、游标正确、重试幂等、无重复 RESULT 或新签名 Receipt）。
+
+### R1.12 本阶段诚实边界
+
+- 本阶段未运行任何测试、Cargo、Rust、Halo2 或性能实验；所有结论来自 BASE 源码与测试的静态阅读。
+- P-10 为源码控制流推导，非动态复现；Scenario R-10 为验收要求，非已执行测试。
+- 未修改任何生产代码、测试、Journal 协议、Receipt 格式或已关闭报告；唯一变更文件为本报告。
+- 状态标记：`B1-4.6-A-R1 REPORT CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW`
