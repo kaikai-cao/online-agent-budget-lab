@@ -115,3 +115,13 @@ R1 原有六项负向测试与真实链正向测试均保留在集成文件中�
 ## 7. 结论
 
 R1-R2 的两项审查问题均已修复并有定向证据：Allocation Receipt 快照递归不可变且与原始对象脱离；强制 Allocation 模式下全部或部分证据缺失均在 INTENT、Dispatch 和 RESULT hook 之前 fail closed；普通非 Allocation E1 路径保持 Receipt v2 + envelope v1 行为。按任务包停止，等待独立审查。
+
+## 8. R1-R2-R1 后续勘误（2026-12-04）
+
+本节记录 B1-4.5-R1-R2-R1；§1–§7 保留为 R1-R2 当时的历史事实，不被覆盖或重写。独立报告为 `docs/research/B2-3-1-B1-4-5-R1-R2-R1-shared-executor-snapshot-report.md`，实现提交为 `ff47accc2b13c0ddb4453fefbb762fa6cfc35f52`。
+
+- 新增共享证据快照：Allocation 模式下，`JournalBackedExecutor` 从同一份已验证 `_JournalEvidence` 生成一个 JSON 兼容的 Allocation Receipt 副本，并据此构造独立执行输入；真实 `TrustedToolExecutor` 与 RESULT Hook 使用同一预检快照，原始 `PendingExecution` 不被生产代码修改。
+- 复制策略：生产 frozen dataclass `PendingExecution` 通过 `dataclasses.replace()` 构造新对象，所有可变字段逐层脱离；普通 `_Pending` 测试替身通过 `copy.copy()` 创建新实例，再逐字段复制可变内容；复制失败、字段结构异常或无 `allocation_receipt` 字段均 Fail Closed，不退回原始对象。
+- 测试：新增两类副本隔离测试与 `append_intent()` 时篡改原始对象的真实组件链测试。定向 25/25 通过；最后一次五文件限定回归 168 tests、0 failures、0 errors、1 skipped；`py_compile` 与 `git diff --check` 通过。Python 为 3.14.7。
+- 历史失败披露：首轮因 `_detached_pending_execution()` 仅支持 dataclass，三项 Stub 测试失败后按限定范围修复；第二轮五文件矩阵曾出现 W08 SQLite `readonly database` 失败。W08 单项隔离复核通过；静态审查认为 W08 不经过本次共享快照路径，但直接 SQLite 写入语句仍为 UNKNOWN；最后一次五文件矩阵复核通过，未复现 W08 失败。历史失败日志保留在 `D://Research//_scratch//`，未被删除或覆盖。
+- §6 的未运行项与边界继续适用；R1-R2-R1 不声称跨库原子性、exactly-once、生产级安全或形式化正确性。
