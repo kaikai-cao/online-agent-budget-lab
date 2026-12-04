@@ -14,6 +14,8 @@
 | 最终 HEAD | 见本轮交付答复（本地/远端/ls-remote 三方核验） |
 | 本轮唯一新增文件 | `docs/research/B2-3-1-B1-4-6-C2-A-recovery-reconciliation-audit.md` |
 
+> **R1 修订提示（B1-4.6-C2-A-R1）**：本报告在 R1 阶段新增独立修订章节 §13，修正原 §7.2 两处表述（四字段检查误用 `get_receipt`、恢复责任仅凭 operation_id+binding 认定）。原 §1–§12 的历史判断按原样保留，凡被 §13 修正处均在对应段落加勘误标记；阅读方案时以 §13 为准。R1 BASE=`f0e4c01e844d6bdab834daf5d43d4b5973162814`，分支 `p2-5-1-c-2-b2-3-1-b1-4-6-c2-a-r1-report-correction`。
+
 ### 0.1 只读门禁（开始前执行，全部通过）
 
 1. HEAD 精确等于 BASE：`24d6cf95…` ✓
@@ -238,12 +240,14 @@ P-03 是"replay 恢复只写 state、不写 store"的路径差异（**落库语�
 | --- | --- |
 | 需修改的生产文件/函数 | `journal_backed_executor.py` 的 `execute_with_journal` 步骤 2（756-763）：把"命中即 return"改为"命中后先做四字段 reconciliation"；新增一个可重入的私有 helper（如 `_reconcile_local_completion`），在返回前校验/补齐 `executions` 侧。 |
 | 需修改的第二处 | `journal_backed_executor.py` 的 `E1CLocalState.set_sync`（192-202）：加入单调递增断言（I-3）。 |
-| 状态字段 | **不新增持久化字段**。复用 `e1c_status`(result/receipt) 与调用方 `pending_execution` 派生的 binding（`derive_request_identity` 725-731 已在函数入口得到 `binding`），即可构造 `restore_completed` 所需 `binding.as_dict()`。replay 缺 binding payload 的问题由此绕过——在**幂等命中处**用当前请求的 binding 补齐，而非在 replay 内部补齐。 |
+| 状态字段 | **不新增持久化字段**。复用 `e1c_status`(result/receipt) 与调用方 `pending_execution` 派生的 binding（`derive_request_identity` 725-731 已在函数入口得到 `binding`），即可构造 `restore_completed` 所需 `binding.as_dict()`。replay 缺 binding payload 的问题由此绕过——在**幂等命中处**用当前请求的 binding 补齐，而非在 replay 内部补齐。**（R1 勘误：本行"即可构造…补齐"隐含"当前请求有权恢复"假设，源码未证明；恢复责任判定见 §13.5。是否新增字段由 §13.5 的 DESIGN_REQUIRED 决定。）** |
 | 需保持不变的接口/协议 | Journal 六方法 API + `get_entries_from`；RESULT envelope schema（v1/v2）；Receipt v1/v2/v3 协议；签名域；`ExecutionStore.restore_completed` 签名；C1 S0–S9 状态模型。 |
 | 需新增的事务边界 | 不新增独立事务。reconciliation 的 `restore_completed` 与既有 `put_status`/`set_sync` 复用同一 `write_transaction` 连接（735），保持同库原子。 |
 | 不应修改的模块 | `journal.py`、`journal_service.py`、`journal_client.py`、`journal_receipt_validator.py`、`e1_runtime.py`（链 B）、`cross_layer_bridge.py`、`executor.py` 四门与 dispatch 逻辑、任何配置/信任表（属 C3/C4）。 |
 
 ### 7.2 关键判定规则（reconciliation）
+
+> **R1 勘误（2026-12-04）**：本节原文的两处表述经独立审查判定不成立，已被 §13.3 与 §13.5 修正——(a) 原第 2 步"查 `get_receipt()` 并做四字段一致性"不成立：`get_receipt()`（`execution_store.py:173-176`）实际只 `SELECT receipt_json`，无法返回 `operation_id`/`binding_digest`/`result_json`/`state`，不足以做四字段检查；(b) 原第 2 步"**不存在**→用当前请求 binding 补齐"及本节末句"仅对当前正在重试的 operation_id 补齐"把"调用方正在重试"等同于"当前执行器拥有恢复责任"，源码不支持该等同（本地 Store 无 executor_id 列、Replay 不按 executor_id 过滤）。**下列原文保留作历史记录，C2 实现以 §13 为准；本节不得直接实施。**
 
 在步骤 2 幂等命中（756-763）时：
 
@@ -350,3 +354,195 @@ P-03（replay 落库语义，I-2）──▶ P-10（幂等短路固化，I-1）
 **完成标记：B1-4.6-C2-A RECOVERY RECONCILIATION AUDIT PUSHED — READY FOR INDEPENDENT REVIEW**
 
 （推送并三方 SHA 核验通过后由交付答复确认；本阶段到此停止，等待独立核查，不自行开始 C2 实现。）
+
+---
+
+# 13. R1 修订 — Recovery Reconciliation Audit Correction
+
+> 本节为 B1-4.6-C2-A-R1 新增的独立修订章节。针对独立审查提出的两点——四字段一致性检查的**真实读取方式**与**当前执行器恢复责任边界**——做只读源码核实与最小勘误。§1–§12 保留作历史记录；凡与本节冲突，以本节为准。本轮**只修订报告**，未修改生产代码、测试、协议、schema 或配置，未运行任何测试。
+
+## 13.1 R1 修订范围与审计基线
+
+| 项 | 值 |
+| --- | --- |
+| 阶段 | B1-4.6-C2-A-R1 — Recovery Reconciliation Audit Correction |
+| BASE SHA | `f0e4c01e844d6bdab834daf5d43d4b5973162814`（C2-A 报告提交） |
+| BASE branch | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-a-recovery-reconciliation-audit` |
+| 新分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-a-r1-report-correction` |
+| 本报告提交父提交 | `f0e4c01e844d6bdab834daf5d43d4b5973162814`（即 BASE） |
+| 最终 HEAD | 见本轮交付答复（local/remote/ls-remote/tracking 四方核验） |
+| 唯一变更文件 | `docs/research/B2-3-1-B1-4-6-C2-A-recovery-reconciliation-audit.md`（在原报告追加本节并对 §0/§7.1/§7.2 加勘误标记） |
+
+只读门禁（开始前，全部通过）：HEAD=BASE `f0e4c01e…` ✓；当前分支=BASE branch ✓；worktree 与 index clean ✓；`ls-remote` 上 BASE 分支=`f0e4c01e…` ✓；新分支本地与远端均不存在 ✓。创建分支时 `AUTO_MERGE.lock` 警告按约束未触碰；分支创建成功、HEAD 保持 BASE。
+
+修订读取的生产源码：`execution_store.py`、`journal_backed_executor.py`（`E1CLocalState` + orchestrator + replay + recovery）、`journal_client.py`、`journal_service.py`、`journal.py`、`journal_receipt_validator.py`、`journal_identity.py`。测试源码只读：`test_e1_9_c_integration.py`。证据等级沿用 §0.2。
+
+## 13.2 ExecutionStore 完整记录字段与真实读取路径
+
+### 13.2.1 方法归属勘误（`SOURCE_CONFIRMED`）
+
+任务包 §3.A 列举 `execution_store.py` 的 `get_status()`/`put_status()`——**源码核实：这两个方法不在 `execution_store.py`，而在 `journal_backed_executor.py` 的 `E1CLocalState`**（`get_status` 151-162、`put_status` 164-183）。`execution_store.py` 全文（1-221）无 `get_status`/`put_status` 定义。R1 按真实归属核查，不从函数名推断。
+
+### 13.2.2 `get_receipt()` 实际返回字段（`SOURCE_CONFIRMED`）
+
+`get_receipt`（`execution_store.py:173-176`）：
+```python
+row = con.execute("SELECT receipt_json FROM executions WHERE operation_id=?", ...)
+return None if row is None or row[0] is None else json.loads(row[0])
+```
+- **只返回 `receipt_json` 反序列化的 receipt 对象**，不返回 `operation_id`、`binding_digest`、`binding_json`、`state`、`result_json`、`error_text`、`created_at`、`completed_at`。
+- 它用自己的 `_db()` 新连接（174），**不接收外部 `con`**，因此**不能在 `write_transaction()` 的事务连接上使用**；在事务中调用它读的是另一个连接（可能看不到本事务未提交写入），并与后续写之间形成 TOCTOU。
+- 结论：**`get_receipt()` 不足以完成四字段一致性检查**。原 §7.2 第 2 步"查 `get_receipt()` 并做四字段一致"不成立，已勘误。
+
+### 13.2.3 完整记录的真实读取方式（`SOURCE_CONFIRMED`）
+
+`executions` 表 9 列（`execution_store.py:31-35`）：`operation_id`(PK)、`binding_digest`、`binding_json`、`state`、`result_json`、`error_text`、`receipt_json`、`created_at`、`completed_at`。
+
+现有代码已在**事务连接 `con`** 上读取完整记录的现成模式：`_execute_once_body` 的 `row = con.execute("SELECT * FROM executions WHERE operation_id=?", ...)`（`execution_store.py:93`），`restore_completed` 同样用 `SELECT *`（191）。两者拿到 `sqlite3.Row`，可访问全部列。
+
+因此四字段检查应：
+- Store 侧：在 `write_transaction()` 的同一 `con` 上执行 `SELECT * FROM executions WHERE operation_id=?`，取 `operation_id`/`binding_digest`/`result_json`/`receipt_json`（以及 `state`、`binding_json` 作额外检查）。
+- State 侧：`E1CLocalState.get_status(con, operation_id)`（151-162）在同一 `con` 上返回 `operation_id`/`binding_digest`/`result`/`receipt`/游标字段。
+- 两侧共用同一 `con` → **无读写间 TOCTOU**，且都在 A1 `BEGIN IMMEDIATE` 事务内（54-76）。
+
+### 13.2.4 现有比较逻辑的精确边界（`SOURCE_CONFIRMED`）
+
+| 逻辑 | 已比较字段 | **未比较**字段 | 风险 |
+| --- | --- | --- | --- |
+| `restore_completed`（192-200） | `binding_digest`、`binding_json`（193）；`receipt_json`（196-199，仅当 existing 非 None） | `result_json`、`state`、`error_text`、时间戳 | 已有行 receipt_json 相同但 result_json/state 不同 → 直接 `return` 视为成功；`receipt_json IS NULL` 时（200）不比较任何字段直接 return |
+| `put_status`（167-177） | `binding_digest`、`receipt`（171-172） | **`result`**、`last_applied_seq`、`last_checkpoint_digest` | 错误消息写 "different result/receipt"（175），但代码**不比较 result**；result 不一致仍幂等 return |
+| `_execute_once_body` 命中分支（94-114） | `binding_digest`、`binding_json`（95） | `result_json`、`receipt_json`、`state` | 命中即返回本地值，不与任何期望值比对；`receipt_json IS NULL` 时用 `make_receipt` **重签**并 UPDATE（101-111）——恢复路径不得走此分支 |
+
+**是否存在"已有记录与拟恢复记录不一致但当前逻辑仍返回成功"：是（`SOURCE_CONFIRMED`）**——`restore_completed` 在 receipt_json 相同但 result_json/state 不同时返回成功；`put_status` 在 result 不同时返回成功。这是 C2 必须新增检查的直接依据。
+
+### 13.2.5 最小安全检查边界（`DESIGN_REQUIRED`）
+
+放在 `write_transaction()` 的同一 `con` 上、`execute_with_journal` 步骤 2 幂等命中之后、任何 `return` 之前：用 `SELECT *` 读完整 Store 行，与 `local`（`get_status`）+ 恢复期望值逐字段比对。**可复用现有连接与事务**（无需新增 API 或事务），避免 TOCTOU。需要新增的是"内部读取完整行 + 逐字段比较"逻辑，属 `DESIGN_REQUIRED`，当前未实现。
+
+## 13.3 四字段一致性检查的可执行设计（`DESIGN_REQUIRED`）
+
+冻结口径沿用 C1 §8.3：共同字段四项 `operation_id`/`binding_digest`/`result`/`receipt`。可执行检查：
+
+1. **同 con 读取**：`store_row = con.execute("SELECT * FROM executions WHERE operation_id=?", (op,)).fetchone()`；`local = self._state.get_status(con, op)`。两者共用 `write_transaction` 的 `con`。
+2. **字段映射**：Store 的 `result_json`→`json.loads` 得 result；`receipt_json`→`json.loads` 得 receipt；`binding_digest` 直接取。`local["result"]`/`local["receipt"]`/`local["binding_digest"]` 来自 `get_status`。权威期望值来自 `recover_result_from_entry`（249-302）返回的 `{"result", "receipt"}`，其已通过 `validate_result_receipt` 验签。
+3. **逐项比较**：`operation_id`（两者与请求一致）、`binding_digest`（Store/State/签名 envelope 三者一致）、`result`（canonical 语义相等）、`receipt`（canonical 语义相等）。任一不等 → fail closed，不覆盖。
+4. **额外检查项**（非四字段但必要）：Store `state` 是否与 result 的 SUCCEEDED/FAILED 相符；`binding_json` 是否与调用方派生的 binding 一致；原始 Receipt 是否来自 Journal 恢复（比对签名字节）；游标/checkpoint 是否单调一致。
+5. **覆盖禁止**：已有有效记录**不得覆盖**；冲突一律 fail closed 并保留现场。
+
+## 13.4 已有记录冲突时的处理原则（`DESIGN_REQUIRED`）
+
+- binding 冲突（`BINDING_CONFLICT`/`OperationBindingConflict`/`IDEMPOTENCY_CONFLICT`）→ 拒绝、不覆盖、不推进游标、不 dispatch。
+- result 冲突（Store `result_json` 或 State `result` ≠ Journal 恢复值）→ **当前 `restore_completed`/`put_status` 均不捕获**，须由 §13.3 新增检查捕获并 fail closed；不覆盖。
+- receipt 冲突（Store `receipt_json` 或 State `receipt` ≠ 恢复 Receipt，或签名字节不等）→ fail closed；不重签。
+- `receipt_json IS NULL` 的历史行（`restore_completed:200`、`_execute_once_body:101-111`）→ 恢复路径**不得**用 `make_receipt` 重签；应按 §13.3 从 Journal 恢复原始 Receipt 并显式比较；若无法取得权威原始 Receipt，fail closed。
+- checkpoint 冲突（同 seq 不同 digest）→ G2 `LOCAL_STATE_DIVERGED`（237-238）已 fail closed；§13.9 T12 覆盖；不覆盖、不推进。
+
+## 13.5 当前执行器恢复责任判定
+
+### 13.5.1 签名与身份的源码事实
+
+- **签名 INTENT 含 executor_id 且受签名保护**（`SOURCE_CONFIRMED`）：`journal.py:46-49` INTENT payload_digest = `canonical_digest("e1-journal-intent-v1", {operation_id, binding_digest, executor_id})`；`_UNSIGNED_ENTRY_FIELDS`（journal.py:108-114）含 `executor_id`，进入 `entry_digest`（340）与 `entry_signature`（345）。服务端 `_append_intent`（`journal_service.py:154-173`）要求 `envelope.executor_id` 等于授权后的 executor_id（165-166）。
+- **当前执行器身份来源**（`SOURCE_CONFIRMED`）：`JournalClient.executor_id` 是构造参数（`journal_client.py:37-41`），生产由 `for_pipe` 注入（43-48）；服务端 `IdentityAuthorizer.authorize()`（`journal_identity.py:302-320`）用 OS 身份 + 固定映射校验 claimed executor_id 与公钥。即身份来自**部署配置**，非调用方每次请求输入。
+- **本地 Store 不绑定 executor_id**（`SOURCE_CONFIRMED`）：`executions` schema（execution_store.py:31-35）与 `e1c_status`/`e1c_meta` schema（`journal_backed_executor.py:113-118`）**均无 executor_id 列**；`JournalBackedExecutor.__init__`（598-615）只校验 state/store 同库，未校验 executor_id 归属。
+- **Replay 不按 executor_id 过滤**（`SOURCE_CONFIRMED`）：`_replay_behind`（649-712）按 seq 窗口全量回放每个 RESULT，用 `self._pubkey` 单一公钥验证（694），`recover_result_from_entry` 的 `intent_executor_id` 取自 RESULT entry 自身（`journal_backed_executor.py:288`）。
+- **验签不能证明"当前执行器"**（`SOURCE_CONFIRMED`）：`validate_result_receipt`（`journal_receipt_validator.py:142-221`）用传入的单一 `executor_public_key` 验证（208-221），只校验 Receipt.executor_id == INTENT.executor_id（199-200），**不校验该 executor_id 是否等于当前 `self._client.executor_id`**。
+- **W05 固化语义**（`TEST_CONFIRMED`）：`test_e1_9_c_integration.py:585-587` 注释明确 replay 不替"其他 Executor 执行的 op"伪造 ExecutionStore 行。
+
+### 13.5.2 结论：仅凭 operation_id+binding 不足以认定恢复责任
+
+**成立（`SOURCE_CONFIRMED`）**：签名 INTENT 的 executor_id 证明"该 op 属于某 executor_id"，但：
+1. 本地 Store/State 不记录 executor_id，无法从本地视图证明"本 Store 归属该 executor_id"；
+2. Replay 全量回放且单一公钥验签，无法区分当前执行器与他人 op；
+3. `JournalBackedExecutor` 持有 `self._client.executor_id` 却在恢复路径（768-792）从未与 entry 的 executor_id 比较。
+
+因此原 §7.2"当前正在重试的 op 即可补齐"是**未证假设**——`CONTROL_FLOW_INFERRED` 不能升级为"有恢复权"。若当前执行器对某 op 无恢复责任却补齐本地行，可能为他人 op 伪造完成记录（违背 W05 语义）。
+
+### 13.5.3 缺少的可信绑定（`DESIGN_REQUIRED`）
+
+要使"当前执行器可恢复自己负责的 op、不为他人伪造、身份不明 fail-closed"，至少需要以下之一（本轮不选定、不实现，列为 C2/C4 设计缺口）：
+- **方案 R-A（身份断言比对）**：恢复前取 `self._client.executor_id`（部署配置），与从签名 INTENT/RESULT entry 取得的 executor_id 比对；不等或未配置 → fail closed。需确认该 `executor_id` 在恢复语境下可信（构造参数 + 服务端 OS 映射已提供部分依据）。
+- **方案 R-B（Store 归属绑定）**：为本地 Store/State 增加 executor_id 归属字段并强制校验——**这可能需要新增持久化字段**，与 §7.1"不新增字段"冲突，属设计取舍，须在 C2 决策。
+- **方案 R-C（密钥→身份表）**：恢复验签按 executor_id 取对应公钥（而非单一 `_pubkey`），多执行器场景需信任表（与 C4 I-5/I-6 相邻）。
+
+三者均 `DESIGN_REQUIRED`，本轮不声称已实现。
+
+### 13.5.4 最小设计目标（冻结原则，未实现）
+
+- 当前执行器恢复自己负责的 op：**须先证明责任**（R-A/B/C 之一），再按 §13.3 补齐；无证明则 fail closed。
+- Replay 不为他人 op 建本地 Store 行：Replay 维持现状（只写 `e1c_status`），补齐仅发生在**当前 op 的责任已被证明**时；不在 `_replay_behind` 内部补 store。
+- 未知身份/身份冲突 → fail closed，保留现场，不 dispatch、不签名、不写 RESULT。
+- 恢复复用原始 Receipt（`recover_result_from_entry` 302；`restore_completed` verbatim 写入 201-208），不重签、不重扣、不重复 dispatch、不重复写 RESULT。
+
+## 13.6 必须冻结的安全不变量（R1 重述）
+
+下列 8 条为**目标设计要求**；除非注明 `SOURCE_CONFIRMED`，均 `DESIGN_REQUIRED`，**不描述为当前已实现**：
+
+| # | 不变量 | 当前状态 |
+| --- | --- | --- |
+| INV-1 | Journal RESULT 存在且验证通过时，恢复优先于再次执行 | 部分 `SOURCE_CONFIRMED`（步骤 3 已实现；S1/S2 重派属 C3） |
+| INV-2 | Replay 不得仅凭历史 RESULT 为其他执行器创建本地 ExecutionStore 完成记录 | 部分 `SOURCE_CONFIRMED`（W05 语义存在）；责任判定 `DESIGN_REQUIRED` |
+| INV-3 | 当前操作恢复必须证明当前执行器具有可信恢复责任 | `DESIGN_REQUIRED`（§13.5.3，当前无证明） |
+| INV-4 | Store 已有记录必须比较完整恢复字段，不能只比较 Receipt | `DESIGN_REQUIRED`（当前 `restore_completed`/`put_status` 不比 result/state） |
+| INV-5 | binding、result、receipt 任一冲突均 fail-closed，不覆盖已有有效记录 | 部分 `SOURCE_CONFIRMED`（binding/receipt 有比较）；result 冲突 `DESIGN_REQUIRED` |
+| INV-6 | 不确定身份、Journal 状态或 checkpoint 冲突时停止并保留证据 | 部分 `SOURCE_CONFIRMED`（G2/验签 fail closed）；身份不确定 `DESIGN_REQUIRED` |
+| INV-7 | 恢复复用原始 Receipt，不重新签名、不重复扣费、不重新 Dispatch、不重复写 RESULT | `SOURCE_CONFIRMED`（恢复路径）；但 `_execute_once_body:101-111` 历史行重签路径须在 C2 排除 |
+| INV-8 | 游标推进不得掩盖 ExecutionStore 恢复缺失 | `DESIGN_REQUIRED`（P-10 未修；§13.3 补齐后满足） |
+
+## 13.7 补充后的 C2 测试验收矩阵（测试设计，未执行）
+
+> 原 §9 的 T1–T10 保留。以下 T11–T16 为 R1 新增；全部为**设计，未编写、未运行**。列：前置/触发/预期/是否允许返回已有 Receipt/Dispatch 次数/RESULT 写入次数/游标推进/是否允许覆盖。
+
+| # | 场景 | 前置状态 | 触发动作 | 预期状态 | 返回已有 Receipt | Dispatch | RESULT 写入 | 游标推进 | 覆盖已有记录 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T11 | 已有 Store 记录 result_json 与 Journal RESULT 不一致 | op 有 executions 行、binding/receipt 相同、result_json 为伪造值；Journal 有权威 RESULT | 重试该 op 触发幂等命中+一致性检查 | result 冲突 fail closed，保留现场 | 否 | 0 | 0（不新增） | 否 | 否 |
+| T12 | 已有 Store 记录 receipt_json 不一致 | executions 行 receipt_json ≠ Journal 原始 Receipt | 同上 | receipt 冲突 fail closed，不重签 | 否 | 0 | 0 | 否 | 否 |
+| T13 | 已有 E1CLocalState 记录 result 或 receipt 不一致 | e1c_status 有行、result/receipt 与 Journal 不符；binding 相同 | 同上 | `LOCAL_STATE_CONFLICT` fail closed（result 冲突需 §13.3 新检查捕获） | 否 | 0 | 0 | 否 | 否 |
+| T14 | 同 operation_id 但 binding 不一致 | 请求 binding ≠ Store/State/INTENT binding | 重试 | `BINDING_CONFLICT`/`OperationBindingConflict` fail closed | 否 | 0 | 0 | 否 | 否 |
+| T15 | 同一 sync sequence 对应不同 checkpoint digest | 篡改 e1c_meta digest 或 replay checkpoint 失配 | 进入 G2/Replay | `LOCAL_STATE_DIVERGED` fail closed；不推进、不覆盖 | 否 | 0 | 0 | 否（拒绝） | 否 |
+| T16 | executor_id 缺失/未知/与本地 Store 归属不一致 | 构造 client.executor_id 与 INTENT executor_id 不同或未配置 | 重试恢复 | 责任判定 fail closed（§13.5.4），无补齐 | 否 | 0 | 0 | 否 | 否 |
+
+补充断言（T11–T16 贯穿）：原始 Receipt 来自 Journal 恢复、签名字节比对一致；无重复扣费/重签；`gate.dispatch_count` 不变；Store/State 既有有效记录逐字节不变（未覆盖）；游标/checkpoint 无回退。均为设计断言，**未执行**。
+
+## 13.8 对原 C2 最小修复方案的保留 / 修改 / 撤回意见
+
+| 原方案条款（§7） | R1 意见 | 说明 |
+| --- | --- | --- |
+| §7.1 修改边界：`execute_with_journal` 步骤 2 + `set_sync` 单调 | **保留** | 落点仍是幂等命中边界与单调断言；不进 replay 内部，不改 Journal 协议 |
+| §7.1"不新增持久化字段" | **修改为待定** | 若选 §13.5.3 R-B（Store 归属绑定）则需新增字段；C2 须先决策责任方案 |
+| §7.2 用 `get_receipt()` 做四字段检查 | **撤回** | `get_receipt()` 只返回 receipt_json 且用独立连接，无法完成四字段检查；改为 §13.3 的同 con `SELECT *` |
+| §7.2"当前请求 binding 即可补齐 store" | **撤回** | 未证明恢复责任；改为 §13.5"先证明责任再补齐" |
+| §7.2"仅对当前正在重试的 op 补齐" | **修改为有条件保留** | 仅当"当前 op + 恢复责任已证明"时补齐；否则 fail closed |
+| §4.3/§7 replay 内部不补 store | **保留** | 与 W05 语义一致；replay 只写 e1c_status |
+| §6 INV-4 复用原始 Receipt | **保留** | 恢复路径已实现；C2 须排除 `_execute_once_body:101-111` 历史重签路径 |
+| §9 T1–T10 验收矩阵 | **保留并扩充** | 新增 §13.7 T11–T16 |
+
+结论：原方案的**落点（幂等边界）与不进 replay 内部**正确，予以保留；**四字段检查的读取方式**与**恢复责任的认定**两处核心判断被修正，相关表述已撤回或改为有条件；C2 实现方案在 §13.3/§13.5 冻结后再启动。
+
+## 13.9 UNKNOWN 与 DESIGN_REQUIRED 清单
+
+**UNKNOWN（源码/证据不足，不猜测）**
+1. 生产环境 `JournalBackedExecutor`/`E1CLocalState` 的实际构造与 executor_id 注入路径（`src/` 无生产构造点；沿用原 §11.2）——`UNKNOWN`。
+2. 多执行器共享同一本地 Store 的部署形态是否存在（schema 无 executor_id，无法从代码判定）——`UNKNOWN`。
+3. Replay 窗口中其他 executor_id 的 RESULT 是否会被当前单一 `_pubkey` 验签通过（取决于部署是否多公钥）——`UNKNOWN`。
+4. `receipt_json IS NULL` 历史行的生产存量与是否为 D10.1 遗留（`execution_store.py:101-111` 注释提及）——`UNKNOWN`。
+
+**DESIGN_REQUIRED（设计要求，当前未实现）**
+1. 同 con `SELECT *` 的四字段一致性检查与逐字段比对（§13.2.5/§13.3）。
+2. result 冲突检测（`restore_completed`/`put_status` 当前均不比较 result）——§13.2.4/§13.4。
+3. 恢复责任判定 R-A/R-B/R-C 的选择与实现（§13.5.3）。
+4. 身份不确定/冲突时的 fail-closed 处理（§13.5.4/INV-3/INV-6）。
+5. 排除 `_execute_once_body:101-111` 的历史重签路径于恢复之外（INV-7）。
+6. `set_sync` 单调递增断言（原 §7.1 第二处，I-3，仍未实现）。
+7. S1/S2 无 Dispatch 事实时禁止自动重派（C3 I-4，本轮不碰）。
+
+## 13.10 本轮声明
+
+- 本轮**未修改任何生产代码、测试、协议、schema、配置或 API**；仅修订本报告。
+- **未运行**任何测试、Cargo、Rust、Halo2、冷编译或全仓检查。
+- **未进入 C2 实现**，未重做 C1，未重审全部 P-01～P-10，未修改其他报告。
+- 未触碰 `AUTO_MERGE.lock`；未执行 reset/clean/gc/prune/rebase；未修改 Git 配置；未用 `git add -A`。
+- 所有测试场景均为**设计**，未描述为已执行或通过；源码事实、控制流推导、设计建议、UNKNOWN 已分别标注。
+
+**R1 完成标记：B1-4.6-C2-A-R1 REPORT CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW**
+
+（推送并 local/remote/ls-remote/tracking 四方 SHA 核验、parent=BASE、唯一文件差异、worktree clean 后由交付答复确认；本阶段到此停止，等待独立核查，不自行进入 C2 实现。）
