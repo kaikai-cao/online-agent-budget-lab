@@ -397,14 +397,16 @@ C1（本阶段：冻结状态模型与入口语义）
 | D5c | 原始 Receipt 原样恢复落 store+state、禁止重签（RESULT 直接恢复路径） | `IMPLEMENTED_AND_CONFIRMED`（777–792，`TESTED` W03） |
 | D6a-1 | **Dispatch 前拒绝**（此阶段 Dispatch 尚未发生）：G2 `LOCAL_STATE_DIVERGED`(746–747)、`ROLLBACK_SUSPECTED`(748–749)、本地 `BINDING_CONFLICT`(759–762)、Journal 完整性 `E1CIntegrityFailure`(737–741)、派生不匹配(725–731) | `IMPLEMENTED_AND_CONFIRMED` |
 | D6a-2 | **恢复验证阶段拒绝**（仅阻止无效 RESULT 被恢复，不涉及新 Dispatch）：验签/版本/envelope/D_E/Snapshot 失败 `E1CReceiptInvalid`(261–301) | `IMPLEMENTED_AND_CONFIRMED` |
-| D6a-3 | **Dispatch 后 RESULT 持久化阶段拒绝**：`_append_result_hook`(621–647，经 `before_store_commit` 回调) 中的 `ALLOCATION_EVIDENCE_INCOMPLETE/MISSING/NOT_ALLOWED`(632–637) 与 `RESULT_*`(646–647)。`before_commit` 在 `execute()` **已产生签名 Receipt 之后**、本地行 INSERT/commit 之前执行（`execution_store._execute_once_body` 85–90、116–137）。此阶段 fail-closed 拒绝写 RESULT 并回滚本地事务，**不等于 Dispatch 未发生**，也**不撤销**已发生的外部副作用 | `IMPLEMENTED_AND_CONFIRMED`（阶段语义如上） |
+| D6a-3a | **Dispatch 后、本地拒绝发起 append**：`_append_result_hook`(621–647，经 `before_store_commit` 回调) 中的 `ALLOCATION_EVIDENCE_INCOMPLETE/MISSING/NOT_ALLOWED`(632–637) 在调用 `self._client.append_result(...)`(639) **之前**抛出——**未发起** RESULT append，服务端必然未收到该请求。`before_commit` 在 `execute()` **已产生签名 Receipt 之后**、本地行 INSERT/commit 之前执行（`execution_store._execute_once_body` 85–90、116–137），故此失败**不等于 Dispatch 未发生**，也**不撤销**已发生的外部副作用 | `IMPLEMENTED_AND_CONFIRMED` |
+| D6a-3b | **Dispatch 后、RESULT append 结果不可确认**：`_append_result_hook` 的 `RESULT_*`(646–647) 来自 `JournalClientError`。其中服务端明确错误码（`_call` 54–58 的 `ok=false`）表示服务端**拒绝**该 append；但 `BAD_RESPONSE`（`_call` 52–53/60–61 响应 malformed/缺 result；`_entry_result` 198–206 返回无 entry / phase 不符 / idempotent 非 bool）是在 **append 调用已发出之后**的响应/返回校验失败，客户端**无法确认服务端是否已持久化 RESULT**。此情形标记 `RESULT_PERSISTENCE_UNKNOWN`（持久化结果待查询），**不得仅凭客户端异常断言 RESULT 不存在**；恢复策略须以重新查询权威 Journal 的 RESULT（`get_entry(operation_id, "RESULT")` 144–157）为准。同样**不等于 Dispatch=0、不撤销外部副作用** | `IMPLEMENTED_AND_CONFIRMED`（本地拒写状态）；结果归属 `RESULT_PERSISTENCE_UNKNOWN` 为 `DESIGN_REQUIRED` |
 | D6b | S2 未知状态阻断自动重派：当前**无**独立 Dispatch 事实证据，代码在 RESULT 缺失时重发 INTENT 后再次 dispatch，**未实现拦截**；须在 C3 实现 | `DESIGN_REQUIRED`（§5.1/§5.2，I-4） |
 | D7 | 当前代码已实现：G2/验签/RESULT 直接恢复/服务端幂等/链 B；设计要求（未实现）：S8 统一判定、S2 禁重派、I-1 顺序、链 A 生产入口 | 混合（逐项标注） |
 
 D6a 阶段语义注记（R1-R1 勘误）：
 
 - `ROLLBACK_SUSPECTED` 的含义是**无法取得充分可信证据、因此拒绝继续**（`judge_g2_state` 220–236：Journal 无 head、本地游标超前于权威、同 seq checkpoint 缺失、checkpoint digest 非字符串），**不是**"凭证无效"或"已确认的数据冲突"；只有 237–238 行同 seq checkpoint digest 不相等才判 `LOCAL_STATE_DIVERGED`（已确认冲突）。
-- D6a-1 与 D6a-2 的拒绝发生在 Dispatch 前或纯恢复验证路径，可表述为"未进入新 Dispatch"；D6a-3 的拒绝发生在 Dispatch 已产生签名 Receipt 之后，**不得表述为 Dispatch=0**。全文任何 fail-closed 均不宣称撤销已发生的外部副作用。
+- D6a-1 与 D6a-2 的拒绝发生在 Dispatch 前或纯恢复验证路径，可表述为"未进入新 Dispatch"；D6a-3a/3b 的拒绝发生在 Dispatch 已产生签名 Receipt 之后，**不得表述为 Dispatch=0**。全文任何 fail-closed 均不宣称撤销已发生的外部副作用。
+- D6a-3a 与 D6a-3b 的区分：`ALLOCATION_EVIDENCE_*` 在 `append_result` 客户端调用前触发，可确定服务端未收到 append；`RESULT_*` 中 `BAD_RESPONSE` 类在 append 调用已发出后由响应/返回校验失败触发，客户端无法确认服务端是否持久化，标记 `RESULT_PERSISTENCE_UNKNOWN`，须重查权威 Journal 判断实际状态。服务端 `_append_with_idempotency`(222–258) 的权威 fallback(231–247) 会在 fast-index 丢失时扫描签名 Journal 复用已写 entry，进一步说明"客户端异常 ≠ 服务端未写入"。
 
 ### 13.2 未决问题（C1 不解决）
 
@@ -458,7 +460,7 @@ D6a 阶段语义注记（R1-R1 勘误）：
 ### 15.2 R1-02：修正 D6 对 S2 的证据等级
 
 - **源码依据**：`execute_with_journal` 控制流——本地 `get_status`(757) → `get_entry(RESULT)`(768) → `append_intent`(815) → `execute_e1` dispatch(835)。S2（INTENT 有、RESULT 无）无独立 Dispatch 事实字段；RESULT 缺失时代码重发 INTENT 后再次 dispatch。
-- **当前实现 vs 设计目标**：fail-closed 按阶段分三类（详见 §13.1 D6a-1/2/3）——Dispatch 前拒绝（`BINDING_CONFLICT`/G2 `DIVERGED`+`ROLLBACK_SUSPECTED`/完整性/派生失败）、恢复验证拒绝（`E1CReceiptInvalid`）均为 `IMPLEMENTED_AND_CONFIRMED` 且未进入新 Dispatch；**Dispatch 后 RESULT 持久化拒绝**（`_append_result_hook` 的 `ALLOCATION_EVIDENCE_*`/`RESULT_*`，经 `before_commit` 在签名 Receipt 之后触发）同为 `IMPLEMENTED_AND_CONFIRMED`，但**不等于 Dispatch=0**；S2 阻断自动重派 = `DESIGN_REQUIRED`（当前未实现拦截）。
+- **当前实现 vs 设计目标**：fail-closed 按阶段分三类（详见 §13.1 D6a-1/2/3）——Dispatch 前拒绝（`BINDING_CONFLICT`/G2 `DIVERGED`+`ROLLBACK_SUSPECTED`/完整性/派生失败）、恢复验证拒绝（`E1CReceiptInvalid`）均为 `IMPLEMENTED_AND_CONFIRMED` 且未进入新 Dispatch；**Dispatch 后 RESULT 持久化拒绝**（`_append_result_hook`，经 `before_commit` 在签名 Receipt 之后触发）同为 `IMPLEMENTED_AND_CONFIRMED`，但**不等于 Dispatch=0**。其中 `ALLOCATION_EVIDENCE_*` 在 `append_result` 调用前触发、未发起 append（D6a-3a）；`RESULT_*` 是 append 调用/响应校验失败，服务端可能已写入，客户端无法确认时标记 `RESULT_PERSISTENCE_UNKNOWN`、须重查权威 Journal（D6a-3b）。S2 阻断自动重派 = `DESIGN_REQUIRED`（当前未实现拦截）。
 - **修订落点**：§13 D6 拆为 D6a/D6b（R1-R1 进一步将 D6a 按阶段拆为 D6a-1/2/3）；§6 Dispatch 决策表"不确定状态能否自动重派"行区分现状/目标；§5.2 冻结目标表明确 S2 拦截为待实现。
 
 ### 15.3 R1-03：状态转换表区分当前实现与冻结目标
@@ -477,7 +479,7 @@ D6a 阶段语义注记（R1-R1 勘误）：
 | 测试构造路径描述成生产装配 | §3.2/§7 原文已正确标注"生产未接入"，未改动 |
 | `CONTROL_FLOW_INFERRED` 误写成动态复现 | §5/§6/§9/§13.3 均标注"未动态故障注入"，未改动 |
 | 状态目标描述成当前控制流 | §5 已拆分；D2 保留为 `DESIGN_REQUIRED` 未写成已实现 |
-| fail-closed 范围不当扩大 / 阶段语义混同 | D6a 已按阶段拆为 D6a-1（Dispatch 前）、D6a-2（恢复验证）、D6a-3（Dispatch 后 RESULT 持久化）；`ALLOCATION_*`/`RESULT_*` 属 D6a-3，`before_commit` 在签名 Receipt 之后，不宣称 Dispatch=0 或撤销外部副作用；`ROLLBACK_SUSPECTED` 为证据不足而非凭证无效；D6b 归入设计要求 |
+| fail-closed 范围不当扩大 / 阶段语义混同 | D6a 已按阶段拆为 D6a-1（Dispatch 前）、D6a-2（恢复验证）、D6a-3（Dispatch 后 RESULT 持久化）；`before_commit` 在签名 Receipt 之后，不宣称 Dispatch=0 或撤销外部副作用；D6a-3a `ALLOCATION_*` 为 append 调用前本地拒绝、未发起 append；D6a-3b `RESULT_*` 为 append 调用/响应校验失败，不断言服务端未写入，`RESULT_PERSISTENCE_UNKNOWN` 须重查权威 Journal；`ROLLBACK_SUSPECTED` 为证据不足而非凭证无效；D6b 归入设计要求 |
 
 ### 15.5 未验证事项与边界声明
 
@@ -498,13 +500,15 @@ D6a 阶段语义注记（R1-R1 勘误）：
 
 | 修订 | 落点 | 源码依据 | 修订内容 |
 | --- | --- | --- | --- |
-| R1-R1-01 D6a 分类措辞 | §13.1 | `execution_store._execute_once_body`(85–90、116–137)：`execute()`(117) → 签名 Receipt(125) → `before_commit`(128–129) → INSERT/commit(131–137)；`journal_backed_executor._append_result_hook`(621–647)、`execute_with_journal`(737–749、759–762) | D6a 拆为 D6a-1（Dispatch 前拒绝）/ D6a-2（恢复验证拒绝）/ D6a-3（Dispatch 后 RESULT 持久化拒绝）；明确 `ALLOCATION_EVIDENCE_*`/`RESULT_*` 属 D6a-3，`before_commit` 在签名 Receipt 之后执行，**不等于 Dispatch=0、不撤销外部副作用** |
+| R1-R1-01 D6a 分类措辞 | §13.1 | `execution_store._execute_once_body`(85–90、116–137)：`execute()`(117) → 签名 Receipt(125) → `before_commit`(128–129) → INSERT/commit(131–137)；`journal_backed_executor._append_result_hook`(621–647)、`execute_with_journal`(737–749、759–762) | D6a 拆为 D6a-1（Dispatch 前拒绝）/ D6a-2（恢复验证拒绝）/ D6a-3（Dispatch 后 RESULT 持久化拒绝）；`before_commit` 在签名 Receipt 之后执行，**不等于 Dispatch=0、不撤销外部副作用** |
 | R1-R1-02 `ROLLBACK_SUSPECTED` 语义 | §13.1 D6a 注记 | `judge_g2_state`(220–238)：EMPTY_JOURNAL / 本地游标超前 / checkpoint 缺失 / digest 非字符串 → ROLLBACK_SUSPECTED；仅 digest 不等(237–238) → LOCAL_STATE_DIVERGED | 描述为"证据不足、拒绝继续"，不归类为凭证无效或已确认冲突 |
 | R1-R1-03 交叉引用一致 | §15.2、§15.4 | 同上 | 同步阶段三分法；全文不再暗示所有 fail-closed 都在 Dispatch 前 |
+| R1-R1-R1-01 RESULT append 结果精确化（本轮） | §13.1 D6a-3a/3b、§15.2、§15.4、§16 | `journal_backed_executor._append_result_hook`(621–647，本地拒绝 632–637 在 `append_result`(639) 前；`RESULT_*` 646–647 来自客户端异常)；`journal_client._call`(50–62，ok=false 54–58 / BAD_RESPONSE 52–53/60–61)、`append_result`(137–142)、`_entry_result`(198–206)；`journal_service._append_with_idempotency`(222–258，权威 fallback 231–247) | D6a-3 拆 3a/3b：`ALLOCATION_*` 为 append 调用前本地拒绝、未发起 append；`RESULT_*` 为 append 调用/响应校验失败，客户端无法确认服务端是否持久化 → `RESULT_PERSISTENCE_UNKNOWN`，须重查权威 Journal；不再一概断言"拒绝写 RESULT" |
 
 ### 16.3 当前实现与设计目标的区分
 
-- 三类 fail-closed 均为**当前代码已实现**（`IMPLEMENTED_AND_CONFIRMED`），但**发生阶段不同**：D6a-1/D6a-2 未进入新 Dispatch；D6a-3 在 Dispatch 产生签名 Receipt 之后。
+- 三类 fail-closed 均为**当前代码已实现**（`IMPLEMENTED_AND_CONFIRMED`），但**发生阶段不同**：D6a-1/D6a-2 未进入新 Dispatch；D6a-3a/3b 在 Dispatch 产生签名 Receipt 之后。
+- D6a-3a 的 `ALLOCATION_*` 本地拒绝可确定 append 未发起、服务端未收到；D6a-3b 的 `RESULT_*` 中 `BAD_RESPONSE` 类无法确认服务端是否写入，标记 `RESULT_PERSISTENCE_UNKNOWN`（`DESIGN_REQUIRED`，恢复须重查权威 Journal）——这是**待查询语义**，不是"服务端未写入"的事实断言。
 - S2 阻断自动重派仍为 `DESIGN_REQUIRED`（当前未实现，C3），本轮未改动。
 - 未把任何 fail-closed 表述为"Dispatch 未发生"或"撤销已发生的外部副作用"。
 
@@ -512,14 +516,14 @@ D6a 阶段语义注记（R1-R1 勘误）：
 
 | 项 | 值 |
 | --- | --- |
-| BASE SHA | `5780798f7f49bdf5df594fd803210ec81a8170a7`（C1-R1 提交） |
-| 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-r1-failclosed-stage-correction` |
-| 父提交 | `5780798`（= BASE） |
+| BASE SHA | `19e43511009d95d7b44995c05adb5f39b8c36735`（C1-R1-R1 提交） |
+| 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-r1-r1-result-outcome-precision` |
+| 父提交 | `19e4351`（= BASE） |
 | HEAD SHA | 承载本报告的唯一提交（提交后见最终汇报） |
 | 唯一文件变更 | `docs/research/B2-3-1-B1-4-6-C1-unified-recovery-state-model.md` |
 | 测试状态 | 未新增测试、未运行任何测试；无 Cargo/Rust/Halo2/性能实验 |
 | `git diff --check` | 提交前执行，结果见最终汇报 |
 
-未验证事项：本阶段为源码静态核对，未做 Dispatch 后 Hook 故障注入动态复现；`before_commit` 失败导致本地事务回滚而 Dispatch 已发生这一后果，依据源码控制流与 docstring（`execution_store` 85–90）确认，非运行时观测。rest 结论（D5 写入/恢复锚定、D6b、§5 分栏、P-10 控制流推导 vs 动态复现）本轮未改动，保持 C1-R1 既有等级。
+未验证事项：本阶段为源码静态核对，未做 Dispatch 后 Hook 故障注入动态复现；`before_commit` 失败导致本地事务回滚而 Dispatch 已发生这一后果，依据源码控制流与 docstring（`execution_store` 85–90）确认，非运行时观测。"客户端 `RESULT_*` 异常时服务端是否已持久化"未做故障注入复现，`RESULT_PERSISTENCE_UNKNOWN` 与重查权威 Journal 的恢复策略为 `DESIGN_REQUIRED`（源码依据：`_call`/`_entry_result` 的 BAD_RESPONSE 在 append 调用后触发；服务端权威 fallback 231–247）。rest 结论（D5 写入/恢复锚定、D6b、§5 分栏、P-10 控制流推导 vs 动态复现）本轮未改动，保持 C1-R1 既有等级。
 
-状态标记：`B1-4.6-C1-R1-R1 FAIL-CLOSED STAGE CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW`
+状态标记：`B1-4.6-C1-R1-R1-R1 RESULT OUTCOME PRECISION PUSHED — READY FOR INDEPENDENT REVIEW`
