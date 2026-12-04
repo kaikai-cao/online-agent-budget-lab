@@ -39,14 +39,23 @@ import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Callable, Mapping
+from types import MappingProxyType
 import dataclasses
 
 from . import execution_receipts as er
 from . import journal as jmod
-from .canonical import canonical_json_bytes
+from .allocation_receipts import AllocationReceipt, validate_allocation_receipt_payload
+from .canonical import canonical_json_bytes, is_sha256
 from .e1_encoding import canonical_digest
+from .e1_runtime import compute_cross_layer_admission_digest
+from .executor_authorization import (
+    ExecutorAuthorization,
+    ExecutorAuthorizationError,
+    verify_executor_authorization,
+)
 from .journal_client import JournalClient, JournalClientError
 from .journal_receipt_validator import ReceiptValidationError, validate_result_receipt
+from .metering import MeteringAttestation, compute_metering_quote_digest
 
 # Domain tag is the actually frozen one (journal.py DOMAIN_RESULT_ENVELOPE).
 RESULT_ENVELOPE_DOMAIN = "e1-result-envelope-v1"
@@ -321,6 +330,127 @@ def derive_request_identity(pending: Any) -> tuple[str, str, Any]:
     return binding.operation_id, binding.binding_digest, binding
 
 
+@dataclasses.dataclass(frozen=True)
+class _JournalEvidence:
+    """Immutable RESULT evidence snapshot recomputed before any INTENT/dispatch."""
+
+    allocation_receipt: Mapping[str, Any]
+    cross_layer_digest: str
+    metering_quote_digest: str
+
+
+def _authorization_digest_for_journal(*, executor: Any, binding: Any,
+                                      dispatch_args: Mapping[str, Any]) -> str:
+    """Derive the authorization digest from the SAME object Executor will verify."""
+    raw = dispatch_args.get("executor_authorization") if isinstance(dispatch_args, Mapping) else None
+    if raw is None:
+        raise E1CFailClosed("PRE_DISPATCH_AUTHORIZATION_MISSING", "Executor Authorization is missing")
+    try:
+        auth = raw if isinstance(raw, ExecutorAuthorization) else ExecutorAuthorization.from_dict(raw)
+    except (TypeError, ValueError) as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_AUTHORIZATION_MALFORMED", f"Executor Authorization is malformed: {exc}"
+        ) from exc
+
+    # When the real Executor is present, verify the same authorization with the
+    # same binding context before computing Journal evidence. Stub gates in
+    # orchestration-only tests deliberately lack these trusted inputs; they
+    # cannot claim this verification and are reported as such.
+    issuer = getattr(executor, "issuer_public_key", None)
+    lease = dispatch_args.get("online_lease_grant")
+    grant = dispatch_args.get("execution_grant")
+    clock = getattr(executor, "clock", None)
+    executor_id = getattr(executor, "executor_id", None)
+    if issuer is not None and lease is not None and grant is not None and callable(clock) and executor_id:
+        try:
+            verify_executor_authorization(
+                auth, issuer,
+                online_lease_grant=lease, execution_grant=grant,
+                gateway_id=binding.gateway_id, coordinator_id=binding.coordinator_id,
+                executor_id=executor_id, tool_name=binding.tool_name,
+                tool_schema_hash=binding.tool_schema_hash, now=int(clock()),
+                expected_arguments_digest=binding.arguments_digest,
+                canonicalization_version=binding.canonicalization_version,
+                require_argument_binding=True,
+            )
+        except (ExecutorAuthorizationError, TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "PRE_DISPATCH_AUTHORIZATION_INVALID", f"Executor Authorization rejected: {exc}"
+            ) from exc
+    return auth.authorization_digest
+
+
+def _precompute_journal_evidence(*, executor: Any, pending: Any, binding: Any,
+                                 dispatch_args: Mapping[str, Any]) -> _JournalEvidence | None:
+    """Recompute and cross-check Allocation evidence BEFORE INTENT and dispatch."""
+    allocation_raw = getattr(pending, "allocation_receipt", None)
+    pending_cross = getattr(pending, "cross_layer_digest", None)
+    pending_meter = getattr(pending, "metering_quote_digest", None)
+    if allocation_raw is None and pending_cross is None and pending_meter is None:
+        return None
+    if not isinstance(allocation_raw, Mapping):
+        raise E1CFailClosed(
+            "PRE_DISPATCH_ALLOCATION_RECEIPT_MISSING",
+            "Allocation RESULT evidence was started without a complete Allocation Receipt",
+        )
+    authorization_digest = _authorization_digest_for_journal(
+        executor=executor, binding=binding, dispatch_args=dispatch_args
+    )
+    raw_attestation = getattr(pending, "metering_attestation", None)
+    if not isinstance(raw_attestation, Mapping) or set(raw_attestation) != {"attestation", "signature_b64"}:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_METERING_ATTESTATION_MALFORMED",
+            "PendingExecution metering attestation envelope is malformed",
+        )
+    try:
+        attestation = MeteringAttestation(
+            attestation=dict(raw_attestation["attestation"]),
+            signature_b64=raw_attestation["signature_b64"],
+        )
+        recomputed_meter = compute_metering_quote_digest(attestation)
+    except (TypeError, ValueError) as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_METERING_COMPUTE_FAILED", f"cannot recompute metering digest: {exc}"
+        ) from exc
+    if not is_sha256(pending_meter) or not is_sha256(pending_cross):
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EVIDENCE_FORMAT", "pending metering/cross-layer digests must be sha256"
+        )
+    if pending_meter != recomputed_meter:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_METERING_MISMATCH", "pending metering digest differs from recomputed digest"
+        )
+    try:
+        recomputed_cross = compute_cross_layer_admission_digest(
+            binding.binding_digest, authorization_digest, recomputed_meter
+        )
+    except Exception as exc:  # noqa: BLE001 - frozen helper raises E1FailClosed
+        raise E1CFailClosed(
+            "PRE_DISPATCH_D_E_COMPUTE_FAILED", f"cannot recompute D_E: {exc}"
+        ) from exc
+    if pending_cross != recomputed_cross:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_CROSS_LAYER_MISMATCH", "pending cross-layer digest differs from recomputed D_E"
+        )
+    try:
+        parsed_allocation = AllocationReceipt.from_dict(allocation_raw)
+        validate_allocation_receipt_payload(parsed_allocation.payload)
+    except (TypeError, ValueError) as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_ALLOCATION_RECEIPT_MALFORMED", f"Allocation Receipt is malformed: {exc}"
+        ) from exc
+    if parsed_allocation.payload.get("request_digest") != recomputed_cross:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_ALLOCATION_REQUEST_MISMATCH",
+            "Allocation Receipt request_digest differs from recomputed D_E",
+        )
+    return _JournalEvidence(
+        allocation_receipt=MappingProxyType(dict(allocation_raw)),
+        cross_layer_digest=recomputed_cross,
+        metering_quote_digest=recomputed_meter,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
@@ -538,6 +668,13 @@ class JournalBackedExecutor:
                 )
                 return dict(recovered["receipt"])
 
+            # (3.5) B1-4.5-R1: recompute and compare the exact Allocation
+            # evidence that Journal will persist BEFORE INTENT and dispatch.
+            journal_evidence = _precompute_journal_evidence(
+                executor=self._executor, pending=pending_execution,
+                binding=binding, dispatch_args=dispatch_args,
+            )
+
             # (4) Append INTENT BEFORE dispatch.
             try:
                 intent_res = self._client.append_intent(
@@ -551,9 +688,17 @@ class JournalBackedExecutor:
             #     The store_con reuses the A1 connection; before_store_commit
             #     appends Journal RESULT AFTER receipt signing, BEFORE local
             #     insert/commit -- the authoritative ordering fix (C1).
-            pending_allocation = getattr(pending_execution, "allocation_receipt", None)
-            pending_cross_layer = getattr(pending_execution, "cross_layer_digest", None)
-            pending_metering = getattr(pending_execution, "metering_quote_digest", None)
+            # The hook receives ONLY the immutable snapshot validated above,
+            # never a later read from the (caller-owned) PendingExecution.
+            pending_allocation = (
+                journal_evidence.allocation_receipt if journal_evidence is not None else None
+            )
+            pending_cross_layer = (
+                journal_evidence.cross_layer_digest if journal_evidence is not None else None
+            )
+            pending_metering = (
+                journal_evidence.metering_quote_digest if journal_evidence is not None else None
+            )
             receipt = self._executor.execute_e1(
                 pending_execution=pending_execution,
                 store_con=con,

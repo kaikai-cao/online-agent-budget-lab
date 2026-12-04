@@ -38,6 +38,7 @@ from typing import Any
 
 from online_budget.allocation_receipts import AllocationReceipt
 from online_budget.execution_store import ExecutionStore
+from online_budget.executor import LocalToolRegistry
 from online_budget.journal_backed_executor import (
     E1CFailClosed,
     E1CIntegrityFailure,
@@ -112,6 +113,16 @@ class _StubGateExecutor:
             self.dispatch_count += 1
             return dict(RESULT)
 
+        auth_digest = V3_AUTHORIZATION
+        raw_auth = kwargs.get("executor_authorization")
+        if raw_auth is not None:
+            from online_budget.executor_authorization import ExecutorAuthorization
+            auth_obj = (
+                raw_auth if isinstance(raw_auth, ExecutorAuthorization)
+                else ExecutorAuthorization.from_dict(raw_auth)
+            )
+            auth_digest = auth_obj.authorization_digest
+
         def make_receipt(state, result, error, completed_at):
             if self.v3:
                 allocation = getattr(pending_execution, "allocation_receipt", None)
@@ -122,7 +133,7 @@ class _StubGateExecutor:
                     executor_id=self.executor_id, operation_id=op,
                     binding_digest=binding_digest, result=result, key=self.key,
                     status=state, allocation_receipt_digest=alloc_digest,
-                    executor_authorization_digest=V3_AUTHORIZATION,
+                    executor_authorization_digest=auth_digest,
                     budget_receipt_digest=V3_BUDGET_DIGEST,
                 )
             return receipt_v2(
@@ -800,6 +811,7 @@ class AllocationV3IntegrationTests(_Base):
 
         super().setUp()
         self.compute_d_e = compute_cross_layer_admission_digest
+        self.issuer_key = Ed25519PrivateKey.generate()
         self.coord_key = Ed25519PrivateKey.generate()
         self.snapshot = "sha256:" + "4" * 64
         self.coordinator = "coord-v3"
@@ -829,11 +841,87 @@ class AllocationV3IntegrationTests(_Base):
             allocation_trust_snapshots=self.trust,
         )
 
+    def _authorization(self, oid, binding):
+        from online_budget.canonical import b64encode, canonical_json_bytes, digest, public_key_bytes
+        from online_budget.executor_authorization import ExecutorAuthorization
+
+        now = 1_800_000_000
+        payload = {
+            "version": 2,
+            "issuer_id": "issuer-v3-r1",
+            "authorization_id": f"auth-{oid}",
+            "lease_id": binding["lease_id"],
+            "operation_id": oid,
+            "execution_grant_digest": binding["execution_grant_digest"],
+            "gateway_id": binding["gateway_id"],
+            "coordinator_id": binding["coordinator_id"],
+            "global_budget_id": binding["global_budget_id"],
+            "context_digest": binding["context_digest"],
+            "executor_id": EXEC_ID,
+            "executor_public_key_b64": b64encode(public_key_bytes(self.exec_key.public_key())),
+            "executor_public_key_digest": digest({"executor_key": EXEC_ID}),
+            "tool_name": binding["tool_name"],
+            "tool_schema_hash": binding["tool_schema_hash"],
+            "issued_at": now - 20,
+            "expires_at": now + 600,
+            "arguments_digest": binding["arguments_digest"],
+            "canonicalization_version": binding["canonicalization_version"],
+        }
+        signature = b64encode(self.issuer_key.sign(canonical_json_bytes({
+            "domain": "test-executor-authorization-v1", "payload": payload,
+        })))
+        return ExecutorAuthorization(payload, signature)
+
+    def _attestation(self, oid, binding, authorization):
+        from online_budget.canonical import b64encode, canonical_json_bytes
+        from online_budget.e1_encoding import fp_to_hex
+        from online_budget.metering import MeteringAttestation, compute_metering_quote_digest
+
+        now = 1_800_000_000
+        payload = {
+            "version": 1,
+            "executor_id": EXEC_ID,
+            "operation_id": oid,
+            "canonicalization_version": binding["canonicalization_version"],
+            "tool_name": binding["tool_name"],
+            "global_budget_id": binding["global_budget_id"],
+            "lease_id": binding["lease_id"],
+            "binding_digest": self.compute_d_e.__self__ if False else binding.get("binding_digest", ""),
+            "executor_authorization_digest": authorization.authorization_digest,
+            "arguments_digest": binding["arguments_digest"],
+            "tool_schema_hash": binding["tool_schema_hash"],
+            "metering_policy_digest": "sha256:" + "f" * 64,
+            "budget_id": fp_to_hex(1),
+            "period_id": fp_to_hex(2),
+            "P": fp_to_hex(11),
+            "Q": 100,
+            "c": 2,
+            "issued_at": now - 10,
+            "expires_at": now + 500,
+        }
+        # ToolCallBinding.payload() excludes binding_digest; derive it from the
+        # object used by the orchestrator rather than trusting a pending claim.
+        from online_budget.tool_binding import ToolCallBinding
+        binding_obj = ToolCallBinding(**binding)
+        binding_obj.validate()
+        payload["binding_digest"] = binding_obj.binding_digest
+        att = MeteringAttestation(payload, b64encode(self.exec_key.sign(canonical_json_bytes({
+            "domain": "test-metering-attestation-v1", "payload": payload,
+        }))))
+        return att.as_dict(), compute_metering_quote_digest(att)
+
+    def _dispatch_args(self, p):
+        return {"executor_authorization": p.authorization.as_dict()}
+
     def _pending(self, oid):
         p = _Pending(oid)
-        d_e = self.compute_d_e(p.binding_digest, V3_AUTHORIZATION, V3_METERING)
+        authorization = self._authorization(oid, p.binding)
+        attestation, quote = self._attestation(oid, p.binding, authorization)
+        d_e = self.compute_d_e(p.binding_digest, authorization.authorization_digest, quote)
+        p.authorization = authorization
+        p.metering_attestation = attestation
+        p.metering_quote_digest = quote
         p.cross_layer_digest = d_e
-        p.metering_quote_digest = V3_METERING
         p.allocation_receipt = allocation_receipt_dict(
             coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
             operation_id=oid, request_digest=d_e,
@@ -848,7 +936,7 @@ class AllocationV3IntegrationTests(_Base):
             executor_id=EXEC_ID, operation_id=p.operation_id,
             binding_digest=p.binding_digest, result=RESULT, key=self.exec_key,
             allocation_receipt_digest=AllocationReceipt.from_dict(allocation).receipt_digest,
-            executor_authorization_digest=V3_AUTHORIZATION,
+            executor_authorization_digest=p.authorization.authorization_digest,
             budget_receipt_digest=V3_BUDGET_DIGEST,
         )
 
@@ -882,7 +970,7 @@ class AllocationV3IntegrationTests(_Base):
         p = self._pending("op-v3-chain")
         receipt = self.orch.execute_with_journal(
             pending_execution=p, operation_id=p.operation_id,
-            binding_digest=p.binding_digest, dispatch_args={},
+            binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
         )
         self.assertEqual(receipt["payload"]["receipt_version"], 3)
         self.assertEqual(self.gate.dispatch_count, 1)
@@ -891,12 +979,12 @@ class AllocationV3IntegrationTests(_Base):
         self.assertEqual(env["envelope_version"], 2)
         self.assertEqual(env["allocation_receipt"], p.allocation_receipt)
         self.assertEqual(env["cross_layer_digest"], p.cross_layer_digest)
-        self.assertEqual(env["metering_quote_digest"], V3_METERING)
+        self.assertEqual(env["metering_quote_digest"], p.metering_quote_digest)
         self.assertEqual(env["execution_receipt"], receipt)
         self.assertEqual(self.store.get_receipt(p.operation_id), receipt)
         again = self.orch.execute_with_journal(
             pending_execution=p, operation_id=p.operation_id,
-            binding_digest=p.binding_digest, dispatch_args={},
+            binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
         )
         self.assertEqual(again, receipt)
         self.assertEqual(self.gate.dispatch_count, 1)
@@ -907,7 +995,7 @@ class AllocationV3IntegrationTests(_Base):
         orch2, store2, state2, gate2 = self._fresh_orch("recover")
         recovered = orch2.execute_with_journal(
             pending_execution=p, operation_id=p.operation_id,
-            binding_digest=p.binding_digest, dispatch_args={},
+            binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
         )
         self.assertEqual(recovered, original)
         self.assertEqual(gate2.dispatch_count, 0)
@@ -936,7 +1024,7 @@ class AllocationV3IntegrationTests(_Base):
             "execution_receipt": self._v3_receipt(p, allocation=wrong),
             "allocation_receipt": wrong,
             "cross_layer_digest": p.cross_layer_digest,
-            "metering_quote_digest": V3_METERING,
+            "metering_quote_digest": p.metering_quote_digest,
         }
         # Direct Journal-core append injects a signed entry the Service would
         # have refused; recovery must still re-validate the Allocation evidence.
@@ -947,7 +1035,7 @@ class AllocationV3IntegrationTests(_Base):
         with self.assertRaises(E1CReceiptInvalid) as ctx:
             orch2.execute_with_journal(
                 pending_execution=p, operation_id=p.operation_id,
-                binding_digest=p.binding_digest, dispatch_args={},
+                binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
             )
         self.assertIn("ALLOCATION_INVALID", str(ctx.exception))
         self.assertEqual(gate2.dispatch_count, 0)
@@ -979,7 +1067,7 @@ class AllocationV3IntegrationTests(_Base):
             "execution_receipt": self._v3_receipt(p2, allocation=wrong),
             "allocation_receipt": wrong,
             "cross_layer_digest": p2.cross_layer_digest,
-            "metering_quote_digest": V3_METERING,
+            "metering_quote_digest": p2.metering_quote_digest,
         }
         self.service._journal.append(
             phase="RESULT", operation_id=p2.operation_id, envelope=env
@@ -992,26 +1080,28 @@ class AllocationV3IntegrationTests(_Base):
         with self.assertRaises(E1CReceiptInvalid):
             orch2.execute_with_journal(
                 pending_execution=p2, operation_id=p2.operation_id,
-                binding_digest=p2.binding_digest, dispatch_args={},
+                binding_digest=p2.binding_digest, dispatch_args=self._dispatch_args(p2),
             )
         self.assertEqual(gate2.dispatch_count, 0)
         self.assertIsNone(store2.get_receipt(p2.operation_id))
         with state2._db() as con:
             self.assertEqual(state2.get_sync(con)["last_applied_seq"], 1)
 
-    def test_AV3_05_incomplete_evidence_write_failure_has_no_local_completion(self):
+    def test_AV3_05_incomplete_evidence_is_rejected_before_dispatch(self):
         p = self._pending("op-v3-no-evidence")
         p.cross_layer_digest = None
         with self.assertRaises(E1CFailClosed) as ctx:
             self.orch.execute_with_journal(
                 pending_execution=p, operation_id=p.operation_id,
-                binding_digest=p.binding_digest, dispatch_args={},
+                binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
             )
-        self.assertEqual(ctx.exception.code, "ALLOCATION_EVIDENCE_INCOMPLETE")
-        self.assertIsNone(self.client.get_entry(
-            operation_id=p.operation_id, phase="RESULT"
-        ))
+        self.assertEqual(ctx.exception.code, "PRE_DISPATCH_EVIDENCE_FORMAT")
+        self.assertEqual(self.gate.dispatch_count, 0)
+        self.assertIsNone(self.client.get_entry(operation_id=p.operation_id, phase="INTENT"))
+        self.assertIsNone(self.client.get_entry(operation_id=p.operation_id, phase="RESULT"))
         self.assertIsNone(self.store.get_receipt(p.operation_id))
+        with self.state._db() as con:
+            self.assertEqual(self.state.get_sync(con)["last_applied_seq"], 0)
 
     def test_AV3_06_ipc_frame_limit_applies_to_v2_envelope(self):
         from online_budget.journal_ipc import IPCError, MAX_FRAME_BYTES, decode_frame, encode_frame
@@ -1025,7 +1115,7 @@ class AllocationV3IntegrationTests(_Base):
             "execution_receipt": self._v3_receipt(p),
             "allocation_receipt": p.allocation_receipt,
             "cross_layer_digest": p.cross_layer_digest,
-            "metering_quote_digest": V3_METERING,
+            "metering_quote_digest": p.metering_quote_digest,
         }
         frame = encode_frame({"method": "append_result", "params": {"envelope": env}})
         self.assertLess(len(frame), MAX_FRAME_BYTES)
@@ -1052,6 +1142,326 @@ class AllocationV3IntegrationTests(_Base):
         self.assertNotIn("envelope_version", env)
         self.assertEqual(set(env), {"operation_id", "binding_digest", "result", "execution_receipt"})
         self.assertEqual(self.client.verify_integrity(), 2)
+
+    # ------------------------------------------------------------------ R1 //
+    def _assert_pre_dispatch_rejected(self, p, code):
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self.orch.execute_with_journal(
+                pending_execution=p, operation_id=p.operation_id,
+                binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
+            )
+        self.assertEqual(ctx.exception.code, code)
+        self.assertEqual(self.gate.dispatch_count, 0)
+        self.assertIsNone(self.client.get_entry(operation_id=p.operation_id, phase="INTENT"))
+        self.assertIsNone(self.client.get_entry(operation_id=p.operation_id, phase="RESULT"))
+        self.assertIsNone(self.store.get_receipt(p.operation_id))
+        with self.state._db() as con:
+            self.assertEqual(self.state.get_sync(con)["last_applied_seq"], 0)
+
+    def test_AV3_08_predispatch_evidence_matches_recomputed_values(self):
+        p = self._pending("op-v3-r1-ok")
+        expected_alloc_digest = AllocationReceipt.from_dict(p.allocation_receipt).receipt_digest
+        receipt = self.orch.execute_with_journal(
+            pending_execution=p, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
+        )
+        self.assertEqual(self.gate.dispatch_count, 1)
+        self.assertEqual(receipt["payload"]["receipt_version"], 3)
+        self.assertEqual(receipt["payload"]["allocation_receipt_digest"], expected_alloc_digest)
+        env = self.client.get_entry(operation_id=p.operation_id, phase="RESULT")["envelope"]
+        self.assertEqual(env["cross_layer_digest"], p.cross_layer_digest)
+        self.assertEqual(env["metering_quote_digest"], p.metering_quote_digest)
+        self.assertEqual(self.store.get_receipt(p.operation_id), receipt)
+        with self.state._db() as con:
+            self.assertGreater(self.state.get_sync(con)["last_applied_seq"], 0)
+
+    def test_AV3_09_R1_01_missing_cross_layer_digest_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-01")
+        p.cross_layer_digest = None
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_EVIDENCE_FORMAT")
+
+    def test_AV3_10_R1_02_wrong_cross_layer_digest_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-02")
+        p.cross_layer_digest = "sha256:" + "c" * 64
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_CROSS_LAYER_MISMATCH")
+
+    def test_AV3_11_R1_03_wrong_metering_digest_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-03")
+        p.metering_quote_digest = "sha256:" + "e" * 64
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_METERING_MISMATCH")
+
+    def test_AV3_12_R1_04_missing_allocation_receipt_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-04")
+        p.allocation_receipt = None
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_ALLOCATION_RECEIPT_MISSING")
+
+    def test_AV3_13_R1_05_allocation_request_digest_mismatch_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-05")
+        p.allocation_receipt = allocation_receipt_dict(
+            coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
+            operation_id=p.operation_id, request_digest="sha256:" + "9" * 64,
+            budget_receipt_digest=V3_BUDGET_DIGEST, config_snapshot_id=self.snapshot,
+            key=self.coord_key,
+        )
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_ALLOCATION_REQUEST_MISMATCH")
+
+    def test_AV3_14_R1_06_malformed_allocation_receipt_rejected_before_dispatch(self):
+        p = self._pending("op-v3-r1-06")
+        p.allocation_receipt = {"payload": {"receipt_version": 1}, "signature_b64": "x"}
+        self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_ALLOCATION_RECEIPT_MALFORMED")
+
+
+class _CountingLocalRegistry(LocalToolRegistry):
+    def __init__(self):
+        super().__init__()
+        self.dispatch_count = 0
+
+    def dispatch(self, name, arguments):
+        self.dispatch_count += 1
+        return super().dispatch(name, arguments)
+
+
+class PreDispatchRealExecutorTests(unittest.TestCase):
+    # B1-4.5-R1: real TrustedToolExecutor + real JournalBackedExecutor chain.
+    # The D11 receipt is a locally signed Python test object, not a Halo2 proof.
+
+    NOW = 1800000000
+    EXECUTOR_ID = "executor-r1-real"
+    COORDINATOR = "coordinator-r1-real"
+    GATEWAY = "gateway-r1-real"
+    BUDGET = "budget-r1-real"
+    LEASE = "lease-r1-real"
+    ARGS = {"invoice_id": "INV-R1-REAL"}
+    ALLOC_KEY_ID = "alloc-r1-real-key"
+    D11_KEY_ID = "d11-r1-real-key"
+
+    def setUp(self):
+        import hashlib
+        import os
+        import tempfile
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from online_budget.canonical import b64encode, canonical_json_bytes, digest
+        from online_budget.e1_encoding import fp_to_hex
+        from online_budget.e1_receipts import RECEIPT_DOMAIN, RECEIPT_SIGN_DOMAIN
+        from online_budget.e1_runtime import PendingExecution, compute_cross_layer_admission_digest
+        from online_budget.executor import LocalToolRegistry, TrustedToolExecutor
+        from online_budget.executor_authorization import issue_executor_authorization
+        from online_budget.grants import ToolPermission, issue_online_lease_grant
+        from online_budget.metering import (
+            BudgetScope, compute_metering_quote_digest, issue_metering_attestation,
+            sign_metering_policy, verify_metering_policy,
+        )
+        from online_budget.receipts import sign_budget_receipt
+        from online_budget.tool_binding import build_tool_call_binding
+        from online_budget.allocation_receipts import sign_allocation_receipt
+        from _e1b_helpers import allocation_trust_raw, make_config, simulated_caller
+
+        self.tmp = tempfile.TemporaryDirectory(prefix="r1-real-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.issuer = Ed25519PrivateKey.generate()
+        self.executor_key = Ed25519PrivateKey.generate()
+        self.coord_key = Ed25519PrivateKey.generate()
+        self.d11_key = Ed25519PrivateKey.generate()
+        self.alloc_key = Ed25519PrivateKey.generate()
+        self.journal_key = Ed25519PrivateKey.generate()
+        self.registry = _CountingLocalRegistry()
+        self.schema_hash = self.registry.schema_hash("invoice_review")
+        self.context_digest = digest({"tenant": "tenant-r1-real"})
+
+        self.lease = issue_online_lease_grant(
+            self.issuer, issuer_id="issuer-r1-real", grant_id="grant-r1-real",
+            lease_id=self.LEASE, nonce="nonce-r1-real", global_budget_id=self.BUDGET,
+            quota_limit=10, issued_at=self.NOW - 100, expires_at=self.NOW + 1000,
+            coordinator_audience=self.COORDINATOR,
+            allowed_gateway_ids=(self.GATEWAY,), subject_id="agent-r1-real",
+            context_digest=self.context_digest,
+            allowed_tools=(ToolPermission("invoice_review", self.schema_hash),),
+        )
+        self.execution = self._make_execution()
+        self.binding = build_tool_call_binding(
+            operation_id="op-r1-real", gateway_id=self.GATEWAY,
+            coordinator_id=self.COORDINATOR, online_lease_grant=self.lease,
+            execution_grant=self.execution, tool_name="invoice_review",
+            tool_schema_hash=self.schema_hash, arguments=self.ARGS,
+            executor_id=self.EXECUTOR_ID,
+        )
+        self.authorization = issue_executor_authorization(
+            self.issuer, issuer_id="issuer-r1-real", authorization_id="auth-r1-real",
+            online_lease_grant=self.lease, execution_grant=self.execution,
+            gateway_id=self.GATEWAY, coordinator_id=self.COORDINATOR,
+            executor_id=self.EXECUTOR_ID, executor_public_key=self.executor_key.public_key(),
+            tool_name="invoice_review", tool_schema_hash=self.schema_hash,
+            issued_at=self.NOW - 50, expires_at=self.NOW + 800, arguments=self.ARGS,
+        )
+        self.policy = sign_metering_policy(
+            self.issuer, issuer_id="issuer-r1-real", policy_version="v-r1-1",
+            P=fp_to_hex(11),
+            entries=[{"tool_name": "invoice_review", "tool_schema_hash": self.schema_hash, "cost": 2}],
+        )
+        self.verified_policy = verify_metering_policy(self.policy, self.issuer.public_key())
+        self.scope = BudgetScope(
+            global_budget_id=self.BUDGET, lease_id=self.LEASE,
+            budget_id=fp_to_hex(1), period_id=fp_to_hex(2), Q=10, P=fp_to_hex(11),
+        )
+        self.attestation = issue_metering_attestation(
+            executor_private_key=self.executor_key, executor_id=self.EXECUTOR_ID,
+            operation_id="op-r1-real", binding=self.binding, authorization=self.authorization,
+            tool_name="invoice_review", tool_schema_hash=self.schema_hash,
+            budget_scope=self.scope, verified_policy=self.verified_policy,
+            issued_at=self.NOW - 20, expires_at=self.NOW + 600,
+        )
+        self.quote_digest = compute_metering_quote_digest(self.attestation)
+        self.d_e = compute_cross_layer_admission_digest(
+            self.binding.binding_digest, self.authorization.authorization_digest, self.quote_digest
+        )
+        self.budget = sign_budget_receipt(
+            {
+                "receipt_version": 1, "coordinator_id": self.COORDINATOR,
+                "coordinator_key_id": "coord-r1-real-key", "global_budget_id": self.BUDGET,
+                "global_sequence": 1, "gateway_id": self.GATEWAY, "lease_id": self.LEASE,
+                "global_lease_grant_digest": self.binding.global_lease_grant_digest,
+                "execution_grant_digest": self.binding.execution_grant_digest,
+                "operation_id": "op-r1-real", "request_digest": self.d_e,
+                "lease_used_count": 1, "global_used_count": 1, "committed_at": self.NOW,
+            },
+            self.coord_key,
+        )
+        self.d11_receipt = self._make_d11_receipt()
+        self.snapshot = digest({"allocation_config": "r1-real"})
+        self.allocation = sign_allocation_receipt(
+            {
+                "receipt_version": 1, "coordinator_id": self.COORDINATOR,
+                "coordinator_key_id": self.ALLOC_KEY_ID, "operation_id": "op-r1-real",
+                "request_digest": self.d_e,
+                "budget_receipt_digest": self.budget.receipt_digest,
+                "config_snapshot_id": self.snapshot, "resource_root_id": "root-r1-real",
+                "resource_owner_id": "owner-r1-real", "scope_id": "scope-r1-real", "amount": 2,
+            },
+            self.alloc_key,
+        )
+        self.pending = PendingExecution(
+            operation_id="op-r1-real", tool_name="invoice_review", arguments=dict(self.ARGS),
+            binding=self.binding.payload(), metering_attestation=self.attestation.as_dict(),
+            metering_quote_digest=self.quote_digest, cross_layer_digest=self.d_e,
+            d10_budget_receipt=self.budget.as_dict(), d11_transition_receipt=self.d11_receipt,
+            allocation_receipt=self.allocation.as_dict(),
+        )
+        self.dispatch_args = {
+            "online_lease_grant": self.lease,
+            "execution_grant": self.execution,
+            "executor_authorization": self.authorization,
+            "metering_policy": self.policy,
+            "budget_scope": self.scope,
+        }
+
+        caller = simulated_caller("TESTHOST\\exec_acct")
+        raw_trust = allocation_trust_raw(
+            snapshot_id=self.snapshot, coordinator_id=self.COORDINATOR,
+            key_id=self.ALLOC_KEY_ID, key=self.alloc_key,
+        )
+        self.config, _raw = make_config(
+            base_dir=self.root, journal_key=self.journal_key,
+            executor_key=self.executor_key, executor_id=self.EXECUTOR_ID,
+            os_identity=caller.account, pipe_name=f"r1-real-{os.getpid()}",
+            allocation_trust_snapshots=raw_trust,
+        )
+        self.service = JournalService(self.config, require_os_backed=False).start()
+        self.addCleanup(self.service.stop)
+        self.client = JournalClient(InProcessChannel(self.service, caller), executor_id=self.EXECUTOR_ID)
+        self.db = self.root / "exec-real.sqlite3"
+        self.store = ExecutionStore(self.db)
+        self.state = E1CLocalState(self.db)
+        self.executor = TrustedToolExecutor(
+            executor_id=self.EXECUTOR_ID, issuer_public_key=self.issuer.public_key(),
+            coordinator_public_key=self.coord_key.public_key(),
+            executor_private_key=self.executor_key, database_path=self.db,
+            registry=self.registry, clock=lambda: self.NOW,
+            authorization_policy="authorization_required", e1_required=True,
+            d11_coordinator_public_keys={self.D11_KEY_ID: self.d11_key.public_key()},
+            allocation_required=True,
+            trusted_allocation_keys={self.ALLOC_KEY_ID: self.alloc_key.public_key()},
+            trusted_allocation_config_snapshot_id=self.snapshot,
+        )
+        self.trust = {
+            self.snapshot: {
+                self.COORDINATOR: {"trusted_keys": {self.ALLOC_KEY_ID: self.alloc_key.public_key()}},
+            },
+        }
+        self.orch = JournalBackedExecutor(
+            executor=self.executor, client=self.client, store=self.store, state=self.state,
+            executor_public_key=self.executor_key.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+
+    def _make_execution(self):
+        from online_budget.canonical import b64encode, canonical_json_bytes
+        import hashlib
+
+        unsigned = {
+            "version": 2, "issuer_id": self.lease.issuer_id, "grant_id": self.lease.grant_id,
+            "lease_id": self.lease.lease_id, "subject_id": self.lease.subject_id,
+            "audience": self.GATEWAY, "context_digest": self.lease.context_digest,
+            "issued_at": self.lease.issued_at, "expires_at": self.lease.expires_at,
+            "quota_limit": self.lease.quota_limit, "nonce": self.lease.nonce,
+            "allowed_tools": [p.as_dict() for p in self.lease.allowed_tools],
+            "parent_authorization_digest": hashlib.sha256(b"r1-real").hexdigest(),
+            "parent_authorization_nonce": "parent-r1-real", "operation_id": "op-r1-real",
+        }
+        return {**unsigned, "signature_b64": b64encode(self.issuer.sign(canonical_json_bytes(unsigned)))}
+
+    def _make_d11_receipt(self):
+        from online_budget.canonical import b64encode, canonical_json_bytes
+        from online_budget.e1_encoding import canonical_digest, fp_to_hex
+        from online_budget.e1_receipts import RECEIPT_DOMAIN, RECEIPT_SIGN_DOMAIN
+
+        unsigned = {
+            "operation_id": "op-r1-real", "binding_digest": self.binding.binding_digest,
+            "metering_quote_digest": self.quote_digest,
+            "budget_id": fp_to_hex(1), "period_id": fp_to_hex(2), "state_version": 1,
+            "new_commitment": fp_to_hex(3), "nullifier": fp_to_hex(4),
+            "coordinator_key_id": self.D11_KEY_ID,
+        }
+        transition_digest = canonical_digest(RECEIPT_DOMAIN, unsigned)
+        signature = b64encode(self.d11_key.sign(canonical_json_bytes({
+            "domain": RECEIPT_SIGN_DOMAIN, "transition_digest": transition_digest,
+        })))
+        return {**unsigned, "transition_digest": transition_digest, "coordinator_signature": signature}
+
+    def _execute(self):
+        return self.orch.execute_with_journal(
+            pending_execution=self.pending, operation_id=self.pending.operation_id,
+            binding_digest=self.binding.binding_digest, dispatch_args=self.dispatch_args,
+        )
+
+    def test_real_chain_valid_v3_dispatches_once_and_persists_recomputed_evidence(self):
+        receipt = self._execute()
+        self.assertEqual(self.registry.dispatch_count, 1)
+        self.assertEqual(receipt["payload"]["receipt_version"], 3)
+        self.assertEqual(
+            receipt["payload"]["allocation_receipt_digest"], self.allocation.receipt_digest
+        )
+        env = self.client.get_entry(operation_id=self.pending.operation_id, phase="RESULT")["envelope"]
+        self.assertEqual(env["cross_layer_digest"], self.d_e)
+        self.assertEqual(env["metering_quote_digest"], self.quote_digest)
+        self.assertEqual(self.store.get_receipt(self.pending.operation_id), receipt)
+        with self.state._db() as con:
+            self.assertGreater(self.state.get_sync(con)["last_applied_seq"], 0)
+
+    def test_real_chain_wrong_cross_layer_digest_is_rejected_before_dispatch(self):
+        from dataclasses import replace
+
+        self.pending = replace(self.pending, cross_layer_digest="sha256:" + "d" * 64)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._execute()
+        self.assertEqual(ctx.exception.code, "PRE_DISPATCH_CROSS_LAYER_MISMATCH")
+        self.assertEqual(self.registry.dispatch_count, 0)
+        self.assertIsNone(self.client.get_entry(operation_id=self.pending.operation_id, phase="INTENT"))
+        self.assertIsNone(self.client.get_entry(operation_id=self.pending.operation_id, phase="RESULT"))
+        self.assertIsNone(self.store.get_receipt(self.pending.operation_id))
+        with self.state._db() as con:
+            self.assertEqual(self.state.get_sync(con)["last_applied_seq"], 0)
 
 
 if __name__ == "__main__":
