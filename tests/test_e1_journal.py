@@ -457,5 +457,85 @@ class _JournalCase(unittest.TestCase):
         self.assertEqual(fresh.verify_integrity(), 2)
 
 
+
+class ResultEnvelopeVersionTests(_JournalCase):
+    """B1-4.5: v1/v2 RESULT envelopes share one Journal, never one domain."""
+
+    def _result_v2(self, op, value=1, **overrides):
+        env = {
+            "envelope_version": 2,
+            "operation_id": op,
+            "binding_digest": _digest("a"),
+            "result": {"value": value},
+            "execution_receipt": {"kind": "receipt-v3", "value": value},
+            "allocation_receipt": {"kind": "allocation", "value": value},
+            "cross_layer_digest": _digest("c"),
+            "metering_quote_digest": _digest("m"),
+        }
+        env.update(overrides)
+        return env
+
+    def test_JV01_v1_domain_unchanged(self):
+        env = _result("op-v1", value=3)
+        self.assertEqual(jmod.result_envelope_version(env), 1)
+        self.assertEqual(
+            jmod.result_payload_digest(env),
+            jmod.enc.canonical_digest("e1-result-envelope-v1", env),
+        )
+
+    def test_JV02_v2_uses_independent_domain(self):
+        env = self._result_v2("op-v2")
+        self.assertEqual(jmod.result_envelope_version(env), 2)
+        self.assertEqual(
+            jmod.result_payload_digest(env),
+            jmod.enc.canonical_digest("e1-result-envelope-v2", env),
+        )
+        self.assertNotEqual(
+            jmod.result_payload_digest(env),
+            jmod.enc.canonical_digest("e1-result-envelope-v1", env),
+        )
+
+    def test_JV03_v1_with_extra_field_rejected(self):
+        env = dict(_result("op-extra"))
+        env["allocation_receipt"] = {"unexpected": True}
+        with self.assertRaises(jmod.JournalError):
+            jmod.result_envelope_version(env)
+
+    def test_JV04_v2_missing_field_rejected(self):
+        env = self._result_v2("op-missing")
+        del env["cross_layer_digest"]
+        with self.assertRaises(jmod.JournalError):
+            jmod.result_payload_digest(env)
+
+    def test_JV05_bad_version_value_rejected(self):
+        for bad in (1, "2", True, 2.0):
+            env = self._result_v2("op-bad", envelope_version=bad)
+            with self.assertRaises(jmod.JournalError):
+                jmod.result_envelope_version(env)
+
+    def test_JV06_mixed_journal_integrity_and_readback(self):
+        self.journal.append(phase="INTENT", operation_id="op-v1", envelope=_intent("op-v1"))
+        r1 = self.journal.append(
+            phase="RESULT", operation_id="op-v1", envelope=_result("op-v1")
+        )
+        self.journal.append(phase="INTENT", operation_id="op-v2", envelope=_intent("op-v2"))
+        r2 = self.journal.append(
+            phase="RESULT", operation_id="op-v2", envelope=self._result_v2("op-v2")
+        )
+        self.assertEqual(self.journal.verify_integrity(), 4)
+        entries = self.journal.entries_from(1)
+        self.assertEqual(entries[1]["envelope"]["execution_receipt"], r1["envelope"]["execution_receipt"])
+        self.assertEqual(entries[3]["envelope"]["envelope_version"], 2)
+        self.assertEqual(entries[3]["envelope"]["allocation_receipt"],
+                         r2["envelope"]["allocation_receipt"])
+
+    def test_JV07_v2_envelope_tamper_detected_on_read(self):
+        self.journal.append(phase="INTENT", operation_id="op-t", envelope=_intent("op-t"))
+        env = self._result_v2("op-t")
+        self.journal.append(phase="RESULT", operation_id="op-t", envelope=env)
+        self._overwrite_entry_json(2, lambda d: d["envelope"]["allocation_receipt"].__setitem__("value", 99))
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.verify_integrity()
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

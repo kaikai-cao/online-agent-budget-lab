@@ -1,36 +1,20 @@
-"""E1.9-B -- server-side Receipt v2 validation (B.4, E1.9-B2.2 R2).
+"""E1.9-B / B1-4.5 -- unified RESULT validation (service write + recovery read).
 
-This module is the independent validation layer that runs INSIDE the Journal
-Service before a RESULT is appended.  It reuses the frozen E1.5 Receipt v2
-structure and primitives (``execution_receipts``) and does NOT introduce any
-new signature scheme, encoding, or Receipt version.
+This module owns the single validation implementation used by BOTH the Journal
+Service append path and the client recovery/replay path.  It reuses frozen
+primitives: Execution Receipt v1/v2/v3 verification, Allocation Receipt
+verification, and the frozen D_E construction from e1_runtime.
 
-Checks (all must pass; any failure rejects the append, no Entry/Checkpoint):
-  1. force ``receipt_version == 2`` -- v1 / missing / non-int is rejected here,
-     BEFORE calling the generic verifier (which otherwise accepts v1 AND v2);
-  2. exact v2 field set (``RECEIPT_FIELDS_V2``, includes
-     ``executor_authorization_digest``);
-  3. Receipt signature verifies with the public key chosen from the FIXED
-     ``executor_id -> public_key`` registry supplied by the caller (never a
-     client-provided key);
-  4. ``executor_id`` binding: Receipt.executor_id == INTENT.executor_id;
-  5. ``operation_id`` binding: Receipt.operation_id == RESULT envelope.operation_id;
-  6. ``binding_digest`` binding: Receipt.binding_digest == RESULT
-     envelope.binding_digest == INTENT.binding_digest;
-  7. ``result_digest`` recomputed with the frozen rule
-     ``digest({"domain":"agent-tool-result-v1","result": result})`` from BOTH the
-     Receipt's own ``result`` AND the RESULT envelope's ``result`` (B-F1);
-  8. Receipt ``result`` == RESULT envelope ``result`` (B-F1).  Without this, a
-     Receipt signed for result X could be paired with an envelope carrying
-     result Y while both the signature and the Receipt-internal digest stay
-     valid -- the Journal would then record a result the Executor never signed.
+Envelope v1 (four fields, domain e1-result-envelope-v1) keeps the E1.9-B
+behaviour, including the frozen rule that the Journal Service accepts only
+Receipt v2 on that path.  Envelope v2 (eight fields, domain
+e1-result-envelope-v2) is required for Receipt v3 and carries the original
+Coordinator-signed Allocation Receipt plus the D_E evidence.
 
-Honest boundary (E1.9-B2 §5.4.1): the Receipt is self-signed by the Executor.
-A successful verification proves ONLY that the Receipt came from the registered
-Executor key, is field-consistent, and is bound to the INTENT/RESULT -- it does
-NOT prove the tool actually executed or that ``result`` is real.  A holder of
-the Executor key can sign a fully-consistent forged Receipt.  Journal remains a
-"trusted recorder", not an execution-truth oracle.
+Trust is NEVER established from the receipt itself: snapshot / coordinator /
+key-id are only lookup keys into the deployment-enrolled trust snapshots.
+Any unresolved value, missing evidence, bad signature or binding mismatch
+rejects with a stable error code.  This is not an execution-truth oracle.
 """
 
 from __future__ import annotations
@@ -40,11 +24,19 @@ from typing import Any, Mapping
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import execution_receipts as er
+from . import journal as jmod
+from .allocation_receipts import (
+    AllocationReceipt,
+    AllocationReceiptVerification,
+    verify_allocation_receipt,
+)
 from .canonical import digest, is_sha256
+from .e1_runtime import compute_cross_layer_admission_digest
+from .journal_service_config import allocation_keys_for
 
 
 class ReceiptValidationError(ValueError):
-    """A RESULT failed Receipt validation; the service must reject the append."""
+    """A RESULT failed validation; the caller must reject append/recovery."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -64,6 +56,89 @@ def _receipt_payload(receipt: Any) -> Mapping[str, Any]:
     raise ReceiptValidationError("RECEIPT_SHAPE", "execution_receipt must be an object")
 
 
+def _validate_allocation_evidence(
+    *,
+    envelope: Mapping[str, Any],
+    receipt_payload: Mapping[str, Any],
+    trust_snapshots: Mapping[str, Any] | None,
+) -> None:
+    """Verify the Allocation Receipt and its binding to Execution Receipt v3."""
+    allocation = envelope.get("allocation_receipt")
+    if allocation is None:
+        raise ReceiptValidationError("ALLOCATION_RECEIPT_MISSING", "RESULT envelope v2 has no Allocation Receipt")
+    cross_layer = envelope.get("cross_layer_digest")
+    metering = envelope.get("metering_quote_digest")
+    if not is_sha256(cross_layer) or not is_sha256(metering):
+        raise ReceiptValidationError("ALLOCATION_EVIDENCE_FORMAT", "cross_layer_digest / metering_quote_digest must be sha256")
+
+    try:
+        parsed = AllocationReceipt.from_dict(allocation)
+    except (TypeError, ValueError) as exc:
+        raise ReceiptValidationError("ALLOCATION_RECEIPT_SHAPE", f"Allocation Receipt shape is invalid: {exc}") from exc
+    p = parsed.payload
+
+    # D_E must be RECOMPUTED from signed Execution Receipt fields plus the
+    # separately persisted metering quote; it is never taken from the
+    # envelope cross_layer_digest or the Allocation Receipt request_digest.
+    try:
+        computed_d_e = compute_cross_layer_admission_digest(
+            binding_digest=receipt_payload["binding_digest"],
+            executor_authorization_digest=receipt_payload["executor_authorization_digest"],
+            metering_quote_digest=metering,
+        )
+    except Exception as exc:  # noqa: BLE001 - frozen helper raises E1FailClosed
+        raise ReceiptValidationError("D_E_COMPUTE_FAILED", f"cannot recompute D_E: {exc}") from exc
+    if computed_d_e != cross_layer:
+        raise ReceiptValidationError("CROSS_LAYER_DIGEST_MISMATCH", "D_E does not match envelope cross_layer_digest")
+    if computed_d_e != p.get("request_digest"):
+        raise ReceiptValidationError("REQUEST_DIGEST_MISMATCH", "D_E does not match Allocation Receipt request_digest")
+
+    if parsed.receipt_digest != receipt_payload.get("allocation_receipt_digest"):
+        raise ReceiptValidationError(
+            "ALLOCATION_RECEIPT_DIGEST_MISMATCH",
+            "Allocation Receipt digest != Execution Receipt v3 allocation_receipt_digest",
+        )
+    if p.get("operation_id") != receipt_payload.get("operation_id"):
+        raise ReceiptValidationError("ALLOCATION_OPERATION_ID_MISMATCH", "Allocation Receipt operation_id mismatch")
+    if p.get("budget_receipt_digest") != receipt_payload.get("budget_receipt_digest"):
+        raise ReceiptValidationError("BUDGET_RECEIPT_DIGEST_MISMATCH", "Allocation budget_receipt_digest mismatch")
+
+    snapshot_id = p.get("config_snapshot_id")
+    coordinator_id = p.get("coordinator_id")
+    snapshot = trust_snapshots.get(snapshot_id) if isinstance(trust_snapshots, Mapping) else None
+    if not isinstance(snapshot, Mapping):
+        raise ReceiptValidationError("ALLOCATION_SNAPSHOT_UNKNOWN", "config_snapshot_id is not enrolled")
+    trusted_keys = allocation_keys_for(trust_snapshots, snapshot_id, coordinator_id)
+    if trusted_keys is None:
+        raise ReceiptValidationError("ALLOCATION_COORDINATOR_UNKNOWN", "coordinator_id is not enrolled for this snapshot")
+    key_id = p.get("coordinator_key_id")
+    if key_id not in trusted_keys:
+        raise ReceiptValidationError("ALLOCATION_KEY_ID_UNKNOWN", "coordinator_key_id is not enrolled for this snapshot")
+
+    # The three identity fields below come from deployment configuration keys
+    # used for the lookup above; they do not create trust from the receipt.
+    expected = {
+        "coordinator_id": coordinator_id,
+        "coordinator_key_id": key_id,
+        "config_snapshot_id": snapshot_id,
+        "operation_id": receipt_payload["operation_id"],
+        "request_digest": computed_d_e,
+        "budget_receipt_digest": receipt_payload["budget_receipt_digest"],
+    }
+    status = verify_allocation_receipt(parsed, trusted_keys=trusted_keys, expected=expected)
+    if status is AllocationReceiptVerification.VALID:
+        return
+    codes = {
+        AllocationReceiptVerification.INVALID: "ALLOCATION_INVALID",
+        AllocationReceiptVerification.INCOMPLETE: "ALLOCATION_INCOMPLETE",
+        AllocationReceiptVerification.UNKNOWN: "ALLOCATION_KEY_UNKNOWN",
+    }
+    raise ReceiptValidationError(
+        codes.get(status, "ALLOCATION_INVALID"),
+        f"Allocation Receipt verification failed: {status.value}",
+    )
+
+
 def validate_result_receipt(
     *,
     receipt: Any,
@@ -71,54 +146,49 @@ def validate_result_receipt(
     intent_executor_id: str,
     intent_binding_digest: str,
     executor_public_key: Ed25519PublicKey,
+    allocation_trust_snapshots: Mapping[str, Any] | None = None,
 ) -> None:
-    """Validate a RESULT's execution_receipt; raise on any failure.
+    """Validate envelope + Execution Receipt (+ Allocation evidence).
 
-    ``envelope`` is the frozen E1.8 four-field RESULT envelope.  ``intent_*``
-    values come from the signed INTENT entry (the service resolves them from its
-    authoritative Journal state, never from the client).  ``executor_public_key``
-    is the key selected from the FIXED registry by the authorised executor_id.
+    ``intent_*`` values come from the signed INTENT entry (or the signed
+    Journal entry on recovery), never from the client.  Raises
+    ``ReceiptValidationError`` on any failure.
     """
     payload = _receipt_payload(receipt)
 
-    # (1) Force Receipt v2.  Deliberately do this BEFORE the generic verifier.
     if "receipt_version" not in payload:
         raise ReceiptValidationError("RECEIPT_VERSION_MISSING", "receipt_version is missing")
     version = payload["receipt_version"]
-    if isinstance(version, bool) or not isinstance(version, int) or version != 2:
-        raise ReceiptValidationError("RECEIPT_VERSION_UNSUPPORTED", f"only receipt_version==2 is accepted (got {version!r})")
+    if isinstance(version, bool) or not isinstance(version, int) or version not in (2, 3):
+        raise ReceiptValidationError(
+            "RECEIPT_VERSION_UNSUPPORTED",
+            f"only receipt_version 2 or 3 is accepted (got {version!r})",
+        )
+    wanted_fields = er.RECEIPT_FIELDS_V2 if version == 2 else er.RECEIPT_FIELDS_V3
+    if set(payload) != wanted_fields:
+        raise ReceiptValidationError("RECEIPT_FIELDS", f"receipt v{version} field set does not match frozen fields")
 
-    # (2) Exact v2 field set.
-    if set(payload) != er.RECEIPT_FIELDS_V2:
-        raise ReceiptValidationError("RECEIPT_FIELDS", "receipt v2 field set does not match frozen RECEIPT_FIELDS_V2")
-
-    # (7) result_digest recompute with the frozen rule (do this explicitly so
-    # the error is attributable to this service layer, not the generic verifier).
     result = payload.get("result")
     expected_result_digest = digest({"domain": "agent-tool-result-v1", "result": result})
     if payload.get("result_digest") != expected_result_digest:
         raise ReceiptValidationError("RESULT_DIGEST_MISMATCH", "result_digest does not match frozen recomputation")
 
-    # envelope shape (frozen E1.8 §5.2)
-    if set(envelope) != {"operation_id", "binding_digest", "result", "execution_receipt"}:
-        raise ReceiptValidationError("ENVELOPE_FIELDS", "RESULT envelope must be exactly four fields")
+    try:
+        envelope_version = jmod.result_envelope_version(envelope)
+    except jmod.JournalError as exc:
+        raise ReceiptValidationError("ENVELOPE_FIELDS", str(exc)) from exc
+    expected_envelope_version = 1 if version == 2 else 2
+    if envelope_version != expected_envelope_version:
+        raise ReceiptValidationError(
+            "ENVELOPE_VERSION_MISMATCH",
+            f"receipt v{version} requires RESULT envelope v{expected_envelope_version}",
+        )
     if not is_sha256(envelope.get("binding_digest")):
         raise ReceiptValidationError("BINDING_DIGEST_FORMAT", "RESULT envelope binding_digest is not sha256")
 
-    # (8, B-F1) Receipt result == RESULT envelope result.  This is the binding
-    # that was missing: without it a Receipt signed over result X could be
-    # attached to an envelope carrying result Y, with the Receipt signature and
-    # its own result_digest both still valid.  Check BEFORE recomputing the
-    # envelope-side digest so the error is attributable to the mismatch.
     envelope_result = envelope.get("result")
     if payload.get("result") != envelope_result:
-        raise ReceiptValidationError(
-            "RESULT_ENVELOPE_MISMATCH", "Receipt result != RESULT envelope result"
-        )
-
-    # (7, B-F1) result_digest must match the digest of the ENVELOPE's result too.
-    # With check (8) this is implied, but we recompute explicitly so that the
-    # digest commitment is proven against the value actually being journaled.
+        raise ReceiptValidationError("RESULT_ENVELOPE_MISMATCH", "Receipt result != RESULT envelope result")
     expected_envelope_digest = digest({"domain": "agent-tool-result-v1", "result": envelope_result})
     if payload.get("result_digest") != expected_envelope_digest:
         raise ReceiptValidationError(
@@ -126,32 +196,15 @@ def validate_result_receipt(
             "Receipt result_digest does not match digest of RESULT envelope result",
         )
 
-    # (4) executor_id == INTENT executor_id
     if payload.get("executor_id") != intent_executor_id:
-        raise ReceiptValidationError(
-            "EXECUTOR_ID_MISMATCH", "Receipt executor_id != INTENT executor_id"
-        )
-
-    # (5) operation_id == RESULT envelope operation_id
+        raise ReceiptValidationError("EXECUTOR_ID_MISMATCH", "Receipt executor_id != INTENT executor_id")
     if payload.get("operation_id") != envelope.get("operation_id"):
-        raise ReceiptValidationError(
-            "OPERATION_ID_MISMATCH", "Receipt operation_id != RESULT envelope operation_id"
-        )
-
-    # (6) binding_digest: Receipt == envelope == INTENT
+        raise ReceiptValidationError("OPERATION_ID_MISMATCH", "Receipt operation_id != RESULT envelope operation_id")
     if payload.get("binding_digest") != envelope.get("binding_digest"):
-        raise ReceiptValidationError(
-            "BINDING_DIGEST_MISMATCH", "Receipt binding_digest != RESULT envelope binding_digest"
-        )
+        raise ReceiptValidationError("BINDING_DIGEST_MISMATCH", "Receipt binding_digest != RESULT envelope binding_digest")
     if envelope.get("binding_digest") != intent_binding_digest:
-        raise ReceiptValidationError(
-            "INTENT_BINDING_MISMATCH", "RESULT envelope binding_digest != INTENT binding_digest"
-        )
+        raise ReceiptValidationError("INTENT_BINDING_MISMATCH", "RESULT envelope binding_digest != INTENT binding_digest")
 
-    # (3) signature with the registry-selected key.  Reuse the frozen verifier
-    # with an expected-map so the identity/field bindings are ALSO enforced by
-    # the primitive itself (defence in depth); the explicit checks above remain
-    # the authoritative, attributable error source.
     try:
         ok = er.verify_execution_receipt(
             receipt,
@@ -166,6 +219,13 @@ def validate_result_receipt(
         raise ReceiptValidationError("RECEIPT_SIGNATURE", "Receipt signature verification raised an error") from exc
     if not ok:
         raise ReceiptValidationError("RECEIPT_SIGNATURE", "Receipt signature verification failed")
+
+    if version == 3:
+        _validate_allocation_evidence(
+            envelope=envelope,
+            receipt_payload=payload,
+            trust_snapshots=allocation_trust_snapshots,
+        )
 
 
 __all__ = ["ReceiptValidationError", "validate_result_receipt"]

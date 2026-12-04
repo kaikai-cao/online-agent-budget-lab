@@ -36,6 +36,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from online_budget.allocation_receipts import AllocationReceipt
 from online_budget.execution_store import ExecutionStore
 from online_budget.journal_backed_executor import (
     E1CFailClosed,
@@ -55,11 +56,15 @@ from online_budget.journal_ipc import InProcessChannel, NamedPipeClient
 from online_budget.journal_service import JournalService
 
 from _e1b_helpers import (
-    make_binding_payload, make_config, receipt_v2, result_envelope, write_service_config_json,
+    allocation_receipt_dict, allocation_trust_raw, make_binding_payload, make_config,
+    receipt_v2, receipt_v3, result_envelope, sha, write_service_config_json,
 )
 
 EXEC_ID = "exec-c"
 RESULT = {"value": 42, "echo": "ok"}
+V3_AUTHORIZATION = "sha256:" + "2" * 64
+V3_BUDGET_DIGEST = "sha256:" + "5" * 64
+V3_METERING = "sha256:" + "3" * 64
 
 
 class _Pending:
@@ -85,10 +90,12 @@ class _StubGateExecutor:
     executor key, counts dispatches, and supports crash injection at each window.
     """
 
-    def __init__(self, *, key, store: ExecutionStore, executor_id: str = EXEC_ID) -> None:
+    def __init__(self, *, key, store: ExecutionStore, executor_id: str = EXEC_ID,
+                 v3: bool = False) -> None:
         self.key = key
         self.store = store
         self.executor_id = executor_id
+        self.v3 = v3
         self.dispatch_count = 0
         self.fail_gate = False
         self.crash_after_dispatch_before_result = False  # before_store_commit hook raises
@@ -106,6 +113,18 @@ class _StubGateExecutor:
             return dict(RESULT)
 
         def make_receipt(state, result, error, completed_at):
+            if self.v3:
+                allocation = getattr(pending_execution, "allocation_receipt", None)
+                if allocation is None:
+                    raise RuntimeError("test: pending has no Allocation Receipt")
+                alloc_digest = AllocationReceipt.from_dict(allocation).receipt_digest
+                return receipt_v3(
+                    executor_id=self.executor_id, operation_id=op,
+                    binding_digest=binding_digest, result=result, key=self.key,
+                    status=state, allocation_receipt_digest=alloc_digest,
+                    executor_authorization_digest=V3_AUTHORIZATION,
+                    budget_receipt_digest=V3_BUDGET_DIGEST,
+                )
             return receipt_v2(
                 executor_id=self.executor_id, operation_id=op,
                 binding_digest=binding_digest, result=result, key=self.key,
@@ -765,6 +784,274 @@ class C4RealProcessTests(unittest.TestCase):
         )
         self.assertEqual(recovered, receipt)
         self.assertEqual(gate.dispatch_count, 1)
+
+
+class AllocationV3IntegrationTests(_Base):
+    """B1-4.5: real Service + JournalBackedExecutor + ExecutionStore + recovery.
+
+    The executor gate and IPC channel are local test objects; the Journal
+    Service, Journal core, Receipt verification, SQLite stores and recovery
+    code paths are the production implementations.
+    """
+
+    def setUp(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from online_budget.e1_runtime import compute_cross_layer_admission_digest
+
+        super().setUp()
+        self.compute_d_e = compute_cross_layer_admission_digest
+        self.coord_key = Ed25519PrivateKey.generate()
+        self.snapshot = "sha256:" + "4" * 64
+        self.coordinator = "coord-v3"
+        self.key_id = "coord-v3-key-1"
+        raw_trust = allocation_trust_raw(
+            snapshot_id=self.snapshot, coordinator_id=self.coordinator,
+            key_id=self.key_id, key=self.coord_key,
+        )
+        self.trust = {
+            self.snapshot: {
+                self.coordinator: {"trusted_keys": {self.key_id: self.coord_key.public_key()}},
+            },
+        }
+        self.service.stop()
+        self.config, self.raw = make_config(
+            base_dir=self.dir, journal_key=self.journal_key, executor_key=self.exec_key,
+            executor_id=EXEC_ID, os_identity=_caller().account,
+            pipe_name=f"e1c-v3-{os.getpid()}", allocation_trust_snapshots=raw_trust,
+        )
+        self.service = JournalService(self.config, require_os_backed=False).start()
+        self.channel = InProcessChannel(self.service, _caller())
+        self.client = JournalClient(self.channel, executor_id=EXEC_ID)
+        self.gate = _StubGateExecutor(key=self.exec_key, store=self.store, v3=True)
+        self.orch = JournalBackedExecutor(
+            executor=self.gate, client=self.client, store=self.store, state=self.state,
+            executor_public_key=self.exec_key.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+
+    def _pending(self, oid):
+        p = _Pending(oid)
+        d_e = self.compute_d_e(p.binding_digest, V3_AUTHORIZATION, V3_METERING)
+        p.cross_layer_digest = d_e
+        p.metering_quote_digest = V3_METERING
+        p.allocation_receipt = allocation_receipt_dict(
+            coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
+            operation_id=oid, request_digest=d_e,
+            budget_receipt_digest=V3_BUDGET_DIGEST, config_snapshot_id=self.snapshot,
+            key=self.coord_key,
+        )
+        return p
+
+    def _v3_receipt(self, p, *, allocation=None):
+        allocation = allocation if allocation is not None else p.allocation_receipt
+        return receipt_v3(
+            executor_id=EXEC_ID, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, result=RESULT, key=self.exec_key,
+            allocation_receipt_digest=AllocationReceipt.from_dict(allocation).receipt_digest,
+            executor_authorization_digest=V3_AUTHORIZATION,
+            budget_receipt_digest=V3_BUDGET_DIGEST,
+        )
+
+    def _seed_in_journal(self, p):
+        receipt = self._v3_receipt(p)
+        self.client.append_intent(
+            operation_id=p.operation_id, binding_digest=p.binding_digest
+        )
+        self.client.append_result(
+            operation_id=p.operation_id, binding_digest=p.binding_digest,
+            result_value=RESULT, execution_receipt=receipt,
+            allocation_receipt=p.allocation_receipt,
+            cross_layer_digest=p.cross_layer_digest,
+            metering_quote_digest=p.metering_quote_digest,
+        )
+        return receipt
+
+    def _fresh_orch(self, suffix, *, trust=None):
+        db = self.dir / f"exec-v3-{suffix}.sqlite3"
+        store = ExecutionStore(db)
+        state = E1CLocalState(db)
+        gate = _StubGateExecutor(key=self.exec_key, store=store, v3=True)
+        orch = JournalBackedExecutor(
+            executor=gate, client=self.client, store=store, state=state,
+            executor_public_key=self.exec_key.public_key(),
+            allocation_trust_snapshots=self.trust if trust is None else trust,
+        )
+        return orch, store, state, gate
+
+    def test_AV3_01_full_chain_writes_v2_envelope_and_original_receipt(self):
+        p = self._pending("op-v3-chain")
+        receipt = self.orch.execute_with_journal(
+            pending_execution=p, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, dispatch_args={},
+        )
+        self.assertEqual(receipt["payload"]["receipt_version"], 3)
+        self.assertEqual(self.gate.dispatch_count, 1)
+        entry = self.client.get_entry(operation_id=p.operation_id, phase="RESULT")
+        env = entry["envelope"]
+        self.assertEqual(env["envelope_version"], 2)
+        self.assertEqual(env["allocation_receipt"], p.allocation_receipt)
+        self.assertEqual(env["cross_layer_digest"], p.cross_layer_digest)
+        self.assertEqual(env["metering_quote_digest"], V3_METERING)
+        self.assertEqual(env["execution_receipt"], receipt)
+        self.assertEqual(self.store.get_receipt(p.operation_id), receipt)
+        again = self.orch.execute_with_journal(
+            pending_execution=p, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, dispatch_args={},
+        )
+        self.assertEqual(again, receipt)
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_AV3_02_result_in_journal_recovery_restores_original(self):
+        p = self._pending("op-v3-recover")
+        original = self._seed_in_journal(p)
+        orch2, store2, state2, gate2 = self._fresh_orch("recover")
+        recovered = orch2.execute_with_journal(
+            pending_execution=p, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, dispatch_args={},
+        )
+        self.assertEqual(recovered, original)
+        self.assertEqual(gate2.dispatch_count, 0)
+        self.assertEqual(store2.get_receipt(p.operation_id), original)
+        with state2._db() as con:
+            self.assertEqual(state2.get_status(con, p.operation_id)["receipt"], original)
+
+    def test_AV3_03_recovery_invalid_allocation_evidence_blocks_restore(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        p = self._pending("op-v3-bad-rec")
+        self.client.append_intent(
+            operation_id=p.operation_id, binding_digest=p.binding_digest
+        )
+        wrong = allocation_receipt_dict(
+            coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
+            operation_id=p.operation_id, request_digest=p.cross_layer_digest,
+            budget_receipt_digest=V3_BUDGET_DIGEST, config_snapshot_id=self.snapshot,
+            key=Ed25519PrivateKey.generate(),
+        )
+        env = {
+            "envelope_version": 2,
+            "operation_id": p.operation_id,
+            "binding_digest": p.binding_digest,
+            "result": RESULT,
+            "execution_receipt": self._v3_receipt(p, allocation=wrong),
+            "allocation_receipt": wrong,
+            "cross_layer_digest": p.cross_layer_digest,
+            "metering_quote_digest": V3_METERING,
+        }
+        # Direct Journal-core append injects a signed entry the Service would
+        # have refused; recovery must still re-validate the Allocation evidence.
+        self.service._journal.append(
+            phase="RESULT", operation_id=p.operation_id, envelope=env
+        )
+        orch2, store2, state2, gate2 = self._fresh_orch("bad-rec")
+        with self.assertRaises(E1CReceiptInvalid) as ctx:
+            orch2.execute_with_journal(
+                pending_execution=p, operation_id=p.operation_id,
+                binding_digest=p.binding_digest, dispatch_args={},
+            )
+        self.assertIn("ALLOCATION_INVALID", str(ctx.exception))
+        self.assertEqual(gate2.dispatch_count, 0)
+        self.assertIsNone(store2.get_receipt(p.operation_id))
+        with state2._db() as con:
+            self.assertIsNone(state2.get_status(con, p.operation_id))
+            self.assertEqual(state2.get_sync(con)["last_applied_seq"], 0)
+
+    def test_AV3_04_replay_invalid_allocation_evidence_fails_closed(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        p1 = self._pending("op-v3-replay-a")
+        self._seed_in_journal(p1)
+        p2 = self._pending("op-v3-replay-b")
+        self.client.append_intent(
+            operation_id=p2.operation_id, binding_digest=p2.binding_digest
+        )
+        wrong = allocation_receipt_dict(
+            coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
+            operation_id=p2.operation_id, request_digest=p2.cross_layer_digest,
+            budget_receipt_digest=V3_BUDGET_DIGEST, config_snapshot_id=self.snapshot,
+            key=Ed25519PrivateKey.generate(),
+        )
+        env = {
+            "envelope_version": 2,
+            "operation_id": p2.operation_id,
+            "binding_digest": p2.binding_digest,
+            "result": RESULT,
+            "execution_receipt": self._v3_receipt(p2, allocation=wrong),
+            "allocation_receipt": wrong,
+            "cross_layer_digest": p2.cross_layer_digest,
+            "metering_quote_digest": V3_METERING,
+        }
+        self.service._journal.append(
+            phase="RESULT", operation_id=p2.operation_id, envelope=env
+        )
+        orch2, store2, state2, gate2 = self._fresh_orch("replay")
+        cp1 = self.client.get_checkpoint(seq=1)
+        with state2.write_lock() as con:
+            state2.set_sync(con, last_applied_seq=1,
+                            last_checkpoint_digest=cp1["checkpoint_digest"])
+        with self.assertRaises(E1CReceiptInvalid):
+            orch2.execute_with_journal(
+                pending_execution=p2, operation_id=p2.operation_id,
+                binding_digest=p2.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(gate2.dispatch_count, 0)
+        self.assertIsNone(store2.get_receipt(p2.operation_id))
+        with state2._db() as con:
+            self.assertEqual(state2.get_sync(con)["last_applied_seq"], 1)
+
+    def test_AV3_05_incomplete_evidence_write_failure_has_no_local_completion(self):
+        p = self._pending("op-v3-no-evidence")
+        p.cross_layer_digest = None
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self.orch.execute_with_journal(
+                pending_execution=p, operation_id=p.operation_id,
+                binding_digest=p.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "ALLOCATION_EVIDENCE_INCOMPLETE")
+        self.assertIsNone(self.client.get_entry(
+            operation_id=p.operation_id, phase="RESULT"
+        ))
+        self.assertIsNone(self.store.get_receipt(p.operation_id))
+
+    def test_AV3_06_ipc_frame_limit_applies_to_v2_envelope(self):
+        from online_budget.journal_ipc import IPCError, MAX_FRAME_BYTES, decode_frame, encode_frame
+
+        p = self._pending("op-v3-frame")
+        env = {
+            "envelope_version": 2,
+            "operation_id": p.operation_id,
+            "binding_digest": p.binding_digest,
+            "result": RESULT,
+            "execution_receipt": self._v3_receipt(p),
+            "allocation_receipt": p.allocation_receipt,
+            "cross_layer_digest": p.cross_layer_digest,
+            "metering_quote_digest": V3_METERING,
+        }
+        frame = encode_frame({"method": "append_result", "params": {"envelope": env}})
+        self.assertLess(len(frame), MAX_FRAME_BYTES)
+        self.assertEqual(decode_frame(frame)["params"]["envelope"], env)
+        huge = {"method": "append_result", "params": {"envelope": {"blob": "x" * MAX_FRAME_BYTES}}}
+        with self.assertRaises(IPCError) as ctx:
+            encode_frame(huge)
+        self.assertEqual(ctx.exception.code, "FRAME_TOO_LARGE")
+
+    def test_AV3_07_v2_receipt_envelope_v1_still_compatible(self):
+        p = _Pending("op-v2-compat")
+        old_receipt = receipt_v2(
+            executor_id=EXEC_ID, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, result=RESULT, key=self.exec_key,
+        )
+        self.client.append_intent(
+            operation_id=p.operation_id, binding_digest=p.binding_digest
+        )
+        self.client.append_result(
+            operation_id=p.operation_id, binding_digest=p.binding_digest,
+            result_value=RESULT, execution_receipt=old_receipt,
+        )
+        env = self.client.get_entry(operation_id=p.operation_id, phase="RESULT")["envelope"]
+        self.assertNotIn("envelope_version", env)
+        self.assertEqual(set(env), {"operation_id", "binding_digest", "result", "execution_receipt"})
+        self.assertEqual(self.client.verify_integrity(), 2)
 
 
 if __name__ == "__main__":

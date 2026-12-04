@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from online_budget.canonical import b64encode, digest
+from online_budget.allocation_receipts import sign_allocation_receipt
+from online_budget.canonical import b64encode, digest, public_key_bytes
 from online_budget.execution_receipts import RECEIPT_FIELDS_V2, sign_execution_receipt
 from online_budget.journal_service_config import ServiceConfig
 
@@ -52,6 +53,70 @@ def receipt_v2(
     payload.update(overrides)
     receipt = sign_execution_receipt(payload, key)
     return receipt.as_dict()
+
+
+def receipt_v3(
+    *, executor_id: str, operation_id: str, binding_digest: str, result: Any,
+    key: Ed25519PrivateKey, allocation_receipt_digest: str,
+    executor_authorization_digest: str | None = None,
+    budget_receipt_digest: str | None = None,
+    status: str = "SUCCEEDED",
+) -> dict[str, Any]:
+    """Build a valid v3 ExecutionReceipt dict (original signed object)."""
+    overrides: dict[str, Any] = {
+        "allocation_receipt_digest": allocation_receipt_digest,
+        "status": status,
+    }
+    if executor_authorization_digest is not None:
+        overrides["executor_authorization_digest"] = executor_authorization_digest
+    if budget_receipt_digest is not None:
+        overrides["budget_receipt_digest"] = budget_receipt_digest
+    return receipt_v2(
+        executor_id=executor_id, operation_id=operation_id,
+        binding_digest=binding_digest, result=result, key=key, version=3, **overrides
+    )
+
+
+def allocation_receipt_dict(
+    *, coordinator_id: str, coordinator_key_id: str, operation_id: str,
+    request_digest: str, budget_receipt_digest: str, config_snapshot_id: str,
+    key: Ed25519PrivateKey, amount: int = 7,
+    resource_root_id: str = "root-1", resource_owner_id: str = "owner-1",
+    scope_id: str = "scope-1",
+) -> dict[str, Any]:
+    """Build a Coordinator-signed Allocation Receipt forJournal v2 tests."""
+    payload = {
+        "receipt_version": 1,
+        "coordinator_id": coordinator_id,
+        "coordinator_key_id": coordinator_key_id,
+        "operation_id": operation_id,
+        "request_digest": request_digest,
+        "budget_receipt_digest": budget_receipt_digest,
+        "config_snapshot_id": config_snapshot_id,
+        "resource_root_id": resource_root_id,
+        "resource_owner_id": resource_owner_id,
+        "scope_id": scope_id,
+        "amount": amount,
+    }
+    return sign_allocation_receipt(payload, key).as_dict()
+
+
+def allocation_trust_raw(
+    *, snapshot_id: str, coordinator_id: str, key_id: str,
+    key: Ed25519PrivateKey,
+) -> dict[str, Any]:
+    """Raw deployment trust mapping accepted by ServiceConfig.from_dict."""
+    return {
+        snapshot_id: {
+            "allowed_coordinators": {
+                coordinator_id: {
+                    "trusted_keys": {
+                        key_id: b64encode(public_key_bytes(key.public_key()))
+                    }
+                }
+            }
+        }
+    }
 
 
 def make_binding_payload(
@@ -96,6 +161,23 @@ def result_envelope(
     }
 
 
+def result_envelope_v2(
+    *, operation_id: str, binding_digest: str, result: Any, receipt: Mapping[str, Any],
+    allocation_receipt: Mapping[str, Any], cross_layer_digest: str,
+    metering_quote_digest: str, envelope_version: int = 2,
+) -> dict[str, Any]:
+    return {
+        "envelope_version": envelope_version,
+        "operation_id": operation_id,
+        "binding_digest": binding_digest,
+        "result": result,
+        "execution_receipt": dict(receipt),
+        "allocation_receipt": dict(allocation_receipt),
+        "cross_layer_digest": cross_layer_digest,
+        "metering_quote_digest": metering_quote_digest,
+    }
+
+
 def make_config(
     *,
     base_dir: str | Path,
@@ -105,6 +187,7 @@ def make_config(
     os_identity: str = "TESTHOST\\exec_acct",
     pipe_name: str = "e1b-test-pipe",
     allowed_sid: str | None = None,
+    allocation_trust_snapshots: Mapping[str, Any] | None = None,
 ) -> tuple[ServiceConfig, dict[str, Any]]:
     """Create a ServiceConfig and return (config, raw_dict)."""
     from online_budget.canonical import public_key_bytes, private_key_bytes
@@ -122,6 +205,8 @@ def make_config(
         "os_identity_to_executor_ids": {os_identity: [executor_id]},
         "executor_public_keys": {executor_id: exec_pub_b64},
     }
+    if allocation_trust_snapshots is not None:
+        raw["allocation_trust_snapshots"] = dict(allocation_trust_snapshots)
     return ServiceConfig.from_dict(raw, base_dir=base_dir), raw
 
 

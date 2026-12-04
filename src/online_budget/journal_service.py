@@ -181,7 +181,10 @@ class JournalService:
             raise ServiceError("BAD_ENVELOPE", "envelope must be a mapping")
 
         executor_id = self._authorizer.authorize(caller, claimed_exec)
-        self._require_fields(envelope, {"operation_id", "binding_digest", "result", "execution_receipt"})
+        try:
+            jmod.result_envelope_version(envelope)
+        except jmod.JournalError as exc:
+            raise ServiceError("BAD_ENVELOPE", str(exc)) from exc
         if envelope.get("operation_id") != op:
             raise ServiceError("OPERATION_ID_MISMATCH", "RESULT envelope operation_id != operation_id")
 
@@ -203,6 +206,7 @@ class JournalService:
                 intent_executor_id=intent_executor_id,
                 intent_binding_digest=intent_binding,
                 executor_public_key=public_key,
+                allocation_trust_snapshots=self._config.allocation_trust_snapshots,
             )
         except ReceiptValidationError as exc:
             raise ServiceError(exc.code, exc.message) from exc

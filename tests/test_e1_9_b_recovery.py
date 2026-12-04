@@ -134,5 +134,155 @@ class RecoveryCase(unittest.TestCase):
             JournalService(self.config, require_os_backed=False).start()
 
 
+
+class AllocationV3RecoveryTests(unittest.TestCase):
+    """B1-4.5: v3 RESULT survives service restart and re-verification on read."""
+
+    def setUp(self):
+        from copy import deepcopy
+
+        from online_budget.allocation_receipts import AllocationReceipt
+        from online_budget.e1_runtime import compute_cross_layer_admission_digest
+        from online_budget.journal_backed_executor import (
+            E1CReceiptInvalid, recover_result_from_entry,
+        )
+
+        from _e1b_helpers import (
+            allocation_receipt_dict, allocation_trust_raw, receipt_v3, result_envelope_v2,
+        )
+
+        self.deepcopy = deepcopy
+        self.AllocationReceipt = AllocationReceipt
+        self.compute_d_e = compute_cross_layer_admission_digest
+        self.recover = recover_result_from_entry
+        self.E1CReceiptInvalid = E1CReceiptInvalid
+        self.allocation_helper = allocation_receipt_dict
+        self.receipt_v3_helper = receipt_v3
+        self.envelope_v2_helper = result_envelope_v2
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.jkey = Ed25519PrivateKey.generate()
+        self.ekey = Ed25519PrivateKey.generate()
+        self.ckey = Ed25519PrivateKey.generate()
+        self.exec = "exec-A"
+        self.op = "op-rv3"
+        self.binding = sha("1")
+        self.authorization = sha("2")
+        self.metering = sha("3")
+        self.d_e = self.compute_d_e(self.binding, self.authorization, self.metering)
+        self.snapshot = sha("4")
+        self.coordinator = "coord-v3"
+        self.key_id = "coord-v3-key-1"
+        self.budget_digest = sha("5")
+        self.result = {"value": 7}
+        raw_trust = allocation_trust_raw(
+            snapshot_id=self.snapshot, coordinator_id=self.coordinator,
+            key_id=self.key_id, key=self.ckey,
+        )
+        self.config, self.raw = make_config(
+            base_dir=self.dir, journal_key=self.jkey, executor_key=self.ekey,
+            allocation_trust_snapshots=raw_trust,
+        )
+        self.caller = simulated_caller("TESTHOST\\exec_acct")
+        self.svc = JournalService(self.config, require_os_backed=False).start()
+        self.trust = {
+            self.snapshot: {
+                self.coordinator: {"trusted_keys": {self.key_id: self.ckey.public_key()}},
+            },
+        }
+
+    def tearDown(self):
+        self.svc.stop()
+        self.tmp.cleanup()
+
+    @staticmethod
+    def _req(method, params):
+        from online_budget.journal_service import ServiceRequest
+        return ServiceRequest(method=method, params=params)
+
+    def _append_v3_pair(self, op):
+        alloc = self.allocation_helper(
+            coordinator_id=self.coordinator, coordinator_key_id=self.key_id,
+            operation_id=op, request_digest=self.d_e,
+            budget_receipt_digest=self.budget_digest, config_snapshot_id=self.snapshot,
+            key=self.ckey,
+        )
+        alloc_digest = self.AllocationReceipt.from_dict(alloc).receipt_digest
+        receipt = self.receipt_v3_helper(
+            executor_id=self.exec, operation_id=op, binding_digest=self.binding,
+            result=self.result, key=self.ekey, allocation_receipt_digest=alloc_digest,
+            executor_authorization_digest=self.authorization,
+            budget_receipt_digest=self.budget_digest,
+        )
+        envelope = self.envelope_v2_helper(
+            operation_id=op, binding_digest=self.binding, result=self.result,
+            receipt=receipt, allocation_receipt=alloc,
+            cross_layer_digest=self.d_e, metering_quote_digest=self.metering,
+        )
+        self.svc.handle(self._req("append_intent", {
+            "operation_id": op, "executor_id": self.exec,
+            "envelope": {"operation_id": op, "binding_digest": self.binding,
+                         "executor_id": self.exec},
+        }), self.caller)
+        self.svc.handle(self._req("append_result", {
+            "operation_id": op, "executor_id": self.exec, "envelope": envelope,
+        }), self.caller)
+        return receipt, envelope
+
+    def test_RV3_01_v3_history_survives_restart(self):
+        receipt, envelope = self._append_v3_pair(self.op)
+        self.svc.stop()
+        fresh = JournalService(self.config, require_os_backed=False).start()
+        try:
+            self.assertEqual(
+                fresh.handle(self._req("verify_integrity", {}), self.caller)["verified_entries"],
+                2,
+            )
+            entry = fresh.handle(
+                self._req("get_entry", {"operation_id": self.op, "phase": "RESULT"}),
+                self.caller,
+            )["entry"]
+            env = entry["envelope"]
+            self.assertEqual(env["envelope_version"], 2)
+            self.assertEqual(env["allocation_receipt"], envelope["allocation_receipt"])
+            self.assertEqual(env["execution_receipt"], receipt)
+        finally:
+            fresh.stop()
+
+    def test_RV3_02_v3_result_idempotent_after_restart(self):
+        receipt, envelope = self._append_v3_pair("op-rv3-idem")
+        self.svc.stop()
+        fresh = JournalService(self.config, require_os_backed=False).start()
+        try:
+            again = fresh.handle(self._req("append_result", {
+                "operation_id": "op-rv3-idem", "executor_id": self.exec,
+                "envelope": self.deepcopy(envelope),
+            }), self.caller)
+            self.assertTrue(again["idempotent"])
+            self.assertEqual(again["entry"]["envelope"]["execution_receipt"], receipt)
+        finally:
+            fresh.stop()
+
+    def test_RV3_03_recover_entry_validates_allocation_again(self):
+        _receipt, envelope = self._append_v3_pair("op-rv3-recover")
+        entry = self.svc.handle(
+            self._req("get_entry", {"operation_id": "op-rv3-recover", "phase": "RESULT"}),
+            self.caller,
+        )["entry"]
+        recovered = self.recover(
+            entry=entry, operation_id="op-rv3-recover", binding_digest=self.binding,
+            executor_public_key=self.ekey.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+        self.assertEqual(recovered["receipt"], envelope["execution_receipt"])
+        forged = self.deepcopy(entry)
+        forged["envelope"]["allocation_receipt"]["payload"]["amount"] = 99
+        with self.assertRaises(self.E1CReceiptInvalid):
+            self.recover(
+                entry=forged, operation_id="op-rv3-recover", binding_digest=self.binding,
+                executor_public_key=self.ekey.public_key(),
+                allocation_trust_snapshots=self.trust,
+            )
+
 if __name__ == "__main__":
     unittest.main()

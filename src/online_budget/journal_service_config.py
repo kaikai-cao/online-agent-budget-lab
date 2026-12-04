@@ -24,8 +24,9 @@ validates configuration shape and exposes immutable views.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -53,6 +54,11 @@ class ServiceConfig:
     # prints a warning instead of silently assuming the ACL is safe.
     journal_service_sid: str = ""
     executor_account_sids: tuple[str, ...] = ()
+    # B1-4.5: deployment-enrolled historical Allocation trust.  Empty means
+    # no Allocation RESULT can be verified; receipts never create trust.
+    allocation_trust_snapshots: Mapping[str, Mapping[str, Mapping[str, Ed25519PublicKey]]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     # -- constructors -----------------------------------------------------------
     @classmethod
@@ -141,6 +147,53 @@ class ServiceConfig:
         if missing:
             raise ServiceConfigError(f"identity map references executor ids without a public key: {sorted(missing)}")
 
+        # B1-4.5: historical Allocation trust is explicit and immutable.
+        raw_trust = data.get("allocation_trust_snapshots", {})
+        if not isinstance(raw_trust, Mapping):
+            raise ServiceConfigError("allocation_trust_snapshots must be a mapping")
+        trust: dict[str, Mapping[str, Mapping[str, Ed25519PublicKey]]] = {}
+        for snapshot_id, snapshot in raw_trust.items():
+            if not is_sha256(snapshot_id):
+                raise ServiceConfigError("allocation trust snapshot ids must be sha256 digests")
+            if not isinstance(snapshot, Mapping) or set(snapshot) != {"allowed_coordinators"}:
+                raise ServiceConfigError(
+                    f"allocation trust snapshot {snapshot_id!r} must contain exactly allowed_coordinators"
+                )
+            raw_coords = snapshot["allowed_coordinators"]
+            if not isinstance(raw_coords, Mapping) or not raw_coords:
+                raise ServiceConfigError(
+                    f"allocation trust snapshot {snapshot_id!r} needs non-empty allowed_coordinators"
+                )
+            coords: dict[str, Mapping[str, Ed25519PublicKey]] = {}
+            for coordinator_id, coord in raw_coords.items():
+                if not isinstance(coordinator_id, str) or not coordinator_id:
+                    raise ServiceConfigError("allocation trust coordinator ids must be non-empty strings")
+                if not isinstance(coord, Mapping) or set(coord) != {"trusted_keys"}:
+                    raise ServiceConfigError(
+                        f"allocation trust coordinator {coordinator_id!r} must contain exactly trusted_keys"
+                    )
+                raw_trust_keys = coord["trusted_keys"]
+                if not isinstance(raw_trust_keys, Mapping) or not raw_trust_keys:
+                    raise ServiceConfigError(
+                        f"allocation trust coordinator {coordinator_id!r} needs non-empty trusted_keys"
+                    )
+                keys: dict[str, Ed25519PublicKey] = {}
+                for key_id, key_b64 in raw_trust_keys.items():
+                    if not isinstance(key_id, str) or not key_id:
+                        raise ServiceConfigError("allocation trust key ids must be non-empty strings")
+                    if not isinstance(key_b64, str) or not key_b64:
+                        raise ServiceConfigError(
+                            f"allocation trust key {key_id!r} must be a base64 string"
+                        )
+                    try:
+                        keys[key_id] = public_key_from_b64(key_b64)
+                    except Exception as exc:  # noqa: BLE001 - surface config error
+                        raise ServiceConfigError(
+                            f"allocation trust key {key_id!r} is invalid: {exc}"
+                        ) from exc
+                coords[coordinator_id] = MappingProxyType({"trusted_keys": MappingProxyType(keys)})
+            trust[snapshot_id] = MappingProxyType(coords)
+
         # B-F2 optional private-file isolation settings.  Absent fields are OK
         # (backward compatible) but the service then warns instead of claiming
         # the file ACL boundary is enforced.
@@ -164,6 +217,7 @@ class ServiceConfig:
             executor_public_keys=pubkeys,
             journal_service_sid=svc_sid,
             executor_account_sids=tuple(raw_exec_sids),
+            allocation_trust_snapshots=MappingProxyType(trust),
         )
 
     # -- helpers ----------------------------------------------------------------
@@ -191,7 +245,37 @@ class ServiceConfig:
             "executor_public_key_fingerprints": self.public_key_digests(),
             "journal_service_sid": self.journal_service_sid,
             "executor_account_sids": list(self.executor_account_sids),
+            "allocation_trust_snapshots": {
+                sid: {
+                    cid: {
+                        kid: public_key_digest(key)
+                        for kid, key in coord.get("trusted_keys", {}).items()
+                    }
+                    for cid, coord in snapshot.items()
+                }
+                for sid, snapshot in self.allocation_trust_snapshots.items()
+            },
         }
 
 
-__all__ = ["ServiceConfig", "ServiceConfigError"]
+
+
+def allocation_keys_for(
+    snapshots: Mapping[str, Any] | None, snapshot_id: Any, coordinator_id: Any
+) -> Mapping[str, Ed25519PublicKey] | None:
+    """Return ONLY the explicitly enrolled key-id mapping; never a default."""
+    if not isinstance(snapshots, Mapping) or not snapshots:
+        return None
+    if not isinstance(snapshot_id, str) or not isinstance(coordinator_id, str):
+        return None
+    snapshot = snapshots.get(snapshot_id)
+    if not isinstance(snapshot, Mapping):
+        return None
+    coordinator = snapshot.get(coordinator_id)
+    if not isinstance(coordinator, Mapping):
+        return None
+    keys = coordinator.get("trusted_keys")
+    if not isinstance(keys, Mapping) or not keys:
+        return None
+    return keys
+__all__ = ["ServiceConfig", "ServiceConfigError", "allocation_keys_for"]

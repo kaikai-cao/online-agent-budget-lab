@@ -87,6 +87,7 @@ from .canonical import (
 # --- Frozen domain tags (E1.9-A) ------------------------------------------------
 DOMAIN_INTENT = "e1-journal-intent-v1"
 DOMAIN_RESULT_ENVELOPE = "e1-result-envelope-v1"
+DOMAIN_RESULT_ENVELOPE_V2 = "e1-result-envelope-v2"
 DOMAIN_ENTRY = "e1-journal-entry-v1"
 DOMAIN_ENTRY_SIGN = "e1-journal-entry-sign-v1"
 DOMAIN_CHECKPOINT = "e1-journal-checkpoint-v1"
@@ -151,15 +152,47 @@ def _intent_payload_digest(envelope: Mapping[str, Any]) -> str:
     return enc.canonical_digest(DOMAIN_INTENT, dict(envelope))
 
 
-def _result_payload_digest(envelope: Mapping[str, Any]) -> str:
-    """RESULT payload_digest per E1.8 §5.2 envelope (encoding fixed here)."""
-    if set(envelope) != {"operation_id", "binding_digest", "result", "execution_receipt"}:
-        raise JournalError(
-            "RESULT envelope must be exactly "
-            "{operation_id, binding_digest, result, execution_receipt}"
-        )
-    return enc.canonical_digest(DOMAIN_RESULT_ENVELOPE, dict(envelope))
+RESULT_ENVELOPE_V1_FIELDS = frozenset(
+    {"operation_id", "binding_digest", "result", "execution_receipt"}
+)
+RESULT_ENVELOPE_V2_FIELDS = frozenset(
+    {
+        "envelope_version",
+        "operation_id",
+        "binding_digest",
+        "result",
+        "execution_receipt",
+        "allocation_receipt",
+        "cross_layer_digest",
+        "metering_quote_digest",
+    }
+)
 
+
+def result_envelope_version(envelope: Mapping[str, Any]) -> int:
+    """Return 1 or 2 from the EXACT field set; never infer loosely."""
+    if not isinstance(envelope, Mapping):
+        raise JournalError("RESULT envelope must be a mapping")
+    fields = set(envelope)
+    if fields == RESULT_ENVELOPE_V1_FIELDS:
+        return 1
+    if fields == RESULT_ENVELOPE_V2_FIELDS:
+        version = envelope.get("envelope_version")
+        if isinstance(version, int) and not isinstance(version, bool) and version == 2:
+            return 2
+    raise JournalError("RESULT envelope field set or version does not match v1/v2")
+
+
+def result_payload_digest(envelope: Mapping[str, Any]) -> str:
+    """RESULT payload_digest with the domain selected by the exact envelope version."""
+    version = result_envelope_version(envelope)
+    domain = DOMAIN_RESULT_ENVELOPE if version == 1 else DOMAIN_RESULT_ENVELOPE_V2
+    return enc.canonical_digest(domain, dict(envelope))
+
+
+def _result_payload_digest(envelope: Mapping[str, Any]) -> str:
+    """Backward-compatible entry point used by the frozen idempotency helper."""
+    return result_payload_digest(envelope)
 
 def _entry_unsigned(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {name: entry[name] for name in _UNSIGNED_ENTRY_FIELDS}
@@ -611,6 +644,11 @@ class AuthorityJournal:
 __all__ = [
     "DOMAIN_INTENT",
     "DOMAIN_RESULT_ENVELOPE",
+    "DOMAIN_RESULT_ENVELOPE_V2",
+    "RESULT_ENVELOPE_V1_FIELDS",
+    "RESULT_ENVELOPE_V2_FIELDS",
+    "result_envelope_version",
+    "result_payload_digest",
     "DOMAIN_ENTRY",
     "DOMAIN_ENTRY_SIGN",
     "DOMAIN_CHECKPOINT",

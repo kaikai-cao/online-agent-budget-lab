@@ -42,9 +42,11 @@ from typing import Any, Callable, Mapping
 import dataclasses
 
 from . import execution_receipts as er
+from . import journal as jmod
 from .canonical import canonical_json_bytes
 from .e1_encoding import canonical_digest
 from .journal_client import JournalClient, JournalClientError
+from .journal_receipt_validator import ReceiptValidationError, validate_result_receipt
 
 # Domain tag is the actually frozen one (journal.py DOMAIN_RESULT_ENVELOPE).
 RESULT_ENVELOPE_DOMAIN = "e1-result-envelope-v1"
@@ -237,6 +239,7 @@ def judge_g2_state(client: JournalClient, local_seq: int, local_digest: str) -> 
 def recover_result_from_entry(
     *, entry: Mapping[str, Any], operation_id: str, binding_digest: str,
     executor_public_key, expect_result: Any | None = None,
+    allocation_trust_snapshots: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate a signed RESULT entry and extract (result, original_receipt).
 
@@ -251,23 +254,34 @@ def recover_result_from_entry(
     env = entry.get("envelope")
     if not isinstance(env, Mapping):
         raise E1CReceiptInvalid("RESULT entry has no envelope")
-    if set(env) != {"operation_id", "binding_digest", "result", "execution_receipt"}:
-        raise E1CReceiptInvalid("RESULT envelope field set mismatch")
+    try:
+        jmod.result_envelope_version(env)
+    except jmod.JournalError as exc:
+        raise E1CReceiptInvalid(f"RESULT envelope shape/version invalid: {exc}") from exc
     if env.get("operation_id") != operation_id:
         raise E1CReceiptInvalid("envelope operation_id mismatch")
     if env.get("binding_digest") != binding_digest:
         raise E1CReceiptInvalid("envelope binding_digest mismatch")
-    # Recompute the frozen envelope digest against the SIGNED entry digest object.
-    expected_payload_digest = canonical_digest(RESULT_ENVELOPE_DOMAIN, dict(env))
+    # Recompute the envelope digest with the domain selected by the EXACT
+    # envelope version; v1 and v2 never share a domain.
+    try:
+        expected_payload_digest = jmod.result_payload_digest(env)
+    except jmod.JournalError as exc:
+        raise E1CReceiptInvalid(f"envelope digest unavailable: {exc}") from exc
     if entry.get("payload_digest") != expected_payload_digest:
         raise E1CReceiptInvalid("envelope digest recomputation mismatch")
     receipt = env.get("execution_receipt")
-    verified = er.verify_execution_receipt(
-        receipt, executor_public_key,
-        expected={"operation_id": operation_id, "binding_digest": binding_digest},
-    )
-    if not verified:
-        raise E1CReceiptInvalid("original Receipt signature/binding verification failed")
+    try:
+        validate_result_receipt(
+            receipt=receipt,
+            envelope=env,
+            intent_executor_id=entry.get("executor_id"),
+            intent_binding_digest=binding_digest,
+            executor_public_key=executor_public_key,
+            allocation_trust_snapshots=allocation_trust_snapshots,
+        )
+    except ReceiptValidationError as exc:
+        raise E1CReceiptInvalid(f"{exc.code}: {exc.message}") from exc
     payload = receipt["payload"] if isinstance(receipt, dict) and "payload" in receipt else None
     if payload is None:
         raise E1CReceiptInvalid("original Receipt has no payload")
@@ -329,7 +343,8 @@ class JournalBackedExecutor:
     """
 
     def __init__(self, *, executor: Any, client: JournalClient, store: Any,
-                 executor_public_key, state: E1CLocalState | None = None) -> None:
+                 executor_public_key, state: E1CLocalState | None = None,
+                 allocation_trust_snapshots: Mapping[str, Any] | None = None) -> None:
         self._executor = executor
         self._client = client
         self._store = store
@@ -344,19 +359,36 @@ class JournalBackedExecutor:
             )
         self._state = state if state is not None else E1CLocalState(store_path)
         self._pubkey = executor_public_key
+        self._allocation_trust_snapshots = allocation_trust_snapshots
 
     @staticmethod
     def binding_digest_from_pending(pending: Any) -> str:
         return derive_request_identity(pending)[1]
 
     def _append_result_hook(self, *, operation_id: str, binding_digest: str,
-                            receipt: Mapping[str, Any]) -> None:
+                            receipt: Mapping[str, Any],
+                            allocation_receipt: Mapping[str, Any] | None = None,
+                            cross_layer_digest: str | None = None,
+                            metering_quote_digest: str | None = None) -> None:
         """before_store_commit: persist Journal RESULT before local commit."""
         result_value = receipt["payload"].get("result")
+        evidence = (allocation_receipt, cross_layer_digest, metering_quote_digest)
+        has_any = any(value is not None for value in evidence)
+        has_all = all(value is not None for value in evidence)
+        if has_any and not has_all:
+            raise E1CFailClosed("ALLOCATION_EVIDENCE_INCOMPLETE", "partial Allocation evidence")
+        version = receipt["payload"].get("receipt_version")
+        if version == 3 and not has_all:
+            raise E1CFailClosed("ALLOCATION_EVIDENCE_MISSING", "receipt v3 requires complete evidence")
+        if version in (1, 2) and has_all:
+            raise E1CFailClosed("ALLOCATION_EVIDENCE_NOT_ALLOWED", "v1/v2 cannot carry Allocation evidence")
         try:
             self._client.append_result(
                 operation_id=operation_id, binding_digest=binding_digest,
                 result_value=result_value, execution_receipt=dict(receipt),
+                allocation_receipt=allocation_receipt,
+                cross_layer_digest=cross_layer_digest,
+                metering_quote_digest=metering_quote_digest,
             )
         except JournalClientError as exc:
             raise E1CFailClosed(f"RESULT_{exc.code}", exc.message) from exc
@@ -407,6 +439,7 @@ class JournalBackedExecutor:
                 recovered = recover_result_from_entry(
                     entry=entry, operation_id=op, binding_digest=bd,
                     executor_public_key=self._pubkey,
+                    allocation_trust_snapshots=self._allocation_trust_snapshots,
                 )
                 self._state.put_status(
                     con, operation_id=op, binding_digest=bd,
@@ -484,6 +517,7 @@ class JournalBackedExecutor:
                 recovered = recover_result_from_entry(
                     entry=result_entry, operation_id=operation_id,
                     binding_digest=binding_digest, executor_public_key=self._pubkey,
+                    allocation_trust_snapshots=self._allocation_trust_snapshots,
                 )
                 head = self._client.get_head()
                 state = "SUCCEEDED" if recovered["result"].get("status") != "FAILED" else "FAILED"
@@ -517,11 +551,17 @@ class JournalBackedExecutor:
             #     The store_con reuses the A1 connection; before_store_commit
             #     appends Journal RESULT AFTER receipt signing, BEFORE local
             #     insert/commit -- the authoritative ordering fix (C1).
+            pending_allocation = getattr(pending_execution, "allocation_receipt", None)
+            pending_cross_layer = getattr(pending_execution, "cross_layer_digest", None)
+            pending_metering = getattr(pending_execution, "metering_quote_digest", None)
             receipt = self._executor.execute_e1(
                 pending_execution=pending_execution,
                 store_con=con,
                 before_store_commit=lambda r: self._append_result_hook(
-                    operation_id=operation_id, binding_digest=binding_digest, receipt=r
+                    operation_id=operation_id, binding_digest=binding_digest, receipt=r,
+                    allocation_receipt=pending_allocation,
+                    cross_layer_digest=pending_cross_layer,
+                    metering_quote_digest=pending_metering,
                 ),
                 **dict(dispatch_args),
             )

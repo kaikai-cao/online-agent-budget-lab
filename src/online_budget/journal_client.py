@@ -89,15 +89,51 @@ class JournalClient:
         })
         return self._entry_result(result, expected_phase="INTENT")
 
-    def append_result(self, *, operation_id: str, binding_digest: str, result_value: Any,
-                      execution_receipt: Mapping[str, Any]) -> dict[str, Any]:
-        """Append RESULT bound to the ORIGINAL signed receipt (never rebuilt)."""
-        envelope = {
-            "operation_id": operation_id,
-            "binding_digest": binding_digest,
-            "result": result_value,
-            "execution_receipt": dict(execution_receipt),
-        }
+    def append_result(
+        self, *, operation_id: str, binding_digest: str, result_value: Any,
+        execution_receipt: Mapping[str, Any],
+        allocation_receipt: Mapping[str, Any] | None = None,
+        cross_layer_digest: str | None = None,
+        metering_quote_digest: str | None = None,
+    ) -> dict[str, Any]:
+        """Append RESULT bound to the ORIGINAL signed receipt (never rebuilt).
+
+        Receipt v3 requires the complete Allocation evidence from the pending
+        execution; v1/v2 must NOT carry it.  No credential is re-signed here.
+        """
+        if not isinstance(execution_receipt, Mapping):
+            raise ValueError("execution_receipt must be a mapping")
+        receipt_payload = execution_receipt.get("payload")
+        version = receipt_payload.get("receipt_version") if isinstance(receipt_payload, Mapping) else None
+        evidence = (allocation_receipt, cross_layer_digest, metering_quote_digest)
+        has_any = any(value is not None for value in evidence)
+        has_all = all(value is not None for value in evidence)
+        if has_any and not has_all:
+            raise ValueError("Allocation RESULT evidence must be complete")
+        if has_all and not isinstance(allocation_receipt, Mapping):
+            raise ValueError("allocation_receipt must be an object")
+        if has_all and version != 3:
+            raise ValueError("Allocation RESULT evidence requires receipt_version 3")
+        if not has_all and version == 3:
+            raise ValueError("receipt_version 3 requires complete Allocation RESULT evidence")
+        if has_all:
+            envelope = {
+                "envelope_version": 2,
+                "operation_id": operation_id,
+                "binding_digest": binding_digest,
+                "result": result_value,
+                "execution_receipt": dict(execution_receipt),
+                "allocation_receipt": dict(allocation_receipt),
+                "cross_layer_digest": cross_layer_digest,
+                "metering_quote_digest": metering_quote_digest,
+            }
+        else:
+            envelope = {
+                "operation_id": operation_id,
+                "binding_digest": binding_digest,
+                "result": result_value,
+                "execution_receipt": dict(execution_receipt),
+            }
         result = self._call("append_result", {
             "operation_id": operation_id,
             "executor_id": self.executor_id,
