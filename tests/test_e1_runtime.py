@@ -32,6 +32,7 @@ from online_budget import (
     issue_online_lease_grant,
 )
 from online_budget.allocation_authority import authority_from_mapping
+from online_budget.allocation_receipts import sign_allocation_receipt
 from online_budget.canonical import b64encode, canonical_json_bytes, digest
 from online_budget.cross_layer_bridge import BridgeTimeout, CrossLayerBridge, ServiceError
 from online_budget.e1_encoding import (
@@ -941,6 +942,7 @@ class E1AllocationAdmissionWiringTests(unittest.TestCase):
             global_budget_id=GLOBAL,
             coordinator_key_id="coord-b141-key",
             trusted_coordinator_keys={"coord-b141-key": self.coordinator_key.public_key()},
+            trusted_allocation_config_snapshot_id=self.authority_snapshot_id,
         )
         self.adapter = _RecordingAdapter(
             client=client,
@@ -1150,6 +1152,81 @@ class E1AllocationAdmissionWiringTests(unittest.TestCase):
         self.assertEqual(len(scopes), 1)
         self.assertEqual(int(scopes[0]["allocated"]), self.AMOUNT)
         self.assertEqual(pending.d10_budget_receipt["payload"]["request_digest"], pending.cross_layer_digest)
+
+
+    # --- B1-4.3-R1: E1 Allocation Receipt fail-closed ---------------------
+
+    def _run_with_receipt_override(self, transform):
+        original = self.adapter.allocation_receipt_for_operation
+
+        def override(operation_id):
+            value = original(operation_id)
+            self.assertIsNotNone(value, "real Adapter cache must hold a receipt before tampering")
+            return transform(value)
+
+        self.adapter.allocation_receipt_for_operation = override
+        self.addCleanup(setattr, self.adapter, "allocation_receipt_for_operation", original)
+        with self.assertRaises(E1FailClosed):
+            self._run(allocation=self._allocation())
+        self.assertEqual(self.bridge.submit_calls, [])
+        self.assertEqual(self.adapter.plain_calls, [])
+        self.assertEqual(len(self.adapter.allocation_calls), 1)
+
+    def _resign(self, value, *, key=None, **changes):
+        payload = dict(value["payload"])
+        payload.update(changes)
+        return sign_allocation_receipt(payload, key or self.coordinator_key).as_dict()
+
+    def test_b143_r1_01_missing_receipt_fails_closed(self):
+        self._run_with_receipt_override(lambda value: None)
+
+    def test_b143_r1_02_signature_tampering_fails_closed(self):
+        def tamper(value):
+            changed = dict(value)
+            changed["signature_b64"] = "tampered"
+            return changed
+        self._run_with_receipt_override(tamper)
+
+    def test_b143_r1_03_unknown_key_id_fails_closed(self):
+        attacker_key = Ed25519PrivateKey.generate()
+        self._run_with_receipt_override(
+            lambda value: self._resign(
+                value, key=attacker_key, coordinator_key_id="unknown-key-b143-r1"
+            )
+        )
+
+    def test_b143_r1_04_operation_id_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, operation_id="op-b141-other")
+        )
+
+    def test_b143_r1_05_request_digest_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, request_digest=digest({"d_e": "other"}))
+        )
+
+    def test_b143_r1_06_budget_receipt_digest_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, budget_receipt_digest=digest({"budget": "other"}))
+        )
+
+    def test_b143_r1_07_resource_root_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, resource_root_id="root-other")
+        )
+
+    def test_b143_r1_08_scope_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, scope_id="scope-other")
+        )
+
+    def test_b143_r1_09_amount_mismatch_fails_closed(self):
+        self._run_with_receipt_override(lambda value: self._resign(value, amount=99))
+
+    def test_b143_r1_10_config_snapshot_mismatch_fails_closed(self):
+        self._run_with_receipt_override(
+            lambda value: self._resign(value, config_snapshot_id=digest({"config": "other"}))
+        )
 
 
 if __name__ == "__main__":

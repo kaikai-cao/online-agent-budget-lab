@@ -313,7 +313,16 @@ def _verify_allocation_receipt_for_e1(
         "scope_id": allocation_admission.scope_id,
         "amount": allocation_admission.amount,
     }
-    trusted_keys = getattr(getattr(gateway_adapter, "client", None), "trusted_coordinator_keys", None)
+    client = getattr(gateway_adapter, "client", None)
+    key_resolver = getattr(client, "trusted_allocation_keys_for", None)
+    trusted_keys = (
+        key_resolver(allocation_receipt)
+        if callable(key_resolver)
+        else getattr(client, "trusted_coordinator_keys", None)
+    )
+    trusted_snapshot_id = getattr(client, "trusted_allocation_config_snapshot_id", None)
+    if trusted_snapshot_id is not None:
+        expected["config_snapshot_id"] = trusted_snapshot_id
     status = verify_allocation_receipt(
         allocation_receipt, trusted_keys=trusted_keys, expected=expected
     )

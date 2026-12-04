@@ -294,7 +294,7 @@ class OnlineBudgetExecutionAdapter:
             "amount": int(row[6]),
         }
         status = verify_allocation_receipt(
-            receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+            receipt, trusted_keys=self.client.trusted_allocation_keys_for(receipt), expected=expected
         )
         if (status is not AllocationReceiptVerification.VALID
                 or receipt.receipt_digest != row[2]):
@@ -321,7 +321,7 @@ class OnlineBudgetExecutionAdapter:
             "amount": amount,
         }
         status = verify_allocation_receipt(
-            allocation_receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+            allocation_receipt, trusted_keys=self.client.trusted_allocation_keys_for(allocation_receipt), expected=expected
         )
         if status is not AllocationReceiptVerification.VALID:
             raise GrantRejected("Coordinator Allocation Receipt failed independent verification")
@@ -542,7 +542,7 @@ class OnlineBudgetExecutionAdapter:
             "amount": amount,
         }
         status = verify_allocation_receipt(
-            allocation_receipt, trusted_keys=self.client.trusted_coordinator_keys, expected=expected
+            allocation_receipt, trusted_keys=self.client.trusted_allocation_keys_for(allocation_receipt), expected=expected
         )
         if status is not AllocationReceiptVerification.VALID:
             raise GrantRejected(f"Allocation Receipt failed verification: {status.value}")

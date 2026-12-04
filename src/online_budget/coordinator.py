@@ -23,7 +23,7 @@ from .grants import (
     LeaseRevocation, OnlineLeaseGrant, execution_grant_digest,
     validate_execution_grant_v2, verify_online_lease_grant, verify_revocation,
 )
-from .receipts import BudgetReceipt, sign_budget_receipt
+from .receipts import BudgetReceipt, sign_budget_receipt, verify_budget_receipt
 from .allocation_receipts import (
     AllocationAdmissionReceipts,
     AllocationReceipt,
@@ -823,6 +823,117 @@ class OnlineBudgetCoordinator:
             con.commit()
             return receipt
 
+    def _allocation_ledger_ok(self, con: sqlite3.Connection) -> bool:
+        """Cross-check persisted Allocation Receipts against authoritative ledger rows.
+
+        Expected values are taken only from Allocation Intent, Operation,
+        Budget Receipt and current Coordinator configuration. A receipt is
+        never used to supply its own expected fields.
+        """
+        if self.allocation_authority is None:
+            return True
+        auth = self.allocation_authority
+        try:
+            scope_rows = con.execute("SELECT * FROM allocation_scopes").fetchall()
+            scope_by_id = {row["scope_id"]: row for row in scope_rows}
+            if len(scope_by_id) != len(scope_rows):
+                return False
+            if set(scope_by_id) != {scope.scope_id for scope in auth.scopes}:
+                return False
+            for row in scope_rows:
+                if row["config_snapshot_id"] != auth.config_snapshot_id:
+                    return False
+
+            intent_rows = con.execute("SELECT * FROM allocation_intents").fetchall()
+            receipt_rows = con.execute("SELECT * FROM allocation_receipts").fetchall()
+            intent_ids = [row["operation_id"] for row in intent_rows]
+            receipt_ids = [row["operation_id"] for row in receipt_rows]
+            if len(intent_ids) != len(set(intent_ids)) or len(receipt_ids) != len(set(receipt_ids)):
+                return False
+            if set(intent_ids) != set(receipt_ids):
+                return False
+
+            for row in intent_rows:
+                operation_id = row["operation_id"]
+                scope = scope_by_id.get(row["scope_id"])
+                if scope is None:
+                    return False
+                if (row["config_snapshot_id"] != auth.config_snapshot_id
+                        or scope["config_snapshot_id"] != auth.config_snapshot_id):
+                    return False
+                if (row["resource_root_id"] != scope["resource_root_id"]
+                        or row["resource_owner_id"] != scope["resource_owner_id"]):
+                    return False
+
+                op = con.execute(
+                    "SELECT * FROM operations WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                budget_row = con.execute(
+                    "SELECT * FROM receipts WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                allocation_row = con.execute(
+                    "SELECT * FROM allocation_receipts WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                if op is None or budget_row is None or allocation_row is None:
+                    return False
+
+                budget_receipt = BudgetReceipt(
+                    json.loads(budget_row["receipt_json"]), budget_row["signature_b64"]
+                )
+                expected_budget = {
+                    "coordinator_id": self.coordinator_id,
+                    "global_budget_id": self.global_budget_id,
+                    "global_sequence": int(op["global_sequence"]),
+                    "gateway_id": op["gateway_id"],
+                    "lease_id": op["lease_id"],
+                    "global_lease_grant_digest": op["global_lease_grant_digest"],
+                    "execution_grant_digest": op["execution_grant_digest"],
+                    "operation_id": operation_id,
+                    "request_digest": op["request_digest"],
+                    "lease_used_count": int(op["lease_used_count"]),
+                    "global_used_count": int(op["global_used_count"]),
+                    "committed_at": int(op["committed_at"]),
+                }
+                if (not verify_budget_receipt(
+                        budget_receipt, self.coordinator_public_key, expected=expected_budget)
+                        or budget_receipt.receipt_digest != budget_row["receipt_digest"]):
+                    return False
+
+                allocation_receipt = AllocationReceipt(
+                    json.loads(allocation_row["receipt_json"]), allocation_row["signature_b64"]
+                )
+                expected_allocation = {
+                    "coordinator_id": self.coordinator_id,
+                    "coordinator_key_id": self.coordinator_key_id,
+                    "operation_id": operation_id,
+                    "request_digest": op["request_digest"],
+                    "budget_receipt_digest": budget_receipt.receipt_digest,
+                    "config_snapshot_id": row["config_snapshot_id"],
+                    "resource_root_id": row["resource_root_id"],
+                    "resource_owner_id": row["resource_owner_id"],
+                    "scope_id": row["scope_id"],
+                    "amount": int(row["amount"]),
+                }
+                status = verify_allocation_receipt(
+                    allocation_receipt,
+                    trusted_keys={self.coordinator_key_id: self.coordinator_public_key},
+                    expected=expected_allocation,
+                )
+                if (status is not AllocationReceiptVerification.VALID
+                        or allocation_receipt.receipt_digest != allocation_row["receipt_digest"]):
+                    return False
+
+            for row in receipt_rows:
+                operation_id = row["operation_id"]
+                for table in ("allocation_intents", "operations", "receipts"):
+                    if con.execute(
+                        f"SELECT 1 FROM {table} WHERE operation_id=?", (operation_id,)
+                    ).fetchone() is None:
+                        return False
+            return True
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError, sqlite3.Error):
+            return False
+
     def assert_invariants(self) -> dict[str, int]:
         with self._db() as con:
             meta = self._assert_ready(con)
@@ -881,64 +992,7 @@ class OnlineBudgetCoordinator:
                                   ("online budget accounting invariant violation",))
                     write.commit()
                 raise CoordinatorIndeterminate("online budget accounting invariant violation")
-            allocation_ok = True
-            if self.allocation_authority is not None:
-                auth = self.allocation_authority
-                scope_rows = con.execute("SELECT * FROM allocation_scopes").fetchall()
-                if {row["scope_id"] for row in scope_rows} != {scope.scope_id for scope in auth.scopes}:
-                    allocation_ok = False
-                for row in scope_rows:
-                    if row["config_snapshot_id"] != auth.config_snapshot_id:
-                        allocation_ok = False
-                    occupied = con.execute(
-                        "SELECT COALESCE(SUM(amount),0) AS total FROM allocation_intents WHERE scope_id=?",
-                        (row["scope_id"],),
-                    ).fetchone()["total"]
-                    if int(occupied) != int(row["allocated"]) or int(row["allocated"]) > int(row["capacity"]):
-                        allocation_ok = False
-                intent_rows = con.execute("SELECT * FROM allocation_intents").fetchall()
-                for row in intent_rows:
-                    if row["config_snapshot_id"] != auth.config_snapshot_id:
-                        allocation_ok = False
-                    op = con.execute("SELECT 1 FROM operations WHERE operation_id=?", (row["operation_id"],)).fetchone()
-                    if op is None:
-                        allocation_ok = False
-                receipt_rows = con.execute("SELECT * FROM allocation_receipts").fetchall()
-                if len(receipt_rows) != len(intent_rows):
-                    allocation_ok = False
-                for row in receipt_rows:
-                    op_receipt = con.execute(
-                        "SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?",
-                        (row["operation_id"],),
-                    ).fetchone()
-                    if op_receipt is None:
-                        allocation_ok = False
-                        continue
-                    budget_receipt = BudgetReceipt(
-                        json.loads(op_receipt["receipt_json"]), op_receipt["signature_b64"]
-                    )
-                    allocation_receipt = AllocationReceipt(
-                        json.loads(row["receipt_json"]), row["signature_b64"]
-                    )
-                    expected_allocation = {
-                        "coordinator_id": self.coordinator_id,
-                        "operation_id": row["operation_id"],
-                        "request_digest": budget_receipt.payload["request_digest"],
-                        "budget_receipt_digest": budget_receipt.receipt_digest,
-                        "config_snapshot_id": allocation_receipt.payload.get("config_snapshot_id"),
-                        "resource_root_id": allocation_receipt.payload.get("resource_root_id"),
-                        "resource_owner_id": allocation_receipt.payload.get("resource_owner_id"),
-                        "scope_id": allocation_receipt.payload.get("scope_id"),
-                        "amount": allocation_receipt.payload.get("amount"),
-                    }
-                    status = verify_allocation_receipt(
-                        allocation_receipt,
-                        trusted_keys={self.coordinator_key_id: self.coordinator_public_key},
-                        expected=expected_allocation,
-                    )
-                    if (status is not AllocationReceiptVerification.VALID
-                            or allocation_receipt.receipt_digest != row["receipt_digest"]):
-                        allocation_ok = False
+            allocation_ok = self._allocation_ledger_ok(con)
             if not allocation_ok:
                 with self._db() as write:
                     write.execute("BEGIN IMMEDIATE")

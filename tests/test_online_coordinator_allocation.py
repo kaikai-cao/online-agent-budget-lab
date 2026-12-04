@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -416,6 +417,123 @@ class AllocationIntentCoordinatorTests(unittest.TestCase):
             verify_allocation_receipt(None, trusted_keys={"coord-key": c.coordinator_public_key}),
             AllocationReceiptVerification.INCOMPLETE,
         )
+
+    # --- B1-4.3-R1: Coordinator ledger integrity fault injection -----------
+
+    def _seeded_for_integrity(self, *, amount=3):
+        c = self.ready()
+        self.request_pair(c, "op-r1-integrity", amount=amount)
+        c.assert_invariants()
+        return c
+
+    def _update(self, c, table, updates, where="operation_id=?"):
+        con = sqlite3.connect(c.database_path)
+        try:
+            assignments = ",".join(f"{name}=?" for name in updates)
+            con.execute(
+                f"UPDATE {table} SET {assignments} WHERE {where}",
+                tuple(updates.values()) + ("op-r1-integrity",),
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def _execute(self, c, statement, params=()):
+        con = sqlite3.connect(c.database_path)
+        try:
+            con.execute(statement, params)
+            con.commit()
+        finally:
+            con.close()
+
+    def _assert_integrity_failure(self, c, *, expected_reason):
+        with self.assertRaises(CoordinatorIndeterminate):
+            c.assert_invariants()
+        state = c.inspect()
+        self.assertEqual(state["health"], "INDETERMINATE")
+        self.assertEqual(state["health_reason"], expected_reason)
+
+    def test_18_integrity_normal_receipt_and_intent_match(self):
+        c = self._seeded_for_integrity()
+        state = c.assert_invariants()
+        self.assertEqual(state["global_used_count"], 1)
+        self.assertEqual(state["receipt_count"], 1)
+
+    def test_19_integrity_detects_intent_amount_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "allocation_intents", {"amount": 9})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_20_integrity_detects_intent_scope_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "allocation_intents", {"scope_id": "scope-other"})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_21_integrity_detects_intent_root_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "allocation_intents", {"resource_root_id": "root-other"})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_22_integrity_detects_intent_owner_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "allocation_intents", {"resource_owner_id": "owner-other"})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_23_integrity_detects_intent_snapshot_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "allocation_intents", {"config_snapshot_id": "sha256:" + "1" * 64})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_24_integrity_detects_operation_request_digest_change(self):
+        c = self._seeded_for_integrity()
+        self._update(c, "operations", {"request_digest": digest({"op": "tampered"})})
+        self._assert_integrity_failure(c, expected_reason="online budget accounting invariant violation")
+
+    def test_25_integrity_detects_budget_receipt_record_change(self):
+        c = self._seeded_for_integrity()
+        row = self.rows(c, "receipts")[0]
+        payload = json.loads(row["receipt_json"])
+        payload["request_digest"] = digest({"budget": "tampered"})
+        self._update(
+            c, "receipts",
+            {
+                "receipt_json": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                "receipt_digest": "sha256:" + "2" * 64,
+            },
+        )
+        self._assert_integrity_failure(c, expected_reason="online budget accounting invariant violation")
+
+    def test_26_integrity_detects_missing_allocation_receipt(self):
+        c = self._seeded_for_integrity()
+        self._execute(c, "DELETE FROM allocation_receipts WHERE operation_id=?", ("op-r1-integrity",))
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_27_integrity_detects_missing_allocation_intent(self):
+        c = self._seeded_for_integrity()
+        con = sqlite3.connect(c.database_path)
+        try:
+            con.execute("PRAGMA foreign_keys=OFF")
+            con.execute("DELETE FROM allocation_intents WHERE operation_id=?", ("op-r1-integrity",))
+            con.commit()
+        finally:
+            con.close()
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_28_integrity_detects_tampered_allocation_signature(self):
+        c = self._seeded_for_integrity()
+        self._update(
+            c, "allocation_receipts",
+            {"signature_b64": b64encode(b"x" * 64)},
+        )
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_29_integrity_detects_stored_allocation_receipt_digest_change(self):
+        c = self._seeded_for_integrity()
+        self._update(
+            c, "allocation_receipts",
+            {"receipt_digest": "sha256:" + "3" * 64},
+        )
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
 
 if __name__ == "__main__":
     unittest.main()

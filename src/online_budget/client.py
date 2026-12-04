@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from .auth import sign_gateway_envelope
-from .canonical import canonical_json_bytes, public_key_bytes
+from .canonical import canonical_json_bytes, is_sha256, public_key_bytes
 from .errors import (
     AllocationAuthorityUnavailable, AllocationBindingConflict,
     AllocationCapacityExceeded, AllocationRootNotRegistered, AllocationScopeNotAuthorized,
@@ -55,6 +55,7 @@ class OnlineBudgetClient:
         timeout_seconds: float = 5.0,
         coordinator_key_id: str | None = None,
         trusted_coordinator_keys: Mapping[str, Ed25519PublicKey] | None = None,
+        trusted_allocation_config_snapshot_id: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.gateway_id = gateway_id
@@ -70,6 +71,11 @@ class OnlineBudgetClient:
         self.timeout_seconds = timeout_seconds
         self.coordinator_key_id = coordinator_key_id
         self.trusted_coordinator_keys = dict(trusted_coordinator_keys or {})
+        if trusted_allocation_config_snapshot_id is not None and not is_sha256(
+            trusted_allocation_config_snapshot_id
+        ):
+            raise ValueError("trusted_allocation_config_snapshot_id must be a sha256 digest")
+        self.trusted_allocation_config_snapshot_id = trusted_allocation_config_snapshot_id
         if coordinator_key_id is not None:
             if not isinstance(coordinator_key_id, str) or not coordinator_key_id.strip():
                 raise ValueError("coordinator_key_id must be non-empty when provided")
@@ -78,6 +84,23 @@ class OnlineBudgetClient:
                 self.trusted_coordinator_keys[coordinator_key_id] = coordinator_public_key
             elif public_key_bytes(enrolled) != public_key_bytes(coordinator_public_key):
                 raise ValueError("coordinator_key_id is bound to a different trusted key")
+
+    def trusted_allocation_keys_for(self, receipt: AllocationReceipt) -> Mapping[str, Ed25519PublicKey]:
+        """Return keys for Allocation Receipt verification.
+
+        Explicitly enrolled key mappings are authoritative. For legacy callers
+        that pin only the Coordinator public key, the receipt key-id is treated
+        as a label bound to that pinned key; it never authorizes a different key.
+        """
+        if self.trusted_coordinator_keys:
+            return self.trusted_coordinator_keys
+        try:
+            key_id = receipt.payload["coordinator_key_id"]
+        except (AttributeError, KeyError, TypeError):
+            return {}
+        if not isinstance(key_id, str) or not key_id.strip():
+            return {}
+        return {key_id: self.coordinator_public_key}
 
     def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         envelope = sign_gateway_envelope(self.gateway_id, "POST", path, payload, self.gateway_private_key)
@@ -199,9 +222,11 @@ class OnlineBudgetClient:
             "scope_id": scope_id,
             "amount": amount,
         }
+        if self.trusted_allocation_config_snapshot_id is not None:
+            expected_allocation["config_snapshot_id"] = self.trusted_allocation_config_snapshot_id
         status = verify_allocation_receipt(
             allocation_receipt,
-            trusted_keys=self.trusted_coordinator_keys,
+            trusted_keys=self.trusted_allocation_keys_for(allocation_receipt),
             expected=expected_allocation,
         )
         if status is not AllocationReceiptVerification.VALID:
