@@ -10,11 +10,14 @@ from typing import Any, Mapping
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from .canonical import canonical_json_bytes, is_sha256, public_key_digest, public_key_bytes, b64encode
+from .canonical import canonical_json_bytes, is_sha256, public_key_digest, public_key_bytes, b64encode, sha256_hex
+from .allocation_authority import TrustedAllocationAuthority
 from .errors import (
     ConfigurationMismatch, CoordinatorIndeterminate, GatewayNotAuthorized,
     GlobalBudgetExceeded, GrantRejected, LeaseCapExceeded, LeaseInactive,
-    LeaseNotRegistered, OperationBindingConflict,
+    LeaseNotRegistered, OperationBindingConflict, AllocationAuthorityUnavailable,
+    AllocationRootNotRegistered, AllocationScopeNotAuthorized,
+    AllocationCapacityExceeded, AllocationBindingConflict,
 )
 from .grants import (
     LeaseRevocation, OnlineLeaseGrant, execution_grant_digest,
@@ -37,6 +40,7 @@ class OnlineBudgetCoordinator:
         coordinator_key_id: str,
         database_path: str | Path,
         gateways: Mapping[str, Ed25519PublicKey],
+        allocation_authority: TrustedAllocationAuthority | None = None,
         clock=None,
     ) -> None:
         for name, value in (("coordinator_id", coordinator_id), ("global_budget_id", global_budget_id), ("coordinator_key_id", coordinator_key_id)):
@@ -56,12 +60,16 @@ class OnlineBudgetCoordinator:
         self.coordinator_key_id = coordinator_key_id
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        if allocation_authority is not None and not isinstance(allocation_authority, TrustedAllocationAuthority):
+            raise ValueError("allocation_authority must be a TrustedAllocationAuthority or None")
+        self.allocation_authority = allocation_authority
         self.clock = clock or (lambda: int(time.time()))
         self.issuer_digest = public_key_digest(issuer_public_key)
         self.coordinator_public_key = coordinator_private_key.public_key()
         self.coordinator_public_key_digest = public_key_digest(self.coordinator_public_key)
         self._init_schema()
         self._initialize_meta()
+        self._initialize_allocation_authority()
         for gateway_id, public_key in gateways.items():
             self.enroll_gateway(gateway_id, public_key)
         # D9.3.1: never serve from a database that fails physical or ledger checks.
@@ -170,6 +178,27 @@ class OnlineBudgetCoordinator:
                 );
                 CREATE INDEX IF NOT EXISTS ix_operations_lease ON operations(lease_id);
                 CREATE INDEX IF NOT EXISTS ix_leases_state ON leases(state);
+                CREATE TABLE IF NOT EXISTS allocation_scopes (
+                    scope_id TEXT PRIMARY KEY,
+                    resource_root_id TEXT NOT NULL,
+                    resource_owner_id TEXT NOT NULL,
+                    capacity INTEGER NOT NULL CHECK(capacity > 0),
+                    allocated INTEGER NOT NULL DEFAULT 0 CHECK(allocated >= 0),
+                    config_snapshot_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS allocation_intents (
+                    operation_id TEXT PRIMARY KEY,
+                    scope_id TEXT NOT NULL,
+                    resource_root_id TEXT NOT NULL,
+                    resource_owner_id TEXT NOT NULL,
+                    amount INTEGER NOT NULL CHECK(amount > 0),
+                    config_snapshot_id TEXT NOT NULL,
+                    binding_digest TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY(operation_id) REFERENCES operations(operation_id),
+                    FOREIGN KEY(scope_id) REFERENCES allocation_scopes(scope_id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_allocation_intents_scope ON allocation_intents(scope_id);
             """)
 
     def _initialize_meta(self) -> None:
@@ -198,6 +227,40 @@ class OnlineBudgetCoordinator:
                 con.commit()
             except Exception:
                 con.rollback()
+                raise
+
+    def _initialize_allocation_authority(self) -> None:
+        """持久化可信配置快照与初始额度；配置漂移一律 fail closed。"""
+        if self.allocation_authority is None:
+            return
+        auth = self.allocation_authority
+        with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                for scope in auth.scopes:
+                    root = auth.root(scope.resource_root_id)
+                    assert root is not None
+                    row = con.execute("SELECT * FROM allocation_scopes WHERE scope_id=?", (scope.scope_id,)).fetchone()
+                    expected = (scope.resource_root_id, root.resource_owner_id, scope.capacity, auth.config_snapshot_id)
+                    if row is None:
+                        con.execute(
+                            "INSERT INTO allocation_scopes(scope_id,resource_root_id,resource_owner_id,capacity,allocated,config_snapshot_id) "
+                            "VALUES(?,?,?,?,0,?)",
+                            (scope.scope_id, *expected),
+                        )
+                    else:
+                        stored = (row["resource_root_id"], row["resource_owner_id"],
+                                  int(row["capacity"]), row["config_snapshot_id"])
+                        if stored != expected:
+                            raise ConfigurationMismatch("Allocation authority config drift for scope " + scope.scope_id)
+                registered = {scope.scope_id for scope in auth.scopes}
+                for row in con.execute("SELECT scope_id,allocated FROM allocation_scopes").fetchall():
+                    if row["scope_id"] not in registered and int(row["allocated"]) > 0:
+                        raise ConfigurationMismatch("registered allocation scope removed while capacity is occupied")
+                con.commit()
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
                 raise
 
     def enroll_gateway(self, gateway_id: str, public_key: Ed25519PublicKey) -> None:
@@ -499,6 +562,179 @@ class OnlineBudgetCoordinator:
                     con.rollback()
                 raise
 
+    def consume_with_allocation(
+        self,
+        gateway_id: str,
+        online_grant: OnlineLeaseGrant,
+        execution_grant: Mapping[str, Any],
+        *, operation_id: str,
+        request_digest: str,
+        resource_root_id: str,
+        scope_id: str,
+        amount: int,
+    ) -> BudgetReceipt:
+        """与 Budget Receipt 同事务提交 Allocation Intent，Intent 提交即占用额度。"""
+        auth = self.allocation_authority
+        if auth is None:
+            raise AllocationAuthorityUnavailable("Allocation authority is not configured")
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if auth.root(resource_root_id) is None:
+            raise AllocationRootNotRegistered("resource_root_id is not registered by the trusted authority")
+        scope = auth.scope(scope_id)
+        if scope is None or scope.resource_root_id != resource_root_id:
+            raise AllocationScopeNotAuthorized("scope_id is not authorized for this resource_root_id")
+
+        try:
+            verify_online_lease_grant(online_grant, self.issuer_public_key)
+            execution = validate_execution_grant_v2(execution_grant, self.issuer_public_key)
+        except ValueError as exc:
+            raise GrantRejected(str(exc)) from exc
+        if online_grant.global_budget_id != self.global_budget_id:
+            raise GrantRejected("Online Lease Grant belongs to another budget epoch")
+        if not isinstance(operation_id, str) or not operation_id.strip() or execution["operation_id"] != operation_id:
+            raise GrantRejected("operation_id must match the signed Execution Grant")
+        if not is_sha256(request_digest):
+            raise GrantRejected("request_digest must be a sha256 digest")
+        exec_digest = self._pair_grants(gateway_id, online_grant, execution, self.coordinator_id)
+        grant_digest = online_grant.grant_digest
+        root = auth.root(resource_root_id)
+        assert root is not None
+        intent_binding = {
+            "operation_id": operation_id,
+            "resource_root_id": resource_root_id,
+            "resource_owner_id": root.resource_owner_id,
+            "scope_id": scope_id,
+            "amount": amount,
+            "config_snapshot_id": auth.config_snapshot_id,
+            "request_digest": request_digest,
+        }
+        binding_digest = "sha256:" + sha256_hex(intent_binding)
+
+        with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                meta = self._assert_ready(con)
+                self._assert_gateway_allowed(con, gateway_id, online_grant)
+                existing = con.execute("SELECT * FROM operations WHERE operation_id=?", (operation_id,)).fetchone()
+                budget_binding = (gateway_id, online_grant.lease_id, grant_digest, exec_digest, request_digest)
+                if existing is not None:
+                    actual = (existing["gateway_id"], existing["lease_id"], existing["global_lease_grant_digest"],
+                              existing["execution_grant_digest"], existing["request_digest"])
+                    if actual != budget_binding:
+                        raise OperationBindingConflict("operation_id is already bound to a different Gateway, Lease or request")
+                    intent = con.execute("SELECT * FROM allocation_intents WHERE operation_id=?", (operation_id,)).fetchone()
+                    if intent is None:
+                        raise AllocationBindingConflict("operation_id is bound to a non-allocation budget consume")
+                    actual_intent = (intent["scope_id"], intent["resource_root_id"], intent["resource_owner_id"],
+                                     int(intent["amount"]), intent["config_snapshot_id"], intent["binding_digest"])
+                    expected_intent = (scope_id, resource_root_id, root.resource_owner_id, amount,
+                                       auth.config_snapshot_id, binding_digest)
+                    if actual_intent != expected_intent:
+                        raise AllocationBindingConflict("operation_id is already bound to a different Allocation Intent")
+                    rec = con.execute("SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?", (operation_id,)).fetchone()
+                    if rec is None:
+                        con.execute("UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
+                                    ("committed operation is missing its receipt",))
+                        con.commit()
+                        raise CoordinatorIndeterminate("committed operation is missing its receipt")
+                    payload = json.loads(rec["receipt_json"])
+                    signature = rec["signature_b64"]
+                    con.commit()
+                    return BudgetReceipt(payload, signature)
+
+                lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (online_grant.lease_id,)).fetchone()
+                if lease is None:
+                    raise LeaseNotRegistered("Lease must be registered before consumption")
+                if lease["grant_digest"] != grant_digest:
+                    raise GrantRejected("Online Lease Grant differs from registered signed content")
+                now = int(self.clock())
+                if now < int(lease["issued_at"]):
+                    raise GrantRejected("Lease is not yet valid")
+                if now >= int(lease["expires_at"]):
+                    con.execute("UPDATE leases SET state='EXPIRED' WHERE lease_id=? AND state='ACTIVE'", (lease["lease_id"],))
+                    con.commit()
+                    raise LeaseInactive("Lease has expired")
+                if now < int(execution["issued_at"]) or now >= int(execution["expires_at"]):
+                    raise GrantRejected("Execution Grant is not currently valid")
+                if lease["state"] == "REVOKED":
+                    raise LeaseInactive("Lease has been revoked")
+                if lease["state"] == "EXPIRED":
+                    raise LeaseInactive("Lease has expired")
+                if gateway_id not in json.loads(lease["allowed_gateway_ids_json"]):
+                    raise GatewayNotAuthorized("Gateway is not allowed by registered Lease")
+                if int(lease["used_count"]) >= int(lease["quota_limit"]):
+                    raise LeaseCapExceeded("Lease quota cap is exhausted")
+                global_used = int(meta["global_used_count"])
+                if global_used >= int(meta["global_quota_limit"]):
+                    raise GlobalBudgetExceeded("global budget is exhausted")
+
+                scope_row = con.execute("SELECT * FROM allocation_scopes WHERE scope_id=?", (scope_id,)).fetchone()
+                if scope_row is None or scope_row["config_snapshot_id"] != auth.config_snapshot_id:
+                    raise AllocationAuthorityUnavailable("scope capacity snapshot is unavailable or stale")
+                if int(scope_row["allocated"]) + amount > int(scope_row["capacity"]):
+                    raise AllocationCapacityExceeded("scope allocation capacity is exhausted")
+
+                sequence = int(meta["next_global_sequence"])
+                next_lease_used = int(lease["used_count"]) + 1
+                next_global_used = global_used + 1
+                committed_at = now
+                receipt_payload = {
+                    "receipt_version": 1,
+                    "coordinator_id": self.coordinator_id,
+                    "coordinator_key_id": self.coordinator_key_id,
+                    "global_budget_id": self.global_budget_id,
+                    "global_sequence": sequence,
+                    "gateway_id": gateway_id,
+                    "lease_id": online_grant.lease_id,
+                    "global_lease_grant_digest": grant_digest,
+                    "execution_grant_digest": exec_digest,
+                    "operation_id": operation_id,
+                    "request_digest": request_digest,
+                    "lease_used_count": next_lease_used,
+                    "global_used_count": next_global_used,
+                    "committed_at": committed_at,
+                }
+                receipt = sign_budget_receipt(receipt_payload, self.coordinator_private_key)
+
+                # 容量 CAS 先占位；后续任何失败都由同一事务回滚。
+                occupied = con.execute(
+                    "UPDATE allocation_scopes SET allocated=allocated+? "
+                    "WHERE scope_id=? AND config_snapshot_id=? AND allocated+?<=capacity",
+                    (amount, scope_id, auth.config_snapshot_id, amount),
+                ).rowcount
+                if occupied != 1:
+                    raise AllocationCapacityExceeded("scope allocation capacity changed unexpectedly during serialized consume")
+
+                changed = con.execute("UPDATE leases SET used_count=? WHERE lease_id=? AND used_count=?",
+                                      (next_lease_used, online_grant.lease_id, int(lease["used_count"]))).rowcount
+                if changed != 1:
+                    raise CoordinatorIndeterminate("Lease usage changed unexpectedly during serialized consume")
+                con.execute("UPDATE budget_meta SET global_used_count=?,next_global_sequence=? WHERE singleton_id=1",
+                            (next_global_used, sequence + 1))
+                con.execute(
+                    "INSERT INTO operations(operation_id,gateway_id,lease_id,global_lease_grant_digest,"
+                    "execution_grant_digest,request_digest,global_sequence,lease_used_count,global_used_count,committed_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (operation_id, gateway_id, online_grant.lease_id, grant_digest, exec_digest, request_digest,
+                     sequence, next_lease_used, next_global_used, committed_at),
+                )
+                rec_json = canonical_json_bytes(receipt_payload).decode("utf-8")
+                con.execute("INSERT INTO receipts(operation_id,receipt_json,signature_b64,receipt_digest) VALUES(?,?,?,?)",
+                            (operation_id, rec_json, receipt.signature_b64, receipt.receipt_digest))
+                con.execute(
+                    "INSERT INTO allocation_intents(operation_id,scope_id,resource_root_id,resource_owner_id,"
+                    "amount,config_snapshot_id,binding_digest,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (operation_id, scope_id, resource_root_id, root.resource_owner_id, amount,
+                     auth.config_snapshot_id, binding_digest, committed_at),
+                )
+                con.commit()
+                return receipt
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+
     def lookup_operation(self, gateway_id: str, operation_id: str) -> BudgetReceipt | None:
         with self._db() as con:
             con.execute("BEGIN")
@@ -577,6 +813,35 @@ class OnlineBudgetCoordinator:
                                   ("online budget accounting invariant violation",))
                     write.commit()
                 raise CoordinatorIndeterminate("online budget accounting invariant violation")
+            allocation_ok = True
+            if self.allocation_authority is not None:
+                auth = self.allocation_authority
+                scope_rows = con.execute("SELECT * FROM allocation_scopes").fetchall()
+                if {row["scope_id"] for row in scope_rows} != {scope.scope_id for scope in auth.scopes}:
+                    allocation_ok = False
+                for row in scope_rows:
+                    if row["config_snapshot_id"] != auth.config_snapshot_id:
+                        allocation_ok = False
+                    occupied = con.execute(
+                        "SELECT COALESCE(SUM(amount),0) AS total FROM allocation_intents WHERE scope_id=?",
+                        (row["scope_id"],),
+                    ).fetchone()["total"]
+                    if int(occupied) != int(row["allocated"]) or int(row["allocated"]) > int(row["capacity"]):
+                        allocation_ok = False
+                intent_rows = con.execute("SELECT * FROM allocation_intents").fetchall()
+                for row in intent_rows:
+                    if row["config_snapshot_id"] != auth.config_snapshot_id:
+                        allocation_ok = False
+                    op = con.execute("SELECT 1 FROM operations WHERE operation_id=?", (row["operation_id"],)).fetchone()
+                    if op is None:
+                        allocation_ok = False
+            if not allocation_ok:
+                with self._db() as write:
+                    write.execute("BEGIN IMMEDIATE")
+                    write.execute("UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
+                                  ("allocation ledger invariant violation",))
+                    write.commit()
+                raise CoordinatorIndeterminate("allocation ledger invariant violation")
             return {"global_used_count": used, "global_quota_limit": int(meta["global_quota_limit"]),
                     "lease_used_total": int(leases["used"]), "operation_count": int(operations["n"]),
                     "receipt_count": int(receipts["n"])}

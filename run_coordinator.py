@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from online_budget import OnlineBudgetCoordinator
+from online_budget.allocation_authority import authority_from_mapping
 from online_budget.canonical import private_key_from_b64, public_key_from_b64
 from online_budget.http_api import serve
 
@@ -32,6 +33,11 @@ def main() -> int:
     db_path = Path(config["database_path"])
     if not db_path.is_absolute():
         db_path = path.parent / db_path
+    # 部署方在同一 --config 中登记 Allocation Authority；缺失即不启用 Allocation。
+    # 配置由部署边界管理，调用方无法通过请求自行声明资源授权。
+    authority = None
+    if "allocation_authority" in config:
+        authority = authority_from_mapping(config["allocation_authority"])
     coordinator = OnlineBudgetCoordinator(
         coordinator_id=config["coordinator_id"],
         global_budget_id=config["global_budget_id"],
@@ -41,6 +47,7 @@ def main() -> int:
         coordinator_key_id=config["coordinator_key_id"],
         database_path=db_path,
         gateways=gateways,
+        allocation_authority=authority,
     )
     print(f"Coordinator: {coordinator.coordinator_id}")
     print(f"Budget epoch: {coordinator.global_budget_id}")

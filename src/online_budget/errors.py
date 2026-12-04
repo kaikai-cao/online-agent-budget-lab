@@ -54,3 +54,28 @@ class CoordinatorIndeterminate(CoordinatorError):
 class ConfigurationMismatch(CoordinatorError):
     code = "COORDINATOR_CONFIGURATION_MISMATCH"
     http_status = 503
+
+
+class AllocationAuthorityUnavailable(CoordinatorError):
+    code = "ALLOCATION_AUTHORITY_UNAVAILABLE"
+    http_status = 503
+
+
+class AllocationRootNotRegistered(CoordinatorError):
+    code = "ALLOCATION_ROOT_NOT_REGISTERED"
+    http_status = 403
+
+
+class AllocationScopeNotAuthorized(CoordinatorError):
+    code = "ALLOCATION_SCOPE_NOT_AUTHORIZED"
+    http_status = 403
+
+
+class AllocationCapacityExceeded(CoordinatorError):
+    code = "ALLOCATION_CAPACITY_EXHAUSTED"
+    http_status = 409
+
+
+class AllocationBindingConflict(CoordinatorError):
+    code = "ALLOCATION_BINDING_CONFLICT"
+    http_status = 409
