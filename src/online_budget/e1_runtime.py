@@ -321,8 +321,9 @@ def _verify_allocation_receipt_for_e1(
         else getattr(client, "trusted_coordinator_keys", None)
     )
     trusted_snapshot_id = getattr(client, "trusted_allocation_config_snapshot_id", None)
-    if trusted_snapshot_id is not None:
-        expected["config_snapshot_id"] = trusted_snapshot_id
+    if not isinstance(trusted_snapshot_id, str) or not trusted_snapshot_id.startswith("sha256:"):
+        raise E1FailClosed("trusted allocation config snapshot is unavailable")
+    expected["config_snapshot_id"] = trusted_snapshot_id
     status = verify_allocation_receipt(
         allocation_receipt, trusted_keys=trusted_keys, expected=expected
     )
