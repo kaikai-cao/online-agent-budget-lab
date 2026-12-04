@@ -163,3 +163,112 @@ SKIP 原因：以上 51 项 SKIP 均为 `e1_service` 二进制未构建，与 B1
 ## 10. 结论
 
 Execution Receipt v3 已建立“已验证 Allocation Receipt digest → Executor 签名执行凭证”的可独立验证链条；强制模式由部署方 Executor 配置固定，并在最终执行边界重新验证凭证，任何失败都不 Dispatch、不签发。v1/v2 与普通 D10 保持兼容。实现与报告分离提交，推送与三方 SHA 核验结果见最终答复。状态：**PASS**。
+
+## B1-4.4-R1 — Digest Format and Binding Hardening
+
+### R1.1 交付信息
+
+| 项目 | 内容 |
+| --- | --- |
+| BASE SHA | `b9732b13606b895bd5abd4af3c9e448c992c0e53` |
+| BASE parent | `d49b61b79a49ec8ef9b13846ff2ef9de7939f6b3` |
+| 分支 | `p2-5-1-c-2-b2-3-1-b1-4-4-r1-digest-binding-hardening` |
+| 实现提交 | `fa98e23a6682e7f499db657352f0eb97a3bb4582` |
+| 报告提交 | 自引用，无法写入自身；见最终答复 |
+| 状态 | READY / 等待独立审查 |
+
+### R1.2 只读门禁
+
+修改前完成并记录：
+
+1. `git status --short` 为空，工作区与暂存区 clean；
+2. `git rev-parse HEAD` 等于 BASE `b9732b13606b895bd5abd4af3c9e448c992c0e53`；
+3. `git rev-parse b9732b13606b895bd5abd4af3c9e448c992c0e53^` 可读且为 `d49b61b79a49ec8ef9b13846ff2ef9de7939f6b3`；
+4. `git cat-file -e b9732b13606b895bd5abd4af3c9e448c992c0e53^{commit}` 退出码为 0；
+5. 目标分支本地 `LOCAL_TARGET_BRANCH_ABSENT`，远端 `REMOTE_TARGET_BRANCH_ABSENT`；
+6. B1-4.4 的 `execution_receipts.py`、`test_executor_authorization.py`、本报告均已读取，待修正代码与独立审查所依据版本一致；
+7. 既有 `.git/AUTO_MERGE.lock` 为 0 字节文件，仅记录、不触碰。
+
+分支创建与提交时 Git 输出既有 `AUTO_MERGE.lock` 警告，命令退出码为 0，HEAD 与分支状态正确。未执行 reset、clean、gc、prune、amend、rebase 或 force push。
+
+### R1.3 修改范围
+
+仅修改：
+
+- `src/online_budget/execution_receipts.py`
+- `tests/test_executor_authorization.py`
+- 本报告（仅追加本独立章节）
+
+未修改 `executor.py`、`e1_runtime.py`、`allocation_receipts.py`、Budget Receipt、Journal、D11、Rust、Web、Web/API 或任何新增协议字段。未引入新依赖。
+
+### R1.4 原格式校验缺陷与修正
+
+修正前，`verify_execution_receipt()` 对 v3 新增字段 `allocation_receipt_digest` 只使用通用 digest 检查：字符串类型、长度 71、`sha256:` 前缀。该检查不接受非十六进制字符的严格校验，因此可能接受形如 `sha256:` 加 64 位非小写十六进制字符的 payload。
+
+修正后：
+
+- 从 `.canonical` 导入既有 `is_sha256()`，不重复实现 SHA-256 格式判断；
+- 在既有通用 digest 检查之后，仅对 `receipt_version == 3` 的 `allocation_receipt_digest` 增加 `is_sha256()` 校验；
+- 缺失字段由严格字段集检查拒绝；
+- 非字符串、错误前缀、长度错误由通用检查与 `is_sha256()` 共同拒绝；
+- 非十六进制字符与大写十六进制字符由 `is_sha256()` 拒绝；
+- 合法 `sha256:` + 64 位小写十六进制字符串通过；
+- v1/v2 字段集、签名验证与兼容语义不变；
+- Allocation Receipt 自身 digest 计算规则不变。
+
+### R1.5 两项有效签名绑定错配测试
+
+在 `ExecutionReceiptV3ExecutorTests` 中新增：
+
+1. `test_coordinator_id_mismatch_with_valid_signature_is_denied`
+2. `test_operation_id_mismatch_with_valid_signature_is_denied`
+
+两项测试都通过 `_resign()` 修改目标字段并使用有效测试私钥重新签发 Allocation Receipt，因此验证的是“签名有效但业务绑定关系错误”，不是签名损坏。随后将凭证放入真实 `PendingExecution`，由真实 `TrustedToolExecutor.execute_e1()` 最终边界路径处理。`_assert_denied()` 同时断言：
+
+- 抛出 `ToolExecutionDenied`；
+- `registry.dispatch_count == 0`；
+- `ExecutionStore` 完成记录数为 0。
+
+两项均通过。
+
+### R1.6 测试证据
+
+公共环境前缀：`PYTHONPATH="D:/Research/_publish/online-agent-budget-lab/src;D:/Research/_publish/online-agent-budget-lab/tests"`
+
+| 命令 | 结果 | SKIP | 用时 |
+| --- | --- | --- | --- |
+| `python -m unittest test_d10_tool_execution.ExecutionReceiptV3Tests -v` | Ran 9 tests，OK | 0 | 0.008s |
+| `python -m unittest test_executor_authorization.ExecutionReceiptV3ExecutorTests -v` | Ran 15 tests，OK | 0 | 0.576s |
+| `python -m unittest test_d10_tool_execution` | Ran 49 tests，OK | 0 | 12.853s |
+| `python -m unittest test_executor_authorization` | Ran 26 tests，OK | 0 | 0.561s |
+
+未运行全仓测试；未重复无关阶段测试；无 FAIL、ERROR 或超时；SKIP 未被计为 PASS。
+
+### R1.7 格式规则补充核验
+
+通过一次性内联脚本复用 `ExecutionReceiptV3Tests` fixture，对 v3 payload 重新签名并观察验证结果：
+
+| 用例 | 结果 |
+| --- | --- |
+| `sha256:` + 64 位小写十六进制 | True |
+| 非十六进制字母 `g` | False |
+| 大写十六进制 `A` | False |
+| 错误前缀 `SHA256:` | False |
+| 长度不足 63 位十六进制 | False |
+
+该内联核验不作为新提交测试计入上述 PASS 数，仅用于确认修正覆盖审查指出的格式缺口。
+
+### R1.8 未解决与未验证事项
+
+本阶段未解决或未验证：
+
+- Journal Validator v3、Journal INTENT/RESULT 与 Allocation Receipt 绑定；
+- 恢复、重放、并发、跨库原子性、exactly-once；
+- 真实 `e1_service` / Rust / Halo2 E2E、ZKP 字段隐藏；
+- CI workflow 运行结果与生产级安全性。
+
+当前 Journal RESULT Validator 仍不声称接受 v3。本阶段不授权启动 B1-4.5 Journal v3。
+
+### R1.9 结论
+
+Execution Receipt v3 的 `allocation_receipt_digest` 现在使用仓库既有 `is_sha256()` 执行完整格式校验；两项“签名有效但业务绑定错误”的负向测试已补齐并通过。实现提交 parent 为 BASE，报告提交 parent 为实现提交；推送与三方 SHA 核验结果见最终答复。状态：**READY / 等待独立审查**。
