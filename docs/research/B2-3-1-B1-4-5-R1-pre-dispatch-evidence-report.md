@@ -156,3 +156,13 @@
 ## 8. 结论
 
 B1-4.5-R1 完成了受限范围内的 Dispatch 前证据一致性加固。错误证据现在会在 Journal INTENT 和工具 Dispatch 之前 fail closed；正向路径仍可完成一次 Dispatch 并持久化重算证据。测试与边界如上，状态为 `IMPLEMENTATION COMPLETE — READY FOR INDEPENDENT REVIEW`。
+
+## 9. R1-R2 后续勘误（2026-12-04）
+
+本节记录 B1-4.5-R1-R2 对 R1 的两项补充修复；§1–§8 保留为 R1 当时的历史事实，不被覆盖。R1-R2 实现提交为 `0a0cc3ebd952f098a2fcb59c24c084708b82cf4f`，独立报告为 `docs/research/B2-3-1-B1-4-5-R1-R2-deep-snapshot-fail-closed-report.md`。
+
+- 浅层快照问题：R1 的 `MappingProxyType(dict(allocation_raw))` 只冻结最外层，嵌套 `payload` 仍与原始 PendingExecution 共享引用。R1-R2 改为 `_deep_freeze()` 递归冻结 Mapping/list/tuple；Hook 通过 `_JournalEvidence.allocation_receipt_for_envelope()` 取得全新 JSON 兼容副本，不持有原始嵌套可变引用，也不改变 Receipt 字段集、签名或 digest domain。
+- 强制模式证据缺失问题：R1 在三件证据全缺时直接返回 `None`，会让 `allocation_required=True` 的 Executor 先写 INTENT 再由 Gate 拒绝。R1-R2 从 Executor 部署固化的 `_allocation_required` 读取策略，不从 PendingExecution、Receipt 或 dispatch_args 读取；全部缺失抛出 `PRE_DISPATCH_ALLOCATION_EVIDENCE_MISSING_REQUIRED`，部分缺失抛出 `PRE_DISPATCH_ALLOCATION_EVIDENCE_INCOMPLETE_REQUIRED`，均在 INTENT/Dispatch 前 fail closed。
+- 新增测试：`AV3_15_R1R2_nested_mutation_does_not_change_snapshot`、`AV3_16_R1R2_all_nested_levels_are_detached`、`AV3_17_R1R2_hook_uses_detached_snapshot_and_journal_accepts_it`、`test_real_chain_R1R2_required_mode_all_evidence_missing_rejected_before_intent`、`test_real_chain_R1R2_required_mode_partial_evidence_missing_rejected_before_intent`、`test_real_chain_R1R2_optional_mode_all_evidence_missing_uses_ordinary_e1`。
+- 新增断言包括：原始 `payload` 篡改不影响快照；嵌套层不可修改且不共享引用；Hook 收到独立对象且 Journal RESULT 验证通过；强制模式全部/部分缺失均为 `dispatch_count=0`、无 INTENT/RESULT、无 Store receipt、sync cursor 不推进；非强制模式全缺仍走普通 E1（Receipt v2 + envelope v1）。
+- R1-R2 限定回归：定向 22/22 OK；五文件矩阵 `Ran 165 tests ... OK (skipped=1)`，唯一 SKIP 仍为 `E1C_REAL_IPC` 独立进程测试。§7 的未运行项与边界继续适用。
