@@ -1166,11 +1166,12 @@ class E1AllocationAdmissionWiringTests(unittest.TestCase):
 
         self.adapter.allocation_receipt_for_operation = override
         self.addCleanup(setattr, self.adapter, "allocation_receipt_for_operation", original)
-        with self.assertRaises(E1FailClosed):
+        with self.assertRaises(E1FailClosed) as ctx:
             self._run(allocation=self._allocation())
         self.assertEqual(self.bridge.submit_calls, [])
         self.assertEqual(self.adapter.plain_calls, [])
         self.assertEqual(len(self.adapter.allocation_calls), 1)
+        return ctx
 
     def _resign(self, value, *, key=None, **changes):
         payload = dict(value["payload"])
@@ -1227,6 +1228,59 @@ class E1AllocationAdmissionWiringTests(unittest.TestCase):
         self._run_with_receipt_override(
             lambda value: self._resign(value, config_snapshot_id=digest({"config": "other"}))
         )
+
+
+    # --- B1-4.3-R1-R2: explicit Allocation key-id trust -------------------
+
+    def test_b143_r2_01_explicit_mapping_accepts_valid_receipt(self):
+        client = self.adapter.client
+        self.assertEqual(
+            client.trusted_allocation_keys_for(None),
+            {"coord-b141-key": self.coordinator_key.public_key()},
+        )
+        pending = self._run(allocation=self._allocation())
+        self.assertIsInstance(pending, PendingExecution)
+        self.assertEqual(len(self.bridge.submit_calls), 1)
+
+    def test_b143_r2_02_unconfigured_mapping_fails_closed_with_unknown(self):
+        def drop_mapping(value):
+            self.adapter.client.trusted_coordinator_keys.clear()
+            return value
+
+        original = self.adapter.allocation_receipt_for_operation
+
+        def override(operation_id):
+            value = original(operation_id)
+            self.assertIsNotNone(value)
+            return drop_mapping(value)
+
+        self.adapter.allocation_receipt_for_operation = override
+        self.addCleanup(setattr, self.adapter, "allocation_receipt_for_operation", original)
+        with self.assertRaises(E1FailClosed) as ctx:
+            self._run(allocation=self._allocation())
+        self.assertIn("UNKNOWN", str(ctx.exception))
+        self.assertEqual(self.bridge.submit_calls, [])
+        self.assertEqual(self.adapter.plain_calls, [])
+
+    def test_b143_r2_03_receipt_declared_key_id_does_not_create_trust(self):
+        ctx = self._run_with_receipt_override(
+            lambda value: self._resign(value, coordinator_key_id="self-declared-key")
+        )
+        self.assertIn("UNKNOWN", str(ctx.exception))
+
+    def test_b143_r2_04_forged_signature_with_known_key_id_is_invalid(self):
+        attacker_key = Ed25519PrivateKey.generate()
+        ctx = self._run_with_receipt_override(
+            lambda value: self._resign(value, key=attacker_key)
+        )
+        self.assertIn("INVALID", str(ctx.exception))
+
+    def test_b143_r2_05_plain_d10_without_allocation_mapping_is_compatible(self):
+        self.adapter.client.trusted_coordinator_keys.clear()
+        pending = self._run()
+        self.assertIsInstance(pending, PendingExecution)
+        self.assertEqual(len(self.adapter.plain_calls), 1)
+        self.assertEqual(self.adapter.allocation_calls, [])
 
 
 if __name__ == "__main__":

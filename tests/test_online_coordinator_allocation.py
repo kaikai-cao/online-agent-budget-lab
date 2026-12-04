@@ -535,5 +535,66 @@ class AllocationIntentCoordinatorTests(unittest.TestCase):
         )
         self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
 
+
+    # --- B1-4.3-R1-R2: Scope ledger conservation fault injection ---------
+
+    def _update_scope(self, c, updates):
+        con = sqlite3.connect(c.database_path)
+        try:
+            assignments = ",".join(f"{name}=?" for name in updates)
+            con.execute(
+                f"UPDATE allocation_scopes SET {assignments} WHERE scope_id=?",
+                tuple(updates.values()) + ("scope-1",),
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def test_30_r2_integrity_detects_scope_allocated_tampering(self):
+        c = self._seeded_for_integrity()
+        self._update_scope(c, {"allocated": 7})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_31_r2_integrity_detects_scope_capacity_tampering(self):
+        c = self._seeded_for_integrity()
+        self._update_scope(c, {"capacity": 11})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_32_r2_integrity_detects_scope_resource_root_tampering(self):
+        c = self._seeded_for_integrity()
+        self._update_scope(c, {"resource_root_id": "root-other"})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_33_r2_integrity_detects_scope_resource_owner_tampering(self):
+        c = self._seeded_for_integrity()
+        self._update_scope(c, {"resource_owner_id": "owner-other"})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_34_r2_integrity_detects_scope_snapshot_tampering(self):
+        c = self._seeded_for_integrity()
+        self._update_scope(c, {"config_snapshot_id": "sha256:" + "4" * 64})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_35_r2_integrity_detects_scope_allocated_above_trusted_capacity(self):
+        c = self.ready(capacity=10)
+        self.request_pair(c, "op-r2-multi-1", amount=5)
+        self.request_pair(c, "op-r2-multi-2", amount=5)
+        state = c.assert_invariants()
+        self.assertEqual(state["global_used_count"], 2)
+        self._update_scope(c, {"allocated": 11})
+        self._assert_integrity_failure(c, expected_reason="allocation ledger invariant violation")
+
+    def test_36_r2_multiple_intents_sum_matches_scope_allocated(self):
+        c = self.ready(capacity=10)
+        self.request_pair(c, "op-r2-sum-1", amount=3)
+        self.request_pair(c, "op-r2-sum-2", amount=4)
+        scope_rows = self.rows(c, "allocation_scopes")
+        self.assertEqual(len(scope_rows), 1)
+        self.assertEqual(scope_rows[0]["allocated"], 7)
+        self.assertEqual(sum(int(r["amount"]) for r in self.rows(c, "allocation_intents")), 7)
+        state = c.assert_invariants()
+        self.assertEqual(state["global_used_count"], 2)
+        self.assertEqual(state["receipt_count"], 2)
+
 if __name__ == "__main__":
     unittest.main()

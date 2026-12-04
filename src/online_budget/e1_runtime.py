@@ -315,11 +315,7 @@ def _verify_allocation_receipt_for_e1(
     }
     client = getattr(gateway_adapter, "client", None)
     key_resolver = getattr(client, "trusted_allocation_keys_for", None)
-    trusted_keys = (
-        key_resolver(allocation_receipt)
-        if callable(key_resolver)
-        else getattr(client, "trusted_coordinator_keys", None)
-    )
+    trusted_keys = key_resolver(allocation_receipt) if callable(key_resolver) else {}
     trusted_snapshot_id = getattr(client, "trusted_allocation_config_snapshot_id", None)
     if not isinstance(trusted_snapshot_id, str) or not trusted_snapshot_id.startswith("sha256:"):
         raise E1FailClosed("trusted allocation config snapshot is unavailable")

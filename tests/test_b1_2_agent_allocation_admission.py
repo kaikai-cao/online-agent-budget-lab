@@ -97,6 +97,8 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
             gateway_id=self.GATEWAY_ID, gateway_private_key=self.gateway_key,
             coordinator_public_key=self.coordinator_key.public_key(),
             coordinator_id=self.COORDINATOR_ID, global_budget_id=self.BUDGET_ID,
+            coordinator_key_id="coord-b12-key",
+            trusted_coordinator_keys={"coord-b12-key": self.coordinator_key.public_key()},
         )
         self.adapter = OnlineBudgetExecutionAdapter(
             client=client, issuer_public_key=self.issuer_key.public_key(),

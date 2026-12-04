@@ -86,21 +86,14 @@ class OnlineBudgetClient:
                 raise ValueError("coordinator_key_id is bound to a different trusted key")
 
     def trusted_allocation_keys_for(self, receipt: AllocationReceipt) -> Mapping[str, Ed25519PublicKey]:
-        """Return keys for Allocation Receipt verification.
+        """Return only the deployment-enrolled key-id mapping.
 
-        Explicitly enrolled key mappings are authoritative. For legacy callers
-        that pin only the Coordinator public key, the receipt key-id is treated
-        as a label bound to that pinned key; it never authorizes a different key.
+        A receipt may declare a coordinator_key_id, but the declaration never
+        creates or widens trust. If no explicit mapping was configured, an
+        empty mapping is returned so Allocation verification resolves to
+        UNKNOWN and fails closed.
         """
-        if self.trusted_coordinator_keys:
-            return self.trusted_coordinator_keys
-        try:
-            key_id = receipt.payload["coordinator_key_id"]
-        except (AttributeError, KeyError, TypeError):
-            return {}
-        if not isinstance(key_id, str) or not key_id.strip():
-            return {}
-        return {key_id: self.coordinator_public_key}
+        return self.trusted_coordinator_keys
 
     def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         envelope = sign_gateway_envelope(self.gateway_id, "POST", path, payload, self.gateway_private_key)

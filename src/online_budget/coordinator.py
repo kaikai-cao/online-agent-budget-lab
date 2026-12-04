@@ -834,17 +834,34 @@ class OnlineBudgetCoordinator:
             return True
         auth = self.allocation_authority
         try:
+            def plain_int(value):
+                return isinstance(value, int) and not isinstance(value, bool)
+
             scope_rows = con.execute("SELECT * FROM allocation_scopes").fetchall()
             scope_by_id = {row["scope_id"]: row for row in scope_rows}
-            if len(scope_by_id) != len(scope_rows):
+            auth_scope_by_id = {scope.scope_id: scope for scope in auth.scopes}
+            if len(scope_by_id) != len(scope_rows) or len(auth_scope_by_id) != len(auth.scopes):
                 return False
-            if set(scope_by_id) != {scope.scope_id for scope in auth.scopes}:
+            if set(scope_by_id) != set(auth_scope_by_id):
                 return False
-            for row in scope_rows:
+            for scope_id, row in scope_by_id.items():
+                scope = auth_scope_by_id[scope_id]
+                root = auth.root(scope.resource_root_id)
+                if root is None:
+                    return False
                 if row["config_snapshot_id"] != auth.config_snapshot_id:
+                    return False
+                if (not plain_int(row["capacity"]) or row["capacity"] <= 0
+                        or row["capacity"] != scope.capacity):
+                    return False
+                if not plain_int(row["allocated"]) or row["allocated"] < 0:
+                    return False
+                if (row["resource_root_id"] != scope.resource_root_id
+                        or row["resource_owner_id"] != root.resource_owner_id):
                     return False
 
             intent_rows = con.execute("SELECT * FROM allocation_intents").fetchall()
+            allocated_by_scope = {scope_id: 0 for scope_id in scope_by_id}
             receipt_rows = con.execute("SELECT * FROM allocation_receipts").fetchall()
             intent_ids = [row["operation_id"] for row in intent_rows]
             receipt_ids = [row["operation_id"] for row in receipt_rows]
@@ -855,14 +872,19 @@ class OnlineBudgetCoordinator:
 
             for row in intent_rows:
                 operation_id = row["operation_id"]
-                scope = scope_by_id.get(row["scope_id"])
+                scope = auth_scope_by_id.get(row["scope_id"])
                 if scope is None:
                     return False
-                if (row["config_snapshot_id"] != auth.config_snapshot_id
-                        or scope["config_snapshot_id"] != auth.config_snapshot_id):
+                root = auth.root(scope.resource_root_id)
+                if root is None:
                     return False
-                if (row["resource_root_id"] != scope["resource_root_id"]
-                        or row["resource_owner_id"] != scope["resource_owner_id"]):
+                if not plain_int(row["amount"]) or row["amount"] <= 0:
+                    return False
+                allocated_by_scope[row["scope_id"]] += row["amount"]
+                if row["config_snapshot_id"] != auth.config_snapshot_id:
+                    return False
+                if (row["resource_root_id"] != scope.resource_root_id
+                        or row["resource_owner_id"] != root.resource_owner_id):
                     return False
 
                 op = con.execute(
@@ -908,11 +930,11 @@ class OnlineBudgetCoordinator:
                     "operation_id": operation_id,
                     "request_digest": op["request_digest"],
                     "budget_receipt_digest": budget_receipt.receipt_digest,
-                    "config_snapshot_id": row["config_snapshot_id"],
-                    "resource_root_id": row["resource_root_id"],
-                    "resource_owner_id": row["resource_owner_id"],
-                    "scope_id": row["scope_id"],
-                    "amount": int(row["amount"]),
+                    "config_snapshot_id": auth.config_snapshot_id,
+                    "resource_root_id": scope.resource_root_id,
+                    "resource_owner_id": root.resource_owner_id,
+                    "scope_id": scope.scope_id,
+                    "amount": row["amount"],
                 }
                 status = verify_allocation_receipt(
                     allocation_receipt,
@@ -921,6 +943,12 @@ class OnlineBudgetCoordinator:
                 )
                 if (status is not AllocationReceiptVerification.VALID
                         or allocation_receipt.receipt_digest != allocation_row["receipt_digest"]):
+                    return False
+
+            for scope_id, row in scope_by_id.items():
+                if row["allocated"] != allocated_by_scope[scope_id]:
+                    return False
+                if row["allocated"] > row["capacity"]:
                     return False
 
             for row in receipt_rows:
