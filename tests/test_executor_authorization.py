@@ -465,6 +465,16 @@ class ExecutionReceiptV3ExecutorTests(unittest.TestCase):
             ex, self._make_pending(self._resign(budget_receipt_digest=digest({"other": "budget"})))
         )
 
+    def test_coordinator_id_mismatch_with_valid_signature_is_denied(self):
+        ex = self._executor(allocation_required=True)
+        mismatched = self._resign(coordinator_id="coordinator-other-e1-v3")
+        self._assert_denied(ex, self._make_pending(mismatched))
+
+    def test_operation_id_mismatch_with_valid_signature_is_denied(self):
+        ex = self._executor(allocation_required=True)
+        mismatched = self._resign(operation_id="op-other-e1-v3")
+        self._assert_denied(ex, self._make_pending(mismatched))
+
     def test_snapshot_mismatch_is_denied(self):
         ex = self._executor(allocation_required=True, snapshot=digest({"config": "other"}))
         self._assert_denied(ex)

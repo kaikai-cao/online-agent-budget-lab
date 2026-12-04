@@ -5,7 +5,7 @@ from typing import Any, Mapping
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from .canonical import b64encode, canonical_json_bytes, digest, verify_signature
+from .canonical import b64encode, canonical_json_bytes, digest, is_sha256, verify_signature
 
 
 RECEIPT_FIELDS_V1 = {
@@ -80,6 +80,8 @@ def verify_execution_receipt(
         for field in digest_fields:
             if not isinstance(p[field], str) or len(p[field]) != 71 or not p[field].startswith("sha256:"):
                 return False
+        if version == 3 and not is_sha256(p["allocation_receipt_digest"]):
+            return False
         if not isinstance(p["completed_at"], int) or isinstance(p["completed_at"], bool):
             return False
         if p["result_digest"] != digest({"domain": "agent-tool-result-v1", "result": p["result"]}):
