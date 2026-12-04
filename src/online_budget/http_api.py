@@ -73,7 +73,7 @@ class CoordinatorRequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path not in {
             "/v1/leases/register", "/v1/leases/revoke", "/v1/leases/lookup",
-            "/v1/budget/consume", "/v1/budget/lookup",
+            "/v1/budget/consume", "/v1/budget/lookup", "/v1/allocation/consume",
         }:
             # The request body has not been consumed; close to prevent keep-alive desynchronization.
             self.close_connection = True
