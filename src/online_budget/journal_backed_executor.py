@@ -330,13 +330,45 @@ def derive_request_identity(pending: Any) -> tuple[str, str, Any]:
     return binding.operation_id, binding.binding_digest, binding
 
 
+def _deep_freeze(value: Any) -> Any:
+    """Return a recursively immutable, JSON-shape-preserving copy."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _deep_freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_deep_freeze(item) for item in value)
+    return value
+
+
+def _deep_thaw(value: Any) -> Any:
+    """Return a fresh JSON-serializable copy from a frozen evidence snapshot."""
+    if isinstance(value, Mapping):
+        return {key: _deep_thaw(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_deep_thaw(item) for item in value]
+    return value
+
+
 @dataclasses.dataclass(frozen=True)
 class _JournalEvidence:
-    """Immutable RESULT evidence snapshot recomputed before any INTENT/dispatch."""
+    """Deeply immutable RESULT evidence snapshot from before any INTENT/dispatch."""
 
     allocation_receipt: Mapping[str, Any]
     cross_layer_digest: str
     metering_quote_digest: str
+
+    def allocation_receipt_for_envelope(self) -> dict[str, Any]:
+        """Return a detached, JSON-serializable copy for the RESULT envelope."""
+        copy = _deep_thaw(self.allocation_receipt)
+        if not isinstance(copy, dict):
+            raise E1CFailClosed(
+                "ALLOCATION_EVIDENCE_SNAPSHOT_INVALID", "frozen Allocation Receipt is not an object"
+            )
+        return copy
+
+
+def _executor_requires_allocation(executor: Any) -> bool:
+    """Read the deployment-fixed Executor policy; never caller/dispatch input."""
+    return getattr(executor, "_allocation_required", False) is True
 
 
 def _authorization_digest_for_journal(*, executor: Any, binding: Any,
@@ -386,8 +418,21 @@ def _precompute_journal_evidence(*, executor: Any, pending: Any, binding: Any,
     allocation_raw = getattr(pending, "allocation_receipt", None)
     pending_cross = getattr(pending, "cross_layer_digest", None)
     pending_meter = getattr(pending, "metering_quote_digest", None)
+    allocation_required = _executor_requires_allocation(executor)
     if allocation_raw is None and pending_cross is None and pending_meter is None:
+        if allocation_required:
+            raise E1CFailClosed(
+                "PRE_DISPATCH_ALLOCATION_EVIDENCE_MISSING_REQUIRED",
+                "allocation_required Executor has no Allocation RESULT evidence",
+            )
         return None
+    if allocation_required and (
+        allocation_raw is None or pending_cross is None or pending_meter is None
+    ):
+        raise E1CFailClosed(
+            "PRE_DISPATCH_ALLOCATION_EVIDENCE_INCOMPLETE_REQUIRED",
+            "allocation_required Executor has incomplete Allocation RESULT evidence",
+        )
     if not isinstance(allocation_raw, Mapping):
         raise E1CFailClosed(
             "PRE_DISPATCH_ALLOCATION_RECEIPT_MISSING",
@@ -445,7 +490,7 @@ def _precompute_journal_evidence(*, executor: Any, pending: Any, binding: Any,
             "Allocation Receipt request_digest differs from recomputed D_E",
         )
     return _JournalEvidence(
-        allocation_receipt=MappingProxyType(dict(allocation_raw)),
+        allocation_receipt=_deep_freeze(allocation_raw),
         cross_layer_digest=recomputed_cross,
         metering_quote_digest=recomputed_meter,
     )
@@ -691,7 +736,8 @@ class JournalBackedExecutor:
             # The hook receives ONLY the immutable snapshot validated above,
             # never a later read from the (caller-owned) PendingExecution.
             pending_allocation = (
-                journal_evidence.allocation_receipt if journal_evidence is not None else None
+                journal_evidence.allocation_receipt_for_envelope()
+                if journal_evidence is not None else None
             )
             pending_cross_layer = (
                 journal_evidence.cross_layer_digest if journal_evidence is not None else None

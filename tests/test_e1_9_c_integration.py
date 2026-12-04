@@ -40,6 +40,8 @@ from online_budget.allocation_receipts import AllocationReceipt
 from online_budget.execution_store import ExecutionStore
 from online_budget.executor import LocalToolRegistry
 from online_budget.journal_backed_executor import (
+    _deep_freeze,
+    _precompute_journal_evidence,
     E1CFailClosed,
     E1CIntegrityFailure,
     E1CReceiptInvalid,
@@ -1210,6 +1212,107 @@ class AllocationV3IntegrationTests(_Base):
         p.allocation_receipt = {"payload": {"receipt_version": 1}, "signature_b64": "x"}
         self._assert_pre_dispatch_rejected(p, "PRE_DISPATCH_ALLOCATION_RECEIPT_MALFORMED")
 
+    # --------------------------------------------------------------- R1-R2 //
+    def _frozen_evidence(self, p):
+        binding = derive_request_identity(p)[2]
+        return _precompute_journal_evidence(
+            executor=self.gate, pending=p, binding=binding, dispatch_args=self._dispatch_args(p)
+        )
+
+    def _assert_deeply_detached(self, frozen, original):
+        from collections.abc import Mapping
+        from types import MappingProxyType
+
+        if isinstance(original, Mapping):
+            self.assertIsInstance(frozen, MappingProxyType)
+            self.assertIsNot(frozen, original)
+            for key, value in original.items():
+                self._assert_deeply_detached(frozen[key], value)
+        elif isinstance(original, list):
+            self.assertIsInstance(frozen, tuple)
+            self.assertIsNot(frozen, original)
+            self.assertEqual(len(frozen), len(original))
+            for frozen_item, original_item in zip(frozen, original):
+                self._assert_deeply_detached(frozen_item, original_item)
+        else:
+            self.assertEqual(frozen, original)
+
+    def test_AV3_15_R1R2_nested_mutation_does_not_change_snapshot(self):
+        p = self._pending("op-v3-r1r2-immutable")
+        evidence = self._frozen_evidence(p)
+        self.assertIsNotNone(evidence)
+        original = p.allocation_receipt
+        snapshot = evidence.allocation_receipt
+        self.assertIsNot(snapshot, original)
+        self.assertIsNot(snapshot["payload"], original["payload"])
+        before = dict(snapshot["payload"])
+
+        original["payload"]["operation_id"] = "tampered-after-precheck"
+        self.assertEqual(snapshot["payload"]["operation_id"], p.operation_id)
+        self.assertEqual(dict(snapshot["payload"]), before)
+        with self.assertRaises(TypeError):
+            snapshot["payload"]["operation_id"] = "tampered-again"
+
+        envelope_copy = evidence.allocation_receipt_for_envelope()
+        self.assertIsInstance(envelope_copy, dict)
+        self.assertIsNot(envelope_copy["payload"], original["payload"])
+        self.assertEqual(envelope_copy["payload"]["operation_id"], p.operation_id)
+
+    def test_AV3_16_R1R2_all_nested_levels_are_detached(self):
+        from types import MappingProxyType
+
+        p = self._pending("op-v3-r1r2-nested")
+        evidence = self._frozen_evidence(p)
+        self.assertIsNotNone(evidence)
+        self._assert_deeply_detached(evidence.allocation_receipt, p.allocation_receipt)
+
+        synthetic = {"payload": {"items": [{"amount": 2}, {"amount": 3}]}}
+        frozen = _deep_freeze(synthetic)
+        self.assertIsInstance(frozen["payload"]["items"], tuple)
+        self.assertIsInstance(frozen["payload"]["items"][0], MappingProxyType)
+        self._assert_deeply_detached(frozen, synthetic)
+        synthetic["payload"]["items"][0]["amount"] = 99
+        self.assertEqual(frozen["payload"]["items"][0]["amount"], 2)
+
+    def test_AV3_17_R1R2_hook_uses_detached_snapshot_and_journal_accepts_it(self):
+        p = self._pending("op-v3-r1r2-hook")
+        orch, store, state, gate = self._fresh_orch("r1r2-hook")
+        capturing = _CapturingJournalBackedExecutor(
+            executor=gate, client=self.client, store=store, state=state,
+            executor_public_key=self.exec_key.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+        receipt = capturing.execute_with_journal(
+            pending_execution=p, operation_id=p.operation_id,
+            binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
+        )
+        captured = capturing.hook_allocation_receipt
+        self.assertIsNotNone(captured)
+        self.assertIsNot(captured, p.allocation_receipt)
+        self.assertIsNot(captured["payload"], p.allocation_receipt["payload"])
+        self.assertEqual(gate.dispatch_count, 1)
+        self.assertEqual(receipt["payload"]["receipt_version"], 3)
+        self.assertEqual(
+            receipt["payload"]["allocation_receipt_digest"],
+            AllocationReceipt.from_dict(p.allocation_receipt).receipt_digest,
+        )
+        entry = self.client.get_entry(operation_id=p.operation_id, phase="RESULT")
+        env = entry["envelope"]
+        self.assertEqual(env["allocation_receipt"]["payload"]["operation_id"], p.operation_id)
+        self.assertEqual(env["cross_layer_digest"], p.cross_layer_digest)
+        self.assertEqual(env["metering_quote_digest"], p.metering_quote_digest)
+        self.assertGreaterEqual(self.client.verify_integrity(), 2)
+
+
+class _CapturingJournalBackedExecutor(JournalBackedExecutor):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.hook_allocation_receipt = None
+
+    def _append_result_hook(self, **kwargs):
+        self.hook_allocation_receipt = kwargs.get("allocation_receipt")
+        return super()._append_result_hook(**kwargs)
+
 
 class _CountingLocalRegistry(LocalToolRegistry):
     def __init__(self):
@@ -1462,6 +1565,75 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
         self.assertIsNone(self.store.get_receipt(self.pending.operation_id))
         with self.state._db() as con:
             self.assertEqual(self.state.get_sync(con)["last_applied_seq"], 0)
+
+
+    # ----------------------------------------------------------- R1-R2 //
+    def _assert_required_rejected_before_intent(self, code):
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._execute()
+        self.assertEqual(ctx.exception.code, code)
+        self.assertEqual(self.registry.dispatch_count, 0)
+        self.assertIsNone(self.client.get_entry(operation_id=self.pending.operation_id, phase="INTENT"))
+        self.assertIsNone(self.client.get_entry(operation_id=self.pending.operation_id, phase="RESULT"))
+        self.assertIsNone(self.store.get_receipt(self.pending.operation_id))
+        with self.state._db() as con:
+            self.assertEqual(self.state.get_sync(con)["last_applied_seq"], 0)
+
+    def test_real_chain_R1R2_required_mode_all_evidence_missing_rejected_before_intent(self):
+        from dataclasses import replace
+
+        self.pending = replace(
+            self.pending,
+            allocation_receipt=None, cross_layer_digest=None, metering_quote_digest=None,
+        )
+        self._assert_required_rejected_before_intent(
+            "PRE_DISPATCH_ALLOCATION_EVIDENCE_MISSING_REQUIRED"
+        )
+
+    def test_real_chain_R1R2_required_mode_partial_evidence_missing_rejected_before_intent(self):
+        from dataclasses import replace
+
+        self.pending = replace(self.pending, allocation_receipt=None)
+        self._assert_required_rejected_before_intent(
+            "PRE_DISPATCH_ALLOCATION_EVIDENCE_INCOMPLETE_REQUIRED"
+        )
+
+    def test_real_chain_R1R2_optional_mode_all_evidence_missing_uses_ordinary_e1(self):
+        from dataclasses import replace
+
+        from online_budget.executor import TrustedToolExecutor
+
+        ordinary_executor = TrustedToolExecutor(
+            executor_id=self.EXECUTOR_ID, issuer_public_key=self.issuer.public_key(),
+            coordinator_public_key=self.coord_key.public_key(),
+            executor_private_key=self.executor_key, database_path=self.db,
+            registry=self.registry, clock=lambda: self.NOW,
+            authorization_policy="authorization_required", e1_required=True,
+            d11_coordinator_public_keys={self.D11_KEY_ID: self.d11_key.public_key()},
+            allocation_required=False,
+        )
+        ordinary_orch = JournalBackedExecutor(
+            executor=ordinary_executor, client=self.client, store=self.store, state=self.state,
+            executor_public_key=self.executor_key.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+        pending = replace(
+            self.pending,
+            allocation_receipt=None, cross_layer_digest=None, metering_quote_digest=None,
+        )
+        receipt = ordinary_orch.execute_with_journal(
+            pending_execution=pending, operation_id=pending.operation_id,
+            binding_digest=self.binding.binding_digest, dispatch_args=self.dispatch_args,
+        )
+        self.assertEqual(self.registry.dispatch_count, 1)
+        self.assertEqual(receipt["payload"]["receipt_version"], 2)
+        self.assertNotIn("allocation_receipt_digest", receipt["payload"])
+        entry = self.client.get_entry(operation_id=pending.operation_id, phase="RESULT")
+        self.assertEqual(
+            set(entry["envelope"]),
+            {"operation_id", "binding_digest", "result", "execution_receipt"},
+        )
+        self.assertEqual(self.store.get_receipt(pending.operation_id), receipt)
 
 
 if __name__ == "__main__":
