@@ -41,6 +41,7 @@ from online_budget.execution_store import ExecutionStore
 from online_budget.executor import LocalToolRegistry
 from online_budget.journal_backed_executor import (
     _deep_freeze,
+    _detached_pending_execution,
     _precompute_journal_evidence,
     E1CFailClosed,
     E1CIntegrityFailure,
@@ -1303,6 +1304,31 @@ class AllocationV3IntegrationTests(_Base):
         self.assertEqual(env["metering_quote_digest"], p.metering_quote_digest)
         self.assertGreaterEqual(self.client.verify_integrity(), 2)
 
+    def test_AV3_18_R1R2R1_plain_pending_copy_is_detached(self):
+        p = self._pending("op-v3-r1r2r1-plain")
+        evidence = self._frozen_evidence(p)
+        self.assertIsNotNone(evidence)
+        execution_input = _detached_pending_execution(
+            pending=p, allocation_receipt=evidence.allocation_receipt_for_envelope()
+        )
+        self.assertIsNot(execution_input, p)
+        self.assertIsNot(execution_input.allocation_receipt, p.allocation_receipt)
+        self.assertIsNot(execution_input.allocation_receipt["payload"], p.allocation_receipt["payload"])
+        self.assertIsNot(execution_input.binding, p.binding)
+        self.assertIsNot(execution_input.metering_attestation, p.metering_attestation)
+
+        receipt_before = dict(execution_input.allocation_receipt["payload"])
+        binding_before = dict(execution_input.binding)
+        p.allocation_receipt["payload"]["operation_id"] = "tampered-plain-pending"
+        p.binding["__tamper__"] = 1
+        p.metering_attestation["__tamper__"] = 1
+        self.assertEqual(dict(execution_input.allocation_receipt["payload"]), receipt_before)
+        self.assertEqual(execution_input.binding, binding_before)
+        self.assertNotIn("__tamper__", execution_input.metering_attestation)
+        self.assertEqual(
+            execution_input.allocation_receipt["payload"]["operation_id"], p.operation_id
+        )
+
 
 class _CapturingJournalBackedExecutor(JournalBackedExecutor):
     def __init__(self, *args, **kwargs):
@@ -1312,6 +1338,22 @@ class _CapturingJournalBackedExecutor(JournalBackedExecutor):
     def _append_result_hook(self, **kwargs):
         self.hook_allocation_receipt = kwargs.get("allocation_receipt")
         return super()._append_result_hook(**kwargs)
+
+
+class _TamperOnIntentClient(JournalClient):
+    """Mutate the caller-owned PendingExecution at the real append_intent call."""
+
+    def __init__(self, *args, target: Any, tamper_operation_id: str, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.target = target
+        self.tamper_operation_id = tamper_operation_id
+        self.tampered = False
+
+    def append_intent(self, *, operation_id: str, binding_digest: str) -> dict[str, Any]:
+        if not self.tampered:
+            self.target.allocation_receipt["payload"]["operation_id"] = self.tamper_operation_id
+            self.tampered = True
+        return super().append_intent(operation_id=operation_id, binding_digest=binding_digest)
 
 
 class _CountingLocalRegistry(LocalToolRegistry):
@@ -1634,6 +1676,80 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
             {"operation_id", "binding_digest", "result", "execution_receipt"},
         )
         self.assertEqual(self.store.get_receipt(pending.operation_id), receipt)
+
+    def test_real_chain_R1R2R1_dataclass_pending_copy_is_detached(self):
+        from online_budget.journal_backed_executor import _precompute_journal_evidence
+
+        evidence = _precompute_journal_evidence(
+            executor=self.executor, pending=self.pending, binding=self.binding,
+            dispatch_args=self.dispatch_args,
+        )
+        self.assertIsNotNone(evidence)
+        execution_input = _detached_pending_execution(
+            pending=self.pending, allocation_receipt=evidence.allocation_receipt_for_envelope()
+        )
+        self.assertIsNot(execution_input, self.pending)
+        self.assertIsNot(execution_input.allocation_receipt, self.pending.allocation_receipt)
+        self.assertIsNot(
+            execution_input.allocation_receipt["payload"], self.pending.allocation_receipt["payload"]
+        )
+        for field in (
+            "arguments", "binding", "metering_attestation",
+            "d10_budget_receipt", "d11_transition_receipt",
+        ):
+            self.assertIsNot(
+                getattr(execution_input, field), getattr(self.pending, field), field
+            )
+        receipt_before = dict(execution_input.allocation_receipt["payload"])
+        arguments_before = dict(execution_input.arguments)
+        self.pending.allocation_receipt["payload"]["operation_id"] = "tampered-dataclass"
+        self.pending.arguments["__tamper__"] = 1
+        self.assertEqual(dict(execution_input.allocation_receipt["payload"]), receipt_before)
+        self.assertEqual(execution_input.arguments, arguments_before)
+
+    def test_real_chain_R1R2R1_original_tampered_at_intent_uses_preflight_snapshot(self):
+        tamper_id = "tampered-at-append-intent"
+        client = _TamperOnIntentClient(
+            self.client._channel, executor_id=self.EXECUTOR_ID,
+            target=self.pending, tamper_operation_id=tamper_id,
+        )
+        orch = JournalBackedExecutor(
+            executor=self.executor, client=client, store=self.store, state=self.state,
+            executor_public_key=self.executor_key.public_key(),
+            allocation_trust_snapshots=self.trust,
+        )
+        receipt = orch.execute_with_journal(
+            pending_execution=self.pending, operation_id=self.pending.operation_id,
+            binding_digest=self.binding.binding_digest, dispatch_args=self.dispatch_args,
+        )
+
+        # The attack window really happened: the caller-owned object was mutated.
+        self.assertTrue(client.tampered)
+        self.assertEqual(self.pending.allocation_receipt["payload"]["operation_id"], tamper_id)
+
+        # Real Executor still verified the preflight snapshot and dispatched once.
+        self.assertEqual(self.registry.dispatch_count, 1)
+        self.assertEqual(receipt["payload"]["receipt_version"], 3)
+        self.assertEqual(
+            receipt["payload"]["allocation_receipt_digest"], self.allocation.receipt_digest
+        )
+
+        # Journal RESULT holds the same preflight evidence, not the tampered object.
+        entry = client.get_entry(operation_id=self.pending.operation_id, phase="RESULT")
+        env = entry["envelope"]
+        self.assertEqual(env["allocation_receipt"]["payload"]["operation_id"], self.pending.operation_id)
+        self.assertEqual(
+            AllocationReceipt.from_dict(env["allocation_receipt"]).receipt_digest,
+            self.allocation.receipt_digest,
+        )
+        self.assertEqual(
+            receipt["payload"]["allocation_receipt_digest"],
+            AllocationReceipt.from_dict(env["allocation_receipt"]).receipt_digest,
+        )
+        self.assertEqual(env["cross_layer_digest"], self.d_e)
+        self.assertEqual(env["metering_quote_digest"], self.quote_digest)
+        self.assertGreaterEqual(client.verify_integrity(), 2)
+        self.assertEqual(self.store.get_receipt(self.pending.operation_id), receipt)
 
 
 if __name__ == "__main__":

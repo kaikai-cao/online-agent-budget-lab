@@ -35,6 +35,7 @@ Design boundaries (E0 §9 — do not weaken):
 from __future__ import annotations
 
 from contextlib import contextmanager
+import copy
 import json
 from pathlib import Path
 import sqlite3
@@ -369,6 +370,83 @@ class _JournalEvidence:
 def _executor_requires_allocation(executor: Any) -> bool:
     """Read the deployment-fixed Executor policy; never caller/dispatch input."""
     return getattr(executor, "_allocation_required", False) is True
+
+
+def _detached_pending_execution(*, pending: Any, allocation_receipt: Mapping[str, Any]) -> Any:
+    """Build an execution input detached from the caller-owned object.
+
+    Production ``PendingExecution`` is a frozen dataclass -> dataclasses.replace().
+    Non-dataclass test doubles -> copy.copy() plus per-field deep copies of
+    mutable fields; immutable fields may be shared.  Any failure fails closed:
+    never return the original object and never continue with shared evidence.
+    """
+    detached_receipt = _deep_thaw(_deep_freeze(allocation_receipt))
+    if not isinstance(detached_receipt, dict):
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EXECUTION_COPY_FAILED", "detached Allocation Receipt is not an object"
+        )
+
+    if dataclasses.is_dataclass(pending):
+        try:
+            fields = {field.name for field in dataclasses.fields(pending)}
+        except (TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "PRE_DISPATCH_EXECUTION_COPY_FAILED", f"cannot enumerate dataclass fields: {exc}"
+            ) from exc
+        if "allocation_receipt" not in fields:
+            raise E1CFailClosed(
+                "PRE_DISPATCH_PENDING_NO_ALLOCATION_FIELD", "PendingExecution lacks allocation_receipt"
+            )
+        changes: dict[str, Any] = {}
+        for name in fields:
+            value = getattr(pending, name)
+            if isinstance(value, (Mapping, list, tuple)):
+                changes[name] = _deep_thaw(_deep_freeze(value))
+        changes["allocation_receipt"] = detached_receipt
+        try:
+            return dataclasses.replace(pending, **changes)
+        except (TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "PRE_DISPATCH_EXECUTION_COPY_FAILED", f"cannot detach PendingExecution: {exc}"
+            ) from exc
+
+    # Non-dataclass test double: copy.copy() creates a new instance; mutable
+    # fields are then replaced by detached copies.  Immutable fields are shared.
+    try:
+        instance_vars = dict(vars(pending))
+    except TypeError as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_PENDING_NO_FIELDS", f"pending object has no instance dict: {exc}"
+        ) from exc
+    if "allocation_receipt" not in instance_vars:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_PENDING_NO_ALLOCATION_FIELD", "pending object lacks allocation_receipt"
+        )
+    try:
+        copied = copy.copy(pending)
+    except Exception as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EXECUTION_COPY_FAILED", f"copy.copy(pending) failed: {exc}"
+        ) from exc
+    if copied is pending:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EXECUTION_COPY_FAILED", "copy.copy(pending) returned the original object"
+        )
+    copied_vars = vars(copied)
+    if copied_vars is instance_vars or copied_vars is vars(pending):
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EXECUTION_COPY_FAILED", "copied object shares its instance dict"
+        )
+    try:
+        for name, value in instance_vars.items():
+            if isinstance(value, (Mapping, list, tuple)):
+                setattr(copied, name, _deep_thaw(_deep_freeze(value)))
+        setattr(copied, "allocation_receipt", detached_receipt)
+    except Exception as exc:
+        raise E1CFailClosed(
+            "PRE_DISPATCH_EXECUTION_COPY_FAILED", f"cannot detach pending fields: {exc}"
+        ) from exc
+    return copied
 
 
 def _authorization_digest_for_journal(*, executor: Any, binding: Any,
@@ -720,6 +798,18 @@ class JournalBackedExecutor:
                 binding=binding, dispatch_args=dispatch_args,
             )
 
+            # B1-4.5-R1-R2-R1: Allocation mode must give the Executor an
+            # execution input detached from the caller-owned PendingExecution.
+            # Both the Executor and RESULT hook consume evidence derived from
+            # the SAME validated _JournalEvidence snapshot.
+            execution_input = pending_execution
+            prechecked_allocation_receipt: dict[str, Any] | None = None
+            if journal_evidence is not None:
+                prechecked_allocation_receipt = journal_evidence.allocation_receipt_for_envelope()
+                execution_input = _detached_pending_execution(
+                    pending=pending_execution, allocation_receipt=prechecked_allocation_receipt
+                )
+
             # (4) Append INTENT BEFORE dispatch.
             try:
                 intent_res = self._client.append_intent(
@@ -735,10 +825,7 @@ class JournalBackedExecutor:
             #     insert/commit -- the authoritative ordering fix (C1).
             # The hook receives ONLY the immutable snapshot validated above,
             # never a later read from the (caller-owned) PendingExecution.
-            pending_allocation = (
-                journal_evidence.allocation_receipt_for_envelope()
-                if journal_evidence is not None else None
-            )
+            pending_allocation = prechecked_allocation_receipt
             pending_cross_layer = (
                 journal_evidence.cross_layer_digest if journal_evidence is not None else None
             )
@@ -746,7 +833,7 @@ class JournalBackedExecutor:
                 journal_evidence.metering_quote_digest if journal_evidence is not None else None
             )
             receipt = self._executor.execute_e1(
-                pending_execution=pending_execution,
+                pending_execution=execution_input,
                 store_con=con,
                 before_store_commit=lambda r: self._append_result_hook(
                     operation_id=operation_id, binding_digest=binding_digest, receipt=r,
