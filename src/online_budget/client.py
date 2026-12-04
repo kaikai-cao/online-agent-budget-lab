@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .auth import sign_gateway_envelope
 from .canonical import canonical_json_bytes
 from .errors import (
+    AllocationAuthorityUnavailable, AllocationBindingConflict,
+    AllocationCapacityExceeded, AllocationRootNotRegistered, AllocationScopeNotAuthorized,
     AuthenticationError, CoordinatorError, CoordinatorIndeterminate, GlobalBudgetExceeded,
     GatewayNotAuthorized, GrantRejected, LeaseCapExceeded, LeaseInactive,
     LeaseNotRegistered, OperationBindingConflict,
@@ -27,6 +29,11 @@ HTTP_ERRORS = {
     "LEASE_CAP_EXHAUSTED": LeaseCapExceeded,
     "GLOBAL_BUDGET_EXHAUSTED": GlobalBudgetExceeded,
     "OPERATION_BINDING_CONFLICT": OperationBindingConflict,
+    "ALLOCATION_AUTHORITY_UNAVAILABLE": AllocationAuthorityUnavailable,
+    "ALLOCATION_ROOT_NOT_REGISTERED": AllocationRootNotRegistered,
+    "ALLOCATION_SCOPE_NOT_AUTHORIZED": AllocationScopeNotAuthorized,
+    "ALLOCATION_CAPACITY_EXHAUSTED": AllocationCapacityExceeded,
+    "ALLOCATION_BINDING_CONFLICT": AllocationBindingConflict,
     "COORDINATOR_INDETERMINATE": CoordinatorIndeterminate,
 }
 
@@ -129,6 +136,36 @@ class OnlineBudgetClient:
         }
         if not verify_budget_receipt(receipt, self.coordinator_public_key, expected=expected):
             raise CoordinatorIndeterminate("Coordinator Budget Receipt signature or binding is invalid")
+        return receipt
+
+    def consume_with_allocation(
+        self, online_grant: OnlineLeaseGrant, execution_grant: Any, *,
+        operation_id: str, request_digest: str,
+        resource_root_id: str, scope_id: str, amount: int,
+    ) -> BudgetReceipt:
+        grant_dict = execution_grant_dict(execution_grant)
+        result = self._post("/v1/allocation/consume", {
+            "online_lease_grant": online_grant.as_dict(),
+            "execution_grant": grant_dict,
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+            "resource_root_id": resource_root_id,
+            "scope_id": scope_id,
+            "amount": amount,
+        })
+        receipt = BudgetReceipt.from_dict(result)
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "global_budget_id": online_grant.global_budget_id,
+            "gateway_id": self.gateway_id,
+            "lease_id": online_grant.lease_id,
+            "global_lease_grant_digest": online_grant.grant_digest,
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+            "execution_grant_digest": execution_grant_digest(grant_dict),
+        }
+        if not verify_budget_receipt(receipt, self.coordinator_public_key, expected=expected):
+            raise CoordinatorIndeterminate("Allocation Budget Receipt signature or binding is invalid")
         return receipt
 
     def lookup_operation(self, operation_id: str) -> BudgetReceipt | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 from .adapter import OnlineBudgetExecutionAdapter
@@ -12,6 +13,26 @@ from .canonical import public_key_bytes
 from .tool_binding import ToolCallBinding, build_tool_call_binding, snapshot_arguments
 
 
+@dataclass(frozen=True)
+class RuntimeAllocationAdmission:
+    """Trusted deployment-supplied Allocation parameters for this Runtime.
+
+    These values are never read from Planner arguments or tool parameters.
+    """
+
+    resource_root_id: str
+    scope_id: str
+    amount: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.resource_root_id, str) or not self.resource_root_id.strip():
+            raise ValueError("resource_root_id must be a non-empty string")
+        if not isinstance(self.scope_id, str) or not self.scope_id.strip():
+            raise ValueError("scope_id must be a non-empty string")
+        if isinstance(self.amount, bool) or not isinstance(self.amount, int) or self.amount <= 0:
+            raise ValueError("amount must be a positive integer")
+
+
 class AgentToolRuntime:
     """Minimal Planner -> Gateway/Coordinator -> trusted local Executor path.
 
@@ -21,13 +42,15 @@ class AgentToolRuntime:
 
     def __init__(self, *, gateway_adapter: OnlineBudgetExecutionAdapter, executor: TrustedToolExecutor,
                  online_lease_grant: OnlineLeaseGrant, execution_grant: Mapping[str, Any], executor_id: str,
-                 executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None) -> None:
+                 executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None,
+                 allocation_admission: RuntimeAllocationAdmission | None = None) -> None:
         self.gateway_adapter = gateway_adapter
         self.executor = executor
         self.online_lease_grant = online_lease_grant
         self.execution_grant = dict(execution_grant)
         self.executor_id = executor_id
         self.executor_authorization = executor_authorization
+        self.allocation_admission = allocation_admission
 
     def run_tool_call(self, *, tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if (
@@ -85,9 +108,19 @@ class AgentToolRuntime:
         )
         # Budget admission commits before any tool dispatch. The request digest
         # commits to both the ToolCallBinding and the signed Executor Authorization.
-        self.gateway_adapter.consume_for_grant(
-            self.execution_grant, operation_id=operation_id, request_digest=admission_digest,
-        )
+        # A Runtime configured with trusted Allocation parameters MUST use the
+        # Allocation Admission path; there is no silent fallback to plain consume.
+        if self.allocation_admission is None:
+            self.gateway_adapter.consume_for_grant(
+                self.execution_grant, operation_id=operation_id, request_digest=admission_digest,
+            )
+        else:
+            allocation = self.allocation_admission
+            self.gateway_adapter.consume_with_allocation(
+                self.execution_grant, operation_id=operation_id, request_digest=admission_digest,
+                resource_root_id=allocation.resource_root_id, scope_id=allocation.scope_id,
+                amount=allocation.amount,
+            )
         budget_receipt = self.gateway_adapter.coordinator_receipt_for_operation(operation_id)
         if budget_receipt is None:
             raise RuntimeError("verified Coordinator Budget Receipt is unavailable")
