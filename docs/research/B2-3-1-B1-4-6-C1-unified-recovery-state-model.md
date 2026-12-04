@@ -395,9 +395,16 @@ C1（本阶段：冻结状态模型与入口语义）
 | D5a | **写入阶段** INTENT 绑定锚定：`_append_result` 从服务端签名 INTENT 独立取 `intent_executor_id`/`intent_binding_digest` 传入验证器 | `IMPLEMENTED_AND_CONFIRMED`（journal_service 193–210） |
 | D5b | **恢复阶段**独立 INTENT 锚定：恢复验证入口未独立从签名 INTENT 取 `intent_*`（取自 RESULT entry 字段与调用方/envelope 参数），须在 C4 补齐 | `DESIGN_REQUIRED`（§8.4，I-6） |
 | D5c | 原始 Receipt 原样恢复落 store+state、禁止重签（RESULT 直接恢复路径） | `IMPLEMENTED_AND_CONFIRMED`（777–792，`TESTED` W03） |
-| D6a | 已有证据冲突/无效凭证 fail-closed：S9-binding（`BINDING_CONFLICT` 759）、`ALLOCATION_*`(632–637)、验签失败(`E1CReceiptInvalid` 293)、G2 DIVERGED/ROLLBACK(746–749) | `IMPLEMENTED_AND_CONFIRMED`（限上述明确范围） |
+| D6a-1 | **Dispatch 前拒绝**（此阶段 Dispatch 尚未发生）：G2 `LOCAL_STATE_DIVERGED`(746–747)、`ROLLBACK_SUSPECTED`(748–749)、本地 `BINDING_CONFLICT`(759–762)、Journal 完整性 `E1CIntegrityFailure`(737–741)、派生不匹配(725–731) | `IMPLEMENTED_AND_CONFIRMED` |
+| D6a-2 | **恢复验证阶段拒绝**（仅阻止无效 RESULT 被恢复，不涉及新 Dispatch）：验签/版本/envelope/D_E/Snapshot 失败 `E1CReceiptInvalid`(261–301) | `IMPLEMENTED_AND_CONFIRMED` |
+| D6a-3 | **Dispatch 后 RESULT 持久化阶段拒绝**：`_append_result_hook`(621–647，经 `before_store_commit` 回调) 中的 `ALLOCATION_EVIDENCE_INCOMPLETE/MISSING/NOT_ALLOWED`(632–637) 与 `RESULT_*`(646–647)。`before_commit` 在 `execute()` **已产生签名 Receipt 之后**、本地行 INSERT/commit 之前执行（`execution_store._execute_once_body` 85–90、116–137）。此阶段 fail-closed 拒绝写 RESULT 并回滚本地事务，**不等于 Dispatch 未发生**，也**不撤销**已发生的外部副作用 | `IMPLEMENTED_AND_CONFIRMED`（阶段语义如上） |
 | D6b | S2 未知状态阻断自动重派：当前**无**独立 Dispatch 事实证据，代码在 RESULT 缺失时重发 INTENT 后再次 dispatch，**未实现拦截**；须在 C3 实现 | `DESIGN_REQUIRED`（§5.1/§5.2，I-4） |
 | D7 | 当前代码已实现：G2/验签/RESULT 直接恢复/服务端幂等/链 B；设计要求（未实现）：S8 统一判定、S2 禁重派、I-1 顺序、链 A 生产入口 | 混合（逐项标注） |
+
+D6a 阶段语义注记（R1-R1 勘误）：
+
+- `ROLLBACK_SUSPECTED` 的含义是**无法取得充分可信证据、因此拒绝继续**（`judge_g2_state` 220–236：Journal 无 head、本地游标超前于权威、同 seq checkpoint 缺失、checkpoint digest 非字符串），**不是**"凭证无效"或"已确认的数据冲突"；只有 237–238 行同 seq checkpoint digest 不相等才判 `LOCAL_STATE_DIVERGED`（已确认冲突）。
+- D6a-1 与 D6a-2 的拒绝发生在 Dispatch 前或纯恢复验证路径，可表述为"未进入新 Dispatch"；D6a-3 的拒绝发生在 Dispatch 已产生签名 Receipt 之后，**不得表述为 Dispatch=0**。全文任何 fail-closed 均不宣称撤销已发生的外部副作用。
 
 ### 13.2 未决问题（C1 不解决）
 
@@ -427,6 +434,9 @@ C1（本阶段：冻结状态模型与入口语义）
 | R1 BASE SHA | `31956c073592cb3c4fed028635af044e9f185869`（C1 提交） |
 | R1 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-evidence-correction` |
 | R1 父提交 | `31956c0`（R1 BASE） |
+| R1-R1 BASE SHA | `5780798f7f49bdf5df594fd803210ec81a8170a7`（C1-R1 提交） |
+| R1-R1 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-r1-failclosed-stage-correction` |
+| R1-R1 父提交 | `5780798`（R1-R1 BASE） |
 | HEAD | 承载本报告的唯一提交（提交后见最终汇报；完整 SHA 见 §1.2 说明） |
 | 唯一文件变更 | `docs/research/B2-3-1-B1-4-6-C1-unified-recovery-state-model.md` |
 | `git diff --check` | 提交前执行，结果见最终汇报 |
@@ -448,8 +458,8 @@ C1（本阶段：冻结状态模型与入口语义）
 ### 15.2 R1-02：修正 D6 对 S2 的证据等级
 
 - **源码依据**：`execute_with_journal` 控制流——本地 `get_status`(757) → `get_entry(RESULT)`(768) → `append_intent`(815) → `execute_e1` dispatch(835)。S2（INTENT 有、RESULT 无）无独立 Dispatch 事实字段；RESULT 缺失时代码重发 INTENT 后再次 dispatch。
-- **当前实现 vs 设计目标**：已有证据冲突/无效凭证 fail-closed = `IMPLEMENTED_AND_CONFIRMED`（限 S9-binding/`ALLOCATION_*`/验签失败/G2 异常明确范围）；S2 阻断自动重派 = `DESIGN_REQUIRED`（当前未实现拦截）。
-- **修订落点**：§13 D6 拆为 D6a/D6b；§6 Dispatch 决策表"不确定状态能否自动重派"行区分现状/目标；§5.2 冻结目标表明确 S2 拦截为待实现。
+- **当前实现 vs 设计目标**：fail-closed 按阶段分三类（详见 §13.1 D6a-1/2/3）——Dispatch 前拒绝（`BINDING_CONFLICT`/G2 `DIVERGED`+`ROLLBACK_SUSPECTED`/完整性/派生失败）、恢复验证拒绝（`E1CReceiptInvalid`）均为 `IMPLEMENTED_AND_CONFIRMED` 且未进入新 Dispatch；**Dispatch 后 RESULT 持久化拒绝**（`_append_result_hook` 的 `ALLOCATION_EVIDENCE_*`/`RESULT_*`，经 `before_commit` 在签名 Receipt 之后触发）同为 `IMPLEMENTED_AND_CONFIRMED`，但**不等于 Dispatch=0**；S2 阻断自动重派 = `DESIGN_REQUIRED`（当前未实现拦截）。
+- **修订落点**：§13 D6 拆为 D6a/D6b（R1-R1 进一步将 D6a 按阶段拆为 D6a-1/2/3）；§6 Dispatch 决策表"不确定状态能否自动重派"行区分现状/目标；§5.2 冻结目标表明确 S2 拦截为待实现。
 
 ### 15.3 R1-03：状态转换表区分当前实现与冻结目标
 
@@ -467,7 +477,7 @@ C1（本阶段：冻结状态模型与入口语义）
 | 测试构造路径描述成生产装配 | §3.2/§7 原文已正确标注"生产未接入"，未改动 |
 | `CONTROL_FLOW_INFERRED` 误写成动态复现 | §5/§6/§9/§13.3 均标注"未动态故障注入"，未改动 |
 | 状态目标描述成当前控制流 | §5 已拆分；D2 保留为 `DESIGN_REQUIRED` 未写成已实现 |
-| fail-closed 范围不当扩大 | D6a 已限定明确范围；D6b 归入设计要求 |
+| fail-closed 范围不当扩大 / 阶段语义混同 | D6a 已按阶段拆为 D6a-1（Dispatch 前）、D6a-2（恢复验证）、D6a-3（Dispatch 后 RESULT 持久化）；`ALLOCATION_*`/`RESULT_*` 属 D6a-3，`before_commit` 在签名 Receipt 之后，不宣称 Dispatch=0 或撤销外部副作用；`ROLLBACK_SUSPECTED` 为证据不足而非凭证无效；D6b 归入设计要求 |
 
 ### 15.5 未验证事项与边界声明
 
@@ -475,3 +485,41 @@ C1（本阶段：冻结状态模型与入口语义）
 - `CONTROL_FLOW_INFERRED` 仍然**不是**动态故障注入复现；S2 重试重复 dispatch、R-10 组合场景均未动态验证。
 - 恢复路径独立 INTENT 锚定的准确实现等级为 `DESIGN_REQUIRED`（基于源码核实：恢复入口未独立查签名 INTENT）；RESULT entry 的 executor_id 在 append 时继承自签名 INTENT，但恢复入口未独立交叉校验，故不记为已实现锚定。
 - "TESTED" 仅指测试断言存在，非形式化证明。
+
+---
+
+## 16. R1-R1 修订记录 — Fail-Closed Stage Semantics Correction
+
+### 16.1 修订背景与范围
+
+独立核查指出 C1-R1 的 D6a 把不同阶段的 fail-closed 混在同一项下，尤其把 `_append_result_hook` 的 `ALLOCATION_*` 与 Dispatch 前拒绝并列，可能误导为"Hook 失败时 Dispatch=0"。本轮为单点语义勘误：仅修订报告，不重做审计、不改生产代码/测试、不进 C2。
+
+### 16.2 三处修订与源码依据
+
+| 修订 | 落点 | 源码依据 | 修订内容 |
+| --- | --- | --- | --- |
+| R1-R1-01 D6a 分类措辞 | §13.1 | `execution_store._execute_once_body`(85–90、116–137)：`execute()`(117) → 签名 Receipt(125) → `before_commit`(128–129) → INSERT/commit(131–137)；`journal_backed_executor._append_result_hook`(621–647)、`execute_with_journal`(737–749、759–762) | D6a 拆为 D6a-1（Dispatch 前拒绝）/ D6a-2（恢复验证拒绝）/ D6a-3（Dispatch 后 RESULT 持久化拒绝）；明确 `ALLOCATION_EVIDENCE_*`/`RESULT_*` 属 D6a-3，`before_commit` 在签名 Receipt 之后执行，**不等于 Dispatch=0、不撤销外部副作用** |
+| R1-R1-02 `ROLLBACK_SUSPECTED` 语义 | §13.1 D6a 注记 | `judge_g2_state`(220–238)：EMPTY_JOURNAL / 本地游标超前 / checkpoint 缺失 / digest 非字符串 → ROLLBACK_SUSPECTED；仅 digest 不等(237–238) → LOCAL_STATE_DIVERGED | 描述为"证据不足、拒绝继续"，不归类为凭证无效或已确认冲突 |
+| R1-R1-03 交叉引用一致 | §15.2、§15.4 | 同上 | 同步阶段三分法；全文不再暗示所有 fail-closed 都在 Dispatch 前 |
+
+### 16.3 当前实现与设计目标的区分
+
+- 三类 fail-closed 均为**当前代码已实现**（`IMPLEMENTED_AND_CONFIRMED`），但**发生阶段不同**：D6a-1/D6a-2 未进入新 Dispatch；D6a-3 在 Dispatch 产生签名 Receipt 之后。
+- S2 阻断自动重派仍为 `DESIGN_REQUIRED`（当前未实现，C3），本轮未改动。
+- 未把任何 fail-closed 表述为"Dispatch 未发生"或"撤销已发生的外部副作用"。
+
+### 16.4 交付信息与未验证事项
+
+| 项 | 值 |
+| --- | --- |
+| BASE SHA | `5780798f7f49bdf5df594fd803210ec81a8170a7`（C1-R1 提交） |
+| 工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c1-r1-r1-failclosed-stage-correction` |
+| 父提交 | `5780798`（= BASE） |
+| HEAD SHA | 承载本报告的唯一提交（提交后见最终汇报） |
+| 唯一文件变更 | `docs/research/B2-3-1-B1-4-6-C1-unified-recovery-state-model.md` |
+| 测试状态 | 未新增测试、未运行任何测试；无 Cargo/Rust/Halo2/性能实验 |
+| `git diff --check` | 提交前执行，结果见最终汇报 |
+
+未验证事项：本阶段为源码静态核对，未做 Dispatch 后 Hook 故障注入动态复现；`before_commit` 失败导致本地事务回滚而 Dispatch 已发生这一后果，依据源码控制流与 docstring（`execution_store` 85–90）确认，非运行时观测。rest 结论（D5 写入/恢复锚定、D6b、§5 分栏、P-10 控制流推导 vs 动态复现）本轮未改动，保持 C1-R1 既有等级。
+
+状态标记：`B1-4.6-C1-R1-R1 FAIL-CLOSED STAGE CORRECTION PUSHED — READY FOR INDEPENDENT REVIEW`
