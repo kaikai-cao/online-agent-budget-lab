@@ -47,7 +47,7 @@ R1 勘误范围：修正路径 B（local is None、Journal RESULT 存在）在 S
 
 R2 勘误范围：把"Store 已有行"与"四字段完整一致"之间的条件关系写严谨——**ExecutionStore 已有记录不代表已满足恢复条件；只有四字段完整核对通过，才允许基于该记录恢复 E1CLocalState**。保留 R1 的 H1′、P-10 幂等短路、P-06 游标规则、四字段定义与 C2-A 场景。
 
-### 0.0-R3 R3 勘误元信息（本次修订）
+### 0.0-R3 R3 勘误元信息（历史修订）
 
 | 项 | 值 |
 | --- | --- |
@@ -76,6 +76,31 @@ R3 勘误范围：**只修正 T2-S 的故障前提与事务边界**。原 T2-S �
 - `journal_backed_executor.py:585-596` 与 `execution_store.py:58-64`：Journal 为独立存储，**不声称跨存储原子提交**；RESULT append 与本地 commit 之间是 Saga 窗口。
 
 **R3 未验证事项**：未动态复现任何故障场景；未编写/运行测试；未验证跨事务"Store 已提交、state 后续缺失"在生产中的实际可达路径（作为独立故障模型冻结，非声称已观测）。若实际实现与本节事务描述不一致，按任务约束停止，不自行重写事务架构。
+
+### 0.0-R4 R4 勘误元信息（本次修订，最终报告级勘误）
+
+| 项 | 值 |
+| --- | --- |
+| 勘误编号 | `B1-4.6-C2-B-R4 — Final T2 Fault-Injection Wording Correction` |
+| 勘误 BASE SHA | `6e567413532e20101bf21aa7100aebad4e88d093`（R3 HEAD） |
+| 勘误 HEAD SHA（提交前） | `6e567413532e20101bf21aa7100aebad4e88d093`（提交后由交付答复确认） |
+| 勘误父提交 | 精确等于勘误 BASE SHA（交付核验） |
+| 勘误 BASE 分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-b-r3-t2-s-transaction-model-errata` |
+| 勘误工作分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-b-r4-final-t2-fault-injection-errata` |
+| 唯一修改文件 | `docs/research/B2-3-1-B1-4-6-C2-B-reconciliation-design-freeze.md` |
+| 勘误性质 | 报告级故障注入位置措辞校正；不重新审计、不重新设计、不扩测试矩阵；不改生产代码/测试/schema/协议/配置；不运行测试；不进入 C2-C |
+| 起始门禁 | HEAD=BASE、分支=BASE 分支、worktree/index clean、远端 BASE SHA 一致、新分支本地远端均不存在——五项全过 |
+| `AUTO_MERGE.lock` | 切换分支时出现告警，按约束仅记录、未触碰 |
+
+R4 勘误范围：**只修正 T2 故障注入位置与 SQLite 实际执行顺序不完全一致的问题**。R3 把 T2 笼统写成"`before_store_commit` 追加 RESULT 后、同一事务提交前注入异常"，但源码实际顺序是"回调追加 RESULT → 回调返回后 Store INSERT → `execute_e1` 返回后写 state/cursor → `write_transaction` 统一 commit/rollback"。本轮据此把 T2 拆为 **T2-A（RESULT 后、Store INSERT 前）** 与 **T2-B（Store INSERT 后、state 写入前）** 两个可区分注入位置，二者均整事务回滚、无 Store 行残留。R1 H1′、R2 四字段核对、R3 情形 A 整体回滚结论、T2-S"此前独立事务已提交"前提、P-10 落点、P-06 游标规则全部保留；不新增身份/架构方案，不扩大测试矩阵。
+
+**R4 源码复核行号（只读，以 BASE 源码为准，与任务给定事实一致）：**
+
+- `execution_store.py:125-129`：`receipt = make_receipt(...)` 后 `before_commit(receipt)` 回调追加 Journal RESULT（注释 126-127 明言 BEFORE local row insert/commit）。
+- `execution_store.py:130-135`：回调返回后才编码 `receipt_json` 并执行 `INSERT INTO executions`。
+- `journal_backed_executor.py:835-845`：`execute_e1(store_con=con, before_store_commit=...)` 调用点；`:846-856` 返回后 receipt/head 校验；`:857-862`：`put_status` / `set_sync` 写 state 与 cursor。
+- `execution_store.py:54-76`（`write_transaction`）：`BEGIN IMMEDIATE`（67）；传 `con` 时 `execute_once` 以 `commit=False` 执行（`execution_store.py:159-164`），由外层 `write_transaction` 统一 commit（74）/异常 rollback（70-72）。
+- 结论：回调执行时 Store INSERT **尚未发生**；T2-A 与 T2-B 的注入点均在当前 SQLite 事务提交前，整事务 rollback 后 Store INSERT 与 state 均不保留；Journal 为独立存储，**两种情况都不声称跨存储原子性**。
 
 ### 0.1 证据等级标记
 
@@ -358,7 +383,7 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 **R3 情形 A — 同一 SQLite 事务整体回滚（Store 无行）：**
 
-- 前提：Store INSERT 与 E1CLocalState 写入位于同一 `write_transaction`，提交前异常 → 两者一并回滚。
+- 前提：Store INSERT 与 E1CLocalState 写入位于同一 `write_transaction`，提交前异常 → 两者一并回滚。按 R4 注入顺序，两个可区分注入位置为 T2-A（RESULT 后、Store INSERT 前，`execution_store.py:128-129` 与 `:130-135` 之间）与 T2-B（Store INSERT 后、state 写入前，`journal_backed_executor.py:857` 前）；回调执行时 Store INSERT 尚未发生。
 - 预期：**Store 行不存在、state 也不存在**；不得描述成"Store 行仍存在但 state 缺失"，不得执行无身份约束的 Store 补写。
 - 恢复判定：Store 不存在 → 落入 §5.3 **Case D**，受 §6 H1′ 身份 HOLD；无可信恢复责任身份时 fail closed 保留现场、不 INSERT。
 - 与之区分：本次重试若 `local is None` 且 Journal RESULT 存在而进入路径 B，路径 B 的 `restore_completed`（`:777`）在 Store 无行时会 INSERT（`execution_store.py:203-208`），该插入同样受 H1′ 约束，未解除前不得启用。
@@ -404,10 +429,13 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 **R3 故障模型修订说明**：同一 `write_transaction` 整体回滚时 Store INSERT 与 state 一并回滚，**不会**出现"Store 行残留、state 缺失"。因此 T2 定义为 R3 情形 A（同事务整体回滚 → Store 无行 → Case D / H1′）；T2-S 定义为 R3 情形 B（Store 行**此前已提交**、state 后续缺失或落后 → Case A/B/C 四字段核对）。T2-S 不再使用"同一事务 INSERT 后 `put_status` 前回滚"作为前置。
 
+**R4 注入顺序校正说明**：源码实际顺序为 ① `before_store_commit` 回调追加 Journal RESULT（回调执行时 Store INSERT **尚未发生**）→ ② 回调返回后 `execution_store.py:131-135` 执行 Store INSERT → ③ `execute_e1` 返回后 `journal_backed_executor.py:857-862` 写 state 与 cursor → ④ `write_transaction` 统一 commit/rollback。据此 T2 拆为两个可区分注入位置：**T2-A**（RESULT 后、Store INSERT 前）与 **T2-B**（Store INSERT 后、state 写入前）。二者均在当前 SQLite 事务提交前回滚，Store 无新增行、state 无新增状态、cursor 不推进；**都不声称跨存储原子性**。T2-B 的未提交 Store INSERT **不是** T2-S 的"此前已提交 Store 行"。
+
 | # | 场景 | 前置 | 触发入口 | Dispatch | RESULT 写入 | store 行 | state 行 | cursor/checkpoint | 设计状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T1 | 非空游标 P-10 原始 | 游标>0、op 已 dispatch、RESULT 已写、store 未提交 | 同 op 重试→幂等命中(:763) | 0（本次重试） | 0 | 缺失→见 §6 H1′ | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
-| T2 | R3 情形 A：同事务整体回滚，Journal RESULT 已提交但本地 SQLite 无 Store 行、无 state 行（Case D） | `before_store_commit` 追加 RESULT 后、同一 `write_transaction` 提交前注入异常 → Store INSERT 与 state 写入一并回滚 | 重试（local is None→路径 B `:777`） | 0 | 0（复用，不重签） | **回滚后 Store 不存在**（不得断言残留）；重试时新建完成记录 → 须 H1′ 身份前提，未解除前 fail closed 保留现场、无 INSERT | 回滚后 state 不存在；未解除前不补 state | 不推进（fail closed） | **`DESIGN_HOLD`**（H1′）；Store 此前已提交的情形另见 T2-S |
+| T2-A | R3 情形 A：RESULT 后、Store INSERT 前异常；整事务回滚，Store/state 均无新增行（Case D） | `before_store_commit` 回调追加 Journal RESULT 后、回调返回且 `execution_store.py:131-135` 的 Store INSERT 执行前注入异常（`execution_store.py:128-129` 与 `:130-135` 之间）；SQLite 事务回滚 | 重试（local is None→路径 B `:777`） | 0 | 0（RESULT 已追加，复用不重签） | **Store INSERT 尚未执行 → 回滚后无新增行**（不得断言残留）；重试时新建完成记录 → 须 H1′ 身份前提，未解除前 fail closed 保留现场、无 INSERT | state 尚未写入 → 回滚后无新增状态 | 不推进（fail closed） | **`DESIGN_HOLD`**（H1′）；不声称跨存储原子性；Store 此前已提交的情形另见 T2-S |
+| T2-B | R3 情形 A：Store INSERT 后、state 写入前异常；整事务回滚，未提交 Store INSERT 不保留（Case D） | `execute_e1` 返回后、`journal_backed_executor.py:857 put_status` 前注入异常（`execution_store.py:131-135` 的 Store INSERT 已在当前事务执行但 `write_transaction` 尚未 commit）；SQLite 事务整体回滚 | 重试（local is None→路径 B `:777`） | 0 | 0（RESULT 已追加，复用不重签） | Store INSERT **已执行但未提交** → 回滚后不保留、无残留行；重试时新建完成记录 → 须 H1′ 身份前提，未解除前 fail closed 保留现场、无 INSERT | state 尚未写入（`:857-862` 未执行）→ 回滚后无新增状态 | 不推进（fail closed） | **`DESIGN_HOLD`**（H1′）；不声称跨存储原子性；**T2-B 未提交 INSERT 不得当作 T2-S 的已有 Store 行** |
 | T2-S | R3 情形 B：Store 行**此前已提交**，E1CLocalState 后续缺失或落后；恢复入口执行四字段完整核对 | Journal RESULT 存在；Store 行由此前独立事务成功提交（两阶段构造，见下方约束），随后 state 缺失/落后 | 重试（local is None→路径 B）→ **恢复前四字段完整核对（§5.3 Case A/B/C）** | 0 | 0（复用，不重签） | Case A：已有行保留不 INSERT；Case B/C：不覆盖、保留现场 | Case A：四字段核对通过后补 state；Case B/C：不补 state、fail closed | Case A：推进到 head、单调；Case B/C：不推进 | `FROZEN`（**仅冻结判定规则**；当前 `restore_completed` 弱比较不满足四字段要求，不得据此宣称已具备该能力）。断言：不新建 Store 行、不 Dispatch、不产生新 Journal RESULT、不重签 Receipt |
 | T2-S-C | 此前已提交的 Store 行无法完成四字段核对（Case C） | Store 行此前已提交；`receipt_json IS NULL` / `result_json` 缺失或不可解析 / 必需字段 NULL / 规范化失败 / 同事务取不到完整行 | 路径 B 恢复前核对 | 0 | 0 | 不覆盖、不重签（排除 `_execute_once_body:101-111`） | 不补 state、fail closed | 不推进 | `FROZEN`（失败关闭规则）；恢复动作不允许执行 |
 | T3 | Replay 后 store 缺失 | 先 replay 推进游标，再重试本 op | 幂等命中→落点 A | 0 | 0 | 缺失→见 §6 H1′ | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
@@ -428,11 +456,11 @@ P-03（state 有 / store 无 = 双视图不一致）
 | T16-C | Store 归属冲突 | schema 无归属字段 | 未来设计 | 0 | 0 | — | — | — | `FUTURE_DESIGN_TEST`（不可当前执行） |
 | T16-D | INTENT/RESULT 身份关联 | 服务端写入检查已实现 | 服务端 `_append_result` vs 客户端恢复 | 0 | 0 | — | — | — | 服务端既有；客户端 `DESIGN_HOLD` |
 
-**R3 T2-S 测试构造约束（必须遵守）**：T2-S / T2-S-C 测试的是"**此前已提交的 Store 行存在、但 E1CLocalState 缺失或落后时，恢复入口是否执行四字段完整核对**"。前置必须由两个有明确提交边界的阶段构造：① 阶段一在独立 `write_transaction` 中成功提交 Store 行（可复用已成功完成的执行）；② 阶段二构造 E1CLocalState 缺失/落后，且不得改动已提交的 Store 行。**禁止**错误构造：在同一事务中 INSERT Store → 同一事务内触发异常 → 回滚整个事务 → 仍断言 Store 行存在。若需其他故障注入方式，须先经源码确认其合法性（§0.0-R3 复核行号），不得凭报告推断。Store 不存在的场景（T2）单独受 H1′ 身份 HOLD，不得混入 T2-S 的已有行恢复测试。
+**R3 T2-S 测试构造约束（必须遵守）**：T2-S / T2-S-C 测试的是"**此前已提交的 Store 行存在、但 E1CLocalState 缺失或落后时，恢复入口是否执行四字段完整核对**"。前置必须由两个有明确提交边界的阶段构造：① 阶段一在独立 `write_transaction` 中成功提交 Store 行（可复用已成功完成的执行）；② 阶段二构造 E1CLocalState 缺失/落后，且不得改动已提交的 Store 行。**禁止**错误构造：在同一事务中 INSERT Store → 同一事务内触发异常 → 回滚整个事务 → 仍断言 Store 行存在。若需其他故障注入方式，须先经源码确认其合法性（§0.0-R3 复核行号），不得凭报告推断。Store 不存在的场景（T2-A / T2-B）单独受 H1′ 身份 HOLD，不得混入 T2-S 的已有行恢复测试。
 
 **T2-S 结果覆盖（设计断言，未执行）**：① 四字段完整一致 → 仅补 state；② 任一字段冲突 → fail closed；③ 字段缺失/NULL/无法规范化 → fail closed；④ 失败时 cursor/checkpoint 不推进；⑤ 全程不触发新的 Dispatch、签名或 Journal RESULT。
 
-补充断言（贯穿 T1/T2/T3/T2-S）：原始 Receipt 来自 Journal 恢复而非重签（比对签名字节与 envelope digest）；无新 Allocation/预算扣减；`execute_e1` dispatch_count 不变；无重复 RESULT 写入。**均为设计断言，未执行。**其中 T2 主体为 `DESIGN_HOLD`，上述断言在 H1′ 解除前不构成可执行验收项；T2-S 为 `FROZEN` 判定规则，但当前 `restore_completed()` 未实现四字段完整核对，故 T2-S 亦不得作为"当前代码已具备恢复能力"的验收依据。T11/T12 的"冲突 fail closed"现由 §5.1.1 明确：当前实现不比 `result_json`，T11 为待实现的设计断言，不得当作现状。
+补充断言（贯穿 T1/T2-A/T2-B/T3/T2-S）：原始 Receipt 来自 Journal 恢复而非重签（比对签名字节与 envelope digest）；无新 Allocation/预算扣减；`execute_e1` dispatch_count 不变；无重复 RESULT 写入。**均为设计断言，未执行。**其中 T2-A / T2-B 主体为 `DESIGN_HOLD`，上述断言在 H1′ 解除前不构成可执行验收项；T2-S 为 `FROZEN` 判定规则，但当前 `restore_completed()` 未实现四字段完整核对，故 T2-S 亦不得作为"当前代码已具备恢复能力"的验收依据。T11/T12 的"冲突 fail closed"现由 §5.1.1 明确：当前实现不比 `result_json`，T11 为待实现的设计断言，不得当作现状。
 
 ---
 
@@ -461,7 +489,7 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | R3 故障情形 | 本地视图状态 | 适用恢复判定 | 状态 |
 | --- | --- | --- | --- |
-| 情形 A：同事务整体回滚 | Store 无行、state 无行 | Case D（H1′） | `DESIGN_HOLD` |
+| 情形 A：同事务整体回滚（T2-A / T2-B） | Store 无行、state 无行（回调时 Store INSERT 尚未发生；已执行但未提交的 INSERT 随回滚清除） | Case D（H1′） | `DESIGN_HOLD` |
 | 情形 B：Store 此前已提交、state 后续缺失/落后 | Store 有行、state 无/落后 | Case A/B/C（四字段核对） | `FROZEN`（判定规则） |
 | 情形 C：Journal/SQLite 跨存储故障 | 依 ①/②/③ 分别落入上行或 fail closed | Store 是否存在 + H1′ + 四字段核对 + P-06 共同约束 | `FROZEN` / `DESIGN_HOLD`（按落点） |
 
@@ -499,9 +527,9 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 ### 10.2 测试范围
 
-- 只实现 §8 标记 `FROZEN` 的场景；`DESIGN_HOLD`（T16-A/B、T1/T3 补齐部分、**T2 主体**）与 `FUTURE_DESIGN_TEST`（T16-C）不得作为"已通过"验收项；T2 仅 "Store 已有行" 子情形 T2-S 为 `FROZEN`，且 T2-S 的 `FROZEN` 仅表示 Case A/B/C 判定规则已冻结，**不表示当前 `restore_completed()` 已满足四字段完整核对**。
+- 只实现 §8 标记 `FROZEN` 的场景；`DESIGN_HOLD`（T16-A/B、T1/T3 补齐部分、**T2-A / T2-B 主体**）与 `FUTURE_DESIGN_TEST`（T16-C）不得作为"已通过"验收项；T2 拆为 T2-A（RESULT 后、Store INSERT 前）与 T2-B（Store INSERT 后、state 写入前）两个注入位置，均整事务回滚、受 H1′；仅 "Store 此前已提交" 子情形 T2-S 为 `FROZEN`，且 T2-S 的 `FROZEN` 仅表示 Case A/B/C 判定规则已冻结，**不表示当前 `restore_completed()` 已满足四字段完整核对**，也不得把 T2-B 的未提交 INSERT 当作 T2-S 的已有 Store 行。
 - T2-S/T2-S-C 必须覆盖：Case A 四字段一致才补 state；Case B 任一字段冲突 fail closed；Case C（`receipt_json IS NULL` / `result_json` 缺失或不可解析 / 必需字段 NULL / 规范化失败 / 同事务取不到完整行）fail closed；失败时 cursor/checkpoint 不推进；不触发新 Dispatch、签名或 Journal RESULT。
-- **T2-S/T2-S-C 前置必须是"Store 行此前已独立事务提交、state 后续缺失或落后"的两阶段构造**（§8 R3 约束）；禁止"同事务 INSERT → 同事务异常 → 整体回滚 → 仍断言 Store 行存在"的构造。Store 不存在的场景（T2 / R3 情形 A）单独受 H1′，不得混入 T2-S 的已有行恢复测试。
+- **T2-S/T2-S-C 前置必须是"Store 行此前已独立事务提交、state 后续缺失或落后"的两阶段构造**（§8 R3 约束）；禁止"同事务 INSERT → 同事务异常 → 整体回滚 → 仍断言 Store 行存在"的构造。Store 不存在的场景（T2-A / T2-B / R3 情形 A）单独受 H1′，不得混入 T2-S 的已有行恢复测试。
 - 每个场景按 §8 八项断言核对；重复恢复断言不重签/不重派/不重复 RESULT/游标不推进；失败断言不推进 cursor/checkpoint、不新建 Store 行、不产生新 Journal RESULT。
 
 ### 10.3 停止条件
@@ -526,9 +554,10 @@ P-03（state 有 / store 无 = 双视图不一致）
 - R1 勘误（本报告）：修正路径 B 与 §6 身份 HOLD 的不一致；BASE `35b223cf`、唯一修改本报告；未改生产代码/测试/C2-A 报告，未选择或实现 R-A2/R-B/R-C；未把现有路径 B 行为的存在等同于其安全性已获证明。
 - R2 勘误（本报告）：把"Store 已有行"与"四字段完整一致"的条件关系写严谨；BASE `0c4b2b5`、唯一修改本报告；复核确认 `restore_completed` 已有行分支不比 `result_json`、`receipt_json IS NULL` 时跳过 Receipt 比较，**不得**当作四字段核对；冻结 Case A/B/C/D 判定并收紧 T2-S/T2-S-C、§7.2、§9.1、§10；未改生产代码/测试/schema/协议/配置，未运行测试，未进入 C2-C。
 - R3 勘误（本报告）：修正 T2-S 故障前提与事务边界；BASE `5255e13d`、唯一修改本报告；只读复核确认同库同事务（§0.0-R3 行号）——整体回滚不留 Store INSERT，**不得**把"同事务回滚后 Store 行残留、state 缺失"当作有效场景；改为区分"同事务整体回滚（Case D / H1′）"与"Store 行此前已提交、state 后续缺失/落后（Case A/B/C 四字段核对）"，并冻结 Journal/SQLite 跨存储故障的三类分支；同步 §5.3/§5.4/§7.1/§7.2/§8 T2/T2-S/T2-S-C/§9.1-F11/F12/§9.2-H1′/§10；未改生产代码/测试/schema/协议/配置，未运行测试，未进入 C2-C，未重新设计身份机制。
+- R4 勘误（本报告，最终报告级勘误）：只修正 T2 故障注入位置与 SQLite 实际执行顺序的措辞；BASE `6e56741`、唯一修改本报告；只读复核确认顺序为 before_store_commit 回调追加 RESULT（`execution_store.py:125-129`，此时 Store INSERT 尚未发生）→ 回调返回后 Store INSERT（`:130-135`）→ `execute_e1` 返回后写 state/cursor（`journal_backed_executor.py:857-862`）→ `write_transaction:54-76` 统一 commit/rollback；据此把 T2 拆为 T2-A（RESULT 后、Store INSERT 前）与 T2-B（Store INSERT 后、state 写入前），二者均整事务回滚、无 Store 残留、不声称跨存储原子性；同步 §0.0-R4、§7 情形 A、§8 T2/T2-S/T2-S-C 与注入顺序说明、§9.1.1 情形 A、§10.2；R1 H1′、R2 四字段、R3 情形 A 结论、T2-S 两阶段构造、P-10 落点、P-06 游标规则全部保留；未重新审计、未扩测试矩阵、未改生产代码/测试/schema/协议/配置，未运行测试，未进入 C2-C。
 
 ---
 
-**本阶段停止声明：B1-4.6-C2-B-R3 REPORT ERRATUM PUSHED — READY FOR INDEPENDENT REVIEW**
+**本阶段停止声明：B1-4.6-C2-B-R4 FINAL ERRATUM PUSHED — READY FOR INDEPENDENT REVIEW**
 
-（推送并 local/tracking ref/ls-remote 三方 SHA 核验、parent=BASE `5255e13d`、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段到此停止，等待独立核查，不自行进入 C2-C 实现。C2-B 正式关闭与 C2-C 可实施范围由独立复核判定，本报告不自行宣告。）
+（推送并 local/tracking ref/ls-remote 三方 SHA 核验、parent=BASE `6e56741`、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段为 C2-B 最后一次报告级勘误，到此停止，不自行进入 C2-C，不追加 R5 或其他报告修订。C2-B 正式关闭与 C2-C 可实施范围由独立复核判定，本报告不自行宣告。）
