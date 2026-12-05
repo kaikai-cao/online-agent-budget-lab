@@ -1001,7 +1001,7 @@ R1-R1 的 R-A（"客户端声明身份与签名 INTENT 身份比较"）实际混
 | --- | --- | --- | --- | --- | --- |
 | **L1 Journal Entry 完整性** | `entry_json` 整条 entry | Journal 自身 `self._verify_key`（`journal.py:567`）；`_verify_entry`（537-570）+ `verify_integrity`（572-）验字段集、operation_id 绑定、payload_digest/entry_digest 重算、签名、全前缀连续性、checkpoint 绑定 | entry 未被篡改、链式完整、executor_id 字段在 Journal 签名域内 | Receipt 签名者身份；当前恢复进程身份 | **已实现**（`SOURCE_CONFIRMED`） |
 | **L2 服务端写入授权 + per-executor 公钥查表** | 写入请求（claim + RESULT envelope） | `authorize(caller, claim)`（`journal_service.py:183`）、从已验证签名 INTENT 继承 executor_id（`journal.py:401-436`，`journal_service.py:193-197`）、`intent_executor_id == executor_id`（198-199）、`public_key_for(executor_id)`（201）、`validate_result_receipt(... public_key)`（202-212） | 写入时 claim 经 OS 映射授权、Receipt 由对应 executor 私钥签署、Receipt/INTENT 身份一致 | 当前恢复进程身份；读取/恢复路径不复用此授权 | **已实现**（写入路径，`SOURCE_CONFIRMED`） |
-| **L3 客户端恢复时 Execution Receipt 验证** | RESULT entry + 其 envelope 内 receipt | `recover_result_from_entry`（`journal_backed_executor.py:249-302`）：`intent_executor_id=entry.get("executor_id")`（288）、`_pubkey`（290/614）验 Receipt；`validator:199-200` 比较 Receipt.executor_id == intent_executor_id、`:208-221` 验签 | Receipt 由与 entry.executor_id 匹配的私钥签署、Receipt 字段与签名 INTENT 一致 | **无客户端 executor_id→公钥注册表**（`_pubkey` 单一）；**无当前恢复进程身份与 INTENT executor_id 的可信比较** | 部分实现（验签已实现；注册表/身份比较缺失，`DESIGN_REQUIRED`） |
+| **L3 客户端恢复时 Execution Receipt 验证** | RESULT entry + 其 envelope 内 receipt | `recover_result_from_entry`（`journal_backed_executor.py:249-302`）：`intent_executor_id=entry.get("executor_id")`（288）、`_pubkey`（290/614）验 Receipt；`validator:199-200` 比较 Receipt.executor_id == intent_executor_id、`:208-221` 验签 | Receipt 签名可由当前配置的 `_pubkey` 验证，且 Receipt 字段中的 executor_id 与签名 INTENT 的 executor_id 一致；但当前**没有可信的 executor_id→公钥注册表**，不能据此证明该 `_pubkey` 确实属于该 executor | **无客户端 executor_id→公钥注册表**（`_pubkey` 单一）；**无当前恢复进程身份与 INTENT executor_id 的可信比较** | 部分实现（验签已实现；注册表/身份比较缺失，`DESIGN_REQUIRED`） |
 
 **明确边界**：
 - "Receipt.executor_id 与 INTENT executor_id 一致"是**字段一致性检查**（`validator:199-200`），**不是**"已执行客户端公钥注册表查询"——L3 根本没有注册表。
@@ -1045,6 +1045,8 @@ R1-R1 的 R-A（"客户端声明身份与签名 INTENT 身份比较"）实际混
 | T16-B2 场景区分已有检查 vs 未实现拒绝 | **保留**：§15.8 六场景分层继续有效；本轮 §16.4 进一步明确 L1/L2/L3 各自能力 |
 | 不冻结唯一身份锚定方案 | **不变** |
 | `_pubkey` 语义 | **修正**：明确为 Execution Receipt 验签公钥，非 Journal Entry 公钥（§16.3） |
+
+**L3 公钥身份绑定边界（本轮明确）**：L3 当前已实现的是用当前配置的单一 `_pubkey` 验证 Execution Receipt 签名、并比较 Receipt.executor_id 与签名 INTENT executor_id 的字段一致性（`validator:199-200,208-217`）；客户端 `executor_id→公钥` 可信注册表及公钥身份绑定仍未实现，属 `DESIGN_REQUIRED`，不得把字段一致性或配置公钥验签表述为公钥与 executor 身份已可信绑定。
 
 ### 16.7 未改变的 UNKNOWN 与 DESIGN_REQUIRED
 
