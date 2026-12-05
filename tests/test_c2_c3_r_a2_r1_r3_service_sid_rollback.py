@@ -319,8 +319,12 @@ class MidWriteRollbackTests(unittest.TestCase):
                 "last_applied_seq,last_checkpoint_digest FROM e1c_status ORDER BY operation_id"
             ).fetchall()
             meta = con.execute("SELECT k,v FROM e1c_meta ORDER BY k").fetchall()
+            # R3-F1: snapshot every persisted executions column, not just
+            # operation_id/state.  A partial write to binding_digest,
+            # binding_json, result_json, error_text, receipt_json, created_at
+            # or completed_at must also be detected after rollback.
             executions = con.execute(
-                "SELECT operation_id,state FROM executions ORDER BY operation_id"
+                "SELECT * FROM executions ORDER BY operation_id"
             ).fetchall()
             return {"status": statuses, "meta": meta, "store": executions}
         finally:
