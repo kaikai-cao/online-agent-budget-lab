@@ -213,7 +213,7 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
    | `Compromised`/`Revoked` | **禁止** | **见 §4.4 保守策略** | 泄露/撤销属安全事件，不等同于正常轮换；不得静默当作 `Retired` |
    - **正常轮换**：`Active → Retired`（旧 key 停止签发、继续验历史），新 key 置 `Active`。轮换**不得**导致历史 Receipt 失效——这是 C-1 可用性的硬要求。
    - **泄露撤销**：`Active`/`Retired → Compromised|Revoked`，附带生效边界（`revoked_at` 或部署方撤销公告编号），但**不据此自动判定历史 Receipt 可信与否**（见 §4.4）。
-4. **历史 Receipt 保留期与归档责任（R1 新增）**：旧公钥（`Retired`）保留期限由 ADMIN 登记为**明确的归档期**（例如"覆盖最后一条 Receipt 完成归档后 N 天"或"按部署审计保留策略"），不再使用"直到 Receipt 过期"这类未定义表述——当前 Receipt 字段集（`e1_receipts.py:44-58`）**无 trusted timestamp / 签署序号 / 到期字段**，无法据凭证本身判断"过期"。归档期由部署方配置与审计策略冻结（`DEPLOY-UNKNOWN`），到期后旧 key 方可从热注册表移出（移出前需确认无待恢复历史 Receipt，否则 fail closed）。
+4. **历史 Receipt 保留期与归档责任（R1 新增）**：旧公钥（`Retired`）保留期限由 ADMIN 登记为**明确的归档期**（例如"覆盖最后一条 Receipt 完成归档后 N 天"或"按部署审计保留策略"），不再使用"直到 Receipt 过期"这类未定义表述——当前 Executor Execution Receipt 的 V1/V2/V3 精确字段集合（`execution_receipts.py:11-22`）**不含可信签署时间、单调签署序号或有效期字段**；`completed_at` 虽在字段集中，但它是 Executor **自报整数**（`execution_receipts.py:85-86` 仅做整数类型校验；`journal_receipt_validator.py:142-229` 的验证流程在 `:209` 复用该校验），**不是可信签署时间**，不能据此判断 Receipt 是否在密钥撤销之前签署。因此无法据凭证本身判断"过期"或撤销前后。归档期仍由部署方 ADMIN 配置与审计策略冻结（`DEPLOY-UNKNOWN`），到期后旧 key 方可从热注册表移出（移出前需确认无待恢复历史 Receipt，否则 fail closed）。
 5. **异常 fail closed**：未知 key_id（`EXECUTOR_KEY_ID_UNKNOWN`）、`Revoked`/`Compromised` key（按 §4.4）、缺失历史 key 或历史 key 已移出（`EXECUTOR_KEY_MISSING_HISTORY`）、Service/Executor 注册表指纹不一致（`TRUST_CONFIG_MISMATCH`）全部拒绝恢复（`TODO`）。
 6. **配置一致检测**：双方注册表计算内容寻址摘要（可复用 `canonical_digest` 思路），启动时/恢复前比对；不一致 fail closed（`ARCH`）。
 7. **两把密钥不可混淆**：Journal Entry 签名密钥（服务端）与 Executor Receipt 签名密钥在配置、域、验证位置三处分离，R-C 只改 Receipt 侧（`SRC` journal.py:52-54 vs validator.py:208-221）。
