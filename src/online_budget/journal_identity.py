@@ -17,6 +17,7 @@ Security model (E1.9-B2 §5.3 / B2.2):
 from __future__ import annotations
 
 import ctypes
+import re
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -353,6 +354,63 @@ _PRODUCTION_IDENTITY_VIA = "WIN32_PROCESS_TOKEN"
 _SID_PREFIX = "S-1-"
 
 
+# R2.2: complete Windows SID string grammar.  A bare ``startswith("S-1-")``
+# is NOT validation: it accepts ``S-1-evil``, non-numeric/out-of-range fields
+# and extra separator segments.  This validator is pure Python (stdlib only),
+# so the same rule applies on Windows AND in non-Windows unit tests; no Win32
+# dependency is introduced.  It mirrors the S-R-I-S... string form produced by
+# ConvertSidToStringSidW and accepted by ConvertStringSidToSidW:
+#   * revision must be exactly 1 (Windows SID_REVISION);
+#   * identifier authority is decimal in [0, 2^48-1] OR 0x-hex in the same
+#     range (ConvertSidToStringSidW emits 0x... for authorities > 2^32-1);
+#   * 1..15 sub-authorities, each decimal in [0, 2^32-1];
+#   * no empty segments, signs, whitespace, or extra separators.
+# Canonical form is the ORIGINAL string: mapping semantics keep the exact
+# deployment-supplied SID text (no case/leading-zero rewriting).
+_SID_REVISION = "1"
+_SID_MAX_IDENTIFIER_AUTHORITY = (1 << 48) - 1
+_SID_MAX_SUB_AUTHORITY = (1 << 32) - 1
+_SID_MAX_SUB_AUTHORITIES = 15
+_SID_NUMERIC_RE = re.compile(r"^[0-9]+$")
+_SID_HEX_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
+
+
+def is_valid_sid(value: object) -> bool:
+    """R2.2: strict, platform-independent Windows SID string validation.
+
+    Returns True only for ``S-1-<authority>-<sub>...`` with 1..15 numeric
+    sub-authorities in range.  Rejects non-str, empty, whitespace-padded,
+    ``S-1-evil``, missing/extra segments, non-decimal and out-of-range fields.
+    """
+    if not isinstance(value, str) or not value:
+        return False
+    if value != value.strip():
+        return False
+    parts = value.split("-")
+    if len(parts) < 3 or parts[0] != "S":
+        return False
+    if parts[1] != _SID_REVISION:
+        return False
+    authority = parts[2]
+    if _SID_HEX_RE.match(authority):
+        authority_value = int(authority[2:], 16)
+    elif _SID_NUMERIC_RE.match(authority):
+        authority_value = int(authority, 10)
+    else:
+        return False
+    if authority_value > _SID_MAX_IDENTIFIER_AUTHORITY:
+        return False
+    subs = parts[3:]
+    if not (1 <= len(subs) <= _SID_MAX_SUB_AUTHORITIES):
+        return False
+    for sub in subs:
+        if not _SID_NUMERIC_RE.match(sub):
+            return False
+        if int(sub, 10) > _SID_MAX_SUB_AUTHORITY:
+            return False
+    return True
+
+
 class ExecutorIdentityBinding:
     """Bind the local executor process OS SID to exactly one executor_id.
 
@@ -388,7 +446,15 @@ class ExecutorIdentityBinding:
         for sid, executor_id in sid_to_executor_id.items():
             if not isinstance(sid, str) or not sid:
                 raise ExecutorIdentityBindingError("local mapping keys must be non-empty SID strings")
-            if not sid.startswith(_SID_PREFIX):
+            # R2.2: full grammar on the production boundary; the explicit test
+            # seam (for_testing) keeps the historic prefix rule so injected
+            # synthetic SIDs (e.g. S-1-5-99-TEST) remain usable in unit tests.
+            if _production_boundary:
+                if not is_valid_sid(sid):
+                    raise ExecutorIdentityBindingError(
+                        f"local mapping key {sid!r} is not a complete Windows SID"
+                    )
+            elif not sid.startswith(_SID_PREFIX):
                 raise ExecutorIdentityBindingError(
                     f"local mapping key {sid!r} is not an OS SID (must start with {_SID_PREFIX!r})"
                 )
@@ -439,9 +505,21 @@ class ExecutorIdentityBinding:
             _production_boundary=False,
         )
 
-    # R1.2: deployment-supplied local SID->executor_id config file.  The file's
-    # source/ACL truth is a DEPLOYMENT PRECONDITION; ``allowed_sids`` (when
-    # supplied) only checks the DACL *shape*, never who actually wrote the file.
+    # R2.1: deployment-supplied local SID->executor_id config file.
+    #
+    # TRUST BOUNDARY (R1-R2): ``verify_private_file`` checks only the DACL
+    # *shape* (service SID has an allow ACE, no broad principals, forbidden
+    # SIDs have no read/write ACE, DENY ACEs are expected/strong, no unparsed
+    # ACEs).  It does NOT and cannot prove WHO wrote the file or that its bytes
+    # were not altered by a principal with legitimate write access.  File
+    # provenance remains a DEPLOYMENT PRECONDITION (ADMIN-provisioned PROTECTED
+    # DACL + trusted provisioning path); no new trust root is introduced here.
+    #
+    # R2.1 hardening: a PRODUCTION-bound config load MUST present a non-empty
+    # allowed-SID list and MUST pass a real verify_private_file() DACL check.
+    # Missing/empty/malformed/duplicate allow-list or any ACL failure fails
+    # closed -- there is no longer a path that returns a production-bound
+    # binding with ACL verification silently skipped.
     @classmethod
     def from_config_file(
         cls,
@@ -468,28 +546,68 @@ class ExecutorIdentityBinding:
             raise ExecutorIdentityBindingError(
                 "LOCAL_CONFIG_SID_MAP_INVALID: 'sid_to_executor_id' must be a non-empty mapping"
             )
+        # R2.2: config SIDs use the same complete grammar as runtime Token SIDs.
         for sid, executor_id in raw.items():
-            if not isinstance(sid, str) or not sid or not sid.startswith(_SID_PREFIX):
+            if not is_valid_sid(sid):
                 raise ExecutorIdentityBindingError(
-                    f"LOCAL_CONFIG_SID_INVALID: key {sid!r} is not an OS SID"
+                    f"LOCAL_CONFIG_SID_INVALID: key {sid!r} is not a complete Windows SID"
                 )
             if not isinstance(executor_id, str) or not executor_id:
                 raise ExecutorIdentityBindingError(
                     f"LOCAL_CONFIG_EXECUTOR_ID_INVALID for SID {sid!r}"
                 )
-        # Optional DACL shape check.  Absence is reported via a deployment
-        # precondition in docs; it is NOT silently treated as "ACL verified".
-        if allowed_sids is not None:
-            from .journal_fileacl import FileACLError, verify_private_file
 
-            try:
-                verify_private_file(
-                    config_path,
-                    allowed_sids=tuple(allowed_sids),
-                    forbidden_write_sids=tuple(forbidden_write_sids),
+        # (R2.1) Validate the ACL allow-list BEFORE use: non-empty, each a
+        # complete SID, no duplicates.  Absence is not "unverified but okay" --
+        # it is a hard failure for a production-bound load.
+        if not allowed_sids:
+            raise ExecutorIdentityBindingError(
+                "LOCAL_CONFIG_ACL_REQUIRED: production config loading requires a non-empty "
+                "allowed_sids tuple (deployment precondition: configure service SID)"
+            )
+        if not isinstance(allowed_sids, (tuple, list)):
+            raise ExecutorIdentityBindingError("LOCAL_CONFIG_ACL_ALLOWED_SIDS_INVALID")
+        seen: set[str] = set()
+        for sid in allowed_sids:
+            if not is_valid_sid(sid):
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_ACL_SID_INVALID: allowed_sids entry {sid!r} is not a complete Windows SID"
                 )
-            except FileACLError as exc:
-                raise ExecutorIdentityBindingError(f"LOCAL_CONFIG_ACL_UNSAFE: {exc}") from exc
+            if sid in seen:
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_ACL_SID_DUPLICATE: {sid!r}"
+                )
+            seen.add(sid)
+        seen_fw: set[str] = set()
+        for sid in forbidden_write_sids:
+            if not is_valid_sid(sid):
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_ACL_SID_INVALID: forbidden_write_sids entry {sid!r} is not a complete Windows SID"
+                )
+            if sid in seen_fw:
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_ACL_SID_DUPLICATE: {sid!r}"
+                )
+            seen_fw.add(sid)
+
+        # (R2.1) Mandatory DACL shape check on the config file itself.  A
+        # missing/unreadable ACL or any policy violation raises FileACLError
+        # and fails closed; there is no "ACL absent => trusted" branch.
+        try:
+            from .journal_fileacl import FileACLError, verify_private_file
+        except ImportError as exc:  # ACL API unavailable on this platform
+            raise ExecutorIdentityBindingError(
+                f"LOCAL_CONFIG_ACL_UNAVAILABLE: ACL API not available ({exc}); "
+                "production config loading refused (deployment precondition: Win32 ACL)"
+            ) from exc
+        try:
+            verify_private_file(
+                config_path,
+                allowed_sids=tuple(allowed_sids),
+                forbidden_write_sids=tuple(forbidden_write_sids),
+            )
+        except FileACLError as exc:
+            raise ExecutorIdentityBindingError(f"LOCAL_CONFIG_ACL_UNSAFE: {exc}") from exc
         return cls.for_production(dict(raw))
 
     @property
@@ -508,7 +626,12 @@ class ExecutorIdentityBinding:
             raise ExecutorIdentityBindingError("OS_IDENTITY_NOT_OS_BACKED")
         if not isinstance(identity.sid, str) or not identity.sid:
             raise ExecutorIdentityBindingError("OS_IDENTITY_MISSING_SID")
-        if not identity.sid.startswith(_SID_PREFIX):
+        # R2.2: runtime Token SID and config SID share the SAME full grammar.
+        # Production boundary is strict; a test seam may use synthetic SIDs.
+        if self._production_boundary:
+            if not is_valid_sid(identity.sid):
+                raise ExecutorIdentityBindingError("OS_IDENTITY_SID_FORMAT_INVALID")
+        elif not identity.sid.startswith(_SID_PREFIX):
             raise ExecutorIdentityBindingError("OS_IDENTITY_SID_FORMAT_INVALID")
         if self._production_boundary:
             # R1.1: a boolean is not proof.  Require the exact trusted provider
@@ -536,6 +659,7 @@ __all__ = [
     "IdentityAuthorizer",
     "ExecutorIdentityBindingError",
     "ExecutorIdentityBinding",
+    "is_valid_sid",
     "ProcessIdentityProvider",
     "current_process_identity",
     "identity_from_pipe_client_pid",

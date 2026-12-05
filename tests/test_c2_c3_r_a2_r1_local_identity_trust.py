@@ -155,8 +155,17 @@ class LocalIdentityConfigTests(unittest.TestCase):
         return path
 
     def test_B01_single_sid_single_executor_accepted(self) -> None:
+        # R2.1: a production-bound config load now REQUIRES an allow-list and
+        # a real DACL check.  Core R1 assertion (single SID -> single executor,
+        # production boundary) is preserved with the ACL evidence supplied.
         path = self._write({"sid_to_executor_id": {PROD_SID: EXEC_ID}})
-        binding = ExecutorIdentityBinding.from_config_file(path)
+        with mock.patch(
+            "online_budget.journal_fileacl.verify_private_file", return_value=None
+        ) as acl:
+            binding = ExecutorIdentityBinding.from_config_file(
+                path, allowed_sids=(PROD_SID,)
+            )
+        acl.assert_called_once()
         self.assertTrue(binding.is_production_boundary)
         with mock.patch(
             "online_budget.journal_identity.current_process_identity",
