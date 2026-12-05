@@ -56,6 +56,10 @@ from .executor_authorization import (
 )
 from .journal_client import JournalClient, JournalClientError
 from .journal_receipt_validator import ReceiptValidationError, validate_result_receipt
+from .allocation_snapshot import (
+    AllocationSnapshotError,
+    validate_allocation_trust_snapshots,
+)
 from .metering import MeteringAttestation, compute_metering_quote_digest
 
 # Domain tag is the actually frozen one (journal.py DOMAIN_RESULT_ENVELOPE).
@@ -673,6 +677,14 @@ class JournalBackedExecutor:
             )
         self._state = state if state is not None else E1CLocalState(store_path)
         self._pubkey = executor_public_key
+        # B1-4.6-C2-D-R1: verify snapshot_id <-> content binding at the real
+        # Executor config-loading path (parsed form, Ed25519PublicKey values).
+        # No cross-process compare interface; each side independently checks
+        # the same content-addressing rule.  Fail closed on any mismatch.
+        try:
+            validate_allocation_trust_snapshots(allocation_trust_snapshots, form="parsed")
+        except AllocationSnapshotError as exc:
+            raise E1CFailClosed(exc.code, exc.message) from exc
         self._allocation_trust_snapshots = allocation_trust_snapshots
 
     @staticmethod

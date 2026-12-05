@@ -170,9 +170,12 @@ class AllocationV3RecoveryTests(unittest.TestCase):
         self.authorization = sha("2")
         self.metering = sha("3")
         self.d_e = self.compute_d_e(self.binding, self.authorization, self.metering)
-        self.snapshot = sha("4")
         self.coordinator = "coord-v3"
         self.key_id = "coord-v3-key-1"
+        from _e1b_helpers import content_snapshot_id
+        self.snapshot = content_snapshot_id(
+            coordinator_id=self.coordinator, key_id=self.key_id, key=self.ckey,
+        )
         self.budget_digest = sha("5")
         self.result = {"value": 7}
         raw_trust = allocation_trust_raw(

@@ -870,9 +870,12 @@ class AllocationV3IntegrationTests(_Base):
         self.compute_d_e = compute_cross_layer_admission_digest
         self.issuer_key = Ed25519PrivateKey.generate()
         self.coord_key = Ed25519PrivateKey.generate()
-        self.snapshot = "sha256:" + "4" * 64
         self.coordinator = "coord-v3"
         self.key_id = "coord-v3-key-1"
+        from _e1b_helpers import content_snapshot_id
+        self.snapshot = content_snapshot_id(
+            coordinator_id=self.coordinator, key_id=self.key_id, key=self.coord_key,
+        )
         raw_trust = allocation_trust_raw(
             snapshot_id=self.snapshot, coordinator_id=self.coordinator,
             key_id=self.key_id, key=self.coord_key,
@@ -1541,7 +1544,10 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
             self.coord_key,
         )
         self.d11_receipt = self._make_d11_receipt()
-        self.snapshot = digest({"allocation_config": "r1-real"})
+        from _e1b_helpers import content_snapshot_id
+        self.snapshot = content_snapshot_id(
+            coordinator_id=self.COORDINATOR, key_id=self.ALLOC_KEY_ID, key=self.alloc_key,
+        )
         self.allocation = sign_allocation_receipt(
             {
                 "receipt_version": 1, "coordinator_id": self.COORDINATOR,

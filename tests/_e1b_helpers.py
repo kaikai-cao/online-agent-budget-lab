@@ -101,6 +101,21 @@ def allocation_receipt_dict(
     return sign_allocation_receipt(payload, key).as_dict()
 
 
+def content_snapshot_id(
+    *, coordinator_id: str, key_id: str, key: Ed25519PrivateKey,
+) -> str:
+    """B1-4.6-C2-D-R1: compute the content-addressed snapshot id for a one-key
+    raw trust snapshot, so test fixtures satisfy the frozen binding contract.
+    """
+    from online_budget.allocation_snapshot import snapshot_id_from_parts
+
+    return snapshot_id_from_parts(
+        coordinator_id=coordinator_id,
+        key_id=key_id,
+        key_b64=b64encode(public_key_bytes(key.public_key())),
+    )
+
+
 def allocation_trust_raw(
     *, snapshot_id: str, coordinator_id: str, key_id: str,
     key: Ed25519PrivateKey,

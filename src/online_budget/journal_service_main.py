@@ -18,7 +18,6 @@ Diagnostics go to stderr; no credentials are ever accepted over the pipe.
 from __future__ import annotations
 
 import argparse
-import json
 import signal
 import sys
 from pathlib import Path
@@ -28,11 +27,17 @@ from .journal_ipc import NamedPipeServer
 from .journal_fileacl import FileACLError, verify_private_file
 from .journal_service import JournalService, ServiceStartupError
 from .journal_service_config import ServiceConfig, ServiceConfigError
+from .allocation_snapshot import AllocationSnapshotError, strict_json_loads
 
 
 def _load_config(path: str) -> ServiceConfig:
     text = Path(path).read_text(encoding="utf-8")
-    data = json.loads(text)
+    # B1-4.6-C2-D-R1: reject duplicate JSON object keys AT THE PARSE LAYER.
+    # A plain dict cannot recover keys already overwritten by the parser.
+    try:
+        data = strict_json_loads(text)
+    except AllocationSnapshotError as exc:
+        raise ServiceConfigError(f"config JSON: {exc.message}") from exc
     return ServiceConfig.from_dict(data, base_dir=Path(path).resolve().parent)
 
 

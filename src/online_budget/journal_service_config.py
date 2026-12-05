@@ -32,6 +32,10 @@ from typing import Any, Mapping
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .canonical import b64decode, public_key_from_b64, public_key_digest, is_sha256
+from .allocation_snapshot import (
+    AllocationSnapshotError,
+    validate_allocation_trust_snapshots,
+)
 
 
 class ServiceConfigError(ValueError):
@@ -151,6 +155,12 @@ class ServiceConfig:
         raw_trust = data.get("allocation_trust_snapshots", {})
         if not isinstance(raw_trust, Mapping):
             raise ServiceConfigError("allocation_trust_snapshots must be a mapping")
+        # B1-4.6-C2-D-R1: verify the snapshot_id <-> canonical-content binding
+        # at the real Service config-loading path (raw deployment form).
+        try:
+            validate_allocation_trust_snapshots(raw_trust, form="raw")
+        except AllocationSnapshotError as exc:
+            raise ServiceConfigError(f"allocation trust snapshot: {exc.message}") from exc
         trust: dict[str, Mapping[str, Mapping[str, Ed25519PublicKey]]] = {}
         for snapshot_id, snapshot in raw_trust.items():
             if not is_sha256(snapshot_id):

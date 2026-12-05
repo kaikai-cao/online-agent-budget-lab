@@ -225,9 +225,12 @@ class AllocationV3ServiceTests(unittest.TestCase):
         self.authorization = sha("2")
         self.metering = sha("3")
         self.d_e = self.compute_d_e(self.binding, self.authorization, self.metering)
-        self.snapshot = sha("4")
         self.coordinator = "coord-v3"
         self.key_id = "coord-v3-key-1"
+        from _e1b_helpers import content_snapshot_id
+        self.snapshot = content_snapshot_id(
+            coordinator_id=self.coordinator, key_id=self.key_id, key=self.ckey,
+        )
         self.budget_digest = sha("5")
         self.result = {"value": 7}
         self.raw_trust = allocation_trust_raw(
@@ -376,11 +379,20 @@ class AllocationV3ServiceTests(unittest.TestCase):
         self._expect_rejected(self.envelope, "ALLOCATION_SNAPSHOT_UNKNOWN")
 
     def test_SV3_10_historical_snapshot_retention(self):
+        from _e1b_helpers import content_snapshot_id
         old_snapshot = self.snapshot
-        new_snapshot = sha("b")
+        # A genuinely distinct S2: a second enrolled key id yields different
+        # canonical content, hence a different content-addressed id.  Reusing
+        # S1's content under a fake label would now fail the binding check.
+        from online_budget.canonical import b64encode, public_key_bytes
+        new_coord = {self.coordinator: {"trusted_keys": {
+            "coord-v3-key-2": b64encode(public_key_bytes(self.other_ckey.public_key())),
+        }}}
+        new_snapshot = content_snapshot_id(
+            coordinator_id=self.coordinator, key_id="coord-v3-key-2", key=self.other_ckey,
+        )
         retained = self.deepcopy(self.raw_trust)
-        old_coord = retained[old_snapshot]["allowed_coordinators"][self.coordinator]
-        retained[new_snapshot] = {"allowed_coordinators": {self.coordinator: old_coord}}
+        retained[new_snapshot] = {"allowed_coordinators": new_coord}
         self.svc.stop()
         config, _ = make_config(
             base_dir=self.dir, journal_key=self.jkey, executor_key=self.ekey,
@@ -390,7 +402,12 @@ class AllocationV3ServiceTests(unittest.TestCase):
         _old_alloc, _old_receipt, old_env = self._valid_evidence(op="op-old-snapshot")
         self._append_pair("op-old-snapshot", old_env)
         _alloc, _receipt, new_env = self._valid_evidence(
-            op="op-new-snapshot", alloc_overrides={"config_snapshot_id": new_snapshot},
+            op="op-new-snapshot",
+            alloc_overrides={
+                "config_snapshot_id": new_snapshot,
+                "coordinator_key_id": "coord-v3-key-2",
+            },
+            key=self.other_ckey,
         )
         self._append_pair("op-new-snapshot", new_env)
         del retained[old_snapshot]
