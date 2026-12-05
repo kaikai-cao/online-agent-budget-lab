@@ -2034,12 +2034,21 @@ class C2C1R1CheckpointDigestBoundaryTests(_Base):
         self.assertEqual(self._sync(), {"last_applied_seq": 1, "last_checkpoint_digest": self.DIG_A})
 
     def test_R1_A2_virgin_seq0_first_binding_is_limited_initialization(self):
-        # seq==0 + empty digest is the ONLY state where a same-seq binding is
-        # permitted (a constrained initialization migration, never a general
-        # overwrite -- proven by the state-B tests below that it does not
-        # extend to seq>0).
-        self._call(0, self.DIG_A)
-        self.assertEqual(self._sync(), {"last_applied_seq": 0, "last_checkpoint_digest": self.DIG_A})
+        # R1-R2: the virgin same-seq binding exception is REMOVED.  seq==0 +
+        # empty digest may only stay empty at the same seq; binding a non-empty
+        # digest here must fail closed.  The method name is kept for R1 history;
+        # its expectation is now rejection, not a permitted first binding.
+        before = self._raw_meta()
+        self.assertEqual(
+            self._sync(), {"last_applied_seq": 0, "last_checkpoint_digest": ""}
+        )
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(0, self.DIG_A)
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._raw_meta(), before)
+        self.assertEqual(
+            self._sync(), {"last_applied_seq": 0, "last_checkpoint_digest": ""}
+        )
 
     # ---- State B: applied seq>0 with missing digest ----------------------
     def test_R1_B1_applied_seq_empty_digest_rebind_rejected(self):
@@ -2062,10 +2071,15 @@ class C2C1R1CheckpointDigestBoundaryTests(_Base):
         self.assertEqual(self._raw_meta(), before)
 
     def test_R1_B3_seq0_binding_does_not_extend_to_positive_seq(self):
-        # The seq==0 first binding must not authorize any binding at seq>0.
-        self._call(0, self.DIG_A)
-        self.assertEqual(self._sync()["last_checkpoint_digest"], self.DIG_A)
-        self._call(3, self.DIG_A)            # normal forward advance still works
+        # R1-R2: the virgin seq==0 same-seq binding is no longer permitted, so
+        # the applied state is established via the real seq-forward path
+        # (0 -> 3) instead.  The core assertion is unchanged and not weakened:
+        # an applied seq with a missing digest must not authorize a same-seq
+        # (re)binding.  Method name kept for R1 history tracking.
+        self._call(3, self.DIG_A)            # normal forward advance 0 -> 3
+        self.assertEqual(
+            self._sync(), {"last_applied_seq": 3, "last_checkpoint_digest": self.DIG_A}
+        )
         self._erase_digest_row()             # now an applied seq with missing digest
         before = self._raw_meta()
         with self.assertRaises(E1CFailClosed) as ctx:

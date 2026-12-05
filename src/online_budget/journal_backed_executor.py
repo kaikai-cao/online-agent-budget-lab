@@ -210,12 +210,13 @@ class E1CLocalState:
         #
         # C2-C1-R1: distinguish the TRUE initial state from an already-applied
         # state whose checkpoint digest is missing.  Only seq==0 with an empty
-        # digest is a virgin state; binding the first digest there is a strictly
-        # limited initialization migration (never a general same-seq overwrite).
-        # For an already-applied seq>0, an empty digest is NOT evidence that no
-        # digest was ever bound, so it cannot authorize a same-seq (re)binding:
-        # that fails closed and preserves the scene.  The seq-forward path is
-        # unchanged and remains the real initialization route (0 -> >=1).
+        # digest is a virgin state.  C2-C1-R1-R2: the virgin same-seq binding
+        # exception is REMOVED -- no production path binds a digest at seq==0;
+        # the real first binding is always via seq-forward (0 -> >=1).  A virgin
+        # seq==0 may only stay empty at the same seq; a non-empty same-seq digest
+        # fails closed.  For an already-applied seq>0, an empty digest is NOT
+        # evidence that no digest was ever bound, so it cannot authorize a
+        # same-seq (re)binding: that fails closed and preserves the scene.
         current = self.get_sync(con)
         if last_applied_seq < current["last_applied_seq"]:
             raise E1CFailClosed(
@@ -241,7 +242,15 @@ class E1CLocalState:
                     "checkpoint digest is missing for an already applied seq; "
                     "same-seq binding is not permitted",
                 )
-            # State A (seq==0, empty digest): the only permitted first binding.
+            elif last_checkpoint_digest:
+                # State A (R1-R2): a virgin seq==0 with an empty digest may only
+                # stay empty at the same seq.  Binding a non-empty digest here
+                # fails closed; first binding happens via seq-forward instead.
+                raise E1CFailClosed(
+                    "CHECKPOINT_DIGEST_CONFLICT",
+                    "virgin seq==0 digest cannot be bound at the same seq",
+                )
+            # seq==0, empty current digest, empty incoming digest: idempotent.
         con.execute(
             "INSERT INTO e1c_meta(k,v) VALUES('last_applied_seq',?) "
             "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
