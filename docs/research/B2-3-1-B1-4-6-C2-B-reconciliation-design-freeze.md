@@ -16,6 +16,21 @@
 | 只读门禁 | HEAD=BASE、分支正确、worktree/index clean、远端 BASE SHA 一致、新分支本地远端均不存在——五项全过 |
 | `AUTO_MERGE.lock` | 切换分支时出现告警，按约束仅记录、未触碰 |
 
+### 0.0 R1 勘误元信息（本次修订）
+
+| 项 | 值 |
+| --- | --- |
+| 勘误编号 | `B1-4.6-C2-B-R1 — Path-B Recovery Identity Boundary Erratum` |
+| 勘误 BASE SHA | `35b223cf618d03c1637f915c27983b42f399dfa7` |
+| 勘误 HEAD SHA（提交前） | `35b223cf618d03c1637f915c27983b42f399dfa7`（提交后由交付答复确认） |
+| 勘误父提交 | 精确等于勘误 BASE SHA |
+| 勘误分支 | `p2-5-1-c-2-b2-3-1-b1-4-6-c2-b-r1-path-b-identity-errata` |
+| 唯一修改文件 | `docs/research/B2-3-1-B1-4-6-C2-B-reconciliation-design-freeze.md` |
+| 勘误性质 | 报告级一致性修订；不修改生产代码、测试、schema、协议、配置；不运行测试 |
+| 上表原始元信息 | 保留为 C2-B 首次冻结时的历史记录，不作删除 |
+
+R1 勘误范围：修正路径 B（local is None、Journal RESULT 存在）在 Store 行缺失时同样会把 Journal RESULT 写成本地完成记录，却未纳入 §6 恢复责任身份 HOLD 的设计不一致；不推翻 C2-B 其余冻结结论。
+
 ### 0.1 证据等级标记
 
 | 标记 | 含义 |
@@ -72,10 +87,10 @@
   │    ├─ 命中且 binding 一致 → 【763 return dict(local["receipt"])】 ★P-10 短路点
   │    └─ 未命中（local is None）↓
   │
-  ├─ (3) RESULT-already-in-Journal (765-792)
+  ├─ (3) RESULT-already-in-Journal（路径 B，765-792）
   │    get_entry(RESULT) (768) → recover_result_from_entry (770-774, _pubkey)
-  │      → store.restore_completed (777-781) → state.put_status (782-787)
-  │      → state.set_sync (788-791) → return (792)
+  │      → store.restore_completed (777-781)  ★store 无行时 INSERT 新完成记录
+  │      → state.put_status (782-787) → state.set_sync (788-791) → return (792)
   │
   └─ (4-6) 正常 dispatch 路径 (794-863)
        INTENT append (813-820) → execute_e1 + before_store_commit(RESULT) (835-845)
@@ -84,9 +99,9 @@
 
 **两条恢复路径必须分开（承接 §16.5）：**
 - **路径 A（P-10 所在）**：replay 写 `E1CLocalState` → 幂等命中 → `:763` 直接 return，跳过 `:768` RESULT 查询与 `:777 restore_completed` → `ExecutionStore` 缺行。
-- **路径 B（local is None）**：`:768-792` 从 Journal RESULT 恢复到两个视图，用 `_pubkey` 验签但不比较当前客户端身份。
+- **路径 B（local is None）**：`:768-792` 从 Journal RESULT 恢复到两个视图，用 `_pubkey` 验签但不比较当前客户端身份；`restore_completed`（`execution_store.py:178-208`）在 Store 行不存在时于 `:203-208` 执行 `INSERT INTO executions`，即**把 Journal RESULT 写成本地完成记录**（`CONTROL_FLOW_INFERRED` + `SOURCE_CONFIRMED`，未动态复现）。
 
-P-10 **不是**路径 B 的问题；它是路径 A 的幂等短路 + replay 不写 store 的组合。证据等级 `CONTROL_FLOW_INFERRED`，本阶段未动态复现、未修复。
+P-10 **不是**路径 B 的问题；它是路径 A 的幂等短路 + replay 不写 store 的组合。但路径 B 的 Store 插入与 P-10 补齐属于**同一类补齐型写入**（均为新建本地完成记录），同样受 §6 恢复责任身份 HOLD 约束（R1 勘误）。证据等级 `CONTROL_FLOW_INFERRED`，本阶段未动态复现、未修复。
 
 ---
 
@@ -183,15 +198,18 @@ P-03（state 有 / store 无 = 双视图不一致）
 - **应**在 `write_transaction` 的同一 `con` 上读取完整记录：`SELECT * FROM executions WHERE operation_id=?`（同 `restore_completed:191` 与 `_execute_once_body:93` 的现成模式），与 `self._state.get_status(con, operation_id)`（151-162）结果逐字段比对。
 - 该最小内部读取（可封装为 `ExecutionStore` 的私有 helper，如 `load_full_record(con, operation_id)`）只新增读方法、**不改 schema**、不改现有 API。
 
-### 5.3 五种视图状态的处理（`FROZEN` 部分 + `DESIGN_HOLD` 标注）
+### 5.3 视图状态与恢复写入边界（`FROZEN` 核对 / `DESIGN_HOLD` 补齐）
 
-| # | 视图状态 | 处理 | 状态 |
-| --- | --- | --- | --- |
-| 1 | 两视图都不存在 | 不走幂等短路；进入路径 B（local is None）或正常 dispatch。reconciliation 不适用 | `FROZEN`（沿用现有控制流） |
-| 2 | state 存在、store 存在、四字段一致 | reconciliation 通过，`:763` return 原 receipt | `FROZEN` |
-| 3 | state 存在、store 存在、任意字段冲突 | fail closed（`LOCAL_STATE_CONFLICT` / `OperationBindingConflict` 语义），不覆盖、不 return | `FROZEN` |
-| 4 | store 存在、state 不存在 | 幂等未命中（local is None）→ 路径 B；`restore_completed` 对已有 store 行做 binding/receipt 比对，一致则补 state。该路径既有行为保留 | `FROZEN`（沿用路径 B，补齐 state 不新建 store 行） |
-| 5 | state 存在、store 不存在（P-10 固化态） | 需新建 `ExecutionStore` 完成记录 = 把 Journal RESULT 写成本地完成记录 → **需要恢复责任证明** | **`DESIGN_HOLD`**（§6） |
+**总原则（R1 勘误）**：按"是否新建本地 `ExecutionStore` 完成记录"分类。**只读核对、不新建 store 行** → `FROZEN`；**新建 store 行（把 Journal RESULT 写成本地完成记录）** → 必须具备可信恢复责任身份，否则 `DESIGN_HOLD` + fail closed。当前请求的 `operation_id`/`binding_digest` 只证明请求绑定一致性，**不是 executor 身份证明**。
+
+| # | 视图状态 | Journal RESULT | 涉及新建 store 行？ | 处理 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| 1a | 两视图都不存在 | 不存在 | 否 | 幂等未命中 → 正常 dispatch（794-863），既有四门与 INTENT/RESULT 授权链不变 | `FROZEN`（沿用现有控制流） |
+| 1b | 两视图都不存在 | 存在 | **是**（路径 B `:777` → `restore_completed:203-208` INSERT） | 把 Journal RESULT 写成本地完成记录，须可信恢复责任身份；无身份依据则 fail closed | **`DESIGN_HOLD`**（§6 H1′） |
+| 2 | state 存在、store 存在、四字段一致 | 任意 | 否 | reconciliation 通过，`:763` return 原 receipt | `FROZEN` |
+| 3 | state 存在、store 存在、任意字段冲突 | 任意 | 否 | fail closed（`LOCAL_STATE_CONFLICT` / `OperationBindingConflict` 语义），不覆盖、不 return | `FROZEN` |
+| 4 | store 存在、state 不存在 | 存在 | 否（`restore_completed:192-200` 只比对不 INSERT） | 幂等未命中（local is None）→ 路径 B；对已有 store 行做 binding/receipt 比对，一致则补 state；冲突 fail closed | `FROZEN`（沿用路径 B 既有行为，补齐 state 不新建 store 行） |
+| 5 | state 存在、store 不存在（P-10 固化态） | 存在 | **是**（落点 A 补齐） | 需新建 `ExecutionStore` 完成记录 = 把 Journal RESULT 写成本地完成记录 → 需要恢复责任证明 | **`DESIGN_HOLD`**（§6 H1′） |
 
 **冲突 fail closed 的硬约束**：binding、result、receipt 任一冲突均不得覆盖已有有效记录；`receipt_json IS NULL` 的历史行（101-111 注释提及 D10.1 遗留）不得被静默重签覆盖——恢复路径须排除 `_execute_once_body:101-111` 的重签补齐路径（承接 C2-A INV-7）。
 
@@ -211,7 +229,9 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 ### 6.2 为什么补齐型 reconciliation 需要身份锚定
 
-状态 #5（state 有、store 无）的"补齐"动作，本质是：**把一条 Journal RESULT 及其 Receipt 写成当前本地 `ExecutionStore` 的完成记录**。这与 P-10 最小修复直接重合（落点 A 在幂等命中处补 store）。
+状态 #5（state 有、store 无，落点 A）与状态 #1b（两视图都无、Journal RESULT 存在，路径 B）的"补齐"动作，本质相同：**把一条 Journal RESULT 及其 Receipt 写成当前本地 `ExecutionStore` 的完成记录**。二者都属于补齐型写入，必须满足同一可信恢复责任前提；不能只对 P-10 落点 A 设置身份 HOLD 而放过路径 B。
+
+路径 B 的身份锚定现状（`SOURCE_CONFIRMED`，R1 核对）：`recover_result_from_entry` 以 `self._pubkey`（单一公钥，`:772`）验 Receipt，`intent_executor_id` 取自 entry 自身 `entry.get("executor_id")`（`:288`），validator 只做字段一致性比对（validator:199-206）；路径 B 未调用 `authorize`/`authorize_read`，未比较当前恢复进程身份，`executions`/`e1c_status` schema 亦无 executor_id 归属列。因此**不能从当前 BASE 源码证明路径 B 具备可信恢复责任身份锚定**。
 
 禁止把以下任一项当作"可信恢复责任"：
 - 字段一致性（L3 的 `validator:199-206`）——只是 Receipt/INTENT 字段比对；
@@ -219,7 +239,7 @@ P-03（state 有 / store 无 = 双视图不一致）
 - `client.executor_id` 字符串相等（L4）——是调用方 claim，多值 OS 映射下不唯一；
 - 本地状态存在——不等于当前 Executor 拥有该操作（W05 语义）。
 
-若按上述任一项无条件补齐，则 Replay 窗口中其他 Executor 的历史 RESULT 可能被写成当前 Executor 的完成记录——这正是任务包与 W05 明确禁止的。
+若按上述任一项无条件补齐，则 Replay 窗口中其他 Executor 的历史 RESULT 可能被写成当前 Executor 的完成记录——这正是任务包与 W05 明确禁止的。该禁令同时适用于路径 B 的 `restore_completed` 插入与落点 A 的补齐。
 
 ### 6.3 最小恢复责任锚定方案候选（提出，不选定）
 
@@ -227,17 +247,20 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | 候选 | 可信来源 | 验证位置 | 失败行为 | 部署前提 |
 | --- | --- | --- | --- | --- |
-| **R-A2** 可信恢复进程身份 | OS 身份（Win32 Named Pipe token，identity 头部 5-7/40-50）经可信映射到**唯一** executor_id | 落点 A 补齐前，比较恢复进程身份与 RESULT entry 的 executor_id | 不一致 → fail closed，不补齐 | 需 OS 映射单值化或额外可信绑定（当前 `frozenset[str]` 多值） |
-| **R-B** 本地 Store 归属绑定 | 新增可信部署配置或 schema 字段绑定 Store→executor_id | 落点 A 补齐前，比较 Store 归属与 RESULT executor_id | 不一致/缺失 → fail closed | 需新增持久化字段或可信部署绑定（当前 schema 无） |
+| **R-A2** 可信恢复进程身份 | OS 身份（Win32 Named Pipe token，identity 头部 5-7/40-50）经可信映射到**唯一** executor_id | 落点 A 补齐前 / 路径 B `:777` 前，比较恢复进程身份与 RESULT entry 的 executor_id | 不一致 → fail closed，不补齐 | 需 OS 映射单值化或额外可信绑定（当前 `frozenset[str]` 多值） |
+| **R-B** 本地 Store 归属绑定 | 新增可信部署配置或 schema 字段绑定 Store→executor_id | 落点 A 补齐前 / 路径 B `:777` 前，比较 Store 归属与 RESULT executor_id | 不一致/缺失 → fail closed | 需新增持久化字段或可信部署绑定（当前 schema 无） |
 | **R-C 客户端化** executor_id→公钥注册表 | 复用服务端 `executor_public_keys`（service_config:52,224-229）或独立部署配置 | 按 RESULT executor_id 选公钥验 Receipt | 未知 executor_id → fail closed | 需客户端可信注册表（当前单一 `_pubkey`） |
 
 **最低组合倾向 R-A2 + R-B 同时具备**：R-A2 证明"当前 op 是我的"，R-B 证明"这个 Store 是我的"；R-C 客户端化解决验签公钥选取，但不替代 R-A2/R-B。此判断承接 C2-A §14.6，仍为 `DESIGN_REQUIRED`——是否强制取决于部署形态（B5 `UNKNOWN`）。
 
 ### 6.4 本阶段判定：`DESIGN_HOLD`
 
-- **H1**：状态 #5 的补齐型 reconciliation（新建 `ExecutionStore` 完成记录）——`DESIGN_HOLD`。缺少可信恢复责任身份来源；在 H1 解除前，落点 A 发现 store 缺失时**不得无条件补齐**，应 fail closed 并保留现场。
+- **H1′（R1 修订，覆盖原 H1）**：**所有新建本地 `ExecutionStore` 完成记录的恢复写入**——`DESIGN_HOLD`。包括：
+  - 落点 A：状态 #5（state 有、store 无）在幂等命中处补齐（P-10）；
+  - 路径 B：状态 #1b（local is None、Journal RESULT 存在、store 行缺失）在 `:777` 调用 `restore_completed` 时 INSERT 新行。
+  缺少可信恢复责任身份来源；在 H1′ 解除前，两处发现 store 缺失时**不得无条件补齐**，应 fail closed 并保留现场。
 - **H2**：恢复责任的最低身份组合（R-A2 + R-B？R-C 客户端化？）——`DESIGN_HOLD`，不提前冻结唯一方案。
-- **H3**：直到 H1/H2 解除，P-10 的"完整修复"（幂等命中后安全补齐 store）**不成立**；不得声称 P-10 已修复。
+- **H3**：直到 H1′/H2 解除，P-10 的"完整修复"（幂等命中后安全补齐 store）**不成立**；不得声称 P-10 已修复，也不得声称路径 B 的 Store 插入已被证明安全。
 - 这不扩大实现范围：R-A/R-C 完整身份机制属 C3/C4 设计，本阶段只界定缺口与 HOLD，不实现。
 
 ---
@@ -247,12 +270,12 @@ P-03（state 有 / store 无 = 双视图不一致）
 ### 7.1 原子更新边界（`FROZEN`）
 
 - `E1CLocalState` 与 `ExecutionStore` 同库；`e1c_status` 与 `executions` 的写入必须在**同一个** `write_transaction` 连接（735）内完成。
-- 落点 A 的 reconciliation（读完整 store 记录 + 比对 + 必要时补齐）+ `put_status` + `set_sync` 复用同一 con，保持同库原子。
+- 落点 A 的 reconciliation（读完整 store 记录 + 比对）+ `put_status` + `set_sync` 复用同一 con，保持同库原子；"必要时补齐"属 H1′ 范围，解除前不得实现，本条原子性仅适用于只读核对与已有记录的原子写入。
 - **Journal 与本地 SQLite 之间不存在跨存储原子事务**（54-64 明确）：RESULT 已写入 Journal 但本地事务回滚的 Saga 窗口客观存在，不得描述为已获原子性保证。
 
 ### 7.2 RESULT 已持久化、本地事务回滚（`FROZEN` 处理原则）
 
-- 下次重试：`local is None` → 路径 B，从 Journal RESULT 恢复到两个视图（复用原始 receipt，不重签）；或 replay 后幂等命中 → 落点 A 核对。
+- 下次重试：`local is None` → 路径 B，从 Journal RESULT 恢复（复用原始 receipt，不重签）：**Store 已有行**时仅比对并补 state（`FROZEN`，§5.3 #4）；**Store 无行**时 `restore_completed` 会 INSERT 新完成记录（§5.3 #1b），受 §6 H1′ 身份 HOLD 约束，未解除前 fail closed 保留现场、不得无条件补写；或 replay 后幂等命中 → 落点 A 核对（同样受 H1′ 约束）。
 - `RESULT_*` 客户端异常只表示客户端未确认，不断言服务端未持久化（承接 C1-R1-R1-R1）；处理为"不伪造完成、保留现场、UNKNOWN"，不得自动重派。
 
 ### 7.3 游标单调（`FROZEN`，落点 B）
@@ -281,13 +304,14 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | # | 场景 | 前置 | 触发入口 | Dispatch | RESULT 写入 | store 行 | state 行 | cursor/checkpoint | 设计状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T1 | 非空游标 P-10 原始 | 游标>0、op 已 dispatch、RESULT 已写、store 未提交 | 同 op 重试→幂等命中(:763) | 0（本次重试） | 0 | 缺失→见 §6 H1 | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
-| T2 | RESULT 已持久化、本地回滚 | hook 后 INSERT 前异常 | 重试（local is None→路径 B） | 0 | 0（复用） | 恢复后存在且四字段一致 | 恢复后存在 | 推进到 head、单调 | `FROZEN` |
-| T3 | Replay 后 store 缺失 | 先 replay 推进游标，再重试本 op | 幂等命中→落点 A | 0 | 0 | 缺失→见 §6 H1 | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
+| T1 | 非空游标 P-10 原始 | 游标>0、op 已 dispatch、RESULT 已写、store 未提交 | 同 op 重试→幂等命中(:763) | 0（本次重试） | 0 | 缺失→见 §6 H1′ | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
+| T2 | RESULT 已持久化、本地回滚（Store 无行） | hook 后 INSERT 前异常 | 重试（local is None→路径 B `:777`） | 0 | 0（复用，不重签） | **新建完成记录 → 须 H1′ 身份前提；未解除前 fail closed 保留现场、无 INSERT** | 未解除前不补 state | 不推进（fail closed） | **`DESIGN_HOLD`**（H1′）；仅"Store 已有行"子情形 `FROZEN`（见 T2-S） |
+| T2-S | RESULT 已持久化、Store 已有行、仅 state 缺失 | 本地事务在 store INSERT 后、put_status 前回滚 | 重试（local is None→路径 B） | 0 | 0（复用） | 已有行只比对不 INSERT | 补 state 后存在 | 推进到 head、单调 | `FROZEN`（沿用路径 B，不新建 store 行） |
+| T3 | Replay 后 store 缺失 | 先 replay 推进游标，再重试本 op | 幂等命中→落点 A | 0 | 0 | 缺失→见 §6 H1′ | 已有 | 不回退 | 核对 `FROZEN`；补齐 `DESIGN_HOLD` |
 | T4 | 恢复后再次重试 | T1/T3 完成 | 重复调用 | 0 | 0 | 幂等保持 | 幂等保持 | 不推进 | `FROZEN` |
 | T5 | 多次重复恢复 | 连续 N 次恢复同 op | 循环调用 | 0 | 0 | 幂等保持 | 幂等保持 | 不推进 | `FROZEN` |
 | T6 | 游标/checkpoint 不一致 | 篡改 e1c_meta digest / 写更小 seq | G2 / set_sync | 0 | 0 | 不变 | fail closed | 单调断言拒绝回退 | `FROZEN`（落点 B） |
-| T7 | Journal RESULT 不存在 | RESULT 查询 None | 路径 B 未命中 | 由 C3 S2 规则定（本阶段不新增断言） | 0 | 无 | 无变更 | 不推进 | `FROZEN`（沿用 C2-A） |
+| T7 | Journal RESULT 不存在 | RESULT 查询 None、两视图无记录 | 路径 B 未命中 → 正常 dispatch | 由 C3 S2 规则定（本阶段不新增断言） | 0（本次恢复） | 无 | 无变更 | 不推进 | `FROZEN`（沿用 C2-A）；补充断言：不因请求携带 operation_id/binding_digest 而推定 executor 身份；若后续出现 RESULT 则回到 §5.3 #1b / H1′ 审查 |
 | T8 | RESULT 存在但 Receipt 无效 | 篡改 receipt/信封 digest | 路径 B recover | 0 | 0 | 无 | `E1CReceiptInvalid` | 不推进 | `FROZEN` |
 | T9 | binding 不匹配 | 同 op 不同 binding_digest | 入口校验 / 幂等 / store | 0 | 0 | 冲突 fail closed | `BINDING_CONFLICT` | 不推进 | `FROZEN` |
 | T10 | 恢复过程中异常 | 注入读取/restore 异常 | 落点 A / 路径 B | 0 | 0 | 事务回滚无半行 | 回滚到恢复前 | 不推进（回滚） | `FROZEN` |
@@ -296,12 +320,12 @@ P-03（state 有 / store 无 = 双视图不一致）
 | T13 | state.result/receipt 不一致 | state 有行、字段冲突 | `put_status` 已有记录比较 | 0 | 0 | 不变 | fail closed | 不推进 | 部分 `FROZEN`（result 比较当前缺失，需落点 B 同批补 §3.1） |
 | T14 | 同 op binding 不一致 | op 相同、binding 不同 | 入口(730)/幂等(759)/store(193) | 0 | 0 | 冲突 fail closed | `BINDING_CONFLICT` | 不推进 | `FROZEN` |
 | T15 | 同 seq 不同 checkpoint digest | 篡改 checkpoint | `set_sync` 单调断言 / G2 | 0 | 0 | 不变 | fail closed | 拒绝 | `FROZEN`（落点 B） |
-| T16-A | 当前客户端身份与 op 身份不一致 | 需先定义可信身份来源 | 落点 A 补齐前 | 0 | 0 | 不补齐 | fail closed | 不推进 | `DESIGN_HOLD`（H1/H2） |
-| T16-B | 身份未配置/未知 | claim 空（构造拒绝）/ entry 身份未知 / 注册表缺失 | 构造期或落点 A | 0 | 0 | 不补齐 | fail closed | 不推进 | `DESIGN_HOLD` |
+| T16-A | 当前客户端身份与 op 身份不一致 | 需先定义可信身份来源 | 落点 A 补齐前 / 路径 B `:777` 前 | 0 | 0 | 不补齐 | fail closed | 不推进 | `DESIGN_HOLD`（H1′/H2） |
+| T16-B | 身份未配置/未知 | claim 空（构造拒绝）/ entry 身份未知 / 注册表缺失 | 构造期 / 落点 A / 路径 B | 0 | 0 | 不补齐 | fail closed | 不推进 | `DESIGN_HOLD`（H1′/H2） |
 | T16-C | Store 归属冲突 | schema 无归属字段 | 未来设计 | 0 | 0 | — | — | — | `FUTURE_DESIGN_TEST`（不可当前执行） |
 | T16-D | INTENT/RESULT 身份关联 | 服务端写入检查已实现 | 服务端 `_append_result` vs 客户端恢复 | 0 | 0 | — | — | — | 服务端既有；客户端 `DESIGN_HOLD` |
 
-补充断言（贯穿 T1/T2/T3）：原始 Receipt 来自 Journal 恢复而非重签（比对签名字节与 envelope digest）；无新 Allocation/预算扣减；`execute_e1` dispatch_count 不变；无重复 RESULT 写入。**均为设计断言，未执行。**
+补充断言（贯穿 T1/T2/T3）：原始 Receipt 来自 Journal 恢复而非重签（比对签名字节与 envelope digest）；无新 Allocation/预算扣减；`execute_e1` dispatch_count 不变；无重复 RESULT 写入。**均为设计断言，未执行。**其中 T2 主体为 `DESIGN_HOLD`，上述断言在 H1′ 解除前不构成可执行验收项。
 
 ---
 
@@ -311,7 +335,7 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | # | 决策 | 依据 |
 | --- | --- | --- |
-| F1 | reconciliation 落点=幂等命中边界，不进 replay、不批量补齐 | W05(580-592)、envelope 无 binding payload |
+| F1 | 核对型 reconciliation 落点=幂等命中边界，不进 replay、不批量补齐；补齐型写入一律 DESIGN_HOLD（含路径 B） | W05(580-592)、envelope 无 binding payload、§6 H1′ |
 | F2 | binding 来自 `derive_request_identity`(725)，不虚构 | 725-731、779 同源 |
 | F3 | 四字段=operation_id/binding_digest/result/receipt，canonical 比对 | §5.1、`canonical_json_bytes` |
 | F4 | 完整记录用同 con `SELECT *`，不用 `get_receipt` | 191/93 现成模式、173-176 缺陷 |
@@ -326,9 +350,9 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | # | 决策 | 缺口 |
 | --- | --- | --- |
-| H1 | 状态 #5 补齐型 reconciliation（新建 store 完成记录） | 无可信恢复责任身份；不得无条件补齐 |
+| H1′ | 所有新建 store 完成记录的恢复写入：状态 #5（落点 A）+ 状态 #1b（路径 B `:777`） | 无可信恢复责任身份；两处均不得无条件补齐，fail closed |
 | H2 | 最低身份组合（R-A2/R-B/R-C 客户端化） | OS 映射多值、Store 无归属、客户端单一 `_pubkey`，均 `DESIGN_REQUIRED` |
-| H3 | P-10 完整修复（幂等命中后安全补齐） | 依赖 H1/H2；解除前不得声称已修复 |
+| H3 | P-10 完整修复（幂等命中后安全补齐） | 依赖 H1′/H2；解除前不得声称已修复，也不得声称路径 B 的 Store 插入已获安全证明 |
 | H4 | 身份不确定/冲突的 fail-closed 具体比较字段 | 需先定义可信身份来源与落点 |
 
 ### 9.3 UNKNOWN（源码/证据不足，不猜测）
@@ -350,18 +374,18 @@ P-03（state 有 / store 无 = 双视图不一致）
 
 | 文件 | 允许改动 | 禁止改动 |
 | --- | --- | --- |
-| `journal_backed_executor.py` | `execute_with_journal` 幂等命中处（757-763）插入核对型 reconciliation；`E1CLocalState.set_sync`(192-202) 单调断言；必要时 `put_status`(170-176) 补 result 比较 | `_replay_behind` 行为、正常 dispatch 路径(794-863)、G2 判断(210-241) |
-| `execution_store.py` | 新增只读 helper `load_full_record(con, operation_id)`（复用 191/93 模式） | schema、`get_receipt`、`restore_completed` 签名、`_execute_once_body` 重签路径 |
+| `journal_backed_executor.py` | `execute_with_journal` 幂等命中处（757-763）插入**核对型** reconciliation（仅四字段核对，不做补齐）；`E1CLocalState.set_sync`(192-202) 单调断言；必要时 `put_status`(170-176) 补 result 比较 | `_replay_behind` 行为、正常 dispatch 路径(794-863)、G2 判断(210-241)、**路径 B（765-792）的 `restore_completed` 插入行为（受 H1′，H1′ 解除前不得改动/启用）** |
+| `execution_store.py` | 新增只读 helper `load_full_record(con, operation_id)`（复用 191/93 模式） | schema、`get_receipt`、`restore_completed` 签名与 `:203-208` INSERT 行为、`_execute_once_body` 重签路径 |
 | `tests/test_e1_9_c_integration.py` | 新增 T1–T16 中标记 `FROZEN` 的场景 | 已有测试语义（含 W05）、生产 gate |
 
 ### 10.2 测试范围
 
-- 只实现 §8 标记 `FROZEN` 的场景；`DESIGN_HOLD`（T16-A/B、T1/T3 补齐部分）与 `FUTURE_DESIGN_TEST`（T16-C）不得作为"已通过"验收项。
+- 只实现 §8 标记 `FROZEN` 的场景；`DESIGN_HOLD`（T16-A/B、T1/T3 补齐部分、**T2 主体**）与 `FUTURE_DESIGN_TEST`（T16-C）不得作为"已通过"验收项；T2 仅 "Store 已有行" 子情形 T2-S 为 `FROZEN`。
 - 每个场景按 §8 八项断言核对；重复恢复断言不重签/不重派/不重复 RESULT/游标不推进。
 
 ### 10.3 停止条件
 
-1. H1/H2 未解除前，落点 A 发现 store 缺失（状态 #5）必须 fail closed 保留现场，**不得**实现无条件补齐；C2-C 不得声称 P-10 已修复。
+1. H1′/H2 未解除前，**落点 A（状态 #5）与路径 B（状态 #1b）**发现 store 缺失都必须 fail closed 保留现场，**不得**实现无条件补齐；C2-C 不得声称 P-10 已修复，也不得声称路径 B 的 Store 插入已获安全证明。
 2. 若实现中触及身份比较且无可信来源，停止并回报，不自行假设 `client.executor_id` 或 `_pubkey` 可信。
 3. 若需新增 schema 字段（R-B）或客户端注册表（R-C），停止——超出 C2-C 白名单，转 C3/C4 设计。
 4. 任何跨存储原子性假设、动态复现声明、测试通过声明均禁止。
@@ -375,9 +399,10 @@ P-03（state 有 / store 无 = 双视图不一致）
 - FROZEN 决策是"可进入 C2-C 实现设计"的最小方案，**不代表已实现**；DESIGN_HOLD 决策在身份前提解除前**不得实现**。
 - W05 既有语义（replay 不伪造他人 op store 行）本阶段只读引用，未改动。
 - 上游 C2-A §7 原文已被其 §13/§15/§16 勘误，本阶段以勘误后结论为准，未修改 C2-A 报告。
+- R1 勘误（本报告）：修正路径 B 与 §6 身份 HOLD 的不一致；BASE `35b223cf`、唯一修改本报告；未改生产代码/测试/C2-A 报告，未选择或实现 R-A2/R-B/R-C；未把现有路径 B 行为的存在等同于其安全性已获证明。
 
 ---
 
-**本阶段停止声明：B1-4.6-C2-B DESIGN FREEZE PUSHED — READY FOR INDEPENDENT REVIEW**
+**本阶段停止声明：B1-4.6-C2-B-R1 DESIGN ERRATUM PUSHED — READY FOR INDEPENDENT REVIEW**
 
-（推送并 local/remote/ls-remote/tracking 四方 SHA 核验、parent=BASE、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段到此停止，等待独立核查，不自行进入 C2-C 实现。）
+（推送并 local/remote/ls-remote/tracking 四方 SHA 核验、parent=BASE `35b223cf`、唯一文件差异、worktree/index clean 后由交付答复确认；本阶段到此停止，等待独立核查，不自行进入 C2-C 实现。C2-B 正式关闭与 C2-C 可实施范围由独立复核判定，本报告不自行宣告。）
