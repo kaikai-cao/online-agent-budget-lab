@@ -55,6 +55,7 @@ from .executor_authorization import (
     verify_executor_authorization,
 )
 from .journal_client import JournalClient, JournalClientError
+from .journal_identity import ExecutorIdentityBinding, ExecutorIdentityBindingError
 from .journal_receipt_validator import ReceiptValidationError, validate_result_receipt
 from .allocation_snapshot import (
     AllocationSnapshotError,
@@ -662,7 +663,16 @@ class JournalBackedExecutor:
 
     def __init__(self, *, executor: Any, client: JournalClient, store: Any,
                  executor_public_key, state: E1CLocalState | None = None,
-                 allocation_trust_snapshots: Mapping[str, Any] | None = None) -> None:
+                 allocation_trust_snapshots: Mapping[str, Any] | None = None,
+                 identity_binding: ExecutorIdentityBinding | None = None) -> None:
+        # R-A2.3: local OS identity binding is MANDATORY.  A caller-supplied
+        # executor_id / client claim can never satisfy this parameter.
+        if not isinstance(identity_binding, ExecutorIdentityBinding):
+            raise E1CFailClosed(
+                "LOCAL_IDENTITY_BINDING_REQUIRED",
+                "an ExecutorIdentityBinding backed by local OS identity is required",
+            )
+        self._identity_binding = identity_binding
         self._executor = executor
         self._client = client
         self._store = store
@@ -686,6 +696,35 @@ class JournalBackedExecutor:
         except AllocationSnapshotError as exc:
             raise E1CFailClosed(exc.code, exc.message) from exc
         self._allocation_trust_snapshots = allocation_trust_snapshots
+
+    def _require_local_identity(self, *, signed_executor_id: Any, context: str) -> str:
+        """R-A2.4: local OS identity must equal the SIGNED INTENT executor_id.
+
+        ``signed_executor_id`` comes only from a verified signed Journal entry.
+        This check is applied on all three recovery/execution paths and can
+        never be satisfied by request params, Receipt fields or a client claim.
+        """
+        try:
+            local_executor_id = self._identity_binding.resolve()
+        except ExecutorIdentityBindingError as exc:
+            raise E1CFailClosed(f"LOCAL_IDENTITY_{context}", str(exc)) from exc
+        if not isinstance(signed_executor_id, str) or signed_executor_id != local_executor_id:
+            raise E1CFailClosed(
+                f"IDENTITY_INTENT_MISMATCH_{context}",
+                f"signed executor_id={signed_executor_id!r} != local OS-bound executor_id={local_executor_id!r}",
+            )
+        return local_executor_id
+
+    def _intent_executor_id(self, *, operation_id: str, context: str) -> str:
+        """Fetch the authoritative SIGNED INTENT executor_id for an operation."""
+        try:
+            intent = self._client.get_entry(operation_id=operation_id, phase="INTENT")
+        except JournalClientError as exc:
+            raise E1CFailClosed(f"INTENT_LOOKUP_{context}", exc.message) from exc
+        if intent is None:
+            raise E1CFailClosed(f"INTENT_MISSING_{context}", "no signed INTENT for operation_id")
+        self._require_local_identity(signed_executor_id=intent.get("executor_id"), context=context)
+        return str(intent["executor_id"])
 
     @staticmethod
     def binding_digest_from_pending(pending: Any) -> str:
@@ -862,6 +901,38 @@ class JournalBackedExecutor:
             raise E1CStateDiverged("no authoritative checkpoint at local cursor during replay")
         prev_digest = str(base_cp["journal_head_digest"])
         entries = self._client.get_entries_from(seq=local_seq + 1)
+
+        # R-A2.4 / D2 §5.6: READ-ONLY identity preflight over the WHOLE replay
+        # window BEFORE any local state write or cursor advance.  Under the M2
+        # independent-Journal model a foreign-executor entry fails the ENTIRE
+        # replay closed.  We never filter entries or skip a foreign one: the
+        # existing global seq/prev_digest/checkpoint verification below must
+        # still see an unbroken chain.
+        try:
+            self._identity_binding.resolve()
+        except ExecutorIdentityBindingError as exc:
+            raise E1CFailClosed("LOCAL_IDENTITY_REPLAY", str(exc)) from exc
+        for entry in entries:
+            phase = entry.get("phase")
+            if phase not in ("INTENT", "RESULT"):
+                continue  # the main loop below rejects unknown phases
+            self._require_local_identity(
+                signed_executor_id=entry.get("executor_id"), context="REPLAY_PREFLIGHT"
+            )
+            if phase == "RESULT":
+                op = entry.get("operation_id")
+                try:
+                    intent = self._client.get_entry(operation_id=op, phase="INTENT")
+                except JournalClientError as exc:
+                    raise E1CFailClosed("INTENT_LOOKUP_REPLAY_PREFLIGHT", exc.message) from exc
+                if intent is None:
+                    raise E1CFailClosed(
+                        "INTENT_MISSING_REPLAY_PREFLIGHT", f"no signed INTENT for replayed RESULT {op!r}"
+                    )
+                self._require_local_identity(
+                    signed_executor_id=intent.get("executor_id"), context="REPLAY_PREFLIGHT_INTENT"
+                )
+
         expected_seq = local_seq + 1
         seen_intents: set[str] = set()
         for entry in entries:
@@ -965,6 +1036,9 @@ class JournalBackedExecutor:
             # (2) Local idempotency (inside the A1 transaction).
             local = self._state.get_status(con, operation_id)
             if local is not None:
+                # R-A2.4 path A: verify the local OS identity against the
+                # authoritative SIGNED INTENT BEFORE returning a cached receipt.
+                self._intent_executor_id(operation_id=operation_id, context="PATH_A")
                 if local["binding_digest"] != binding_digest:
                     raise E1CFailClosed(
                         "BINDING_CONFLICT", "operation_id bound to a different binding_digest"
@@ -985,6 +1059,9 @@ class JournalBackedExecutor:
             #     never re-sign, never re-dispatch, never append a RESULT.
             result_entry = self._client.get_entry(operation_id=operation_id, phase="RESULT")
             if result_entry is not None:
+                # R-A2.4 path B: verify local OS identity against the SIGNED
+                # INTENT before restoring state or writing the local Store.
+                self._intent_executor_id(operation_id=operation_id, context="PATH_B")
                 recovered = recover_result_from_entry(
                     entry=result_entry, operation_id=operation_id,
                     binding_digest=binding_digest, executor_public_key=self._pubkey,
@@ -1034,6 +1111,11 @@ class JournalBackedExecutor:
             except JournalClientError as exc:
                 raise E1CFailClosed(f"INTENT_{exc.code}", exc.message) from exc
             intent_seq = int(intent_res["entry"]["seq"])
+            # R-A2.4: the newly appended INTENT is signed by the Service; verify
+            # its executor_id against the local OS identity before any dispatch.
+            self._require_local_identity(
+                signed_executor_id=intent_res["entry"].get("executor_id"), context="EXECUTE"
+            )
 
             # (5) Execute via the frozen four-gate chain.  Gate logic is UNCHANGED.
             #     The store_con reuses the A1 connection; before_store_commit

@@ -270,7 +270,9 @@ class JournalService:
 
     # -- reads ------------------------------------------------------------------
     def _get_entry(self, params: Mapping[str, Any], caller: CallerIdentity) -> dict[str, Any]:
-        self._authorizer.authorize_read(caller)
+        # R-A2.2: reads resolve the caller's SID-bound executor_id, then check
+        # the SIGNED entry executor_id before returning any business payload.
+        executor_id = self._authorizer.authorize_read(caller)
         self._require_fields(params, {"operation_id", "phase"})
         op = self._require_str(params, "operation_id")
         phase = self._require_str(params, "phase")
@@ -279,6 +281,7 @@ class JournalService:
         entry = find_signed_entry(self._journal, operation_id=op, phase=phase)
         if entry is None:
             raise ServiceError("NOT_FOUND", "no entry for (operation_id, phase)")
+        self._require_entry_owner(entry, executor_id)
         return {"entry": entry}
 
     def _get_checkpoint(self, params: Mapping[str, Any], caller: CallerIdentity) -> dict[str, Any]:
@@ -310,7 +313,7 @@ class JournalService:
         every entry's signature/digest before returning; any divergence fails
         closed as a JournalIntegrityError.  Used by G2 BEHIND replay only.
         """
-        self._authorizer.authorize_read(caller)
+        executor_id = self._authorizer.authorize_read(caller)
         self._require_fields(params, {"seq"})
         seq = params["seq"]
         if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
@@ -321,6 +324,13 @@ class JournalService:
             raise ServiceError("INTEGRITY_FAILURE", str(exc)) from exc
         except jmod.JournalError as exc:
             raise ServiceError("JOURNAL_ERROR", str(exc)) from exc
+        # R-A2.2 / D2 §5.5: in the M2 independent-Journal model ANY foreign
+        # executor entry fails the WHOLE read closed.  We never return a filtered
+        # subset: the existing Replay requires an unbroken global seq/chain, and
+        # skipping entries would let a caller advance its cursor past foreign
+        # entries.  Global chain verification above still covers every entry.
+        for entry in entries:
+            self._require_entry_owner(entry, executor_id)
         return {"entries": entries}
 
     def _verify_integrity(self, caller: CallerIdentity) -> dict[str, Any]:
@@ -332,6 +342,16 @@ class JournalService:
         return {"verified_entries": count}
 
     # -- helpers ----------------------------------------------------------------
+    @staticmethod
+    def _require_entry_owner(entry: Mapping[str, Any], executor_id: str) -> None:
+        """R-A2.2: a signed entry must belong to the SID-bound executor_id."""
+        owner = entry.get("executor_id")
+        if owner != executor_id:
+            raise ServiceError(
+                "READ_FORBIDDEN",
+                f"signed entry belongs to executor_id={owner!r}, caller is bound to {executor_id!r}",
+            )
+
     def _signed_intent_for(self, operation_id: str) -> dict[str, Any] | None:
         return find_signed_entry(self._journal, operation_id=operation_id, phase="INTENT")
 

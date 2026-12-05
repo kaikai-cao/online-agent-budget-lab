@@ -30,6 +30,7 @@ class IdentityCase(unittest.TestCase):
             base_dir=self.dir, journal_key=self.jkey, executor_key=self.ekey
         )
         self.account = "TESTHOST\\exec_acct"
+        self.sid = "S-1-5-99-TEST"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -42,7 +43,7 @@ class IdentityCase(unittest.TestCase):
     def test_I02_unknown_os_identity_rejected(self):
         auth = IdentityAuthorizer(self.config, require_os_backed=False)
         with self.assertRaises(CallerIdentityError):
-            auth.authorize(simulated_caller("TESTHOST\\intruder"), "exec-A")
+            auth.authorize(simulated_caller("TESTHOST\\intruder", sid="S-1-5-99-INTRUDER"), "exec-A")
 
     def test_I03_executor_outside_mapping_rejected(self):
         auth = IdentityAuthorizer(self.config, require_os_backed=False)
@@ -51,7 +52,7 @@ class IdentityCase(unittest.TestCase):
 
     def test_I04_no_public_key_mapping_rejected_at_config_time(self):
         # A config whose identity map references an unregistered executor is invalid.
-        self.raw["os_identity_to_executor_ids"][self.account] = ["ghost"]
+        self.raw["os_identity_to_executor_ids"][self.sid] = ["ghost"]
         with self.assertRaises(ServiceConfigError):
             ServiceConfig.from_dict(self.raw, base_dir=self.dir)
 

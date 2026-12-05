@@ -31,7 +31,7 @@ from online_budget.journal_ipc import NamedPipeClient
 from online_budget.journal_service_config import ServiceConfig
 from online_budget.tool_binding import ToolCallBinding
 
-from _e1b_helpers import make_config
+from _e1b_helpers import make_config, make_identity_binding
 from test_e1_system import (
     BINDING_DOMAIN, EXE, _SystemHarness, _CountingRegistry, _binding_from_pending,
 )
@@ -58,7 +58,7 @@ class RealFourGateIntegration(unittest.TestCase):
         # that actually signs the Receipt (h.executor_key).
         config, raw = make_config(
             base_dir=d, journal_key=jkey, executor_key=h.executor_key,
-            executor_id=h.executor_id, os_identity=ident.account,
+            executor_id=h.executor_id, os_identity=ident.sid,
             pipe_name=pipe, allowed_sid=ident.sid,
         )
         from online_budget.journal_service import JournalService
@@ -88,6 +88,7 @@ class RealFourGateIntegration(unittest.TestCase):
         orch = JournalBackedExecutor(
             executor=ex, client=client, store=ex.store,
             executor_public_key=h.executor_key.public_key(),
+            identity_binding=make_identity_binding(h.executor_id),
         )
 
         pending = h.run(h.op1)  # real D10 admission + real Halo2 + real D11 commit
@@ -132,6 +133,7 @@ class RealFourGateIntegration(unittest.TestCase):
         orch = JournalBackedExecutor(
             executor=ex, client=client, store=ex.store,
             executor_public_key=h.executor_key.public_key(),
+            identity_binding=make_identity_binding(h.executor_id),
         )
         pending = h.run(h.op1)
         binding = _binding_from_pending(pending)
@@ -153,6 +155,7 @@ class RealFourGateIntegration(unittest.TestCase):
         orch_missing = JournalBackedExecutor(
             executor=ex, client=client, store=store2,
             executor_public_key=h.executor_key.public_key(),
+            identity_binding=make_identity_binding(h.executor_id),
         )
         from online_budget.journal_backed_executor import E1CFailClosed
         with self.assertRaises(E1CFailClosed) as ctx:
@@ -200,6 +203,7 @@ class RealFourGateIntegration(unittest.TestCase):
         orch2 = JournalBackedExecutor(
             executor=ex, client=client, store=ex.store, state=fresh_state,
             executor_public_key=h.executor_key.public_key(),
+            identity_binding=make_identity_binding(h.executor_id),
         )
         recovered = orch2.execute_with_journal(
             pending_execution=pending, operation_id=h.op1.operation_id,

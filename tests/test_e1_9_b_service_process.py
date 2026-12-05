@@ -41,7 +41,7 @@ class StandaloneProcessCase(unittest.TestCase):
         self.pipe = f"e1b-proc-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self.config, self.raw = make_config(
             base_dir=self.dir, journal_key=self.jkey, executor_key=self.ekey,
-            executor_id="exec-A", os_identity=self.ident.account,
+            executor_id="exec-A", os_identity=self.ident.sid,
             pipe_name=self.pipe, allowed_sid=self.ident.sid,
         )
         self.cfg_path = self.dir / "service.json"

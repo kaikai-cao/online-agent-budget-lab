@@ -73,7 +73,7 @@ class RealNamedPipeCase(unittest.TestCase):
         import uuid
         self.config, self.raw = make_config(
             base_dir=self.dir, journal_key=self.jkey, executor_key=self.ekey,
-            executor_id="exec-A", os_identity=self.ident.account,
+            executor_id="exec-A", os_identity=self.ident.sid,
             pipe_name=f"e1b-real-{os.getpid()}-{uuid.uuid4().hex[:8]}",
             allowed_sid=self.ident.sid,
         )

@@ -61,6 +61,7 @@ from online_budget.journal_service import JournalService
 
 from _e1b_helpers import (
     allocation_receipt_dict, allocation_trust_raw, make_binding_payload, make_config,
+    make_identity_binding,
     receipt_v2, receipt_v3, result_envelope, sha, write_service_config_json,
 )
 
@@ -179,7 +180,7 @@ class _Base(unittest.TestCase):
         self.journal_key = Ed25519PrivateKey.generate()
         self.config, self.raw = make_config(
             base_dir=self.dir, journal_key=self.journal_key, executor_key=self.exec_key,
-            executor_id=EXEC_ID, os_identity=_caller().account, pipe_name=f"e1c-{os.getpid()}",
+            executor_id=EXEC_ID, os_identity=_caller().sid, pipe_name=f"e1c-{os.getpid()}",
         )
         self.service = JournalService(self.config, require_os_backed=False)
         self.service.start()
@@ -194,6 +195,7 @@ class _Base(unittest.TestCase):
         self.orch = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=self.store, state=self.state,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
 
     def _op(self, oid: str = "op-c-1") -> _Pending:
@@ -328,6 +330,7 @@ class C3RecoveryTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         recovered = orch2.execute_with_journal(
             pending_execution=op, operation_id=op.operation_id,
@@ -371,6 +374,7 @@ class C3RecoveryTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         newop = self._op("op-c-new")
         with self.assertRaises(E1CStateDiverged):
@@ -392,6 +396,7 @@ class C3RecoveryTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         newop = self._op("op-c-new2")
         with self.assertRaises(E1CRollbackSuspected):
@@ -413,6 +418,7 @@ class C3RecoveryTests(_Base):
         orch = JournalBackedExecutor(
             executor=self.gate, client=bad_client, store=self.store, state=self.state,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         op = self._op("op-c-int")
         with self.assertRaises(E1CIntegrityFailure):
@@ -431,6 +437,7 @@ class C3RecoveryTests(_Base):
         orch = JournalBackedExecutor(
             executor=bad_gate, client=self.client, store=store2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         op = self._op("op-c-badsig")
         with self.assertRaises(E1CFailClosed) as ctx:
@@ -627,6 +634,7 @@ class C1CrashWindowTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=gate2, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         with state2.write_lock() as con:
             cp1 = self.client.get_checkpoint(seq=1)
@@ -675,6 +683,7 @@ class C1CrashWindowTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=gate2, client=bad_client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         newop = self._op("op-c-bad-new")
         with self.assertRaises(E1CStateDiverged):
@@ -708,6 +717,7 @@ class C1CrashWindowTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=gate2, client=bad_client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         newop = self._op("op-c-bh-new")
         with self.assertRaises(E1CStateDiverged):
@@ -723,6 +733,7 @@ class C1CrashWindowTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=other_gate, client=self.client, store=self.store, state=self.state,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         results: list = []
         barrier = threading.Barrier(2)
@@ -796,7 +807,7 @@ class C4RealProcessTests(unittest.TestCase):
         pipe = f"e1c-proc-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         config, raw = make_config(
             base_dir=d, journal_key=journal_key, executor_key=exec_key,
-            executor_id=EXEC_ID, os_identity=ident.account, pipe_name=pipe,
+            executor_id=EXEC_ID, os_identity=ident.sid, pipe_name=pipe,
             allowed_sid=ident.sid,
         )
         cfg_path = d / "service.json"
@@ -888,7 +899,7 @@ class AllocationV3IntegrationTests(_Base):
         self.service.stop()
         self.config, self.raw = make_config(
             base_dir=self.dir, journal_key=self.journal_key, executor_key=self.exec_key,
-            executor_id=EXEC_ID, os_identity=_caller().account,
+            executor_id=EXEC_ID, os_identity=_caller().sid,
             pipe_name=f"e1c-v3-{os.getpid()}", allocation_trust_snapshots=raw_trust,
         )
         self.service = JournalService(self.config, require_os_backed=False).start()
@@ -899,6 +910,7 @@ class AllocationV3IntegrationTests(_Base):
             executor=self.gate, client=self.client, store=self.store, state=self.state,
             executor_public_key=self.exec_key.public_key(),
             allocation_trust_snapshots=self.trust,
+            identity_binding=make_identity_binding(EXEC_ID),
         )
 
     def _authorization(self, oid, binding):
@@ -1023,6 +1035,7 @@ class AllocationV3IntegrationTests(_Base):
             executor=gate, client=self.client, store=store, state=state,
             executor_public_key=self.exec_key.public_key(),
             allocation_trust_snapshots=self.trust if trust is None else trust,
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         return orch, store, state, gate
 
@@ -1352,6 +1365,7 @@ class AllocationV3IntegrationTests(_Base):
             executor=gate, client=self.client, store=store, state=state,
             executor_public_key=self.exec_key.public_key(),
             allocation_trust_snapshots=self.trust,
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         receipt = capturing.execute_with_journal(
             pending_execution=p, operation_id=p.operation_id,
@@ -1582,7 +1596,7 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
         self.config, _raw = make_config(
             base_dir=self.root, journal_key=self.journal_key,
             executor_key=self.executor_key, executor_id=self.EXECUTOR_ID,
-            os_identity=caller.account, pipe_name=f"r1-real-{os.getpid()}",
+            os_identity=caller.sid, pipe_name=f"r1-real-{os.getpid()}",
             allocation_trust_snapshots=raw_trust,
         )
         self.service = JournalService(self.config, require_os_backed=False).start()
@@ -1611,6 +1625,7 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
             executor=self.executor, client=self.client, store=self.store, state=self.state,
             executor_public_key=self.executor_key.public_key(),
             allocation_trust_snapshots=self.trust,
+            identity_binding=make_identity_binding(self.EXECUTOR_ID),
         )
 
     def _make_execution(self):
@@ -1731,6 +1746,7 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
             executor=ordinary_executor, client=self.client, store=self.store, state=self.state,
             executor_public_key=self.executor_key.public_key(),
             allocation_trust_snapshots=self.trust,
+            identity_binding=make_identity_binding(self.EXECUTOR_ID),
         )
         pending = replace(
             self.pending,
@@ -1790,6 +1806,7 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
             executor=self.executor, client=client, store=self.store, state=self.state,
             executor_public_key=self.executor_key.public_key(),
             allocation_trust_snapshots=self.trust,
+            identity_binding=make_identity_binding(self.EXECUTOR_ID),
         )
         receipt = orch.execute_with_journal(
             pending_execution=self.pending, operation_id=self.pending.operation_id,
@@ -2031,6 +2048,7 @@ class C2C1ReconciliationTests(_Base):
         orch2 = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
         with self.assertRaises(RuntimeError):
             orch2.execute_with_journal(
@@ -2255,6 +2273,7 @@ class C2C2RecoveryReconciliationTests(_Base):
         return JournalBackedExecutor(
             executor=gate, client=self.client, store=store, state=state,
             executor_public_key=self.exec_key.public_key(),
+            identity_binding=make_identity_binding(EXEC_ID),
         )
 
     # ---- RESULT recovery path (entry A) ---------------------------------

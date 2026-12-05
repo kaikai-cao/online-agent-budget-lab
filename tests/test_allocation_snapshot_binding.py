@@ -283,7 +283,7 @@ class ServiceConfigBindingTests(unittest.TestCase):
 
 class ExecutorBindingTests(unittest.TestCase):
     def _executor_kwargs(self, trust):
-        from _e1b_helpers import make_config
+        from _e1b_helpers import make_config, make_identity_binding
         import sqlite3
         from online_budget.execution_store import ExecutionStore
         from online_budget.journal_backed_executor import E1CLocalState
@@ -299,7 +299,8 @@ class ExecutorBindingTests(unittest.TestCase):
         return dict(executor=object(), client=object(), store=store,
                     state=E1CLocalState(db),
                     executor_public_key=Ed25519PrivateKey.generate().public_key(),
-                    allocation_trust_snapshots=trust)
+                    allocation_trust_snapshots=trust,
+                    identity_binding=make_identity_binding("exec-A"))
 
     def test_valid_parsed_trust_accepted(self):
         key = _vector_key().public_key()

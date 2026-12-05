@@ -13,9 +13,11 @@ Design rules (E1.9-B2 design doc, B2.1/B2.2):
     the lifetime of the process.  There is deliberately NO runtime API to add,
     replace or upload a key or identity mapping -- a client cannot smuggle in
     its own public key;
-  * an OS identity may map to exactly one ``executor_id`` (recommended) or to a
-    whitelist of several; the request-supplied ``executor_id`` is a *claim* that
-    must be checked against this mapping -- it is never an authenticated fact;
+  * R-A2 / A2-1: an OS SID maps to EXACTLY ONE ``executor_id``.  Configuration
+    loading rejects empty/multi-valued mappings; SID is the sole primary key,
+    an account name is never used to resolve identity.  The request-supplied
+    ``executor_id`` is a *claim* checked for strict equality against the SID
+    mapping -- it is never an authenticated fact;
   * no mapping / no public key -> fail closed.
 
 This module never opens a database or performs IO beyond parsing; it only
@@ -129,6 +131,14 @@ class ServiceConfig:
                 isinstance(e, str) and e for e in exec_ids
             ):
                 raise ServiceConfigError(f"executor id list for {os_identity!r} must be non-empty strings")
+            # R-A2.1 / D2 §1.3: cardinality is a CODE-LEVEL invariant, not a
+            # deployment convention.  Empty or multi-valued mappings are
+            # rejected at config-load time (fail closed, no service start).
+            if len(exec_ids) != 1:
+                raise ServiceConfigError(
+                    f"OS identity {os_identity!r} must map to exactly one executor_id "
+                    f"(got {len(exec_ids)})"
+                )
             identity_map[os_identity] = frozenset(exec_ids)
 
         raw_keys = data.get("executor_public_keys")
@@ -223,14 +233,37 @@ class ServiceConfig:
             journal_signing_key_b64=sign_b64,
             journal_verify_key_b64=verify_b64,
             allowed_client_sids=tuple(sids),
-            os_identity_to_executor_ids=identity_map,
-            executor_public_keys=pubkeys,
+            os_identity_to_executor_ids=MappingProxyType(identity_map),
+            executor_public_keys=MappingProxyType(pubkeys),
             journal_service_sid=svc_sid,
             executor_account_sids=tuple(raw_exec_sids),
             allocation_trust_snapshots=MappingProxyType(trust),
         )
 
     # -- helpers ----------------------------------------------------------------
+    def executor_id_for_sid(self, sid: str) -> str:
+        """R-A2.1: resolve the unique executor_id bound to an OS SID.
+
+        SID is the ONLY primary key.  Account names, request claims and any
+        other alias can never resolve identity here.  Missing, empty or
+        multi-valued bindings fail closed.
+        """
+        if not isinstance(sid, str) or not sid:
+            raise ServiceConfigError("OS SID must be a non-empty string")
+        allowed = self.os_identity_to_executor_ids.get(sid)
+        if allowed is None:
+            raise ServiceConfigError(f"no executor_id mapping for OS SID {sid!r}")
+        if len(allowed) != 1:
+            raise ServiceConfigError(
+                f"OS SID {sid!r} has {len(allowed)} executor_id bindings (expected exactly 1)"
+            )
+        executor_id = next(iter(allowed))
+        if not isinstance(executor_id, str) or not executor_id:
+            raise ServiceConfigError(f"invalid executor_id binding for OS SID {sid!r}")
+        # Fixed public key must exist; absence fails closed (B.3 rule 6).
+        self.public_key_for(executor_id)
+        return executor_id
+
     def public_key_for(self, executor_id: str) -> Ed25519PublicKey:
         """Look up the fixed public key for an executor id; fail closed."""
         key = self.executor_public_keys.get(executor_id)

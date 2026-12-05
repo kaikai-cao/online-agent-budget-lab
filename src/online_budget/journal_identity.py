@@ -19,7 +19,8 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from types import MappingProxyType
+from typing import Mapping, Protocol, runtime_checkable
 
 from .journal_service_config import ServiceConfig, ServiceConfigError
 
@@ -300,37 +301,98 @@ class IdentityAuthorizer:
         self._require_os_backed = require_os_backed
 
     def authorize(self, caller: CallerIdentity, claimed_executor_id: str) -> str:
-        """Return the authorised executor_id or fail closed."""
+        """R-A2: resolve identity from OS SID only; the claim is checked, never trusted."""
         if self._require_os_backed and not caller.is_os_backed:
             raise CallerIdentityError("caller identity is not OS-backed (simulated identities are not accepted by the production server)")
         if not isinstance(claimed_executor_id, str) or not claimed_executor_id:
             raise CallerIdentityError("claimed executor_id must be a non-empty string")
-
-        allowed = self._config.os_identity_to_executor_ids.get(caller.account)
-        if allowed is None:
-            allowed = self._config.os_identity_to_executor_ids.get(caller.sid)
-        if allowed is None:
-            raise CallerIdentityError(f"no executor_id mapping for OS identity {caller.describe()}")
-        if claimed_executor_id not in allowed:
-            raise CallerIdentityError(
-                f"executor_id={claimed_executor_id!r} not authorised for OS identity {caller.describe()}"
-            )
-        # Force the fixed key lookup; absence fails closed (B.3 rule 6).
+        # SID is the sole primary key (D2 §1.3/§2.3).  No account-name fallback.
         try:
-            self._config.public_key_for(claimed_executor_id)
+            executor_id = self._config.executor_id_for_sid(caller.sid)
         except ServiceConfigError as exc:
-            raise CallerIdentityError(str(exc)) from exc
-        return claimed_executor_id
+            raise CallerIdentityError(f"OS identity {caller.describe()}: {exc}") from exc
+        if claimed_executor_id != executor_id:
+            raise CallerIdentityError(
+                f"executor_id claim {claimed_executor_id!r} != SID-bound executor_id {executor_id!r}"
+            )
+        return executor_id
 
-    def authorize_read(self, caller: CallerIdentity) -> None:
-        """Read calls need a known OS identity but no executor_id claim."""
+    def authorize_read(self, caller: CallerIdentity) -> str:
+        """R-A2: read calls also resolve the SID-bound executor_id (never 'known SID' only)."""
         if self._require_os_backed and not caller.is_os_backed:
             raise CallerIdentityError("caller identity is not OS-backed")
-        if (
-            caller.account not in self._config.os_identity_to_executor_ids
-            and caller.sid not in self._config.os_identity_to_executor_ids
-        ):
-            raise CallerIdentityError(f"no identity mapping for {caller.describe()}")
+        try:
+            return self._config.executor_id_for_sid(caller.sid)
+        except ServiceConfigError as exc:
+            raise CallerIdentityError(f"OS identity {caller.describe()}: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# R-A2 / D2 §2.5: Executor-side local OS identity binding.
+# ---------------------------------------------------------------------------
+class ExecutorIdentityBindingError(PermissionError):
+    """R-A2: the local process OS identity could not be bound to an executor_id."""
+
+
+class ProcessIdentityProvider:
+    """Production provider: the CURRENT executor process OS token SID."""
+
+    is_os_backed = True
+
+    def authenticate(self) -> CallerIdentity:
+        return current_process_identity()
+
+
+class ExecutorIdentityBinding:
+    """Bind the local executor process OS SID to exactly one executor_id.
+
+    The mapping is deployment-supplied, fixed at construction and immutable.
+    Requests, Receipt fields and INTENT self-reported executor_id can NEVER
+    supply or override the local identity.  Any resolution failure fails closed.
+    """
+
+    def __init__(
+        self,
+        sid_to_executor_id: Mapping[str, str],
+        *,
+        identity_provider: IdentityProvider | None = None,
+        require_os_backed: bool = True,
+    ) -> None:
+        if not isinstance(sid_to_executor_id, Mapping) or not sid_to_executor_id:
+            raise ExecutorIdentityBindingError("local SID-to-executor_id mapping must be a non-empty mapping")
+        resolved: dict[str, str] = {}
+        for sid, executor_id in sid_to_executor_id.items():
+            if not isinstance(sid, str) or not sid:
+                raise ExecutorIdentityBindingError("local mapping keys must be non-empty SID strings")
+            if not isinstance(executor_id, str) or not executor_id:
+                raise ExecutorIdentityBindingError(f"local mapping for SID {sid!r} has no executor_id")
+            if sid in resolved:
+                raise ExecutorIdentityBindingError(f"duplicate local SID binding for {sid!r}")
+            resolved[sid] = executor_id
+        self._map = MappingProxyType(resolved)
+        self._provider: IdentityProvider = (
+            identity_provider if identity_provider is not None else ProcessIdentityProvider()
+        )
+        self._require_os_backed = require_os_backed
+
+    def resolve(self) -> str:
+        """Return the executor_id bound to the current process OS SID, or fail closed."""
+        try:
+            identity = self._provider.authenticate()
+        except Exception as exc:  # noqa: BLE001 - OS identity failures must fail closed
+            raise ExecutorIdentityBindingError(f"OS_IDENTITY_UNAVAILABLE: {exc}") from exc
+        if not isinstance(identity, CallerIdentity):
+            raise ExecutorIdentityBindingError("OS_IDENTITY_INVALID")
+        if self._require_os_backed and not identity.is_os_backed:
+            raise ExecutorIdentityBindingError("OS_IDENTITY_NOT_OS_BACKED")
+        if not isinstance(identity.sid, str) or not identity.sid:
+            raise ExecutorIdentityBindingError("OS_IDENTITY_MISSING_SID")
+        executor_id = self._map.get(identity.sid)
+        if executor_id is None:
+            raise ExecutorIdentityBindingError(
+                f"NO_EXECUTOR_MAPPING for local OS SID {identity.sid!r}"
+            )
+        return executor_id
 
 
 __all__ = [
@@ -341,6 +403,9 @@ __all__ = [
     "HandleIdentityProvider",
     "PipeClientPidIdentityProvider",
     "IdentityAuthorizer",
+    "ExecutorIdentityBindingError",
+    "ExecutorIdentityBinding",
+    "ProcessIdentityProvider",
     "current_process_identity",
     "identity_from_pipe_client_pid",
     "identity_from_impersonated_pipe",

@@ -199,7 +199,9 @@ def make_config(
     journal_key: Ed25519PrivateKey,
     executor_key: Ed25519PrivateKey,
     executor_id: str = "exec-A",
-    os_identity: str = "TESTHOST\\exec_acct",
+    # R-A2: SID is the sole mapping primary key.  The default SID matches
+    # simulated_caller()'s default SID so unit tests exercise the real lookup.
+    os_identity: str = "S-1-5-99-TEST",
     pipe_name: str = "e1b-test-pipe",
     allowed_sid: str | None = None,
     allocation_trust_snapshots: Mapping[str, Any] | None = None,
@@ -235,4 +237,28 @@ def simulated_caller(account: str, *, sid: str = "S-1-5-99-TEST") -> Any:
 
     return CallerIdentity(
         sid=sid, account=account, via="TEST_SIMULATED", is_os_backed=False
+    )
+
+
+def make_identity_binding(
+    executor_id: str, *, sid: str = "S-1-5-99-TEST", os_backed: bool = True
+) -> Any:
+    """R-A2: UNIT-TEST local identity binding with an injected SID.
+
+    This is NOT a real Windows OS identity test.  Production uses
+    ``ExecutorIdentityBinding`` with its default process-token provider.
+    """
+    from online_budget.journal_identity import (
+        CallerIdentity, ExecutorIdentityBinding, StaticIdentityProvider,
+    )
+
+    return ExecutorIdentityBinding(
+        {sid: executor_id},
+        identity_provider=StaticIdentityProvider(
+            CallerIdentity(
+                sid=sid, account="TESTHOST\\exec_acct",
+                via="TEST_SIMULATED_LOCAL", is_os_backed=os_backed,
+            )
+        ),
+        require_os_backed=os_backed,
     )
