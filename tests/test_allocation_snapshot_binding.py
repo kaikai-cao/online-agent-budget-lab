@@ -86,11 +86,23 @@ class FixedVectorTests(unittest.TestCase):
 
 class CanonicalizationPropertyTests(unittest.TestCase):
     def test_field_order_change_keeps_id(self):
-        # Two logical snapshots with keys inserted in different orders.
-        a = _raw()
-        b = {"allowed_coordinators": {
-            VEC_COORDINATOR: {"trusted_keys": {VEC_KEY_ID: VEC_PUB_B64}},
+        # Two logically identical snapshots: 2 coordinators, 2 keys each.
+        # Snapshot `b` REVERSES the insertion order at BOTH the coordinator
+        # level and every trusted_keys level; mapping content is identical.
+        key_1 = VEC_PUB_B64
+        key_2 = b64encode(public_key_bytes(
+            Ed25519PrivateKey.from_private_bytes(bytes([1] * 32)).public_key()
+        ))
+        a = {"allowed_coordinators": {
+            "coord-a": {"trusted_keys": {"k-a1": key_1, "k-a2": key_2}},
+            "coord-b": {"trusted_keys": {"k-b1": key_2, "k-b2": key_1}},
         }}
+        b = {"allowed_coordinators": {
+            "coord-b": {"trusted_keys": {"k-b2": key_1, "k-b1": key_2}},
+            "coord-a": {"trusted_keys": {"k-a2": key_2, "k-a1": key_1}},
+        }}
+        self.assertEqual(canonicalize_snapshot(a, form="raw"),
+                         canonicalize_snapshot(b, form="raw"))
         self.assertEqual(compute_snapshot_id(canonicalize_snapshot(a, form="raw")),
                          compute_snapshot_id(canonicalize_snapshot(b, form="raw")))
 
@@ -343,6 +355,60 @@ class CrossProcessRotationTests(unittest.TestCase):
         trust = {}
         with self.assertRaises(AllocationSnapshotError):
             validate_snapshot_binding(VEC_SNAPSHOT_ID, trust.get(VEC_SNAPSHOT_ID), form="parsed")
+
+
+class CLIMainTests(unittest.TestCase):
+    """CLI entry-point regressions.  Windows identity is mocked; these tests
+    never touch a real SID, Named Pipe, or a running Journal Service."""
+
+    def test_print_sid_outputs_json_and_returns_zero(self):
+        import contextlib
+        import io
+        import json as std_json
+        from types import SimpleNamespace
+        from unittest import mock
+        from online_budget import journal_service_main as m
+
+        fake_ident = SimpleNamespace(sid="S-1-5-21-TEST", account="TESTHOST\\executor")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(m, "current_process_identity", return_value=fake_ident):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = m.main(["--print-sid"])
+        self.assertEqual(rc, 0)
+        payload = std_json.loads(out.getvalue())
+        self.assertEqual(payload["sid"], "S-1-5-21-TEST")
+        self.assertEqual(payload["account"], "TESTHOST\\executor")
+
+    def test_duplicate_key_config_returns_two(self):
+        import contextlib
+        import io
+        import json as std_json
+        from online_budget.journal_service_main import main
+
+        with TemporaryDirectory() as d:
+            raw = _minimal_config_raw(Path(d))
+            text = std_json.dumps(raw, ensure_ascii=False)
+            # Inject a duplicate top-level object key; a dict cannot express it.
+            text = text[:-1] + ', "pipe_name": "dup"}'
+            p = Path(d, "dup.json")
+            p.write_text(text, encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = main(["--config", str(p)])
+        self.assertEqual(rc, 2)
+
+    def test_plain_parse_error_returns_two_without_nameerror(self):
+        import contextlib
+        import io
+        from online_budget.journal_service_main import main
+
+        with TemporaryDirectory() as d:
+            p = Path(d, "bad.json")
+            p.write_text("{ this is not valid json", encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = main(["--config", str(p)])
+        self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":

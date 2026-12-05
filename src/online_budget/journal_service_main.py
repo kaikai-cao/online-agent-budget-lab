@@ -18,6 +18,7 @@ Diagnostics go to stderr; no credentials are ever accepted over the pipe.
 from __future__ import annotations
 
 import argparse
+import json
 import signal
 import sys
 from pathlib import Path
