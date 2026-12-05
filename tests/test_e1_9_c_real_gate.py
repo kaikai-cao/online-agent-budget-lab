@@ -167,7 +167,36 @@ class RealFourGateIntegration(unittest.TestCase):
         # With the EXISTING committed Store row but a lost local state, recovery
         # restores the ORIGINAL receipt into E1CLocalState with NO four-gate
         # re-run and NO second dispatch (C2-C2 reconciliation).
+        # R1: E1CLocalState.__init__ only runs CREATE TABLE IF NOT EXISTS, so
+        # constructing a new object does not erase an existing status row.
+        # Simulate a REAL state loss by deleting ONLY that row on the SAME
+        # ExecutionStore DB connection; keep e1c_meta (cursor + checkpoint
+        # digest) untouched so G2 stays OK and the call genuinely enters
+        # "local is None + Journal RESULT exists" instead of C2-C1 idempotency.
+        with ex.store.write_transaction() as con:
+            meta_before = [
+                (row["k"], row["v"])
+                for row in con.execute("SELECT k,v FROM e1c_meta ORDER BY k").fetchall()
+            ]
+            self.assertGreater(len(meta_before), 0)
+            deleted = con.execute(
+                "DELETE FROM e1c_status WHERE operation_id=?",
+                (h.op1.operation_id,),
+            ).rowcount
+            self.assertEqual(deleted, 1)
+            meta_after = [
+                (row["k"], row["v"])
+                for row in con.execute("SELECT k,v FROM e1c_meta ORDER BY k").fetchall()
+            ]
+            self.assertEqual(meta_after, meta_before)
+
         fresh_state = E1CLocalState(ex.store.path)
+        with fresh_state._db() as con:
+            self.assertIsNone(fresh_state.get_status(con, h.op1.operation_id))
+            self.assertGreater(fresh_state.get_sync(con)["last_applied_seq"], 0)
+        # Store completion and the original signed Receipt survive state loss.
+        self.assertEqual(ex.store.get_receipt(h.op1.operation_id), first)
+
         orch2 = JournalBackedExecutor(
             executor=ex, client=client, store=ex.store, state=fresh_state,
             executor_public_key=h.executor_key.public_key(),
@@ -179,6 +208,11 @@ class RealFourGateIntegration(unittest.TestCase):
         self.assertEqual(recovered, first)
         self.assertEqual(ex.counter.dispatch_count, 1)  # no re-dispatch
         self.assertEqual(ex.store.get_receipt(h.op1.operation_id), first)
+        with fresh_state._db() as con:
+            restored = fresh_state.get_status(con, h.op1.operation_id)
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored["binding_digest"], binding.binding_digest)
+        self.assertEqual(restored["receipt"], first)
 
 
 if __name__ == "__main__":
