@@ -1,14 +1,15 @@
-# B1-4.6-C2-C3-D2 — Executor 身份、Store 归属与密钥信任设计
+# B1-4.6-C2-C3-D2-R1 — Executor 身份绑定、Store 归属与密钥生命周期设计补充
 
-**阶段类型**：设计冻结阶段（只冻结设计契约，**不实现生产代码**，不运行部署实验）
-**基线 commit**：`e34f86a02b803d2fcdc4267d9af26d24a4b8afe9`（D1-R1 提交，parent `59ce2ef`）
-**原分支**：`p2-5-1-c-2-c3-d1-r1-m3-replay-design`
-**本阶段分支**：`p2-5-1-c-2-c3-d2-identity-store-key-design`
-**唯一新增文件**：`docs/research/B2-3-1-B1-4-6-C2-C3-identity-store-key-design.md`
+**阶段类型**：设计契约修订阶段（仅收紧 D2 已冻结契约中的歧义，**不实现生产代码**，不运行部署实验）
+**R1 固定基线**：`da54c4971af8f2fd9095ea957451415ebe0a46a9`（D2 提交，parent `e34f86a`）
+**D2 原始基线**：`e34f86a02b803d2fcdc4267d9af26d24a4b8afe9`（D1-R1 提交，parent `59ce2ef`）
+**本阶段分支**：`p2-5-1-c-2-c3-d2-identity-store-key-design`（沿用 D2 分支）
+**唯一修改文件**：`docs/research/B2-3-1-B1-4-6-C2-C3-identity-store-key-design.md`（就地修订 D2 报告）
 **前置资料**：`B2-3-1-B1-4-6-C2-C3-design-audit.md`、`B2-3-1-B1-4-6-C2-C3-deployment-facts.md`（含 R1 修订）、`B2-3-1-B1-4-6-C2-C3-deployment-model-design.md`（含 D1-R1 修订）
 
-> 本阶段**不修改**生产代码、测试、Schema、配置、ACL 脚本；**不实现** R-A2/R-B/R-C；**不运行**测试或部署实验；**不声称** M2 已在真实多账户环境验证；**不重写或删除** D1/D1-R1 的有效结论；**不扩大**到 D3 或 IAM 全局协调层实现。
+> 本阶段**不修改**生产代码、测试、Schema、配置、ACL 脚本；**不实现** R-A2/R-B/R-C；**不运行**测试或部署实验；**不声称** M2 已在真实多账户环境验证；**不重写或删除** D1/D1-R1/D2 的有效结论；**不扩大**到 D3 或 IAM 全局协调层实现。
 > 本文档冻结的是**设计契约**，供后续 R-A2/R-B/R-C 独立实现任务包直接引用；冻结不等于已实现、不等于已测试、不等于已部署。
+> **R1 修订范围**（依据 D2 独立审查"有条件通过"意见）：仅补充六项——① 单值身份映射的代码级强制约束；② Executor 进程本地 OS 身份绑定机制；③ Receipt 密钥生命周期（Active/Retired/Compromised-Revoked）语义；④ R-A2/R-B/R-C 实现依赖顺序修正；⑤ 读取侧归属约束；⑥ 路径 A Receipt 验签条件。M2 基线、B-3、C-1、A2-1 三项方案及 D1-R1 其余结论均不推翻。
 
 ## 证据来源标记
 
@@ -28,12 +29,12 @@
 本阶段以 **M2（多 Executor、独立 Journal、独立 ExecutionStore）作为当前工程原型的部署基线**，冻结 R-A2/R-B/R-C 三项设计契约与三路径统一检查点。重申边界：**M2 是当前原型工程选择，不是 IAM 最终架构的永久限制**；D1-R1 的 M3-A/M5 研究方向完整保留（§9）。
 
 ### 三项推荐（一句话版）
-- **R-A2 推荐 A2-1**：OS 身份 → 单值 executor_id 绑定；Service 层与 Executor 层**双层**校验，统一检查点覆盖三路径（含路径 A 短路点）。拒绝 A2-2（可信进程/实例票据）作为当前实现，理由是无可信进程身份基础设施、票据会扩大信任根且当前 OS 身份已足够。
+- **R-A2 推荐 A2-1**：OS 身份（**SID 为主键**）→ **强制单值** executor_id 绑定（配置加载时拒绝基数 ≠ 1）；Service 层与 Executor 层**双层**校验，Executor 用本进程真实 OS 身份经可信本地配置解析 executor_id，统一检查点覆盖三路径（含路径 A 短路点）。拒绝 A2-2（可信进程/实例票据）作为当前实现，理由是无可信进程身份基础设施、票据会扩大信任根且当前 OS 身份已足够（§1.3、§2.3、§2.5）。
 - **R-B 推荐 B-3**：持久化 executor_id 归属字段（写入 `executions` 与 `e1c_status` 两表）+ 保留部署级独立 Store 隔离。拒绝 B-2（纯部署隔离）作为唯一保证，因文件路径/目录名/调用方传入值均非可信归属证明。
-- **R-C 推荐 C-1**：Executor 客户端持有**可信公钥注册表**（executor_id + key_id → 公钥，含历史密钥与轮换/撤销），与 Service 注册表内容寻址绑定；C-2 纯 Service 代验会使客户端丧失独立验签能力，C-3 作为 C-1 的强化演进方向保留。
+- **R-C 推荐 C-1**：Executor 客户端持有**可信公钥注册表**（executor_id + key_id → 公钥，含历史密钥与 Active/Retired/Compromised-Revoked 生命周期），与 Service 注册表内容寻址绑定；C-2 纯 Service 代验会使客户端丧失独立验签能力，C-3 作为 C-1 的强化演进方向保留（§4.3）。
 
 ### 三路径统一检查点
-`调用者身份 → executor_id → INTENT 归属 → Entry 验签 → Receipt 验签 → Store 归属 → 本地状态写入`，三条路径**身份与归属检查完全相同**；仅 Receipt 验签在路径 A 允许"复用已验证结果"的省略（须满足 §5.3 的严格条件），Entry 验签/Store 归属不可省略。
+`调用者身份 → executor_id → INTENT 归属 → Entry 验签 → Receipt 验签 → Store 归属 → 本地状态写入`，三条路径**身份、归属与 Receipt 验签全部不可省略**。**R1 修正**：路径 A（本地幂等命中）**每次重新验证 Receipt**，不再允许"复用已验证结果"的短路省略——本地持久化 receipt 可被篡改、四字段核对不保护 Receipt 签名、且当前凭证无可信签署时间/序号佐证撤销前后，省略验签无法被证明安全（§5.3）。Entry 验签/Store 归属同样不可省略。
 
 ### 关键源码事实（本阶段锁定）
 1. OS 身份由 Named Pipe client token 取得（`SRC` journal_identity.py:171-208, 211-243），非请求体字段。
@@ -59,24 +60,26 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | A2 | 每 Executor 独立 Journal DB、幂等库、密钥配置？ | **是**：三者路径由 ServiceConfig 固定，不同实例不同路径 | `SRC` journal_service_config.py:49-53, 100-103；`DEPLOY-UNKNOWN`（真实路径分配） |
 | A3 | 每 Executor 独立 ExecutionStore 与 E1CLocalState？ | **是**：且两者被强制同一 SQLite 文件（`A1_DB_MISMATCH`） | `SRC` journal_backed_executor.py:669-678 |
 | A4 | Executor 进程与 Journal Service 进程 OS 身份？ | **分离**：Executor 以 `exec_acct` 类账户运行，Service 以 `jrnl_svc_acct` 类账户运行 | `SRC` setup_journal_service_acl.ps1:12-16, 42-45；`DEPLOY-UNKNOWN`（真实账户） |
-| A5 | Windows SID ↔ executor_id 映射？ | **单值优先**：一个 Executor OS 身份映射唯一 executor_id；白名单多值仅作受限例外（§1.3） | `SRC` journal_service_config.py:55, 121-133；`DEPLOY-UNKNOWN` |
+| A5 | Windows SID ↔ executor_id 映射？ | **强制单值**：一个 SID 只能映射唯一 executor_id，配置加载时拒绝基数 ≠ 1；SID 为唯一主键，account 名称不得覆盖 SID 结果（§1.3） | `SRC` journal_service_config.py:55, 121-133；`DEPLOY-UNKNOWN` |
 | A6 | ACL 如何阻止跨 Executor 访问 Journal？ | Service 账户 + SYSTEM + Administrators 保留权限，Executor 账户显式 DENY；**是否已执行并生效未知** | `SRC` ps1:50-61；`DEPLOY-UNKNOWN` |
 | A7 | Journal Service 重启 / Executor 重启 / DB 恢复时身份与密钥一致性？ | 配置由 ADMIN 部署时固定、进程生命周期内不可变；重启从同一配置重建；DB 恢复须配套同名配置 | `SRC` journal_service_config.py:11-19；`DEPLOY-UNKNOWN`（恢复流程） |
 
-### 1.3 OS 映射基数比较与推荐
+### 1.3 OS 映射基数比较与推荐（R1 收紧为代码强制）
 | 方案 | 描述 | 评价 | 证据 |
 | --- | --- | --- | --- |
-| 单值映射 | 一个 OS 身份 → 唯一 executor_id | **推荐**：claim 选择余地为零，冒充面最小；`authorize()` 的 `claimed_executor_id not in allowed` 检查退化为严格相等 | `DESIGN-OPTION`；`SRC` identity.py:314-317 |
-| 一对多白名单 | 一个 OS 身份 → 多个 executor_id | **受限例外**：仅在同账户确实承载多实例且实例身份另有隔离时使用；否则调用者可任选 executor_id 冒充 | `SRC` config.py:55 允许 frozenset；`ARCH` |
+| 单值映射 | 一个 OS 身份 → 唯一 executor_id | **强制（A2-1 安全前提）**：claim 选择余地为零，冒充面最小；`authorize()` 的 `claimed_executor_id not in allowed` 检查退化为严格相等 | `DESIGN-OPTION`；`SRC` identity.py:314-317 |
+| 一对多白名单 | 一个 OS 身份 → 多个 executor_id | **禁止**：调用者可任选 executor_id 冒充。**配置加载必须拒绝**，不接受"部署约定"作为替代（R1 改动：原"受限例外"取消） | `SRC` config.py:55 允许 frozenset；`ARCH` |
 | 多 Executor 共用账户 | 多 Executor 同一 OS 账户 | **拒绝作为基线**：OS 身份无法区分调用者，`authorize()` 的 executor_id 退化为可任意选择的 claim | `ARCH`；`DEPLOY-UNKNOWN`（是否真实存在） |
 
-> **不得误写**：配置生成器当前只产出单元素列表（`scripts/create_journal_service_config.py:87`），这是**生成器形状**，不是运行时约束——`ServiceConfig` 明确接受 `frozenset[str]` 多值（config.py:55, 132）。运行时单值必须由部署配置与 R-A2 契约共同保证，不能靠生成器假设。
+> **不得误写**：配置生成器当前只产出单元素列表（`scripts/create_journal_service_config.py:87`），这是**生成器形状**，不是运行时约束——当前 `ServiceConfig` 明确接受 `frozenset[str]` 多值（config.py:55, 132），且 `authorize()` 只做 `claimed in allowed` 成员检查（identity.py:314）、`authorize_read()` 只查映射有键（:325-333），均不校验基数。
+> **R1 强制契约**：A2-1 的安全性依赖单值映射，因此**配置加载时（`ServiceConfig.from_dict`）必须对每个 OS 身份的 executor_id 集合强制 `len == 1`**，基数 ≠ 1 的配置一律拒绝加载、拒绝启动；不得仅靠生成器形状或部署人员记忆。此项为**代码级强制**，不是部署契约（呼应 §7.6）。
+> **SID 主键规则（R1）**：以 Windows SID 作为**主要且唯一**身份键；`authorize()`/`authorize_read()` 必须使用同一解析规则——**先按 SID 解析**，SID 命中即确定 executor_id，不得再由 account 名称解析出不同结果覆盖；account 名称查找仅在 SID 查找路径明确缺失且配置显式声明时作为回退，且回退结果同样必须单值。禁止出现"SID 与 account 指向不同 executor_id"的配置（此类配置加载即拒绝，见 §2.5）。
 
 ### 1.4 推荐理由
-单值映射把"OS 身份认证"与"executor_id 归属授权"串成一条确定链：OS 认证确定唯一身份 → 映射确定唯一 executor_id → 与已签名 INTENT.executor_id 严格相等。**不依赖**客户端 claim 的可信度（claim 仅作一致性核对），**不引入**票据等新信任根。多 Agent 场景通过"多 Executor 各一实例"支持，不靠"一个账户承载多个 executor_id"。
+单值映射把"OS 身份认证"与"executor_id 归属授权"串成一条确定链：OS 认证确定唯一 SID → 映射确定唯一 executor_id → 与已签名 INTENT.executor_id 严格相等。**不依赖**客户端 claim 的可信度（claim 仅作一致性核对），**不引入**票据等新信任根。多 Agent 场景通过"多 Executor 各一实例"支持，不靠"一个账户承载多个 executor_id"。**请求体中的 `executor_id` 只能用于一致性核对，不能作为可信身份来源**（R1 明确）。
 
 ### 1.5 仍为 DEPLOY-UNKNOWN 的事实与影响
-真实 OS 账户分配、SID 映射是否单值、ACL 是否实际执行、DB 恢复流程——仓库无法确定（`.gitignore` 排除配置文件）。影响：R-A2 的"当前调用者"锚点实现虽可按 A2-1 冻结，但**上线前必须由部署方书面确认 A4/A5/A6/A7**，否则单值映射的安全前提不成立。此项不阻塞设计冻结，阻塞真实部署验收。
+真实 OS 账户分配、SID 映射是否单值、ACL 是否实际执行、DB 恢复流程——仓库无法确定（`.gitignore` 排除配置文件）。影响：R-A2 的"当前调用者"锚点实现虽可按 A2-1 冻结，但**上线前必须由部署方书面确认 A4/A5/A6/A7**，否则单值映射的安全前提不成立。此项不阻塞设计冻结，阻塞真实部署验收。**注意区分**：单值约束本身由代码强制（§1.3），此处 DEPLOY-UNKNOWN 指的是"真实生产配置能否满足单值且各实例路径独立"的部署事实，二者不冲突。
 
 ---
 
@@ -95,20 +98,35 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | 认证会话票据（可选增强） | 连接级会话票据携带 executor_id | 减少重复 claim | 除非 A2-1 单值前提被打破，否则无必要 | 不引入 |
 
 ### 2.3 R-A2 冻结契约要点
-1. **两层都做**：Service 层在读取 RESULT 前，用 `authorize_read` 得到的 OS 身份解析出唯一 executor_id，与已签名 INTENT.executor_id 比对（`caller_executor_id != intent_executor_id` → `READ_FORBIDDEN`）；Executor 层在执行恢复写入前，用本进程 OS 身份映射的 executor_id 再比对一次。**双层不可互相替代**：Service 层防越权读取，Executor 层防"读得到但错写"。
+1. **两层都做**：Service 层在读取 RESULT 前，用 `authorize_read` 得到的 OS 身份解析出唯一 executor_id，与已签名 INTENT.executor_id 比对（`caller_executor_id != intent_executor_id` → `READ_FORBIDDEN`）；Executor 层在执行恢复写入前，用本进程 OS 身份映射的 executor_id 再比对一次（机制见 §2.5）。**双层不可互相替代**：Service 层防越权读取，Executor 层防"读得到但错写"。
 2. **授权范围分级**（回答任务包问题 5）：
-   - `get_entry` / `get_entries_from`：需"能读指定 operation 的 RESULT/INTENT"，**必须** operation 级归属过滤（§2.4）。
+   - `get_entry` / `get_entries_from`：需"能读指定 operation 的 RESULT/INTENT"，**必须** operation 级归属过滤（§2.4、§5.5）。
    - `get_checkpoint` / `get_head` / `verify_integrity`：全链元数据，只读 digest 不读业务 payload，可保持"已映射身份可读"，但**不得**据此推断读取者有权恢复业务结果。
-3. **共享 OS 身份**：A2-1 下不允许（单值前提）；若 `DEPLOY-UNKNOWN` 确认为多值白名单，必须升级到 A2-2 或按实例隔离，否则 claim 可被用于冒充（§1.3）。
+3. **共享 OS 身份**：A2-1 下**代码强制拒绝**多值映射（§1.3）；R1 取消原"多值白名单受限例外"。若 `DEPLOY-UNKNOWN` 确认生产确有多 Executor 共用账户，必须升级到 A2-2 或按实例隔离，否则 claim 可被用于冒充。
 4. **重启恢复**：身份映射与授权规则来自 ADMIN 固定的 ServiceConfig，进程重启不重新协商（`SRC` config.py:11-19）；R-A2 实现须拒绝任何运行时改映射的接口。
+5. **claim 不是信任源（R1 明确）**：请求体/`CallerIdentity` 携带的 `executor_id`（`claimed_executor_id`）**仅用于一致性核对**，不得作为身份解析结果；可信 executor_id 只能来自"OS SID → 单值映射"。`authorize()`/`authorize_read()` 必须使用同一解析规则（SID 主键，§1.3），Service 与 Executor 两侧解析结果必须一致，否则 fail closed。
 
 ### 2.4 四类机制严格区分（不可互相替代）
 | 机制 | 回答的问题 | 当前是否具备 | 本阶段结论 |
 | --- | --- | --- | --- |
-| OS 身份认证 | 调用者是谁 | `SRC` 具备（token SID） | 保留，作为锚点 |
+| OS 身份认证（Service 侧 Named Pipe 客户端） | 调用 Journal Service 的是谁 | `SRC` 具备（client token SID，`WIN32_PIPE_CLIENT_PID` / IMPERSONATION） | 保留，作为 Service 层锚点 |
+| OS 身份认证（Executor 进程自身） | Executor 本地进程是谁 | **缺失**（`SRC` `JournalBackedExecutor.__init__` :663-688 无身份/本地映射参数） | TODO：R-A2 补齐（§2.5） |
 | executor_id 归属授权 | 该身份有权操作哪个 executor | **读取侧缺失**（`SRC` authorize_read） | TODO：R-A2 补齐 |
 | Entry 签名验证 | Journal 记录未被篡改 | `SRC` 具备（服务端验签） | 保留，不替代身份 |
 | Receipt 签名验证 | 结果由 Executor 签署 | `SRC` 具备（单一公钥） | 保留，不替代身份 |
+
+> **四类来源严格区分（R1）**：① Service 取得的 **Named Pipe 客户端 OS 身份**（`journal_identity.py:171-243`）——回答"谁在连 Service"；② **Executor 进程自身的 OS 身份**——回答"本地执行恢复的是谁"，来源不同、不可互相代入；③ **Journal Entry 签名验证**——回答"记录是否被篡改"，服务端密钥域；④ **Executor Receipt 签名验证**——回答"结果是否由 Executor 签署"，客户端密钥域。任何一类都不能替代另一类；尤其不得用 Entry 签名覆盖的 `executor_id` 当作"当前进程身份已验证"的证据（§4.3-2）。
+
+### 2.5 Executor 进程本地身份绑定机制（任务 2，R1 新增）
+当前 `JournalBackedExecutor.__init__`（:663-688）**没有**调用者身份或本地身份映射参数，`execute_with_journal()`（:934 起）**没有**可信身份输入；恢复路径用 `entry.get("executor_id")`（已签名）与单一注入 `_pubkey`（:679）验签，**不比较当前进程身份**（:314-367, :679, :975-1008）。R-A2 的 Executor 层双重检查必须按下列机制补齐，**不引入 A2-2 票据、不扩大信任根**：
+
+1. **获取进程真实 OS 身份**：Executor 启动时从操作系统取得**本进程**的真实 OS 身份（Windows token SID），使用与 Service 侧相同的 OS-backed 获取语义；**不接受请求参数提供的身份**。取不到（非 OS-backed / 模拟身份）→ `OS_IDENTITY_UNAVAILABLE` fail closed。
+2. **可信本地配置绑定**：由**部署方 ADMIN** 提供可信本地配置（进程启动注入，与 Service 的 `os_identity_to_executor_ids` 属同一信任域、内容寻址绑定），把该 SID 解析为**唯一** executor_id；SID 为主键（§1.3），基数 ≠ 1 或映射不存在 → `NO_EXECUTOR_MAPPING`/配置加载拒绝 fail closed。该配置**不可由普通请求参数覆盖**，进程内不可变。
+3. **禁止运行时覆盖**：请求体中的 `executor_id` 只能用于一致性核对；任何"以请求 executor_id 替换本地解析结果"的路径都是实现缺陷。
+4. **与已签名 INTENT 比对**：将本地解析出的 executor_id 与**已签名 INTENT.executor_id**（由 `journal.py` entry_digest + entry_signature 覆盖，:317-345）严格相等比较；不等 → `CALLER_INTENT_MISMATCH` fail closed（在 Dispatch / INTENT append / 本地状态写入之前）。
+5. **失败即关闭**：身份无法获取、映射不存在、多值、与 INTENT 不符，全部 fail closed——**不 Dispatch、不签 Receipt、不追加 RESULT、不推进游标、不写本地状态**。
+6. **Service/Executor 解析一致**：两侧使用同一 SID 主键规则与同一内容寻址配置摘要；解析结果或摘要不一致 → `TRUST_CONFIG_MISMATCH` fail closed（§4.3-5、§6.3）。
+> 边界：以上为设计契约（`TODO`），本阶段不修改 `JournalBackedExecutor` 构造签名或任何生产代码；实测与多账户验证属后续实现/验收阶段。
 
 ---
 
@@ -155,11 +173,27 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 
 ### 4.3 R-C 冻结契约要点
 1. **谁登记/授权/分发**：ADMIN 在部署时登记 → 部署配置签名或内容寻址绑定 → Service 与 Executor 各自加载；客户端不得自行上传/替换公钥（`SRC` 现状 + `DESIGN-OPTION`）。
-2. **key_id 进入签名对象与可信配置**：Receipt payload 增 `executor_key_id`（签名覆盖）；注册表按 `(executor_id, key_id) → 公钥` 索引，历史 key 保留至其签署的 Receipt 过期（`TODO`）。注意与既有 Allocation `coordinator_key_id`（validator.py:114-128）区分——两者是不同域。
-3. **轮换处理**：进行中 operation 用签发时的 key_id 验到底（Receipt 自带 key_id）；新 operation 用当前 key；旧 key 在其覆盖的最后一条 Receipt 完成归档前不得停用（`DESIGN-OPTION`）。
-4. **异常 fail closed**：未知 key_id（`EXECUTOR_KEY_ID_UNKNOWN`）、已撤销 key（`EXECUTOR_KEY_REVOKED`）、缺失历史 key（`EXECUTOR_KEY_MISSING_HISTORY`）、Service/Executor 注册表指纹不一致（`TRUST_CONFIG_MISMATCH`）全部拒绝恢复（`TODO`）。
-5. **配置一致检测**：双方注册表计算内容寻址摘要（可复用 `canonical_digest` 思路），启动时/恢复前比对；不一致 fail closed（`ARCH`）。
-6. **两把密钥不可混淆**：Journal Entry 签名密钥（服务端）与 Executor Receipt 签名密钥在配置、域、验证位置三处分离，R-C 只改 Receipt 侧（`SRC` journal.py:52-54 vs validator.py:208-221）。
+2. **key_id 进入签名对象与可信配置**：Receipt payload 增 `executor_key_id`（**签名覆盖**）；历史 Receipt 使用其**自身携带的 key_id** 选取公钥，而非"当前 key"。注册表按 `(executor_id, key_id) → {public_key, status, key_id}` 索引。注意与既有 Allocation `coordinator_key_id`（validator.py:114-128）区分——两者是不同域。
+3. **密钥状态机（R1 新增，消除轮换/撤销语义冲突）**：三态互斥，`status` 由 ADMIN 显式登记并纳入内容寻址配置：
+   | 状态 | 签发新 Receipt | 验证历史 Receipt | 说明 |
+   | --- | --- | --- | --- |
+   | `Active` | 允许 | 允许 | 当前在用密钥，唯一允许签发新 Receipt 的状态 |
+   | `Retired` | **禁止** | **允许** | 正常轮换后的旧密钥；继续验证其签署的历史 Receipt，直到保留期/归档期届满 |
+   | `Compromised`/`Revoked` | **禁止** | **见 §4.4 保守策略** | 泄露/撤销属安全事件，不等同于正常轮换；不得静默当作 `Retired` |
+   - **正常轮换**：`Active → Retired`（旧 key 停止签发、继续验历史），新 key 置 `Active`。轮换**不得**导致历史 Receipt 失效——这是 C-1 可用性的硬要求。
+   - **泄露撤销**：`Active`/`Retired → Compromised|Revoked`，附带生效边界（`revoked_at` 或部署方撤销公告编号），但**不据此自动判定历史 Receipt 可信与否**（见 §4.4）。
+4. **历史 Receipt 保留期与归档责任（R1 新增）**：旧公钥（`Retired`）保留期限由 ADMIN 登记为**明确的归档期**（例如"覆盖最后一条 Receipt 完成归档后 N 天"或"按部署审计保留策略"），不再使用"直到 Receipt 过期"这类未定义表述——当前 Receipt 字段集（`e1_receipts.py:44-58`）**无 trusted timestamp / 签署序号 / 到期字段**，无法据凭证本身判断"过期"。归档期由部署方配置与审计策略冻结（`DEPLOY-UNKNOWN`），到期后旧 key 方可从热注册表移出（移出前需确认无待恢复历史 Receipt，否则 fail closed）。
+5. **异常 fail closed**：未知 key_id（`EXECUTOR_KEY_ID_UNKNOWN`）、`Revoked`/`Compromised` key（按 §4.4）、缺失历史 key 或历史 key 已移出（`EXECUTOR_KEY_MISSING_HISTORY`）、Service/Executor 注册表指纹不一致（`TRUST_CONFIG_MISMATCH`）全部拒绝恢复（`TODO`）。
+6. **配置一致检测**：双方注册表计算内容寻址摘要（可复用 `canonical_digest` 思路），启动时/恢复前比对；不一致 fail closed（`ARCH`）。
+7. **两把密钥不可混淆**：Journal Entry 签名密钥（服务端）与 Executor Receipt 签名密钥在配置、域、验证位置三处分离，R-C 只改 Receipt 侧（`SRC` journal.py:52-54 vs validator.py:208-221）。
+
+### 4.4 撤销前后签署时间不可判定时的保守策略（R1 新增）
+当前 Receipt 字段集（`e1_receipts.py:44-58`：9 个无符号字段 + `transition_digest`/`coordinator_signature`）**不含可信签署时间、单调序号或有效期**；签名仅证明"某 key 签过该 payload"，不能证明"签署发生在撤销之前"。因此**不得**假设可据凭证准确判断撤销前后。采用保守策略（二选一，由 ADMIN 在部署配置中冻结，默认取 (a)）：
+
+- **(a) 撤销即拒验（默认，代价：历史 Receipt 恢复失败）**：`Compromised`/`Revoked` key 对**所有**其签署的 Receipt 一律拒绝恢复（`EXECUTOR_KEY_REVOKED`）。代价是被撤销 key 归档期内所有历史 Receipt 无法恢复，需 ADMIN 走人工重建/审计流程来处置（如重新签发独立凭证，属部署域而非本设计）。安全性优先，避免"泄露后伪造的历史 Receipt"被当作撤销前合法凭证接受。
+- **(b) 带外证明例外（可选，需额外信任证据）**：仅当部署方能提供**独立于 Receipt 的可信时间/序号证据**（如 Journal 中该 RESULT Entry 的已签名 seq + checkpoint，且撤销生效边界在配置中明确）时，才允许验证撤销前 Receipt；证据缺失或边界不清一律回退到 (a)。**不得**仅凭 Receipt 自述字段或 `coordinator_key_id` 判定。
+
+> 结论：正常轮换（Retired）保护历史 Receipt 可用性；泄露撤销（Revoked/Compromised）以安全为先、默认拒验全部历史 Receipt。二者语义分离，不得混为一谈。密钥丢失（私钥不可 recover）时同样 fail closed——无法签发新 Receipt 且若历史 key 亦缺失则历史 Receipt 无法验证。
 
 ---
 
@@ -174,26 +208,40 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | ② caller executor_id == INTENT.executor_id | 必须（当前缺失） | 必须（当前缺失；现用 entry 自述） | 必须（当前缺失） |
 | ③ INTENT 归属（已签名 executor_id） | 必须 | 必须 | 必须（逐条） |
 | ④ Entry 验签 | 已由服务端在进入编排前完成（`SRC` verify_integrity :948） | 已由服务端 `get_entry` 返回前完成（`SRC` :279） | 服务端 `get_entries_from` 逐条验签（`SRC` :319） |
-| ⑤ Receipt 验签 | **可省略**（条件见 §5.3）；当前确实跳过（:979） | 必须（`recover_result_from_entry`） | 必须（逐条 :891-895） |
+| ⑤ Receipt 验签 | **必须（R1 改动：不再省略，每次重新验证）** | 必须（`recover_result_from_entry`） | 必须（逐条 :891-895） |
 | ⑥ Store 归属（B-3 字段） | 必须（四字段核对 :975，加归属） | 必须（:993，加归属） | 必须（逐条 :902，加归属） |
 | ⑦ 本地状态写入 | 不写（直接返回） | 写 E1CLocalState（`put_status`） | 写状态 + 游标，失败整事务回滚 |
 
-### 5.2 三条路径必须完全相同 vs 可省略
-- **完全相同（不可省略）**：①②③⑥ 四条——身份、归属、INTENT 归属、Store 归属。**不因路径 A 已有本地记录而跳过**（任务包明确要求）。
+### 5.2 三条路径必须完全相同（R1：无验签例外）
+- **全部七项完全相同（不可省略）**：①②③④⑤⑥⑦——身份、归属、INTENT 归属、Entry 验签、Receipt 验签、Store 归属、本地状态语义。**不因路径 A 已有本地记录而跳过任何一项**。
 - **④ Entry 验签**：三条路径都由服务端在进入编排前完成，Executor 不重复验；但路径 A 进入编排时仍执行 `verify_integrity`（:948），实际已覆盖。
-- **⑤ Receipt 验签**：路径 B/C 必须本次验签；路径 A 允许省略，理由见 §5.3。
+- **⑤ Receipt 验签（R1 修正）**：路径 A **必须本次重新验证 Receipt**；原"允许省略"条款整体撤销（理由见 §5.3）。
 
-### 5.3 路径 A 省略 Receipt 验签的严格条件（不可放宽）
-路径 A 当前 `:967-979` 命中即返回本地 receipt、**不做本次 Receipt 验签**。允许保留省略的唯一条件（全部满足，否则必须补验）：
-1. 本地记录写入时（路径 B/C）已通过 ⑤ Receipt 验签并绑定可信 key_id（`SRC` 写入路径验证存在）；
-2. 本次执行 ① ② 身份与归属检查，且 ⑥ Store 四字段核对含 executor_id 归属；
-3. 本地 receipt 的 key_id 仍在客户端可信注册表且未撤销（§4.3）；
-4. 若任一条件不满足 → **不得短路**，转入路径 B 重新验签或 fail closed（`LOCAL_RECEIPT_TRUST_STALE`）。
-> 边界：本阶段只冻结"省略条件"，不修改当前代码；当前代码**不满足**条件 1/2/3（无 key_id、无身份检查），故实现阶段必须补齐或强制复验。
+### 5.3 路径 A 必须每次重新验证 Receipt（R1 修正，原省略条件撤销）
+路径 A 当前 `:967-979` 命中即返回本地 receipt、**不做本次 Receipt 验签**。审查意见任务 6 要求重新检查该 Receipt 的可信来源，结论：**省略验签无法被证明安全，改为每次重新验证**，不为了减少一次签名验证而扩大信任假设。理由（逐条对应审查问题）：
+
+1. **首次生成 Receipt 是否经过可信验证**：首次正常执行（路径 B/C）生成的 Receipt 经 `validate_result_receipt` 验签（`SRC` validator.py:208-221），但这是**写入时刻**的验证，不保证本地持久化副本随后未被篡改。
+2. **本地持久化 Receipt 可能被外部篡改**：receipt 存于 `e1c_status`/`executions` 的 `receipt_json` 列（§3.1），同库文件可被有文件访问权限的进程改写；`dict(local["receipt"])`（:979）直接返回该副本，无签名复核。
+3. **四字段核对不足以保护 Receipt**：四字段核对只比 `operation_id`/`binding_digest`/`result`/`receipt` 的**内容一致**（:715-745），证明"两视图一致"而非"receipt 签名有效"；篡改后的同一 receipt 副本在两视图中一致仍可通过，故不能替代验签。
+4. **key_id 与撤销状态影响短路**：本地 receipt 的 key_id 可能已被 `Revoked`/`Compromised`（§4.3/§4.4），或已超出归档期；不重新验签就无法在短路返回前检查密钥生命周期状态。
+
+**冻结行为**：路径 A 在 `:967` 命中、完成 ①②③⑥ 后，**必须**用 Receipt 自带 key_id 从客户端可信注册表选公钥、执行 `validate_result_receipt` 等价验签，并检查 key 状态（未知/撤销/缺失历史 → `EXECUTOR_KEY_ID_UNKNOWN`/`EXECUTOR_KEY_REVOKED`/`EXECUTOR_KEY_MISSING_HISTORY` fail closed），验签通过方可 `return dict(local["receipt"])`。**任何失败不得短路**——转入路径 B 重新取 Journal RESULT 验签或 fail closed。路径 A 与其他两条路径的 Receipt 验签**无差别**，不再有任何"可省略"分支。
+> 边界：本阶段只冻结契约、不修改代码；当前代码确实跳过验签（:979），属实现阶段必须补齐项。验收以"路径 A 每次重新验签且失败不短路"为准。
 
 ### 5.4 插入检查点的位置（契约）
-- **Service 层**：`_get_entry`/`_get_entries_from` 在 `authorize_read` 后、返回 entry 前，加入"caller executor_id == 目标 operation 已签名 INTENT.executor_id"检查（`READ_FORBIDDEN`）；`get_checkpoint`/`get_head`/`verify_integrity` 保持元数据可读但标注"不构成业务恢复授权"。
-- **Executor 层**：`execute_with_journal` 在 `:934` derive_request_identity 之后、`:944` `write_transaction` 内的三路径分派之前，一次性做本进程身份 → executor_id → 与 pending/INTENT 归属比对；路径 A 在 `:967` 命中前、路径 B 在 `:986` 取 entry 前、Replay 在 `_replay_behind` 每条 RESULT 前复用同一检查函数。
+- **Service 层**：`_get_entry`/`_get_entries_from` 在 `authorize_read` 后、返回 entry 前，加入"caller executor_id == 目标 operation 已签名 INTENT.executor_id"检查（`READ_FORBIDDEN`）；`get_checkpoint`/`get_head`/`verify_integrity` 保持元数据可读但标注"不构成业务恢复授权"。读取侧归属约束细则见 §5.5。
+- **Executor 层**：`execute_with_journal` 在 `:934` derive_request_identity 之后、`:944` `write_transaction` 内的三路径分派之前，一次性做本进程身份（§2.5）→ executor_id → 与 pending/INTENT 归属比对；路径 A 在 `:967` 命中前、路径 B 在 `:986` 取 entry 前、Replay 在 `_replay_behind` 每条 RESULT 前复用同一检查函数。
+
+### 5.5 读取侧归属约束（任务 5，R1 新增）
+当前读取接口只做 `authorize_read`（`_get_entry`/`_get_entries_from`/`_get_checkpoint`/`_get_head`/`_verify_integrity`，`journal_service.py:272-332`），**无 operation 级过滤**。R-A2 须补齐以下读取侧归属约束：
+
+1. **`get_entry(RESULT)` 关联已签名 INTENT**：返回 RESULT 前，按该 `operation_id` 找到已签名 INTENT Entry（`journal.py:_executor_id_from_signed_intent`，:328/401-436），取其中 `executor_id` 作为归属；只有 caller 的 SID 映射 executor_id 与之相等才返回，否则 `READ_FORBIDDEN`。注意：RESULT 的 `executor_id` 字段本身继承自 INTENT（:317-330），仍须显式比较，不能因"已签名"就跳过调用者归属检查。
+2. **`get_entries_from()` 逐条归属**：该方法按**序号区间**读取（`journal.py:entries_from`，非按 operation_id 查询），返回一段连续 seq 的 Entry。R-A2 须对**每一条** Entry 逐条解析其 `executor_id`（由已签名 entry_json 覆盖）并与 caller executor_id 比较：属于其他 Executor 的业务 payload **必须拒绝返回**（对整段调用 fail closed，或按实现契约仅返回过滤后子集——但**任何情况下不得把其他 Executor 的业务 payload 交给调用者**）；具体实现策略在实现任务包中冻结。
+3. **不破坏全局链完整性验证**：局部归属过滤**不得**修改或绕过 `entries_from`/`verify_integrity` 的全局链验证——验证仍须覆盖**全部** Entry（seq/prev_digest/signature/checkpoint/INTENT-before-RESULT，`journal.py:verify_integrity`），过滤只发生在"返回给调用者"这一步，**不得**为了局部过滤而改变链校验范围或语义。
+4. **M2 独立 Journal（当前基线）vs 未来共享 Journal 分别说明**：
+   - **M2**：每 Executor 独立 Journal Service/DB，`get_entries_from` 只可能返回本 Executor 的 Entry，越权读取风险由部署隔离大幅降低；读取侧归属检查作为**纵深防御**仍须实现，但其必要性在此拓扑下较低。
+   - **未来共享 Journal（M3/M5 研究方向，D1-R1 保留）**：多 Executor 共用一份 Journal 时，`get_entries_from` 必然返回跨 Executor Entry，逐条归属过滤（第 2 点）成为**必需**，不得因 M2 现状而省略设计。此要求属于 D1-R1 已保留的研究路线，不在本阶段实现。
+> 边界：以上为读取侧设计契约（`TODO`）；本阶段不修改 `journal_service.py`/`journal.py`，不运行测试。
 
 ---
 
@@ -211,8 +259,8 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | ACL | ADMIN 运维脚本（ps1:50-61） | 服务启动 verify_private_files | 带外执行 | 未配置 `journal_service_sid` 仅警告（`SRC` service_main:92-102） |
 | ExecutionStore 归属 | 部署配置 + B-3 字段 | 写入时固化 | 随行持久化 | 迁移回填（§3.3-5） |
 | Receipt 公钥注册表 | ADMIN 登记 | 双方各自加载 | 版本化 + 内容寻址 | 重启/DB 恢复须配套同名注册表（`DEPLOY-UNKNOWN`） |
-| key_id / 历史密钥 | 同上 | 注册表索引 | 轮换保留历史 | 旧密钥丢失 → 历史 Receipt 无法验 → fail closed |
-| 轮换/撤销信息 | ADMIN 登记 | 注册表状态 | 追加式 | 撤销后旧 Receipt 按 §4.3 处理 |
+| key_id / 历史密钥 | 同上 | 注册表索引 | 正常轮换 `Active→Retired` 保留历史至归档期（§4.3-4） | 旧密钥丢失/已移出 → 历史 Receipt 无法验 → fail closed |
+| 轮换/撤销信息 | ADMIN 登记（含 `revoked_at`/撤销边界） | 注册表状态 | 追加式 | `Revoked`/`Compromised` 按 §4.4 默认拒验全部历史 Receipt |
 
 ### 6.3 配置漂移与失败分类
 | 漂移场景 | 可恢复？ | 行为 |
@@ -221,7 +269,8 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | OS 映射变更（新增/删除 executor） | 重启后恢复 | 变更须重新部署；进行中 operation 用签发时身份核验，映射删除后该身份不可恢复 |
 | 数据库迁移（无归属字段） | 条件性 | 按 §3.3-5 回填；无法确定归属 fail closed |
 | 服务重启 | 是 | 从固定配置重建；配置缺失/损坏 fail closed 不启动 |
-| 历史 Receipt 恢复遇旧密钥丢失 | 否 | `EXECUTOR_KEY_MISSING_HISTORY` fail closed |
+| 历史 Receipt 恢复遇旧密钥丢失/已移出 | 否 | `EXECUTOR_KEY_MISSING_HISTORY` fail closed（§4.3-4 归档期须覆盖待恢复 Receipt） |
+| 密钥泄露撤销 | 否（安全事件） | `Revoked`/`Compromised` 按 §4.4 默认拒验全部历史 Receipt → `EXECUTOR_KEY_REVOKED`；须 ADMIN 走重建/审计流程 |
 | ACL 未配置 | 否（不能视为已隔离） | 仅警告；不得据此认定 R-A2 已解决 |
 | 历史 Snapshot 可用性（C2-D） | 依赖部署归档 | 内容完整性 ≠ 来源真实性；缺失 fail closed（前置结论） |
 
@@ -232,10 +281,10 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 ## 7. 实现契约（任务 G，可直接拆任务包）
 
 ### 7.1 R-A2 实现契约
-- **输入**：OS token 身份（`CallerIdentity`）、claimed executor_id、已签名 INTENT.executor_id。
-- **行为**：Service 读取侧新增 operation 级归属检查；Executor 编排层入事务前一次性身份比对；覆盖 A/B/C 三路径含路径 A 短路点。
-- **失败码**：`OS_IDENTITY_UNAVAILABLE`、`NO_EXECUTOR_MAPPING`、`EXECUTOR_NOT_AUTHORIZED`、`READ_FORBIDDEN`、`CALLER_INTENT_MISMATCH`。
-- **不做**：不引入票据；不运行时改映射；不修改已冻结写入侧 `authorize()` 语义。
+- **输入**：Service 侧 OS token 身份（`CallerIdentity`）+ Executor 进程自身 OS 身份（§2.5）、claimed executor_id（**仅一致性核对，非信任源**）、已签名 INTENT.executor_id。
+- **行为**：配置加载强制单值映射（SID 主键，§1.3）；Service 读取侧新增 operation 级归属检查（§5.5）；Executor 编排层用本地 OS 身份入事务前一次性比对；覆盖 A/B/C 三路径含路径 A 短路点。
+- **失败码**：`OS_IDENTITY_UNAVAILABLE`、`NO_EXECUTOR_MAPPING`、`EXECUTOR_NOT_AUTHORIZED`、`READ_FORBIDDEN`、`CALLER_INTENT_MISMATCH`、`TRUST_CONFIG_MISMATCH`。
+- **不做**：不引入票据；不运行时改映射；不修改已冻结写入侧 `authorize()` 语义；不让请求参数覆盖本地身份解析结果。
 
 ### 7.2 R-B 实现契约
 - **Schema**：`executions` 与 `e1c_status` 加 `executor_id TEXT NOT NULL`；索引 `(executor_id, operation_id)`。
@@ -244,14 +293,14 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 - **不做**：不引入自动 INSERT / `restore_completed` 补写；不改四字段核对的 fail-closed 语义。
 
 ### 7.3 R-C 实现契约
-- **配置**：新增 `(executor_id, key_id) → 公钥` 注册表（含历史/撤销）；Receipt payload 增签名覆盖的 `executor_key_id`；双方注册表内容寻址摘要比对。
-- **行为**：客户端按 key_id 选公钥验签；轮换按 §4.3；未知/撤销/缺失历史 key fail closed。
+- **配置**：新增 `(executor_id, key_id) → {public_key, status, revoked_at}` 注册表（含 `Active`/`Retired`/`Compromised`/`Revoked` 状态与归档期）；Receipt payload 增签名覆盖的 `executor_key_id`；双方注册表内容寻址摘要比对。
+- **行为**：客户端按 Receipt 自带 key_id 选公钥验签；正常轮换 `Active→Retired` 保留历史验签；泄露撤销按 §4.4 保守策略（默认 `Revoked` 一律拒验历史）；未知/撤销/缺失历史 key fail closed。
 - **失败码**：`EXECUTOR_KEY_ID_UNKNOWN`、`EXECUTOR_KEY_REVOKED`、`EXECUTOR_KEY_MISSING_HISTORY`、`TRUST_CONFIG_MISMATCH`。
-- **不做**：不把 Allocation snapshot 当 Executor 公钥注册表；不改 Journal Entry 签名密钥；不改 Receipt v2/v3 字段集与 envelope 配对规则（除新增 key_id 字段的独立版本演进）。
+- **不做**：不把 Allocation snapshot 当 Executor 公钥注册表；不改 Journal Entry 签名密钥；不改 Receipt v2/v3 字段集与 envelope 配对规则（除新增 key_id 字段的独立版本演进）；不假设 Receipt 自带可信签署时间来判断撤销前后（§4.4）。
 
 ### 7.4 三路径统一检查契约
-- 统一检查函数 `check_recovery_authorization(caller, executor_id, intent_executor_id, ...)`，三路径在 §5.4 三处调用；路径 A 省略 Receipt 验签须满足 §5.3 四条件，否则复验。
-- 失败码：`CALLER_INTENT_MISMATCH`、`PATH_A_TRUST_STALE`。
+- 统一检查函数 `check_recovery_authorization(caller, executor_id, intent_executor_id, ...)`，三路径在 §5.4 三处调用；七项检查（①②③④⑤⑥⑦）**全部不可省略**。**R1 修正**：路径 A 不再有 Receipt 验签省略分支（§5.3），三路径 Receipt 验签行为完全一致。
+- 失败码：`CALLER_INTENT_MISMATCH`、`READ_FORBIDDEN`；Receipt 验签失败按 §7.3 key 状态失败码处理（不再有 `PATH_A_TRUST_STALE`）。
 
 ### 7.5 Schema 变更清单
 1. `executions` + `executor_id TEXT NOT NULL`（迁移回填）。
@@ -261,9 +310,9 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 5. Receipt payload + `executor_key_id`（签名覆盖）——属凭证格式演进，需独立版本契约。
 
 ### 7.6 配置变更清单
-1. Service 配置：`os_identity_to_executor_ids` 强制单值校验（部署契约层，非代码强制多值）；`executor_public_keys` 升级为 keyed-by-key_id 注册表 + 历史/撤销。
-2. Executor 配置：新增客户端可信公钥注册表（与 Service 内容寻址绑定）。
-3. 部署配置补充：ACL 执行证明、`journal_service_sid` 必填策略、DB 恢复流程。
+1. Service 配置：`os_identity_to_executor_ids` **配置加载时强制 `len == 1`，基数 ≠ 1 拒绝加载/拒绝启动**（R1：代码级强制，非部署约定；SID 主键，account 不得覆盖，§1.3/§2.5）；`executor_public_keys` 升级为 keyed-by-key_id 注册表 + 状态/历史/撤销（§4.3）。
+2. Executor 配置：新增**本地 OS 身份 → 单值 executor_id 可信映射**（§2.5，进程启动注入、不可由请求覆盖）+ 客户端可信公钥注册表（与 Service 内容寻址绑定）。
+3. 部署配置补充：ACL 执行证明、`journal_service_sid` 必填策略、DB 恢复流程、Receipt 归档期/撤销生效边界（§4.3-4、§4.4）。
 
 ### 7.7 迁移与兼容性要求
 - 旧库回填：`executor_id` 由部署方按库唯一归属填入；不可确定 → fail closed。
@@ -280,10 +329,12 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 - 恢复 fail-closed：`test_e1_9_b_recovery.py` R04 同 key 不同 payload 结果冲突、`test_e1_9_c_integration.py` 四字段核对与 C2-C2 Store 缺失场景（`TEST`；`SRC` :694-745, :988-996）。
 
 **覆盖缺口（`TODO`）**：
-- **读取侧 operation 级身份检查无任何测试**（`authorize_read` 只测"映射有键"）；
-- **三路径身份比较**（含路径 A 短路点）无测试；
+- **读取侧 operation 级身份检查无任何测试**（`authorize_read` 只测"映射有键"）；`get_entries_from` 逐条归属同属空白；
+- **三路径身份比较**（含路径 A 短路点）无测试；**路径 A 每次重新验签**当前代码也未实现（:979 直接返回）；
+- **配置加载拒绝多值映射 / SID 主键一致性**无测试（当前 `ServiceConfig.from_dict` 接受 `frozenset[str]` 多值，config.py:121-132）；
+- **Executor 本地 OS 身份绑定**（进程身份获取/映射/与 INTENT 比对/不可覆盖）无测试——当前构造无此参数（:663-688）；
 - **Store/State 归属字段**与跨 executor operation_id 冲突无测试；
-- **Executor 公钥注册表 key_id / 轮换 / 撤销 / 双方指纹不一致**无测试（Allocation 侧 V3 覆盖不能替代）；
+- **Executor 公钥注册表 key_id / Active-Retired-Revoked 状态 / 撤销前后保守策略 / 双方指纹不一致**无测试（Allocation 侧 V3 覆盖不能替代）；
 - **真实多账户 OS 身份与 ACL 跨账户拒绝**为环境门控、未实测（`DEPLOY-UNKNOWN`）。
 
 ### 7.9 新增测试清单
@@ -291,31 +342,41 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 | --- | --- | --- |
 | T-A1 | 读取侧 caller executor_id ≠ INTENT.executor_id → `READ_FORBIDDEN`（operation 级） | TODO |
 | T-A2 | 三路径各自身份检查（含路径 A 短路点）拒绝越权 | TODO |
-| T-A3 | 单值映射 vs 多值白名单 vs 共用账户的授权差异 | TODO（单值已有 I01-I03 部分覆盖） |
+| T-A3 | 配置加载拒绝多值映射（基数 ≠ 1）、SID 主键与 account 冲突拒绝；单值正常 | TODO（单值已有 I01-I03 部分覆盖） |
+| T-A4 | Executor 本地 OS 身份获取失败/映射缺失/与 INTENT 不符 → fail closed；请求参数无法覆盖本地身份 | TODO（§2.5） |
+| T-A5 | `get_entries_from` 逐条归属：跨 Executor payload 不返回；全局链验证仍覆盖全部 Entry | TODO（§5.5） |
 | T-B1 | executions/e1c_status 归属字段约束与跨 executor operation_id 冲突 | TODO |
 | T-B2 | 历史行无归属 → fail closed；回填后正常 | TODO |
-| T-C1 | key_id 选公钥、轮换历史 Receipt、撤销/未知/缺失 key fail closed | TODO（Allocation 侧 V3_05 有类似但不覆盖 Executor） |
-| T-C2 | Service/Executor 注册表指纹不一致 fail closed | TODO |
-| T-E1 | 三路径统一检查矩阵逐格覆盖；路径 A 省略条件的四分支 | TODO |
-| T-F1 | 配置漂移（重启/迁移/旧密钥丢失）恢复或 fail closed | TODO |
+| T-C1 | key_id 选公钥、`Active→Retired` 轮换历史 Receipt 仍可验、`Revoked`/`Compromised` 拒验、未知/缺失 key fail closed | TODO（Allocation 侧 V3_05 有类似但不覆盖 Executor） |
+| T-C2 | Service/Executor 注册表指纹不一致 fail closed；各密钥状态转换语义 | TODO |
+| T-E1 | 三路径统一检查矩阵逐格覆盖；**路径 A 每次重新验签且失败不短路**（无省略分支） | TODO |
+| T-F1 | 配置漂移（重启/迁移/旧密钥丢失/归档期届满）恢复或 fail closed | TODO |
 
 ### 7.10 安全失败码建议（汇总）
-`OS_IDENTITY_UNAVAILABLE`、`NO_EXECUTOR_MAPPING`、`EXECUTOR_NOT_AUTHORIZED`、`READ_FORBIDDEN`、`CALLER_INTENT_MISMATCH`、`PATH_A_TRUST_STALE`、`EXECUTOR_OWNERSHIP_CONFLICT`、`LEGACY_OWNERSHIP_UNKNOWN`、`RECONCILIATION_EXECUTOR_MISMATCH`、`EXECUTOR_KEY_ID_UNKNOWN`、`EXECUTOR_KEY_REVOKED`、`EXECUTOR_KEY_MISSING_HISTORY`、`TRUST_CONFIG_MISMATCH`。
+`OS_IDENTITY_UNAVAILABLE`、`NO_EXECUTOR_MAPPING`、`EXECUTOR_NOT_AUTHORIZED`、`READ_FORBIDDEN`、`CALLER_INTENT_MISMATCH`、`EXECUTOR_OWNERSHIP_CONFLICT`、`LEGACY_OWNERSHIP_UNKNOWN`、`RECONCILIATION_EXECUTOR_MISMATCH`、`EXECUTOR_KEY_ID_UNKNOWN`、`EXECUTOR_KEY_REVOKED`、`EXECUTOR_KEY_MISSING_HISTORY`、`TRUST_CONFIG_MISMATCH`。
+（R1 移除原 `PATH_A_TRUST_STALE`——路径 A 不再有验签省略/缓存陈旧分支；Receipt 验签失败统一走 §7.3 key 状态失败码。）
 所有失败码统一 fail closed：**不 Dispatch、不签 Receipt、不追加 RESULT、不推进游标、不写本地状态**。
 
-### 7.11 后续实现顺序与依赖
+### 7.11 后续实现顺序与依赖（R1 修正）
 ```
-1. R-B Schema 归属字段 + 迁移（基础设施，无外部依赖）
+1. R-A2 身份绑定（OS SID → 单值 executor_id；Service + Executor 双层）
         ↓
-2. R-C 公钥注册表 + key_id 凭证演进（依赖：配置分发机制）
+2. R-B Store 归属字段 + 迁移（executor_id 值取 R-A2 的已认证结果）
         ↓
-3. R-A2 身份绑定（依赖：R-B 归属值来源、R-C 注册表指纹）
+3. R-C Receipt 公钥注册表 + key_id 生命周期（独立密钥信任域）
         ↓
-4. 三路径统一检查点（依赖：R-A2 + R-B + R-C 全部到位）
+4. 三路径统一检查点（消费 R-A2/R-B/R-C 三项结果）
         ↓
 5. 三路径集成审计 + T-A..T-F 全量测试
 ```
-依赖理由：R-A2 的归属值需 R-B 字段承接，caller↔INTENT 比对需 R-C 注册表确定可信 key；统一检查点须三项齐备才有意义。顺序按"身份→归属→密钥"的依赖链排布（用户建议顺序），实为"归属→密钥→身份→统一"以满足实际数据依赖。
+**R1 修正依据（审查意见任务 4）**：原顺序把 R-C 置于 R-A2 之前，并称"caller↔INTENT 比对需 R-C 注册表确定可信 key"，这是**把两个不同密钥信任域混为一谈**，须纠正：
+
+- **R-A2 的 caller→INTENT 绑定不依赖 R-C**。它比较的是"OS SID 经单值映射得到的 executor_id"与"**已签名 INTENT.executor_id**"。INTENT 归属来自 **Journal Entry 签名域**（`journal_signing_key_b64` → `entry_signature`，服务端验签，`journal.py:317-345`），与 Executor Receipt 公钥注册表**无关**。因此 R-A2 可先实现、独立验收。
+- **R-C 管理的是 Executor Receipt 公钥域**（`executor_public_keys`/新 keyed registry → `validate_result_receipt`，`validator.py:208-221`），回答"结果是否由 Executor 签署"，不参与"调用者→INTENT"归属判断。
+- **R-B 的归属值依赖 R-A2**：`executions`/`e1c_status` 新增 `executor_id` 的写入值必须来自 R-A2 的已认证 executor_id（§3.3-2），不能来自调用方参数或文件路径；故 R-B 排在 R-A2 之后才有可信值来源。
+- **三路径统一检查点依赖三者齐备**：统一函数 `check_recovery_authorization` 消费身份（R-A2）、Store 归属（R-B）、Receipt 验签与 key 状态（R-C），故置于最后。
+
+**代码依赖小结**：R-A2 ──(提供已认证 executor_id)──▶ R-B；R-C 与 R-A2/R-B 无实现依赖（独立密钥域），但为便于"身份→归属→密钥→统一"分阶段验收而排在 R-B 之后；统一检查点消费三者。若后续需要并行，R-C 可与 R-A2 并行开发，但**不得**把 R-C 描述为 R-A2 的前置条件。
 
 ---
 
@@ -323,13 +384,13 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| OS 身份 → executor_id 是否生产单值 | `DEPLOY-UNKNOWN` | 阻塞 R-A2 上线验收；生成器单元素非运行时约束 |
+| OS 身份 → executor_id 是否生产单值 | `DEPLOY-UNKNOWN`（代码强制已冻结） | 配置加载拒绝基数 ≠ 1（§1.3）已冻结；真实生产配置能否满足仍需部署方书面确认，阻塞 R-A2 上线验收 |
 | 多 Executor 是否共用 OS 账户 | `DEPLOY-UNKNOWN` | 若为是，A2-1 前提破裂，需升级 A2-2 |
 | ACL 是否实际执行并生效 | `DEPLOY-UNKNOWN` | 未配置时仅警告；跨账户拒绝未实测 |
 | 每实例 Journal/Store 独立路径 | `DEPLOY-UNKNOWN` | 仓库无生产配置文件 |
 | DB 恢复/备份责任方与流程 | `DEPLOY-UNKNOWN` | 阻塞身份/密钥一致性验收 |
 | Receipt 公钥由谁登记/分发 | `DEPLOY-UNKNOWN`（设计已冻结） | 责任方须部署方书面确认 |
-| 历史 Receipt 默认 key / 归档 | `DEPLOY-UNKNOWN` | 影响 R-C 迁移策略 |
+| 历史 Receipt 默认 key / 归档期 | `DEPLOY-UNKNOWN`（策略已冻结） | 归档期与撤销生效边界须 ADMIN 登记（§4.3-4/§4.4）；当前 Receipt 无可信签署时间，默认撤销即拒验 |
 
 ---
 
@@ -344,15 +405,16 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 
 ## 10. 边界声明
 
-- 本阶段为**设计冻结**：未修改任何生产代码、测试、Schema、配置、ACL 脚本；未运行任何测试或部署实验；未实现 R-A2/R-B/R-C。
+- 本阶段为**设计契约修订**：仅修订 D2 报告中六处契约歧义（§1.3/§2.3/§2.5/§4.3/§4.4/§5.3/§5.5/§7.11 等），未修改任何生产代码、测试、Schema、配置、ACL 脚本；未运行任何测试或部署实验；未实现 R-A2/R-B/R-C。
 - 所有结论标注证据类型（`SRC`/`TEST`/`ARCH`/`DESIGN-OPTION`/`DEPLOY-UNKNOWN`/`TODO`）；**架构推导未动态复现**，不声称任何身份攻击或恢复路径行为已在真实部署中实测、阻断或通过。
 - 不声称 M2 已在真实多账户环境验证；不声称 ACL 已生效、跨账户拒绝已实测；不声称 R-A2/R-B/R-C 已实现；不声称 H1′ 已解除。
 - 不把测试通过描述为形式化安全证明；不声称跨存储原子性、exactly-once、匿名性或 ZK 性质。
+- R1 补充的密钥撤销策略（§4.4）与路径 A 每次验签（§5.3）是**设计契约选择**，不是已验证的安全结论；其代价（历史 Receipt 恢复失败、多一次验签）如实声明。
 - "配置文件内容正确"不等于"配置来源可信"——根信任在部署方（§6.1）。
 - C2-D 的历史 Snapshot 内容完整性与本阶段的身份/归属/密钥信任是**不同维度**，互不替代。
-- 未重写或删除 D1/D1-R1 的有效结论；未扩大到 D3 或 IAM 全局协调层实现。
+- 未重写或删除 D1/D1-R1/D2 的有效结论；M2 基线、B-3、C-1、A2-1 三项方案均不推翻；未扩大到 D3 或 IAM 全局协调层实现。
 - 本阶段到此停止，等待独立审查；通过后再进入 R-A2/R-B/R-C 实现任务包，不自动进入实现阶段。
 
 ---
 
-**本阶段停止声明：B1-4.6-C2-C3-D2 — 身份、Store 归属与密钥信任设计契约完成，等待独立审查；未实现、未部署、未进入实现阶段。**
+**本阶段停止声明：B1-4.6-C2-C3-D2-R1 — 身份绑定、Store 归属与密钥生命周期设计契约补充完成，六项审查意见已逐项收紧；等待独立审查，未实现、未部署、未进入实现阶段。**
