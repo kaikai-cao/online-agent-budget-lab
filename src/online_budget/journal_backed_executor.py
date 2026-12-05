@@ -732,6 +732,79 @@ class JournalBackedExecutor:
         if local_receipt_bytes != store_receipt_bytes:
             raise E1CFailClosed("RECONCILIATION_CONFLICT", "receipt mismatch")
 
+    def _reconcile_recovered_with_store(
+        self, *, con, operation_id: str, binding_digest: str,
+        result: Any, receipt: Mapping[str, Any],
+    ) -> None:
+        """C2-C2: full reconciliation of a Journal-recovered RESULT against the
+        EXISTING ExecutionStore row, on the caller's SAME connection.
+
+        This is the recovery-side twin of :meth:`_reconcile_existing_record`.
+        Here the authoritative values are the ``result`` / ``receipt`` recovered
+        from a validated Journal RESULT envelope; the local view is the complete
+        ExecutionStore row read with :meth:`load_full_record` (never
+        ``get_receipt`` / an independent connection).  H1' is preserved: a
+        missing row fails closed -- NO INSERT, no ``restore_completed``
+        side-effect, no re-sign, no Dispatch, no RESULT append, no cursor write.
+
+        Four fields are checked (operation_id / binding_digest / result /
+        receipt, the latter two via ``canonical_json_bytes``).  In addition the
+        stored ``binding_json`` is rebuilt with ``ToolCallBinding.from_dict``
+        and its operation_id/binding_digest self-consistency is verified, so a
+        tampered binding payload cannot pass on a matching digest claim.
+        Missing, NULL, unparseable or non-canonicalizable values fail closed.
+        """
+        store = self._store.load_full_record(con, operation_id)
+        if store is None:
+            raise E1CFailClosed(
+                "RECOVERY_STORE_MISSING",
+                "Journal RESULT has no matching ExecutionStore completion row; "
+                "H1' forbids auto-inserting one",
+            )
+        for column in ("operation_id", "binding_digest", "binding_json",
+                       "result_json", "receipt_json"):
+            if column not in store or store[column] is None:
+                raise E1CFailClosed(
+                    "RECOVERY_FIELD_INVALID", f"ExecutionStore row has no usable {column}"
+                )
+        try:
+            store_result = json.loads(store["result_json"])
+            store_receipt = json.loads(store["receipt_json"])
+            store_binding = json.loads(store["binding_json"])
+            recovered_result_bytes = canonical_json_bytes(result)
+            store_result_bytes = canonical_json_bytes(store_result)
+            recovered_receipt_bytes = canonical_json_bytes(receipt)
+            store_receipt_bytes = canonical_json_bytes(store_receipt)
+        except (TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "RECOVERY_FIELD_INVALID",
+                f"recovery/store value is unparseable or not canonicalizable: {exc}",
+            ) from exc
+
+        if store["operation_id"] != operation_id:
+            raise E1CFailClosed("RECOVERY_CONFLICT", "store operation_id mismatch")
+        if store["binding_digest"] != binding_digest:
+            raise E1CFailClosed("RECOVERY_CONFLICT", "store binding_digest mismatch")
+        # binding_json self-consistency: rebuild from the STORED payload and
+        # require its digest to equal the Store/Journal binding_digest.  This is
+        # the strongest binding check available without a live pending binding
+        # (replay has no pending object), and it never trusts a bare claim.
+        try:
+            from .tool_binding import ToolCallBinding
+            rebuilt = ToolCallBinding.from_dict(store_binding)
+        except (TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "RECOVERY_FIELD_INVALID", f"stored binding_json is not a valid binding: {exc}"
+            ) from exc
+        if rebuilt.operation_id != operation_id or rebuilt.binding_digest != binding_digest:
+            raise E1CFailClosed(
+                "RECOVERY_CONFLICT", "store binding_json disagrees with operation_id/binding_digest"
+            )
+        if recovered_result_bytes != store_result_bytes:
+            raise E1CFailClosed("RECOVERY_CONFLICT", "recovered result != store result")
+        if recovered_receipt_bytes != store_receipt_bytes:
+            raise E1CFailClosed("RECOVERY_CONFLICT", "recovered receipt != store receipt")
+
     def _append_result_hook(self, *, operation_id: str, binding_digest: str,
                             receipt: Mapping[str, Any],
                             allocation_receipt: Mapping[str, Any] | None = None,
@@ -808,6 +881,16 @@ class JournalBackedExecutor:
                     executor_public_key=self._pubkey,
                     allocation_trust_snapshots=self._allocation_trust_snapshots,
                 )
+                # C2-C2: EVERY replayed RESULT must be reconciled against its
+                # existing ExecutionStore row BEFORE any local state write or
+                # cursor advance.  Any missing/incomplete/conflicting row fails
+                # the WHOLE transaction closed (the caller's write_transaction
+                # rolls back state writes of earlier prefix entries too).  One
+                # correct prefix entry never excuse a later inconsistency.
+                self._reconcile_recovered_with_store(
+                    con=con, operation_id=op, binding_digest=bd,
+                    result=recovered["result"], receipt=recovered["receipt"],
+                )
                 self._state.put_status(
                     con, operation_id=op, binding_digest=bd,
                     result=recovered["result"], receipt=recovered["receipt"],
@@ -883,9 +966,11 @@ class JournalBackedExecutor:
                 )
                 return dict(local["receipt"])
 
-            # (3) RESULT-already-in-Journal -> recover (window 3).  Restore the
-            #     ORIGINAL result + receipt into BOTH the real ExecutionStore and
-            #     the sync state; never re-sign, never re-dispatch.
+            # (3) RESULT-already-in-Journal -> recover (window 3).  C2-C2: the
+            #     ORIGINAL result + receipt may only restore E1CLocalState when
+            #     an EXISTING ExecutionStore row fully matches.  A missing row
+            #     fails closed under H1' -- never INSERT via restore_completed,
+            #     never re-sign, never re-dispatch, never append a RESULT.
             result_entry = self._client.get_entry(operation_id=operation_id, phase="RESULT")
             if result_entry is not None:
                 recovered = recover_result_from_entry(
@@ -893,13 +978,11 @@ class JournalBackedExecutor:
                     binding_digest=binding_digest, executor_public_key=self._pubkey,
                     allocation_trust_snapshots=self._allocation_trust_snapshots,
                 )
-                head = self._client.get_head()
-                state = "SUCCEEDED" if recovered["result"].get("status") != "FAILED" else "FAILED"
-                self._store.restore_completed(
-                    con, operation_id=operation_id, binding_digest=binding_digest,
-                    binding=binding.as_dict(), state=state, result=recovered["result"],
-                    receipt=recovered["receipt"], now=self._now(),
+                self._reconcile_recovered_with_store(
+                    con=con, operation_id=operation_id, binding_digest=binding_digest,
+                    result=recovered["result"], receipt=recovered["receipt"],
                 )
+                head = self._client.get_head()
                 self._state.put_status(
                     con, operation_id=operation_id, binding_digest=binding_digest,
                     result=recovered["result"], receipt=recovered["receipt"],

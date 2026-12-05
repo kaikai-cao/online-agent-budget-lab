@@ -146,13 +146,30 @@ class RealFourGateIntegration(unittest.TestCase):
                 "budget_scope": h.op1.scope,
             },
         )
-        # Fresh empty ExecutionStore (simulate lost local commit / new instance):
-        # Journal still has RESULT, so recovery restores the ORIGINAL receipt
-        # into the new store with NO four-gate re-run and NO second dispatch.
-        db2 = d / "recovered-store.sqlite3"
+        # C2-C2 / H1': a FRESH EMPTY ExecutionStore must NOT auto-INSERT a
+        # completion from the Journal RESULT (no trusted recovery identity).
+        db2 = d / "missing-store.sqlite3"
         store2 = ExecutionStore(db2)
-        orch2 = JournalBackedExecutor(
+        orch_missing = JournalBackedExecutor(
             executor=ex, client=client, store=store2,
+            executor_public_key=h.executor_key.public_key(),
+        )
+        from online_budget.journal_backed_executor import E1CFailClosed
+        with self.assertRaises(E1CFailClosed) as ctx:
+            orch_missing.execute_with_journal(
+                pending_execution=pending, operation_id=h.op1.operation_id,
+                binding_digest=binding.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_STORE_MISSING")
+        self.assertIsNone(store2.get_receipt(h.op1.operation_id))
+        self.assertEqual(ex.counter.dispatch_count, 1)  # no re-dispatch
+
+        # With the EXISTING committed Store row but a lost local state, recovery
+        # restores the ORIGINAL receipt into E1CLocalState with NO four-gate
+        # re-run and NO second dispatch (C2-C2 reconciliation).
+        fresh_state = E1CLocalState(ex.store.path)
+        orch2 = JournalBackedExecutor(
+            executor=ex, client=client, store=ex.store, state=fresh_state,
             executor_public_key=h.executor_key.public_key(),
         )
         recovered = orch2.execute_with_journal(
@@ -161,7 +178,7 @@ class RealFourGateIntegration(unittest.TestCase):
         )
         self.assertEqual(recovered, first)
         self.assertEqual(ex.counter.dispatch_count, 1)  # no re-dispatch
-        self.assertEqual(store2.get_receipt(h.op1.operation_id), first)
+        self.assertEqual(ex.store.get_receipt(h.op1.operation_id), first)
 
 
 if __name__ == "__main__":

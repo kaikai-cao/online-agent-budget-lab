@@ -211,6 +211,25 @@ class _Base(unittest.TestCase):
         )
         return receipt
 
+    def _seed_store_record(self, store: ExecutionStore, op: _Pending, receipt: dict[str, Any],
+                           *, result: Any = None, state: str = "SUCCEEDED") -> None:
+        """C2-C2 test fixture: pre-commit a COMPLETE, matching ExecutionStore row.
+
+        Recovery under H1' only restores E1CLocalState when such a row already
+        exists and reconciles; it never INSERTs one.  ``binding=as_dict()`` makes
+        the persisted binding_json the full 15-field form that
+        ``ToolCallBinding.from_dict`` can rebuild and self-verify.
+        """
+        from online_budget.tool_binding import ToolCallBinding
+        binding_obj = ToolCallBinding(**dict(op.binding))
+        with store.write_transaction() as con:
+            store.restore_completed(
+                con, operation_id=op.operation_id, binding_digest=op.binding_digest,
+                binding=binding_obj.as_dict(), state=state,
+                result=RESULT if result is None else result, receipt=receipt,
+                now=1_800_000_000,
+            )
+
 
 class C1IPCClientTests(unittest.TestCase):
     """C1: typed client maps the API envelope exactly, fail-closed."""
@@ -303,6 +322,9 @@ class C3RecoveryTests(_Base):
         db2 = self.dir / "exec-store-2.sqlite3"
         store2 = ExecutionStore(db2)
         state2 = E1CLocalState(db2)
+        # C2-C2: H1' requires an EXISTING matching Store row before recovery may
+        # restore E1CLocalState.  Pre-commit it (Store committed, state lost).
+        self._seed_store_record(store2, op, original)
         orch2 = JournalBackedExecutor(
             executor=self.gate, client=self.client, store=store2, state=state2,
             executor_public_key=self.exec_key.public_key(),
@@ -520,7 +542,7 @@ class C1CrashWindowTests(_Base):
         self.assertIsNone(result)
         self.assertEqual(dispatched, 1)
 
-    def test_W03_result_written_local_commit_not_done_then_retry_recovers(self):
+    def test_W03_result_written_local_commit_not_done_then_retry_fails_closed(self):
         op = self._op("op-c-w3")
         self.gate.crash_after_result_before_local = True
         with self.assertRaises(RuntimeError):
@@ -533,17 +555,29 @@ class C1CrashWindowTests(_Base):
         self.assertIsNotNone(intent)
         self.assertIsNotNone(result)
         self.assertEqual(dispatched, 1)
+        # C2-C2 / H1': RESULT is authoritative but no Store row exists.  Retry
+        # must NOT auto-INSERT (that would fabricate a completion without a
+        # trusted recovery identity); it fails closed and preserves the scene.
         self.gate.crash_after_result_before_local = False
-        recovered = self.orch.execute_with_journal(
-            pending_execution=op, operation_id=op.operation_id,
-            binding_digest=op.binding_digest, dispatch_args={},
-        )
-        original = result["envelope"]["execution_receipt"]
-        self.assertEqual(recovered, original)
-        self.assertEqual(self.gate.dispatch_count, 1)
-        self.assertEqual(self.store.get_receipt(op.operation_id), original)
+        raw_before = self._raw_meta()
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self.orch.execute_with_journal(
+                pending_execution=op, operation_id=op.operation_id,
+                binding_digest=op.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_STORE_MISSING")
+        self.assertIsNone(self.store.get_receipt(op.operation_id))
+        with self.state._db() as con:
+            self.assertIsNone(self.state.get_status(con, op.operation_id))
+        self.assertEqual(self._raw_meta(), raw_before)
+        self.assertEqual(self.gate.dispatch_count, 1)  # no second dispatch
 
-    def test_W04_local_commit_failure_retry_recovers(self):
+    def _raw_meta(self):
+        import sqlite3
+        with sqlite3.connect(str(self.state.path)) as con:
+            return {r[0]: r[1] for r in con.execute("SELECT k,v FROM e1c_meta").fetchall()}
+
+    def test_W04_local_commit_failure_retry_fails_closed_until_store_exists(self):
         op = self._op("op-c-w4")
         self.gate.crash_after_result_before_local = True
         with self.assertRaises(RuntimeError):
@@ -552,6 +586,21 @@ class C1CrashWindowTests(_Base):
                 binding_digest=op.binding_digest, dispatch_args={},
             )
         self.gate.crash_after_result_before_local = False
+        # Still no Store row: recovery fails closed, no completion fabricated.
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self.orch.execute_with_journal(
+                pending_execution=op, operation_id=op.operation_id,
+                binding_digest=op.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_STORE_MISSING")
+        self.assertIsNone(self.store.get_receipt(op.operation_id))
+        self.assertEqual(self.gate.dispatch_count, 1)
+        # Only once a matching Store row exists (legitimate prior commit) does
+        # recovery restore the ORIGINAL receipt into E1CLocalState.
+        original = self.client.get_entry(
+            operation_id=op.operation_id, phase="RESULT"
+        )["envelope"]["execution_receipt"]
+        self._seed_store_record(self.store, op, original)
         first = self.orch.execute_with_journal(
             pending_execution=op, operation_id=op.operation_id,
             binding_digest=op.binding_digest, dispatch_args={},
@@ -560,6 +609,7 @@ class C1CrashWindowTests(_Base):
             pending_execution=op, operation_id=op.operation_id,
             binding_digest=op.binding_digest, dispatch_args={},
         )
+        self.assertEqual(first, original)
         self.assertEqual(first, second)
         self.assertEqual(self.gate.dispatch_count, 1)
 
@@ -569,6 +619,10 @@ class C1CrashWindowTests(_Base):
         db2 = self.dir / "exec-replay.sqlite3"
         store2 = ExecutionStore(db2)
         state2 = E1CLocalState(db2)
+        # C2-C2 / H1': every replayed RESULT must reconcile against an EXISTING
+        # Store row.  Pre-commit matching rows for all replayed ops.
+        for o, receipt in zip(ops, originals):
+            self._seed_store_record(store2, o, receipt)
         gate2 = _StubGateExecutor(key=self.exec_key, store=store2)
         orch2 = JournalBackedExecutor(
             executor=gate2, client=self.client, store=store2, state=state2,
@@ -583,8 +637,8 @@ class C1CrashWindowTests(_Base):
             binding_digest=newop.binding_digest, dispatch_args={},
         )
         # BEHIND replay restores ORIGINAL receipts into the local sync state
-        # (E1CLocalState), which is what drives local idempotency.  It does NOT
-        # fabricate ExecutionStore rows for ops executed by another Executor.
+        # (E1CLocalState), which is what drives local idempotency.  It never
+        # INSERTs ExecutionStore rows: those must pre-exist and reconcile.
         with state2._db() as con:
             for i, o in enumerate(ops[1:], start=1):
                 st = state2.get_status(con, o.operation_id)
@@ -996,6 +1050,8 @@ class AllocationV3IntegrationTests(_Base):
         p = self._pending("op-v3-recover")
         original = self._seed_in_journal(p)
         orch2, store2, state2, gate2 = self._fresh_orch("recover")
+        # C2-C2 / H1': pre-commit a matching Store row before recovery.
+        self._seed_store_record(store2, p, original)
         recovered = orch2.execute_with_journal(
             pending_execution=p, operation_id=p.operation_id,
             binding_digest=p.binding_digest, dispatch_args=self._dispatch_args(p),
@@ -1076,6 +1132,13 @@ class AllocationV3IntegrationTests(_Base):
             phase="RESULT", operation_id=p2.operation_id, envelope=env
         )
         orch2, store2, state2, gate2 = self._fresh_orch("replay")
+        # C2-C2 / H1': the valid prefix RESULT (p1) must reconcile against an
+        # existing Store row so replay actually writes p1's state before the
+        # p2 allocation failure; the failure must roll that prefix write back.
+        p1_receipt = self.client.get_entry(
+            operation_id=p1.operation_id, phase="RESULT"
+        )["envelope"]["execution_receipt"]
+        self._seed_store_record(store2, p1, p1_receipt)
         cp1 = self.client.get_checkpoint(seq=1)
         with state2.write_lock() as con:
             state2.set_sync(con, last_applied_seq=1,
@@ -1088,6 +1151,10 @@ class AllocationV3IntegrationTests(_Base):
         self.assertEqual(gate2.dispatch_count, 0)
         self.assertIsNone(store2.get_receipt(p2.operation_id))
         with state2._db() as con:
+            # p1's prefix state write is rolled back with the whole transaction;
+            # cursor stays at 1 and no p1 status survives.
+            self.assertIsNone(state2.get_status(con, p1.operation_id))
+            self.assertIsNone(state2.get_status(con, p2.operation_id))
             self.assertEqual(state2.get_sync(con)["last_applied_seq"], 1)
 
     def test_AV3_05_incomplete_evidence_is_rejected_before_dispatch(self):
@@ -2132,6 +2199,287 @@ class C2C1R1CheckpointDigestBoundaryTests(_Base):
         with self.state._db() as con:
             self.assertIsNone(self.state.get_status(con, op.operation_id))
         self.assertEqual(self._raw_meta(), {"last_applied_seq": "5"})
+
+
+class C2C2RecoveryReconciliationTests(_Base):
+    """C2-C2: recovery of E1CLocalState requires a fully reconciling EXISTING
+    ExecutionStore row.  H1' forbids auto-INSERT when the Store row is missing.
+
+    Negative tests assert error codes AND that raw SQLite (executions /
+    e1c_status / e1c_meta) is unchanged before/after -- never just an exception.
+    These are deterministic regression tests, not a formal security proof.
+    """
+
+    def _raw_tables(self, store: ExecutionStore, state: E1CLocalState):
+        import sqlite3
+        with sqlite3.connect(str(state.path)) as con:
+            executions = sorted(
+                tuple(r) for r in con.execute(
+                    "SELECT operation_id,binding_digest,binding_json,state,result_json,receipt_json "
+                    "FROM executions"
+                ).fetchall()
+            )
+            statuses = sorted(
+                tuple(r) for r in con.execute(
+                    "SELECT operation_id,binding_digest,result_json,receipt_json,"
+                    "last_applied_seq,last_checkpoint_digest FROM e1c_status"
+                ).fetchall()
+            )
+            meta = sorted(tuple(r) for r in con.execute("SELECT k,v FROM e1c_meta").fetchall())
+        return executions, statuses, meta
+
+    def _update_store(self, store: ExecutionStore, operation_id: str, column: str, value):
+        import sqlite3
+        with sqlite3.connect(str(store.path)) as con:
+            con.execute(
+                f"UPDATE executions SET {column}=? WHERE operation_id=?", (value, operation_id)
+            )
+
+    def _setup_result_path(self, oid="op-c2c2-rec"):
+        op = self._op(oid)
+        original = self._seed_result_in_journal(op)
+        db = self.dir / f"exec-c2c2-{oid}.sqlite3"
+        store = ExecutionStore(db)
+        state = E1CLocalState(db)
+        return op, original, store, state
+
+    def _orch(self, store, state, gate=None):
+        if gate is None:
+            gate = _StubGateExecutor(key=self.exec_key, store=store)
+        return JournalBackedExecutor(
+            executor=gate, client=self.client, store=store, state=state,
+            executor_public_key=self.exec_key.public_key(),
+        )
+
+    # ---- RESULT recovery path (entry A) ---------------------------------
+    def test_A01_matching_store_restores_state_no_dispatch(self):
+        op, original, store, state = self._setup_result_path("op-c2c2-a01")
+        self._seed_store_record(store, op, original)
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        recovered = orch.execute_with_journal(
+            pending_execution=op, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, dispatch_args={},
+        )
+        self.assertEqual(recovered, original)
+        self.assertEqual(gate.dispatch_count, 0)
+        with state._db() as con:
+            self.assertEqual(state.get_status(con, op.operation_id)["receipt"], original)
+
+    def test_A02_store_missing_fails_closed_no_insert_no_partial(self):
+        op, _original, store, state = self._setup_result_path("op-c2c2-a02")
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        before = self._raw_tables(store, state)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            orch.execute_with_journal(
+                pending_execution=op, operation_id=op.operation_id,
+                binding_digest=op.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_STORE_MISSING")
+        self.assertEqual(self._raw_tables(store, state), before)  # no INSERT/state/cursor write
+        self.assertEqual(gate.dispatch_count, 0)
+
+    def _assert_recovery_conflict(self, oid, mutate, expected_code="RECOVERY_CONFLICT"):
+        op, original, store, state = self._setup_result_path(oid)
+        self._seed_store_record(store, op, original)
+        mutate(op, original, store)
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        before = self._raw_tables(store, state)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            orch.execute_with_journal(
+                pending_execution=op, operation_id=op.operation_id,
+                binding_digest=op.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, expected_code)
+        self.assertEqual(self._raw_tables(store, state), before)
+        self.assertEqual(gate.dispatch_count, 0)
+        with state._db() as con:
+            self.assertIsNone(state.get_status(con, op.operation_id))
+
+    def test_A03_store_operation_id_tampered_is_not_recoverable(self):
+        # load_full_record keys on operation_id: tampering that column makes the
+        # row invisible, so recovery fails closed as STORE_MISSING (no row can be
+        # reconciled).  Either way no completion is fabricated / no state write.
+        self._assert_recovery_conflict(
+            "op-c2c2-a03",
+            lambda op, r, s: self._update_store(s, op.operation_id, "operation_id", "op-tampered"),
+            expected_code="RECOVERY_STORE_MISSING",
+        )
+
+    def test_A04_store_binding_digest_conflict_rejected(self):
+        self._assert_recovery_conflict(
+            "op-c2c2-a04",
+            lambda op, r, s: self._update_store(
+                s, op.operation_id, "binding_digest", "sha256:" + "d" * 64),
+        )
+
+    def test_A05_store_binding_json_conflict_rejected(self):
+        from online_budget.canonical import canonical_json_bytes
+        from online_budget.tool_binding import ToolCallBinding
+        def tamper(op, r, s):
+            other = self._op("op-c2c2-a05-other")
+            obj = ToolCallBinding(**dict(other.binding))
+            self._update_store(
+                s, op.operation_id, "binding_json",
+                canonical_json_bytes(obj.as_dict()).decode("utf-8"),
+            )
+        self._assert_recovery_conflict("op-c2c2-a05", tamper)
+
+    def test_A06_store_result_conflict_rejected(self):
+        from online_budget.canonical import canonical_json_bytes
+        self._assert_recovery_conflict(
+            "op-c2c2-a06",
+            lambda op, r, s: self._update_store(
+                s, op.operation_id, "result_json",
+                canonical_json_bytes({"value": 999, "echo": "bad"}).decode("utf-8")),
+        )
+
+    def test_A07_store_receipt_conflict_rejected(self):
+        from online_budget.canonical import canonical_json_bytes
+        def tamper(op, r, s):
+            forged = dict(r)
+            forged["signature_b64"] = "AAAA"
+            self._update_store(
+                s, op.operation_id, "receipt_json",
+                canonical_json_bytes(forged).decode("utf-8")),
+        self._assert_recovery_conflict("op-c2c2-a07", tamper)
+
+    def test_A08_store_receipt_json_null_rejected(self):
+        self._assert_recovery_conflict(
+            "op-c2c2-a08",
+            lambda op, r, s: self._update_store(s, op.operation_id, "receipt_json", None),
+            expected_code="RECOVERY_FIELD_INVALID",
+        )
+
+    def test_A09_store_result_json_unparseable_rejected(self):
+        self._assert_recovery_conflict(
+            "op-c2c2-a09",
+            lambda op, r, s: self._update_store(s, op.operation_id, "result_json", "{not json"),
+            expected_code="RECOVERY_FIELD_INVALID",
+        )
+
+    def test_A10_store_binding_json_unparseable_rejected(self):
+        self._assert_recovery_conflict(
+            "op-c2c2-a10",
+            lambda op, r, s: self._update_store(s, op.operation_id, "binding_json", "{not json"),
+            expected_code="RECOVERY_FIELD_INVALID",
+        )
+
+    # ---- Replay path (entry B) ------------------------------------------
+    def _setup_replay(self, count=2, *, store_rows=True, start_seq=1):
+        ops = [self._op(f"op-c2c2-rp-{i}") for i in range(count)]
+        originals = [self._seed_result_in_journal(o) for o in ops]
+        db = self.dir / f"exec-c2c2-replay-{count}-{store_rows}.sqlite3"
+        store = ExecutionStore(db)
+        state = E1CLocalState(db)
+        if store_rows:
+            for o, r in zip(ops, originals):
+                self._seed_store_record(store, o, r)
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        cp = self.client.get_checkpoint(seq=start_seq)
+        with state.write_lock() as con:
+            state.set_sync(con, last_applied_seq=start_seq,
+                           last_checkpoint_digest=cp["checkpoint_digest"])
+        return ops, originals, store, state, gate, orch
+
+    def test_B01_replay_with_matching_store_restores_state(self):
+        ops, originals, store, state, gate, orch = self._setup_replay(count=2)
+        newop = self._op("op-c2c2-rp-new")
+        orch.execute_with_journal(
+            pending_execution=newop, operation_id=newop.operation_id,
+            binding_digest=newop.binding_digest, dispatch_args={},
+        )
+        with state._db() as con:
+            self.assertEqual(state.get_status(con, ops[1].operation_id)["receipt"], originals[1])
+        self.assertEqual(gate.dispatch_count, 1)  # only the new op dispatches
+        self.assertEqual(store.get_receipt(ops[1].operation_id), originals[1])
+
+    def test_B02_replay_store_missing_fails_closed_whole_transaction(self):
+        ops, originals, store, state, gate, orch = self._setup_replay(count=2, store_rows=False)
+        newop = self._op("op-c2c2-rp-miss")
+        before = self._raw_tables(store, state)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            orch.execute_with_journal(
+                pending_execution=newop, operation_id=newop.operation_id,
+                binding_digest=newop.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_STORE_MISSING")
+        self.assertEqual(self._raw_tables(store, state), before)  # no partial state/cursor
+        self.assertEqual(gate.dispatch_count, 0)  # no dispatch until caught up
+
+    def test_B03_replay_prefix_conflict_rolls_back_earlier_state(self):
+        # 3 ops; op[1] has a matching Store row (would be replayed/written first),
+        # op[2] has a conflicting Store row.  Replay must roll back op[1]'s write.
+        ops = [self._op(f"op-c2c2-rp3-{i}") for i in range(3)]
+        originals = [self._seed_result_in_journal(o) for o in ops]
+        db = self.dir / "exec-c2c2-replay-prefix.sqlite3"
+        store = ExecutionStore(db)
+        state = E1CLocalState(db)
+        # op[0]'s RESULT is at seq=2 (first replayed after cursor=1); all three
+        # must have rows so replay reaches the op[2] conflict.
+        for o, r in zip(ops, originals):
+            self._seed_store_record(store, o, r)
+        from online_budget.canonical import canonical_json_bytes
+        self._update_store(
+            store, ops[2].operation_id, "result_json",
+            canonical_json_bytes({"value": -1, "echo": "conflict"}).decode("utf-8"),
+        )
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        cp = self.client.get_checkpoint(seq=1)
+        with state.write_lock() as con:
+            state.set_sync(con, last_applied_seq=1, last_checkpoint_digest=cp["checkpoint_digest"])
+        newop = self._op("op-c2c2-rp3-new")
+        before = self._raw_tables(store, state)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            orch.execute_with_journal(
+                pending_execution=newop, operation_id=newop.operation_id,
+                binding_digest=newop.binding_digest, dispatch_args={},
+            )
+        self.assertEqual(ctx.exception.code, "RECOVERY_CONFLICT")
+        self.assertEqual(self._raw_tables(store, state), before)
+        with state._db() as con:
+            self.assertIsNone(state.get_status(con, ops[1].operation_id))  # prefix rolled back
+            self.assertEqual(state.get_sync(con)["last_applied_seq"], 1)  # cursor not advanced
+        self.assertEqual(gate.dispatch_count, 0)
+
+    def test_B04_replay_success_cursor_checkpoint_consistent_no_redispatch(self):
+        ops, originals, store, state, gate, orch = self._setup_replay(count=2)
+        newop = self._op("op-c2c2-rp-ok")
+        orch.execute_with_journal(
+            pending_execution=newop, operation_id=newop.operation_id,
+            binding_digest=newop.binding_digest, dispatch_args={},
+        )
+        head = self.client.get_head()
+        with state._db() as con:
+            sync = state.get_sync(con)
+            self.assertEqual(sync["last_applied_seq"], int(head["seq"]))
+            self.assertEqual(sync["last_checkpoint_digest"], str(head["checkpoint_digest"]))
+        self.assertEqual(store.get_receipt(ops[1].operation_id), originals[1])
+        self.assertEqual(gate.dispatch_count, 1)
+
+    # ---- idempotency / regression ---------------------------------------
+    def test_C01_retry_no_redispatch_no_resign_no_store_overwrite(self):
+        op, original, store, state = self._setup_result_path("op-c2c2-c01")
+        self._seed_store_record(store, op, original)
+        gate = _StubGateExecutor(key=self.exec_key, store=store)
+        orch = self._orch(store, state, gate)
+        first = orch.execute_with_journal(
+            pending_execution=op, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, dispatch_args={},
+        )
+        store_before = self._raw_tables(store, state)
+        second = orch.execute_with_journal(
+            pending_execution=op, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, dispatch_args={},
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(second["signature_b64"], original["signature_b64"])  # not re-signed
+        self.assertEqual(self._raw_tables(store, state), store_before)  # no overwrite
+        self.assertEqual(gate.dispatch_count, 0)
 
 
 if __name__ == "__main__":
