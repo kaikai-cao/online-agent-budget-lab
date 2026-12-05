@@ -252,7 +252,10 @@ def make_identity_binding(
         CallerIdentity, ExecutorIdentityBinding, StaticIdentityProvider,
     )
 
-    return ExecutorIdentityBinding(
+    # R1.1: explicit TEST seam.  This binding is NOT a production boundary;
+    # its provider can return is_os_backed=True but is a StaticIdentityProvider,
+    # which a production-bound binding would reject by exact-type + source tag.
+    return ExecutorIdentityBinding.for_testing(
         {sid: executor_id},
         identity_provider=StaticIdentityProvider(
             CallerIdentity(

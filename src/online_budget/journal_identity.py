@@ -19,6 +19,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping, Protocol, runtime_checkable
 
@@ -343,8 +344,30 @@ class ProcessIdentityProvider:
         return current_process_identity()
 
 
+# R1.1: the ONLY identity source a production-bound binding may use.  An
+# ``is_os_backed`` boolean is NOT proof: a test provider can set it True.  A
+# production binding therefore checks the provider's *exact type* and the
+# identity's *source tag* (``via``), both produced only by real Win32 token code.
+_PRODUCTION_PROVIDER_TYPE = ProcessIdentityProvider
+_PRODUCTION_IDENTITY_VIA = "WIN32_PROCESS_TOKEN"
+_SID_PREFIX = "S-1-"
+
+
 class ExecutorIdentityBinding:
     """Bind the local executor process OS SID to exactly one executor_id.
+
+    Construction boundary (R1.1)::
+
+        ExecutorIdentityBinding.for_production(mapping, ...)  # real OS token only
+        ExecutorIdentityBinding.for_testing(mapping, provider=...)  # explicit test seam
+
+    The generic ``__init__`` is the TEST/internal seam: it accepts an injected
+    provider and is marked ``production_boundary=False``.  Only
+    :meth:`for_production` creates a production-bound binding; it pins the
+    provider to :class:`ProcessIdentityProvider` and refuses any injection.
+    ``resolve()`` enforces provider exact type + identity source tag on a
+    production boundary, so a custom provider returning ``is_os_backed=True``
+    can NEVER obtain production identity status.
 
     The mapping is deployment-supplied, fixed at construction and immutable.
     Requests, Receipt fields and INTENT self-reported executor_id can NEVER
@@ -357,6 +380,7 @@ class ExecutorIdentityBinding:
         *,
         identity_provider: IdentityProvider | None = None,
         require_os_backed: bool = True,
+        _production_boundary: bool = False,
     ) -> None:
         if not isinstance(sid_to_executor_id, Mapping) or not sid_to_executor_id:
             raise ExecutorIdentityBindingError("local SID-to-executor_id mapping must be a non-empty mapping")
@@ -364,16 +388,113 @@ class ExecutorIdentityBinding:
         for sid, executor_id in sid_to_executor_id.items():
             if not isinstance(sid, str) or not sid:
                 raise ExecutorIdentityBindingError("local mapping keys must be non-empty SID strings")
+            if not sid.startswith(_SID_PREFIX):
+                raise ExecutorIdentityBindingError(
+                    f"local mapping key {sid!r} is not an OS SID (must start with {_SID_PREFIX!r})"
+                )
             if not isinstance(executor_id, str) or not executor_id:
                 raise ExecutorIdentityBindingError(f"local mapping for SID {sid!r} has no executor_id")
             if sid in resolved:
                 raise ExecutorIdentityBindingError(f"duplicate local SID binding for {sid!r}")
             resolved[sid] = executor_id
         self._map = MappingProxyType(resolved)
+        self._production_boundary = bool(_production_boundary)
+        if _production_boundary and identity_provider is not None:
+            # A production boundary may never be assembled with an injected
+            # provider; that would let a test seam masquerade as production.
+            raise ExecutorIdentityBindingError(
+                "PRODUCTION_BOUNDARY_REJECTS_INJECTED_PROVIDER"
+            )
         self._provider: IdentityProvider = (
             identity_provider if identity_provider is not None else ProcessIdentityProvider()
         )
         self._require_os_backed = require_os_backed
+
+    # -- construction boundary (R1.1) -------------------------------------------
+    @classmethod
+    def for_production(
+        cls, sid_to_executor_id: Mapping[str, str], *, require_os_backed: bool = True
+    ) -> "ExecutorIdentityBinding":
+        """Trusted production constructor: real OS-token provider, no injection."""
+        return cls(
+            sid_to_executor_id,
+            identity_provider=None,
+            require_os_backed=require_os_backed,
+            _production_boundary=True,
+        )
+
+    @classmethod
+    def for_testing(
+        cls,
+        sid_to_executor_id: Mapping[str, str],
+        *,
+        identity_provider: IdentityProvider,
+        require_os_backed: bool = True,
+    ) -> "ExecutorIdentityBinding":
+        """Explicit TEST seam: injected provider, never a production boundary."""
+        return cls(
+            sid_to_executor_id,
+            identity_provider=identity_provider,
+            require_os_backed=require_os_backed,
+            _production_boundary=False,
+        )
+
+    # R1.2: deployment-supplied local SID->executor_id config file.  The file's
+    # source/ACL truth is a DEPLOYMENT PRECONDITION; ``allowed_sids`` (when
+    # supplied) only checks the DACL *shape*, never who actually wrote the file.
+    @classmethod
+    def from_config_file(
+        cls,
+        path: str | Path,
+        *,
+        allowed_sids: tuple[str, ...] | None = None,
+        forbidden_write_sids: tuple[str, ...] = (),
+    ) -> "ExecutorIdentityBinding":
+        from .allocation_snapshot import AllocationSnapshotError, strict_json_loads
+
+        config_path = Path(path)
+        try:
+            text = config_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ExecutorIdentityBindingError(f"LOCAL_CONFIG_UNREADABLE: {exc}") from exc
+        try:
+            data = strict_json_loads(text)
+        except (AllocationSnapshotError, ValueError) as exc:
+            raise ExecutorIdentityBindingError(f"LOCAL_CONFIG_PARSE_ERROR: {exc}") from exc
+        if not isinstance(data, Mapping):
+            raise ExecutorIdentityBindingError("LOCAL_CONFIG_INVALID: root must be a mapping")
+        raw = data.get("sid_to_executor_id")
+        if not isinstance(raw, Mapping) or not raw:
+            raise ExecutorIdentityBindingError(
+                "LOCAL_CONFIG_SID_MAP_INVALID: 'sid_to_executor_id' must be a non-empty mapping"
+            )
+        for sid, executor_id in raw.items():
+            if not isinstance(sid, str) or not sid or not sid.startswith(_SID_PREFIX):
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_SID_INVALID: key {sid!r} is not an OS SID"
+                )
+            if not isinstance(executor_id, str) or not executor_id:
+                raise ExecutorIdentityBindingError(
+                    f"LOCAL_CONFIG_EXECUTOR_ID_INVALID for SID {sid!r}"
+                )
+        # Optional DACL shape check.  Absence is reported via a deployment
+        # precondition in docs; it is NOT silently treated as "ACL verified".
+        if allowed_sids is not None:
+            from .journal_fileacl import FileACLError, verify_private_file
+
+            try:
+                verify_private_file(
+                    config_path,
+                    allowed_sids=tuple(allowed_sids),
+                    forbidden_write_sids=tuple(forbidden_write_sids),
+                )
+            except FileACLError as exc:
+                raise ExecutorIdentityBindingError(f"LOCAL_CONFIG_ACL_UNSAFE: {exc}") from exc
+        return cls.for_production(dict(raw))
+
+    @property
+    def is_production_boundary(self) -> bool:
+        return self._production_boundary
 
     def resolve(self) -> str:
         """Return the executor_id bound to the current process OS SID, or fail closed."""
@@ -387,6 +508,16 @@ class ExecutorIdentityBinding:
             raise ExecutorIdentityBindingError("OS_IDENTITY_NOT_OS_BACKED")
         if not isinstance(identity.sid, str) or not identity.sid:
             raise ExecutorIdentityBindingError("OS_IDENTITY_MISSING_SID")
+        if not identity.sid.startswith(_SID_PREFIX):
+            raise ExecutorIdentityBindingError("OS_IDENTITY_SID_FORMAT_INVALID")
+        if self._production_boundary:
+            # R1.1: a boolean is not proof.  Require the exact trusted provider
+            # type AND the real Win32-token source tag.  A custom provider that
+            # returns is_os_backed=True fails both checks.
+            if type(self._provider) is not _PRODUCTION_PROVIDER_TYPE:
+                raise ExecutorIdentityBindingError("PRODUCTION_IDENTITY_PROVIDER_INVALID")
+            if identity.via != _PRODUCTION_IDENTITY_VIA:
+                raise ExecutorIdentityBindingError("PRODUCTION_IDENTITY_SOURCE_INVALID")
         executor_id = self._map.get(identity.sid)
         if executor_id is None:
             raise ExecutorIdentityBindingError(

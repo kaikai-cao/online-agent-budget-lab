@@ -664,13 +664,24 @@ class JournalBackedExecutor:
     def __init__(self, *, executor: Any, client: JournalClient, store: Any,
                  executor_public_key, state: E1CLocalState | None = None,
                  allocation_trust_snapshots: Mapping[str, Any] | None = None,
-                 identity_binding: ExecutorIdentityBinding | None = None) -> None:
+                 identity_binding: ExecutorIdentityBinding | None = None,
+                 require_production_identity: bool = False) -> None:
         # R-A2.3: local OS identity binding is MANDATORY.  A caller-supplied
         # executor_id / client claim can never satisfy this parameter.
         if not isinstance(identity_binding, ExecutorIdentityBinding):
             raise E1CFailClosed(
                 "LOCAL_IDENTITY_BINDING_REQUIRED",
                 "an ExecutorIdentityBinding backed by local OS identity is required",
+            )
+        # R1.1: a production assembly can demand a PRODUCTION boundary, so an
+        # injected test provider (even one claiming is_os_backed=True) can never
+        # enter the production path.  Default False preserves unit-test seams;
+        # the real deployment entry point must set this True (see REPORT:
+        # PRODUCTION_WIRING_ABSENT -- no such entry point exists in this repo).
+        if require_production_identity and not identity_binding.is_production_boundary:
+            raise E1CFailClosed(
+                "LOCAL_IDENTITY_NOT_PRODUCTION_BOUNDARY",
+                "require_production_identity=True but the binding was built via a test seam",
             )
         self._identity_binding = identity_binding
         self._executor = executor
@@ -915,7 +926,14 @@ class JournalBackedExecutor:
         for entry in entries:
             phase = entry.get("phase")
             if phase not in ("INTENT", "RESULT"):
-                continue  # the main loop below rejects unknown phases
+                # R1.4: reject unknown phases in the READ-ONLY preflight, before
+                # ANY local state write or cursor advance.  Never skip and let
+                # the apply loop reject later: the preflight must cover the WHOLE
+                # window so no entry can be folded into a filtered subset.
+                raise E1CFailClosed(
+                    "UNKNOWN_PHASE_REPLAY_PREFLIGHT",
+                    f"unknown phase {phase!r} in replay window at seq {entry.get('seq')!r}",
+                )
             self._require_local_identity(
                 signed_executor_id=entry.get("executor_id"), context="REPLAY_PREFLIGHT"
             )
