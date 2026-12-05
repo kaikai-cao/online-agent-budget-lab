@@ -5,6 +5,8 @@
 **实际核对源码状态**：HEAD `83fea3f47faec277f37fcf41581abdfd0fa16106`（上一阶段 C2-C3-DESIGN-AUDIT 报告提交）。已用 `git diff --stat 10529dc HEAD -- src tests` 确认源码与测试**零差异**，因此本报告的源码结论等价于基线 `10529dc`。
 **承接**：`B2-3-1-B1-4-6-C2-C3-design-audit.md`（R-A2/R-B/R-C 均为 DESIGN_REQUIRED，三路径身份校验 DESIGN_HOLD）。
 
+**R1 修订（B1-4.6-C2-C3-DEPLOYMENT-FACTS-R1）**：本轮仅修正两处事实表述——(1) 路径 B / Replay / 路径 A 的 Store missing 行为按 C2-C2 已完成的 fail-closed 语义描述（§5.1、§5.2、§8.1）；(2) ACL 权限范围按 `setup_journal_service_acl.ps1` 实际 DACL 描述（Journal Service、SYSTEM 与 Administrators 保留相应管理权限，Executor 账户被限制），并明确脚本存在≠部署已执行、跨账户拒绝未实测（§2.1、§5.2、§7、§8.2）。未改任何源码/测试/配置/Schema，未运行测试，未冻结部署拓扑。
+
 ---
 
 ## 0. 结论摘要（先看这里）
@@ -55,7 +57,7 @@
 | A4 | 生产 OS 身份来自 Named Pipe 客户端安全上下文（`ImpersonateNamedPipeClient` + `OpenThreadToken`）；进程主令牌路径被限定为 `pid_test_only` 测试模式。 | `SOURCE_CONFIRMED` | `journal_identity.py:171-236, 283-293`；`journal_ipc.py` 中 `identity_mode`；`docs/E1.9_B_IMPLEMENTATION_REPORT.md` §3 决策 1、§9 B-F4 |
 | A5 | 服务配置同时持有 `os_identity → allowed executor_id 集合` 与 `executor_id → public_key` 注册表，均为部署期固定、无运行期改写入口。集合类型为 `frozenset[str]`，**一个 OS 身份可对应多个 executor_id**。 | `SOURCE_CONFIRMED` | `journal_service_config.py:3-19, 45-65, 121-140`；`journal_identity.py:302-323` |
 | A6 | 配置生成器 `create_journal_service_config.py` 只接受单个 `--executor-id` / `--executor-pubkey`，生成 `{os_identity: [executor_id]}`（单元素列表）。这是**生成器形状**，不是运行时基数限制。 | `SOURCE_CONFIRMED` | `scripts/create_journal_service_config.py:40-46, 80-91` |
-| A7 | 管理员 ACL 脚本以**单个** `JournalServiceAccount` 与**单个** `ExecutorAccount` 为参数，为二者建立互斥 DACL：服务账户独占 Journal 密钥/配置/库，显式 DENY Executor 账户。 | `SOURCE_CONFIRMED`（脚本）+ `DOC_ONLY`（已实际部署） | `scripts/setup_journal_service_acl.ps1:1-28, 42-61`；`docs/E1.9_B_IMPLEMENTATION_REPORT.md` §9 B-F2 |
+| A7 | 管理员 ACL 脚本以**单个** `JournalServiceAccount` 与**单个** `ExecutorAccount` 为参数。`Lock-Dir` 以 `/inheritance:r` 重置 DACL，授予 Journal Service 账户、SYSTEM（`S-1-5-18`）与 Administrators（`S-1-5-32-544`）FullControl，并显式 DENY Executor 账户读/写/删除——**不是"服务账户独占"**；SCRIPT 仅描述方案，**是否已在生产执行并生效未知**。 | `SOURCE_CONFIRMED`（脚本文本）+ `DOC_ONLY`（已实际部署） | `scripts/setup_journal_service_acl.ps1:23-28, 42-61`（DACL 三主体授权 + DENY Executor）；`docs/E1.9_B_IMPLEMENTATION_REPORT.md` §9 B-F2 |
 | A8 | ACL 隔离边界是**可选**的：`journal_service_sid` 未配置时服务只打印警告并继续启动，不 fail closed。 | `SOURCE_CONFIRMED` | `journal_service_main.py:45-67, 90-104`；`docs/E1.9_FINAL_ACCEPTANCE.md` §4 表第 9 项 |
 | A9 | 恢复编排器 `JournalBackedExecutor` 在 `src/` 中**零构造点**；全部构造发生在 `tests/`（C 集成、真实门禁、snapshot 绑定测试）。生产侧没有配置加载/装配路径。 | `SOURCE_CONFIRMED` | `grep -rn "JournalBackedExecutor(" --include=*.py src/ run_*.py examples/ scripts/` → 无结果；测试侧见 `tests/test_e1_9_c_integration.py`、`tests/test_e1_9_c_real_gate.py`、`tests/test_allocation_snapshot_binding.py` |
 | A10 | `run_coordinator.py`（D9）与 `run_web.py`（Web Gateway）都不装配 C2 恢复链。 | `SOURCE_CONFIRMED` | `run_coordinator.py:1-45`、`run_web.py:1-45` |
@@ -154,24 +156,26 @@
 
 ### 5.1 三条路径与部署耦合点
 
-| 路径 | 当前实现（承接 C2-C3） | 部署拓扑敏感性 | 结论 |
+**统一的 Store missing 语义（C2-C1/C2-C2 已完成，R1 修正）**：Journal RESULT 恢复必须与已有 ExecutionStore 记录进行核对。Store 行缺失、字段缺失或内容不一致时 fail closed；不自动 INSERT、不调用 `restore_completed`、不重新 Dispatch、不重签 Receipt，也不推进恢复游标。证据：`journal_backed_executor.py` `_reconcile_recovered_with_store()`（747-818，Store 无行 → `RECOVERY_STORE_MISSING`，显式注释 "H1' forbids auto-inserting one"）、`_reconcile_existing_record()`（694-745，Store 无行 → `RECONCILIATION_STORE_MISSING`，`:706` "no INSERT, no ``restore_completed``"）；`execute_with_journal()` 路径 B（`:993-996`，核对通过后才 `put_status`/`set_sync`）；`_replay_behind()`（`:896-905`，每条 RESULT 先核对再写 state，失败整事务回滚）。
+
+| 路径 | 当前实现（承接 C2-C1/C2-C2 + R1 修正） | 部署拓扑敏感性 | 结论 |
 |---|---|---|---|
-| **A：本地幂等命中直接返回** | `journal_backed_executor.py` 中 `get_status` 命中后经四字段核对直接返回；不调用 Receipt 验签、不比较当前进程身份。Replay 只写 `E1CLocalState`，不写 `ExecutionStore`（P-10 根因链）。 | `e1c_status` 与 `executions` **同库同主键**，且无 executor_id 列。若多个 Executor 共用该库，`operation_id` 相同即命中同一份本地状态；若库独立，则由文件系统隔离。共享库还共享 `e1c_meta` 全局游标。 | 身份校验在三条路径中**全部缺失**，不是"被幂等短路绕过"；短路只是跳过了本就唯一的 Receipt 验签。共享库会放大影响面。 |
-| **B：local is None，从 Journal RESULT 恢复** | `get_entry` 从服务取 RESULT；`intent_executor_id` 取自 entry 自述；单一 `_pubkey` 验 Receipt；`restore_completed` 在 Store 行缺失时 INSERT 新完成记录。 | 若多 Executor 共用 Journal Service，读取接口只做 `authorize_read`，**任何已映射 OS 身份可读任意 operation_id 的 RESULT**；若每 Executor 独立 Journal，则部署层排除了跨 Executor 可见性。 | 共享 Journal 时，R-A2/R-B/R-C 缺口直接暴露；独立 Journal 时缺口仍在，但由部署边界掩盖，**不能当作代码已保证**。 |
-| **C：Replay（BEHIND）** | `get_entries_from(last_applied_seq+1)` 逐 seq 校验链/checkpoint/INTENT-RESULT/原始 Receipt，写 `E1CLocalState` 与游标；明确不写其他 Executor 的 `ExecutionStore` 行。 | 共享 Journal 时 Replay 会遍历到**其他 Executor 的 RESULT**；共享 Store 时游标是共享的，推进游标会影响所有共享者。 | 跨 Executor RESULT 的"读得到但按设计不落库"是当前语义；是否需要按 executor_id 过滤，取决于目标部署模型。 |
+| **A：本地幂等命中直接返回** | `get_status` 命中后**仍执行 `E1CLocalState` 与 `ExecutionStore` 的四字段核对**（`_reconcile_existing_record`，`:975-978`），一致才返回原 Receipt；Store 行缺失/字段缺失/内容不一致一律 fail closed，不 INSERT、不 Dispatch。命中路径不再调用 Receipt 验签，也不比较当前进程身份。 | `e1c_status` 与 `executions` **同库同主键**，且无 executor_id 列。若多个 Executor 共用该库，`operation_id` 相同即命中同一份本地状态；若库独立，则由文件系统隔离。共享库还共享 `e1c_meta` 全局游标。 | 身份校验在三条路径中**全部缺失**；四字段核对只证明内容一致，不证明归属或当前调用者有权恢复。共享库会放大影响面。 |
+| **B：local is None，从 Journal RESULT 恢复** | 先验证 Journal RESULT（`get_entry` → `recover_result_from_entry`，单一 `_pubkey` 验签，`intent_executor_id` 取自 entry 自述），**再核对现有 Store 行**（`_reconcile_recovered_with_store:993-996`）；核对通过后才写 state/游标。Store 行缺失或不一致 → fail closed，**不 INSERT、不调用 `restore_completed`、不 Dispatch、不重签、不推进游标**。 | 若多 Executor 共用 Journal Service，读取接口只做 `authorize_read`，**任何已映射 OS 身份可读任意 operation_id 的 RESULT**；若每 Executor 独立 Journal，则部署层排除了跨 Executor 可见性。 | 共享 Journal 时，R-A2/R-B/R-C 缺口直接暴露；独立 Journal 时缺口仍在，但由部署边界掩盖，**不能当作代码已保证**。Store missing 的自动补写风险已由 C2-C2 消除；剩余缺口是身份/归属，不是自动补写。 |
+| **C：Replay（BEHIND）** | `get_entries_from(last_applied_seq+1)` 逐 seq 校验链/checkpoint/INTENT-RESULT/原始 Receipt；**每条 RESULT 都执行 `ExecutionStore` 核对**（`_reconcile_recovered_with_store:902-905`），通过后才写 `E1CLocalState`；任意一条 Store 行缺失/不一致 → 抛错，**整个本地 `write_transaction` 回滚**（含此前前缀条目的 state 写入），游标不推进。不写其他 Executor 的 `ExecutionStore` 行。 | 共享 Journal 时 Replay 会遍历到**其他 Executor 的 RESULT**，并对每条做 Store 核对；共享 Store 时游标共享，推进游标会影响所有共享者。 | 跨 Executor RESULT "读得到、逐条核对、但按设计不落库"是当前语义；是否需要按 executor_id 过滤，取决于目标部署模型。fail-closed 整事务回滚已由 C2-C2 实现，非部署假设。 |
 
 ### 5.2 哪些风险由部署排除、哪些必须由代码保证
 
 **可能被部署拓扑排除（但当前均未证实）**：
 - 每 Executor 独立 Journal Service + 独立 Store + 独立 OS 账户 → 路径 B/C 的跨 Executor RESULT 可见性由存储与端点隔离排除。
-- 正确配置 `journal_service_sid` / `executor_account_sids` 且完成跨账户实测 → 未授权 OS 账户无法连 pipe、无法读写 Journal 密钥/库。
+- 按 ACL 设计意图：限制 Executor 账户访问 Journal 私钥、配置与数据库；Journal Service、SYSTEM 与 Administrators 保留相应管理权限。但**该 ACL 是否已在实际部署环境执行并生效，目前未知**——脚本存在不等于部署已执行；`journal_service_sid` 未配置时服务启动逻辑可能仅发出警告，不能把它视为强制拒绝条件；尚无跨账户拒绝访问的实测证据；不能据此认定 R-A2 已解决。
 
 **必须由代码保证（不因部署而消失）**：
 - `authorize_read` 不绑定 executor_id：即便单 Executor 部署，读取授权仍不构成"有权恢复这个 operation"的证明。
 - Store 与 state 均无 executor_id：即便独立文件部署，"这个文件属于谁"仍是配置事实，不是代码验证事实。
 - 单一 `_pubkey` 客户端验签：无论 Journal 是否共享，客户端都没有按 executor_id 选公钥的可信注册表。
-- 幂等命中跳过验签：无论部署形态，"本地有记录"都不等于"当前调用者有权读取"。
-- ACL 未配置时只警告不强制；跨账户拒绝未实测：部署边界本身不是默认生效的保证。
+- 幂等命中跳过 Receipt 验签但仍执行四字段内容核对：无论部署形态，"本地有记录且内容一致"都不等于"当前调用者有权读取"。
+- ACL 限制 Executor 账户、保留 Journal Service / SYSTEM / Administrators 管理权限，但脚本存在≠部署已执行；`journal_service_sid` 未配置时可能仅警告、不构成强制拒绝；跨账户拒绝未实测：部署边界本身不是默认生效的保证，不能据此认定 R-A2 已解决。
 
 ### 5.3 顶层判断
 
@@ -251,7 +255,7 @@ flowchart TB
 |---|---|---|
 | 单节点 Coordinator 拥有权威 DB | 仅 D9 成立 | C2 Journal Service 是**另一个**独立进程与 DB；无共享配置 |
 | 多 Gateway OS 进程访问同一 Coordinator | 仅 D9 成立 | `tests/test_online_coordinator.py:164` 为 D9 预算竞争，不是 C2 RESULT 恢复 |
-| Gateway 不直连权威 DB | 仅 D9 成立 | C2 Executor 侧 store 由 Executor 自己持有；Journal DB 由服务独占 |
+| Gateway 不直连权威 DB | 仅 D9 成立 | C2 Executor 侧 store 由 Executor 自己持有；Journal DB 按 ACL 设计限制 Executor 账户访问、由 Journal Service / SYSTEM / Administrators 管理，但部署是否生效未知 |
 | Gateway 侧独立 receipt cache | 仅 D9 成立 | C2 的 `E1CLocalState` 与 `ExecutionStore` 是同库，不是独立 cache |
 | "单节点"可推导"单 Executor" | **不成立** | D9 单节点指 Coordinator；Gateway 明确多进程。C2 无对应实测 |
 
@@ -266,7 +270,7 @@ flowchart TB
 | 多 Executor 共用 OS 身份 | R-A2 不能仅凭 OS 身份唯一确定 executor | **配置结构已支持此情形**（`frozenset[str]`）；设计 §5.3.5 要求白名单；生产是否如此 UNKNOWN → 设计必须正面支持 |
 | 多 Executor 共用 Journal | 必须定义跨 Executor RESULT 的读取与 Replay 语义 | **读取接口当前无隔离**（B4）；Replay 会遍历全链（§5.1 路径 C）→ 必须定义 |
 | 多 Executor 共用 Store | R-B 需要显式持久化归属或等价可信绑定 | **schema 无归属列**（C2）；共享库时游标也共享（C3）→ 必须显式绑定 |
-| 每个 Executor 独立 Store | 可评估部署级绑定，但仍需可信验证 | 共享/独立均未被生产配置证明；即使独立，`restore_completed` 的 INSERT 仍无身份校验 → 仍需代码验证 |
+| 每个 Executor 独立 Store | 可评估部署级绑定，但仍需可信验证 | 共享/独立均未被生产配置证明；C2-C2 已取消恢复路径的 `restore_completed` 自动 INSERT（Store 缺失即 fail closed），但 Store 归属与当前调用者身份仍无校验 → 仍需 R-A2/R-B 代码验证 |
 | 客户端持有多个 Executor 公钥 | R-C 需要可信注册表和密钥轮换机制 | 客户端当前单一 `_pubkey`；服务端注册表存在但不延伸；轮换未实现 → 必须设计 |
 
 ### 8.2 本报告新增的部署事实→设计影响
@@ -310,7 +314,7 @@ flowchart TB
 
 ## 10. 边界声明
 
-- 本报告是**只读源码与文档审计**：未修改代码、测试、Schema、配置；未创建分支或提交；未运行任何测试。
+- 本报告是**只读源码与文档审计**：未修改代码、测试、Schema、配置；未运行任何测试。原始 DEPLOYMENT-FACTS 审计阶段未创建分支或提交；R1 仅以独立提交修订本报告两处事实表述，未改任何生产代码、未冻结部署拓扑。
 - 所有控制流结论均为源码确认或基于源码/测试的推导；**未动态复现任何身份攻击、恢复路径或跨进程场景**。
 - 不声称 R-A2/R-B/R-C 已实现、H1′ 已解除、ACL 隔离已生效、跨账户拒绝已实测、多 Executor 场景已支持。
 - 不把 D9.1 的多 Gateway 结论外推到 C2 Journal/ExecutionStore；不把 README 的目标架构描述当成生产实现；不为填补 UNKNOWN 而假设单 Executor、单账户或独立 Store。
