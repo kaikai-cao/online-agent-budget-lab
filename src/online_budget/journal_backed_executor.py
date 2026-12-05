@@ -207,19 +207,41 @@ class E1CLocalState:
         # checkpoint digest.  A stale seq or a rewritten digest of an already
         # applied seq fails closed BEFORE any write; the caller's write_transaction
         # then rolls back the whole operation.
+        #
+        # C2-C1-R1: distinguish the TRUE initial state from an already-applied
+        # state whose checkpoint digest is missing.  Only seq==0 with an empty
+        # digest is a virgin state; binding the first digest there is a strictly
+        # limited initialization migration (never a general same-seq overwrite).
+        # For an already-applied seq>0, an empty digest is NOT evidence that no
+        # digest was ever bound, so it cannot authorize a same-seq (re)binding:
+        # that fails closed and preserves the scene.  The seq-forward path is
+        # unchanged and remains the real initialization route (0 -> >=1).
         current = self.get_sync(con)
         if last_applied_seq < current["last_applied_seq"]:
             raise E1CFailClosed(
                 "CURSOR_REGRESSION",
                 f"last_applied_seq would move backwards ({current['last_applied_seq']} -> {last_applied_seq})",
             )
-        if (last_applied_seq == current["last_applied_seq"]
-                and current["last_checkpoint_digest"]
-                and last_checkpoint_digest != current["last_checkpoint_digest"]):
-            raise E1CFailClosed(
-                "CHECKPOINT_DIGEST_CONFLICT",
-                "checkpoint digest of an already applied seq cannot change",
-            )
+        if last_applied_seq == current["last_applied_seq"]:
+            current_digest = current["last_checkpoint_digest"]
+            if current_digest:
+                # State C: a non-empty digest is already bound to this seq and
+                # is immutable; identical value stays idempotent.
+                if last_checkpoint_digest != current_digest:
+                    raise E1CFailClosed(
+                        "CHECKPOINT_DIGEST_CONFLICT",
+                        "checkpoint digest of an already applied seq cannot change",
+                    )
+            elif last_applied_seq > 0:
+                # State B: already-applied seq with a missing digest.  A missing
+                # digest must not become permission to (re)bind at the same seq,
+                # regardless of whether the incoming digest is empty or not.
+                raise E1CFailClosed(
+                    "CHECKPOINT_DIGEST_CONFLICT",
+                    "checkpoint digest is missing for an already applied seq; "
+                    "same-seq binding is not permitted",
+                )
+            # State A (seq==0, empty digest): the only permitted first binding.
         con.execute(
             "INSERT INTO e1c_meta(k,v) VALUES('last_applied_seq',?) "
             "ON CONFLICT(k) DO UPDATE SET v=excluded.v",

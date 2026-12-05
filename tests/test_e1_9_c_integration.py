@@ -1994,5 +1994,131 @@ class C2C1ReconciliationTests(_Base):
         self.assertEqual(self.gate.dispatch_count, 1)
 
 
+class C2C1R1CheckpointDigestBoundaryTests(_Base):
+    """C2-C1-R1: ``set_sync`` checkpoint digest immutability boundary.
+
+    State A (seq==0, empty digest) is the virgin state; the real first binding
+    happens as the cursor advances 0 -> >=1.  State B (seq>0, empty digest) is
+    an already-applied state whose missing digest must NOT authorize a same-seq
+    (re)binding.  Every negative test tampers real SQLite rows and asserts the
+    on-disk ``e1c_meta`` state is unchanged -- never just the exception type.
+
+    These are deterministic regression tests, not a formal security proof.
+    """
+
+    DIG_A = "sha256:" + "a" * 64
+    DIG_B = "sha256:" + "b" * 64
+
+    def _raw_meta(self):
+        import sqlite3
+        with sqlite3.connect(str(self.state.path)) as con:
+            return {r[0]: r[1] for r in con.execute("SELECT k,v FROM e1c_meta").fetchall()}
+
+    def _erase_digest_row(self):
+        import sqlite3
+        with sqlite3.connect(str(self.state.path)) as con:
+            con.execute("DELETE FROM e1c_meta WHERE k='last_checkpoint_digest'")
+
+    def _sync(self):
+        with self.state._db() as con:
+            return self.state.get_sync(con)
+
+    def _call(self, seq, digest):
+        with self.state.write_lock() as con:
+            self.state.set_sync(con, last_applied_seq=seq, last_checkpoint_digest=digest)
+
+    # ---- State A: virgin / first binding ---------------------------------
+    def test_R1_A1_virgin_seq_forward_first_binding(self):
+        self.assertEqual(self._sync(), {"last_applied_seq": 0, "last_checkpoint_digest": ""})
+        self._call(1, self.DIG_A)
+        self.assertEqual(self._sync(), {"last_applied_seq": 1, "last_checkpoint_digest": self.DIG_A})
+
+    def test_R1_A2_virgin_seq0_first_binding_is_limited_initialization(self):
+        # seq==0 + empty digest is the ONLY state where a same-seq binding is
+        # permitted (a constrained initialization migration, never a general
+        # overwrite -- proven by the state-B tests below that it does not
+        # extend to seq>0).
+        self._call(0, self.DIG_A)
+        self.assertEqual(self._sync(), {"last_applied_seq": 0, "last_checkpoint_digest": self.DIG_A})
+
+    # ---- State B: applied seq>0 with missing digest ----------------------
+    def test_R1_B1_applied_seq_empty_digest_rebind_rejected(self):
+        self._call(5, self.DIG_A)
+        self._erase_digest_row()
+        before = self._raw_meta()
+        self.assertEqual(before, {"last_applied_seq": "5"})
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(5, self.DIG_B)
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._raw_meta(), before)
+
+    def test_R1_B2_applied_seq_empty_digest_still_empty_rejected(self):
+        self._call(5, self.DIG_A)
+        self._erase_digest_row()
+        before = self._raw_meta()
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(5, "")
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._raw_meta(), before)
+
+    def test_R1_B3_seq0_binding_does_not_extend_to_positive_seq(self):
+        # The seq==0 first binding must not authorize any binding at seq>0.
+        self._call(0, self.DIG_A)
+        self.assertEqual(self._sync()["last_checkpoint_digest"], self.DIG_A)
+        self._call(3, self.DIG_A)            # normal forward advance still works
+        self._erase_digest_row()             # now an applied seq with missing digest
+        before = self._raw_meta()
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(3, self.DIG_B)
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._raw_meta(), before)
+
+    # ---- State C: non-empty digest ---------------------------------------
+    def test_R1_C1_same_seq_digest_change_rejected(self):
+        self._call(5, self.DIG_A)
+        before = self._raw_meta()
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(5, self.DIG_B)
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._raw_meta(), before)
+
+    def test_R1_C2_same_seq_same_digest_idempotent(self):
+        self._call(5, self.DIG_A)
+        before = self._raw_meta()
+        self._call(5, self.DIG_A)
+        self.assertEqual(self._raw_meta(), before)
+
+    # ---- State D: seq regression -----------------------------------------
+    def test_R1_D_seq_regression_rejected(self):
+        self._call(5, self.DIG_A)
+        before = self._raw_meta()
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._call(3, self.DIG_B)
+        self.assertEqual(ctx.exception.code, "CURSOR_REGRESSION")
+        self.assertEqual(self._raw_meta(), before)
+
+    # ---- transaction rollback on a REAL fail-closed conflict -------------
+    def test_R1_fail_closed_conflict_rolls_back_whole_transaction(self):
+        self._call(5, self.DIG_A)
+        self._erase_digest_row()
+        op = self._op("op-r1-rollback")
+        receipt = receipt_v2(
+            executor_id=EXEC_ID, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, result=RESULT, key=self.exec_key,
+        )
+        with self.assertRaises(E1CFailClosed) as ctx:
+            with self.state.write_lock() as con:
+                self.state.put_status(
+                    con, operation_id=op.operation_id, binding_digest=op.binding_digest,
+                    result=RESULT, receipt=receipt, last_applied_seq=5,
+                    last_checkpoint_digest=self.DIG_B,
+                )
+                self.state.set_sync(con, last_applied_seq=5, last_checkpoint_digest=self.DIG_B)
+        self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        with self.state._db() as con:
+            self.assertIsNone(self.state.get_status(con, op.operation_id))
+        self.assertEqual(self._raw_meta(), {"last_applied_seq": "5"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
