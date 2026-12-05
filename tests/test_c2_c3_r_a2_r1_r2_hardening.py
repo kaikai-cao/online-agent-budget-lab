@@ -142,13 +142,13 @@ class ConfigAclBoundaryTests(unittest.TestCase):
     def test_ACL01_missing_allowed_sids_rejected(self) -> None:
         path = self._good_path()
         with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-            ExecutorIdentityBinding.from_config_file(path)
+            ExecutorIdentityBinding.from_config_file(path, service_sid=SVC_SID)
         self.assertIn("LOCAL_CONFIG_ACL_REQUIRED", str(ctx.exception))
 
     def test_ACL02_empty_allowed_sids_rejected(self) -> None:
         path = self._good_path()
         with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-            ExecutorIdentityBinding.from_config_file(path, allowed_sids=())
+            ExecutorIdentityBinding.from_config_file(path, service_sid=SVC_SID, allowed_sids=())
         self.assertIn("LOCAL_CONFIG_ACL_REQUIRED", str(ctx.exception))
 
     def test_ACL03_acl_success_allows_production_load(self) -> None:
@@ -156,7 +156,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
         with mock.patch(
             "online_budget.journal_fileacl.verify_private_file", return_value=None
         ) as acl:
-            binding = ExecutorIdentityBinding.from_config_file(path, allowed_sids=(SVC_SID,))
+            binding = ExecutorIdentityBinding.from_config_file(
+                path, service_sid=SVC_SID, allowed_sids=(SVC_SID,)
+            )
         acl.assert_called_once()
         self.assertTrue(binding.is_production_boundary)
         with mock.patch(
@@ -172,7 +174,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
             side_effect=FileACLError("broad principal allow ACE"),
         ):
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-                ExecutorIdentityBinding.from_config_file(path, allowed_sids=(SVC_SID,))
+                ExecutorIdentityBinding.from_config_file(
+                    path, service_sid=SVC_SID, allowed_sids=(SVC_SID,)
+                )
         self.assertIn("LOCAL_CONFIG_ACL_UNSAFE", str(ctx.exception))
 
     def test_ACL05_malformed_allowed_sid_rejected_before_acl(self) -> None:
@@ -181,7 +185,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
             "online_budget.journal_fileacl.verify_private_file", return_value=None
         ) as acl:
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-                ExecutorIdentityBinding.from_config_file(path, allowed_sids=("S-1-evil",))
+                ExecutorIdentityBinding.from_config_file(
+                    path, service_sid=SVC_SID, allowed_sids=("S-1-evil",)
+                )
         self.assertIn("LOCAL_CONFIG_ACL_SID_INVALID", str(ctx.exception))
         acl.assert_not_called()
 
@@ -191,7 +197,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
             "online_budget.journal_fileacl.verify_private_file", return_value=None
         ) as acl:
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-                ExecutorIdentityBinding.from_config_file(path, allowed_sids=(SVC_SID, SVC_SID))
+                ExecutorIdentityBinding.from_config_file(
+                    path, service_sid=SVC_SID, allowed_sids=(SVC_SID, SVC_SID)
+                )
         self.assertIn("LOCAL_CONFIG_ACL_SID_DUPLICATE", str(ctx.exception))
         acl.assert_not_called()
 
@@ -201,7 +209,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
             "online_budget.journal_fileacl.verify_private_file", return_value=None
         ) as acl:
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-                ExecutorIdentityBinding.from_config_file(path, allowed_sids=(SVC_SID,))
+                ExecutorIdentityBinding.from_config_file(
+                    path, service_sid=SVC_SID, allowed_sids=(SVC_SID,)
+                )
         self.assertIn("LOCAL_CONFIG_SID_INVALID", str(ctx.exception))
         acl.assert_not_called()
 
@@ -212,7 +222,8 @@ class ConfigAclBoundaryTests(unittest.TestCase):
         ) as acl:
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
                 ExecutorIdentityBinding.from_config_file(
-                    path, allowed_sids=(SVC_SID,), forbidden_write_sids=("bad",)
+                    path, service_sid=SVC_SID, allowed_sids=(SVC_SID,),
+                    forbidden_write_sids=("bad",)
                 )
         self.assertIn("LOCAL_CONFIG_ACL_SID_INVALID", str(ctx.exception))
         acl.assert_not_called()
@@ -221,7 +232,9 @@ class ConfigAclBoundaryTests(unittest.TestCase):
         path = self._good_path()
         with mock.patch.dict("sys.modules", {"online_budget.journal_fileacl": None}):
             with self.assertRaises(ExecutorIdentityBindingError) as ctx:
-                ExecutorIdentityBinding.from_config_file(path, allowed_sids=(SVC_SID,))
+                ExecutorIdentityBinding.from_config_file(
+                    path, service_sid=SVC_SID, allowed_sids=(SVC_SID,)
+                )
         self.assertIn("LOCAL_CONFIG_ACL_UNAVAILABLE", str(ctx.exception))
 
 

@@ -317,6 +317,17 @@ def dacl_problems(
     # (1) service SID must hold a usable allow ACE.
     if not any(allow.get(sid, 0) != 0 for sid in allowed_sids):
         problems.append(f"no allow ACE for any service SID {list(allowed_sids)}")
+    # R3.1: SYSTEM / Administrators / broad principals are NOT the Journal
+    # Service's dedicated identity.  A caller must not be able to satisfy the
+    # "service SID has an allow ACE" rule by naming a platform TCB principal.
+    # These SIDs may still sit in the DACL allow set (the deploy script grants
+    # them FullControl) -- they just cannot BE the bound service SID.
+    for sid in allowed_sids:
+        if sid in WELL_KNOWN_ALLOW_SIDS or sid in BROAD_PRINCIPAL_SIDS:
+            problems.append(
+                f"allowed_sids entry {sid!r} is a system/broad principal, "
+                "not a dedicated Journal Service SID"
+            )
 
     # (2) explicit principal allowlist -- reject broad/unknown allow principals.
     for sid, mask in allow.items():

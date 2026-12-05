@@ -374,15 +374,33 @@ _SID_MAX_SUB_AUTHORITIES = 15
 _SID_NUMERIC_RE = re.compile(r"^[0-9]+$")
 _SID_HEX_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
 
+# R3.2: bound every numeric field BEFORE int() conversion.  Python 3.11+
+# raises ValueError for integer strings above ``sys.get_int_max_str_digits()``
+# (default 4300) and is unbounded on older builds; a hostile SID with a
+# multi-megabyte digit run must be rejected deterministically, never leak an
+# exception into an identity check.  The longest legitimate component is the
+# 2^48-1 identifier authority: 15 decimal digits or 12 hex digits (excluding
+# the ``0x`` prefix).  A sub-authority is at most 2^32-1 = 10 decimal digits.
+# The whole-string cap is generous (S-1- + 0x + 12 hex + 15*11 decimal + 17
+# separators) but firmly finite.
+_SID_MAX_TOTAL_CHARS = 256
+_SID_MAX_AUTHORITY_DEC_DIGITS = 15
+_SID_MAX_AUTHORITY_HEX_DIGITS = 12
+_SID_MAX_SUB_DIGITS = 10
+
 
 def is_valid_sid(value: object) -> bool:
-    """R2.2: strict, platform-independent Windows SID string validation.
+    """R2.2 / R3.2: strict, platform-independent Windows SID validation.
 
     Returns True only for ``S-1-<authority>-<sub>...`` with 1..15 numeric
     sub-authorities in range.  Rejects non-str, empty, whitespace-padded,
     ``S-1-evil``, missing/extra segments, non-decimal and out-of-range fields.
+    R3.2: all field lengths are bounded before conversion, so arbitrarily long
+    numeric input returns False instead of raising (no unbounded ``int()``).
     """
     if not isinstance(value, str) or not value:
+        return False
+    if len(value) > _SID_MAX_TOTAL_CHARS:
         return False
     if value != value.strip():
         return False
@@ -393,9 +411,20 @@ def is_valid_sid(value: object) -> bool:
         return False
     authority = parts[2]
     if _SID_HEX_RE.match(authority):
-        authority_value = int(authority[2:], 16)
+        digits = authority[2:]
+        if len(digits) > _SID_MAX_AUTHORITY_HEX_DIGITS:
+            return False
+        try:
+            authority_value = int(digits, 16)
+        except (ValueError, OverflowError):
+            return False
     elif _SID_NUMERIC_RE.match(authority):
-        authority_value = int(authority, 10)
+        if len(authority) > _SID_MAX_AUTHORITY_DEC_DIGITS:
+            return False
+        try:
+            authority_value = int(authority, 10)
+        except (ValueError, OverflowError):
+            return False
     else:
         return False
     if authority_value > _SID_MAX_IDENTIFIER_AUTHORITY:
@@ -406,7 +435,12 @@ def is_valid_sid(value: object) -> bool:
     for sub in subs:
         if not _SID_NUMERIC_RE.match(sub):
             return False
-        if int(sub, 10) > _SID_MAX_SUB_AUTHORITY:
+        if len(sub) > _SID_MAX_SUB_DIGITS:
+            return False
+        try:
+            if int(sub, 10) > _SID_MAX_SUB_AUTHORITY:
+                return False
+        except (ValueError, OverflowError):
             return False
     return True
 
@@ -525,9 +559,25 @@ class ExecutorIdentityBinding:
         cls,
         path: str | Path,
         *,
+        service_sid: str | None = None,
         allowed_sids: tuple[str, ...] | None = None,
         forbidden_write_sids: tuple[str, ...] = (),
     ) -> "ExecutorIdentityBinding":
+        """R3.1: production-bound load, ACL pinned to a UNIQUE real service SID.
+
+        ``service_sid`` is the Journal Service account SID -- the real identity
+        that owns the private file.  Its trustworthy source is the deployment
+        config (``ServiceConfig.journal_service_sid`` / ADMIN-provisioned), an
+        EXTERNAL precondition: this API never guesses it from the DACL, never
+        derives it from ``allowed_client_sids``, and never lets SYSTEM,
+        Administrators or a broad principal stand in for it.  A missing, empty,
+        malformed or system-principal ``service_sid`` fails closed.
+
+        ``allowed_sids`` (R2) is retained only as the ACL allow-list and must be
+        exactly ``(service_sid,)``: the ACL identity check is bound to the same
+        Service SID used for the trust decision.  A caller cannot pass an
+        arbitrary legal-but-different SID to masquerade as the service.
+        """
         from .allocation_snapshot import AllocationSnapshotError, strict_json_loads
 
         config_path = Path(path)
@@ -557,9 +607,42 @@ class ExecutorIdentityBinding:
                     f"LOCAL_CONFIG_EXECUTOR_ID_INVALID for SID {sid!r}"
                 )
 
-        # (R2.1) Validate the ACL allow-list BEFORE use: non-empty, each a
-        # complete SID, no duplicates.  Absence is not "unverified but okay" --
-        # it is a hard failure for a production-bound load.
+        # All ACL API symbols are imported once, fail-closed.  A platform where
+        # the Win32 ACL module is unavailable cannot perform a production-bound
+        # load (deployment precondition).
+        try:
+            from .journal_fileacl import (
+                BROAD_PRINCIPAL_SIDS,
+                WELL_KNOWN_ALLOW_SIDS,
+                FileACLError,
+                verify_private_file,
+            )
+        except ImportError as exc:  # ACL API unavailable on this platform
+            raise ExecutorIdentityBindingError(
+                f"LOCAL_CONFIG_ACL_UNAVAILABLE: ACL API not available ({exc}); "
+                "production config loading refused (deployment precondition: Win32 ACL)"
+            ) from exc
+
+        # (R3.1) The UNIQUE real Journal Service SID must be supplied by the
+        # caller from its trusted deployment source.  No inference from the
+        # DACL, the config payload or the client allow-list is permitted.
+        if not isinstance(service_sid, str) or not service_sid:
+            raise ExecutorIdentityBindingError(
+                "LOCAL_CONFIG_SERVICE_SID_REQUIRED: production config loading requires a "
+                "single service_sid from the trusted deployment source (deployment precondition)"
+            )
+        if not is_valid_sid(service_sid):
+            raise ExecutorIdentityBindingError(
+                f"LOCAL_CONFIG_SERVICE_SID_INVALID: {service_sid!r} is not a complete Windows SID"
+            )
+        if service_sid in WELL_KNOWN_ALLOW_SIDS or service_sid in BROAD_PRINCIPAL_SIDS:
+            raise ExecutorIdentityBindingError(
+                f"LOCAL_CONFIG_SERVICE_SID_NOT_DEDICATED: {service_sid!r} is a system/broad "
+                "principal, not the Journal Service account (deployment precondition)"
+            )
+
+        # (R2.1 + R3.1) Validate the ACL allow-list BEFORE use: non-empty, each
+        # a complete SID, no duplicates, and BOUND to the unique service SID.
         if not allowed_sids:
             raise ExecutorIdentityBindingError(
                 "LOCAL_CONFIG_ACL_REQUIRED: production config loading requires a non-empty "
@@ -578,6 +661,13 @@ class ExecutorIdentityBinding:
                     f"LOCAL_CONFIG_ACL_SID_DUPLICATE: {sid!r}"
                 )
             seen.add(sid)
+        # The ACL identity check must be about the SAME Service SID the trust
+        # decision uses; a legal-but-different SID may not masquerade.
+        if tuple(allowed_sids) != (service_sid,):
+            raise ExecutorIdentityBindingError(
+                "LOCAL_CONFIG_ACL_SERVICE_SID_MISMATCH: allowed_sids must be exactly "
+                f"(service_sid,) = ({service_sid!r},); got {tuple(allowed_sids)!r}"
+            )
         seen_fw: set[str] = set()
         for sid in forbidden_write_sids:
             if not is_valid_sid(sid):
@@ -590,16 +680,10 @@ class ExecutorIdentityBinding:
                 )
             seen_fw.add(sid)
 
-        # (R2.1) Mandatory DACL shape check on the config file itself.  A
-        # missing/unreadable ACL or any policy violation raises FileACLError
-        # and fails closed; there is no "ACL absent => trusted" branch.
-        try:
-            from .journal_fileacl import FileACLError, verify_private_file
-        except ImportError as exc:  # ACL API unavailable on this platform
-            raise ExecutorIdentityBindingError(
-                f"LOCAL_CONFIG_ACL_UNAVAILABLE: ACL API not available ({exc}); "
-                "production config loading refused (deployment precondition: Win32 ACL)"
-            ) from exc
+        # (R2.1 + R3.1) Mandatory DACL shape check on the config file itself,
+        # bound to the unique service SID.  A missing/unreadable ACL or any
+        # policy violation raises FileACLError and fails closed; there is no
+        # "ACL absent => trusted" branch.
         try:
             verify_private_file(
                 config_path,

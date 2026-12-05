@@ -163,7 +163,7 @@ class LocalIdentityConfigTests(unittest.TestCase):
             "online_budget.journal_fileacl.verify_private_file", return_value=None
         ) as acl:
             binding = ExecutorIdentityBinding.from_config_file(
-                path, allowed_sids=(PROD_SID,)
+                path, service_sid=PROD_SID, allowed_sids=(PROD_SID,)
             )
         acl.assert_called_once()
         self.assertTrue(binding.is_production_boundary)
