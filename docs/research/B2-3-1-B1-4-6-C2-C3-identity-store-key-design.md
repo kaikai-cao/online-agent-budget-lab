@@ -219,7 +219,7 @@ M2 = 多 Executor，各自拥有**独立的 Journal Service 进程 + 独立 Jour
 7. **两把密钥不可混淆**：Journal Entry 签名密钥（服务端）与 Executor Receipt 签名密钥在配置、域、验证位置三处分离，R-C 只改 Receipt 侧（`SRC` journal.py:52-54 vs validator.py:208-221）。
 
 ### 4.4 撤销前后签署时间不可判定时的保守策略（R1 新增）
-> **R2 勘误**：D2-R1 曾误引 `e1_receipts.py:44-58`（那是 D11 Transition Receipt）论证 Executor Receipt 无时间戳；正确源码为 `execution_receipts.py:11-22`：V1/V2/V3 字段集中的 `completed_at` 是 Executor **自报整数**（validator:85-86 只校验类型），非可信签署时间，且无单调签署序号/有效期字段。结论（无可信签署时间）不变，但证据来源更正。
+> **R2 勘误**：D2-R1 曾误引 `e1_receipts.py:44-58`（那是 D11 Transition Receipt）论证 Executor Receipt 无时间戳；正确源码为 `execution_receipts.py:11-22`：V1/V2/V3 字段集中的 `completed_at` 是 Executor **自报整数**（execution_receipts.py:85-86 只校验类型），非可信签署时间，且无单调签署序号/有效期字段。结论（无可信签署时间）不变，但证据来源更正。
 
 Executor Execution Receipt 字段集（`execution_receipts.py:11-22`）**不含可信签署时间、单调签署序号或有效期**（`completed_at` 自报）；签名仅证明"某 key 签过该 payload"，不能证明"签署发生在撤销之前"。因此**不得**假设可据凭证准确判断撤销前后。采用保守策略（二选一，由 ADMIN 在部署配置中冻结，默认取 (a)）：
 
