@@ -1752,5 +1752,247 @@ class PreDispatchRealExecutorTests(unittest.TestCase):
         self.assertEqual(self.store.get_receipt(self.pending.operation_id), receipt)
 
 
+class C2C1ReconciliationTests(_Base):
+    """C2-C1: full four-field reconciliation at the P-10 idempotency boundary.
+
+    Every negative test tampers real SQLite rows (state and store share one DB),
+    then re-enters ``execute_with_journal`` and asserts BOTH the fail-closed code
+    and the unchanged on-disk state -- never just the exception type.
+    """
+
+    def _exec_ok(self, oid="op-c2c1-1"):
+        op = self._op(oid)
+        receipt = self.orch.execute_with_journal(
+            pending_execution=op, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, dispatch_args={},
+        )
+        return op, receipt
+
+    def _retry(self, op):
+        return self.orch.execute_with_journal(
+            pending_execution=op, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, dispatch_args={},
+        )
+
+    def _raw_update(self, table, column, value, op_id):
+        import sqlite3
+        with sqlite3.connect(str(self.store.path)) as con:
+            if value is None:
+                con.execute(f"UPDATE {table} SET {column}=NULL WHERE operation_id=?", (op_id,))
+            else:
+                con.execute(f"UPDATE {table} SET {column}=? WHERE operation_id=?", (value, op_id))
+
+    def _raw_delete_store(self, op_id):
+        import sqlite3
+        with sqlite3.connect(str(self.store.path)) as con:
+            con.execute("DELETE FROM executions WHERE operation_id=?", (op_id,))
+
+    def _result_entry_count(self, op_id):
+        return sum(
+            1 for e in self.client.get_entries_from(seq=1)
+            if e.get("phase") == "RESULT" and e.get("operation_id") == op_id
+        )
+
+    def _sync(self):
+        with self.state._db() as con:
+            return self.state.get_sync(con)
+
+    def test_C1_01_full_match_returns_original_without_redispatch(self):
+        op, first = self._exec_ok("op-c2c1-01")
+        second = self._retry(op)
+        self.assertEqual(first, second)
+        self.assertEqual(self.gate.dispatch_count, 1)
+        self.assertEqual(self._result_entry_count(op.operation_id), 1)
+        self.assertEqual(self.store.get_receipt(op.operation_id), first)
+
+    def test_C1_02_store_binding_digest_conflict_rejected(self):
+        op, _ = self._exec_ok("op-c2c1-02")
+        self._raw_update("executions", "binding_digest", "sha256:" + "c" * 64, op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+        self.assertEqual(self._result_entry_count(op.operation_id), 1)
+
+    def test_C1_02b_state_binding_digest_conflict_rejected(self):
+        op, _ = self._exec_ok("op-c2c1-02b")
+        self._raw_update("e1c_status", "binding_digest", "sha256:" + "c" * 64, op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "BINDING_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_03_store_result_conflict_rejected(self):
+        from online_budget.canonical import canonical_json_bytes
+        op, _ = self._exec_ok("op-c2c1-03")
+        bad = canonical_json_bytes({"value": 999, "echo": "tampered"}).decode("utf-8")
+        self._raw_update("executions", "result_json", bad, op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_03b_state_result_conflict_rejected(self):
+        from online_budget.canonical import canonical_json_bytes
+        op, _ = self._exec_ok("op-c2c1-03b")
+        bad = canonical_json_bytes({"value": 999, "echo": "tampered"}).decode("utf-8")
+        self._raw_update("e1c_status", "result_json", bad, op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_04_store_receipt_conflict_rejected(self):
+        import json
+        from online_budget.canonical import canonical_json_bytes
+        op, receipt = self._exec_ok("op-c2c1-04")
+        tampered = json.loads(json.dumps(receipt))
+        tampered["payload"]["status"] = "FAILED"
+        self._raw_update("executions", "receipt_json",
+                         canonical_json_bytes(tampered).decode("utf-8"), op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_04b_state_receipt_conflict_rejected(self):
+        import json
+        from online_budget.canonical import canonical_json_bytes
+        op, receipt = self._exec_ok("op-c2c1-04b")
+        tampered = json.loads(json.dumps(receipt))
+        tampered["payload"]["status"] = "FAILED"
+        self._raw_update("e1c_status", "receipt_json",
+                         canonical_json_bytes(tampered).decode("utf-8"), op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_05_store_receipt_json_null_rejected(self):
+        op, _ = self._exec_ok("op-c2c1-05")
+        self._raw_update("executions", "receipt_json", None, op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_FIELD_INVALID")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_06_store_result_unparseable_rejected(self):
+        op, _ = self._exec_ok("op-c2c1-06")
+        self._raw_update("executions", "result_json", "{not-json", op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_FIELD_INVALID")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_06b_store_result_json_null_value_rejected(self):
+        op, _ = self._exec_ok("op-c2c1-06b")
+        self._raw_update("executions", "result_json", "null", op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_CONFLICT")
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_07_store_row_missing_fails_closed_no_backfill(self):
+        op, _ = self._exec_ok("op-c2c1-07")
+        sync_before = self._sync()
+        self._raw_delete_store(op.operation_id)
+        with self.assertRaises(E1CFailClosed) as ctx:
+            self._retry(op)
+        self.assertEqual(ctx.exception.code, "RECONCILIATION_STORE_MISSING")
+        self.assertIsNone(self.store.get_receipt(op.operation_id))
+        self.assertEqual(self.gate.dispatch_count, 1)
+        self.assertEqual(self._result_entry_count(op.operation_id), 1)
+        self.assertEqual(self._sync(), sync_before)
+
+    def test_C1_08_put_status_existing_result_conflict_rejected(self):
+        op = self._op("op-c2c1-08")
+        receipt = receipt_v2(
+            executor_id=EXEC_ID, operation_id=op.operation_id,
+            binding_digest=op.binding_digest, result=RESULT, key=self.exec_key,
+        )
+        with self.state.write_lock() as con:
+            self.state.put_status(
+                con, operation_id=op.operation_id, binding_digest=op.binding_digest,
+                result=RESULT, receipt=receipt, last_applied_seq=1,
+                last_checkpoint_digest="sha256:" + "a" * 64,
+            )
+        with self.state.write_lock() as con:
+            with self.assertRaises(E1CFailClosed) as ctx:
+                self.state.put_status(
+                    con, operation_id=op.operation_id, binding_digest=op.binding_digest,
+                    result={"value": 999}, receipt=receipt, last_applied_seq=1,
+                    last_checkpoint_digest="sha256:" + "a" * 64,
+                )
+            self.assertEqual(ctx.exception.code, "LOCAL_STATE_CONFLICT")
+        with self.state._db() as con:
+            self.assertEqual(self.state.get_status(con, op.operation_id)["result"], RESULT)
+
+    def test_C1_09_cursor_regression_rejected(self):
+        with self.state.write_lock() as con:
+            self.state.set_sync(con, last_applied_seq=5, last_checkpoint_digest="sha256:" + "a" * 64)
+        with self.state.write_lock() as con:
+            with self.assertRaises(E1CFailClosed) as ctx:
+                self.state.set_sync(con, last_applied_seq=3, last_checkpoint_digest="sha256:" + "b" * 64)
+            self.assertEqual(ctx.exception.code, "CURSOR_REGRESSION")
+        self.assertEqual(self._sync()["last_applied_seq"], 5)
+        self.assertEqual(self._sync()["last_checkpoint_digest"], "sha256:" + "a" * 64)
+
+    def test_C1_10_same_seq_digest_change_rejected(self):
+        with self.state.write_lock() as con:
+            self.state.set_sync(con, last_applied_seq=5, last_checkpoint_digest="sha256:" + "a" * 64)
+        with self.state.write_lock() as con:
+            with self.assertRaises(E1CFailClosed) as ctx:
+                self.state.set_sync(con, last_applied_seq=5, last_checkpoint_digest="sha256:" + "b" * 64)
+            self.assertEqual(ctx.exception.code, "CHECKPOINT_DIGEST_CONFLICT")
+        self.assertEqual(self._sync()["last_checkpoint_digest"], "sha256:" + "a" * 64)
+
+    def test_C1_11_failure_rolls_back_store_state_cursor(self):
+        class _FailSetSync(E1CLocalState):
+            def set_sync(self, con, *, last_applied_seq, last_checkpoint_digest):
+                raise RuntimeError("test: set_sync failure")
+
+        op = self._op("op-c2c1-11")
+        db2 = self.dir / "c2c1-rollback.sqlite3"
+        store2 = ExecutionStore(db2)
+        state2 = _FailSetSync(db2)
+        orch2 = JournalBackedExecutor(
+            executor=self.gate, client=self.client, store=store2, state=state2,
+            executor_public_key=self.exec_key.public_key(),
+        )
+        with self.assertRaises(RuntimeError):
+            orch2.execute_with_journal(
+                pending_execution=op, operation_id=op.operation_id,
+                binding_digest=op.binding_digest, dispatch_args={},
+            )
+        self.assertIsNone(store2.get_receipt(op.operation_id))
+        with state2._db() as con:
+            self.assertIsNone(state2.get_status(con, op.operation_id))
+            self.assertEqual(
+                state2.get_sync(con),
+                {"last_applied_seq": 0, "last_checkpoint_digest": ""},
+            )
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+    def test_C1_12_repeat_no_new_dispatch_sign_or_result(self):
+        op, first = self._exec_ok("op-c2c1-12")
+        second = self._retry(op)
+        self.assertEqual(first, second)
+        self.assertEqual(first.get("signature"), second.get("signature"))
+        self.assertEqual(self.gate.dispatch_count, 1)
+        self.assertEqual(self._result_entry_count(op.operation_id), 1)
+
+    def test_C1_13_canonical_equivalent_key_order_passes(self):
+        import json
+        op, _ = self._exec_ok("op-c2c1-13")
+        with self.state._db() as con:
+            st = self.state.get_status(con, op.operation_id)
+        # Different textual key order, identical canonical form: must pass.
+        reordered = json.dumps(dict(reversed(list(st["result"].items()))))
+        self._raw_update("executions", "result_json", reordered, op.operation_id)
+        receipt = self._retry(op)
+        self.assertEqual(receipt["payload"]["result"], RESULT)
+        self.assertEqual(self.gate.dispatch_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

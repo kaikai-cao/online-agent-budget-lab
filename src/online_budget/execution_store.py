@@ -175,6 +175,21 @@ class ExecutionStore:
             row = con.execute("SELECT receipt_json FROM executions WHERE operation_id=?", (operation_id,)).fetchone()
         return None if row is None or row[0] is None else json.loads(row[0])
 
+    def load_full_record(self, con, operation_id: str) -> dict[str, Any] | None:
+        """Read the COMPLETE execution row on the CALLER's connection.
+
+        C2-C1 reconciliation needs every persisted field (operation_id,
+        binding_digest, binding_json, state, result_json, error_text,
+        receipt_json, created_at, completed_at) so that the four-way
+        operation_id/binding_digest/result/receipt check can be performed in the
+        SAME SQLite transaction.  Unlike :meth:`get_receipt` this helper never
+        opens an independent connection, never writes, never changes schema and
+        returns every column (not just the receipt).  Returns ``None`` when no
+        row exists; the caller decides what to do (C1-C: fail closed, no INSERT).
+        """
+        row = con.execute("SELECT * FROM executions WHERE operation_id=?", (operation_id,)).fetchone()
+        return None if row is None else dict(row)
+
     def restore_completed(
         self, con, *, operation_id: str, binding_digest: str, binding: Mapping[str, Any],
         state: str, result: Any, receipt: Mapping[str, Any], now: int,

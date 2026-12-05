@@ -168,8 +168,21 @@ class E1CLocalState:
         receipt_json = canonical_json_bytes(dict(receipt)).decode("utf-8")
         result_json = canonical_json_bytes(result).decode("utf-8")
         if existing is not None:
+            # C1-D: compare result as well as binding_digest/receipt.  canonical
+            # re-serialization makes the comparison insensitive to key order but
+            # sensitive to any real value change.  Any parse failure fails closed.
+            try:
+                existing_result_bytes = canonical_json_bytes(existing["result"])
+                new_result_bytes = canonical_json_bytes(result)
+                receipt_equal = existing["receipt"] == dict(receipt)
+            except (TypeError, ValueError) as exc:
+                raise E1CFailClosed(
+                    "LOCAL_STATE_CONFLICT",
+                    f"existing state result/receipt is not canonicalizable: {exc}",
+                ) from exc
             if (existing["binding_digest"] != binding_digest
-                    or existing["receipt"] != dict(receipt)):
+                    or existing_result_bytes != new_result_bytes
+                    or not receipt_equal):
                 raise E1CFailClosed(
                     "LOCAL_STATE_CONFLICT",
                     "operation_id already bound to a different result/receipt",
@@ -190,6 +203,23 @@ class E1CLocalState:
         return {"last_applied_seq": seq, "last_checkpoint_digest": digest}
 
     def set_sync(self, con, *, last_applied_seq: int, last_checkpoint_digest: str) -> None:
+        # C1-D / P-06: the cursor is monotone and a given seq has an immutable
+        # checkpoint digest.  A stale seq or a rewritten digest of an already
+        # applied seq fails closed BEFORE any write; the caller's write_transaction
+        # then rolls back the whole operation.
+        current = self.get_sync(con)
+        if last_applied_seq < current["last_applied_seq"]:
+            raise E1CFailClosed(
+                "CURSOR_REGRESSION",
+                f"last_applied_seq would move backwards ({current['last_applied_seq']} -> {last_applied_seq})",
+            )
+        if (last_applied_seq == current["last_applied_seq"]
+                and current["last_checkpoint_digest"]
+                and last_checkpoint_digest != current["last_checkpoint_digest"]):
+            raise E1CFailClosed(
+                "CHECKPOINT_DIGEST_CONFLICT",
+                "checkpoint digest of an already applied seq cannot change",
+            )
         con.execute(
             "INSERT INTO e1c_meta(k,v) VALUES('last_applied_seq',?) "
             "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
@@ -618,6 +648,59 @@ class JournalBackedExecutor:
     def binding_digest_from_pending(pending: Any) -> str:
         return derive_request_identity(pending)[1]
 
+    def _reconcile_existing_record(
+        self, *, con, operation_id: str, binding_digest: str,
+        local: Mapping[str, Any],
+    ) -> None:
+        """C1-B/C1-C: full four-field reconciliation at the idempotency boundary.
+
+        Both views must exist and agree on ``operation_id`` / ``binding_digest`` /
+        ``result`` / ``receipt``.  The E1CLocalState row is ``local``; the full
+        ExecutionStore row is read with :meth:`load_full_record` on the SAME
+        connection (never ``get_receipt`` / an independent connection).  Missing,
+        NULL, unparseable or non-canonicalizable values fail closed; so does any
+        value conflict.  A missing ExecutionStore row fails closed under H1':
+        no INSERT, no ``restore_completed``, no Dispatch, no re-signing, no
+        RESULT append and no cursor advance.  Nothing is ever overwritten.
+        """
+        store = self._store.load_full_record(con, operation_id)
+        if store is None:
+            raise E1CFailClosed(
+                "RECONCILIATION_STORE_MISSING",
+                "local record exists but ExecutionStore has no completion row",
+            )
+        for name in ("operation_id", "binding_digest", "result", "receipt"):
+            if name not in local or local[name] is None:
+                raise E1CFailClosed(
+                    "RECONCILIATION_FIELD_INVALID", f"local record has no usable {name}"
+                )
+        for column in ("operation_id", "binding_digest", "result_json", "receipt_json"):
+            if column not in store or store[column] is None:
+                raise E1CFailClosed(
+                    "RECONCILIATION_FIELD_INVALID", f"ExecutionStore row has no usable {column}"
+                )
+        try:
+            store_result = json.loads(store["result_json"])
+            store_receipt = json.loads(store["receipt_json"])
+            local_result_bytes = canonical_json_bytes(local["result"])
+            store_result_bytes = canonical_json_bytes(store_result)
+            local_receipt_bytes = canonical_json_bytes(local["receipt"])
+            store_receipt_bytes = canonical_json_bytes(store_receipt)
+        except (TypeError, ValueError) as exc:
+            raise E1CFailClosed(
+                "RECONCILIATION_FIELD_INVALID",
+                f"four-field value is unparseable or not canonicalizable: {exc}",
+            ) from exc
+
+        if store["operation_id"] != operation_id or local["operation_id"] != operation_id:
+            raise E1CFailClosed("RECONCILIATION_CONFLICT", "operation_id mismatch")
+        if store["binding_digest"] != binding_digest or local["binding_digest"] != binding_digest:
+            raise E1CFailClosed("RECONCILIATION_CONFLICT", "binding_digest mismatch")
+        if local_result_bytes != store_result_bytes:
+            raise E1CFailClosed("RECONCILIATION_CONFLICT", "result mismatch")
+        if local_receipt_bytes != store_receipt_bytes:
+            raise E1CFailClosed("RECONCILIATION_CONFLICT", "receipt mismatch")
+
     def _append_result_hook(self, *, operation_id: str, binding_digest: str,
                             receipt: Mapping[str, Any],
                             allocation_receipt: Mapping[str, Any] | None = None,
@@ -760,6 +843,13 @@ class JournalBackedExecutor:
                     raise E1CFailClosed(
                         "BINDING_CONFLICT", "operation_id bound to a different binding_digest"
                     )
+                # C2-C1 / P-10: full four-field reconciliation BEFORE returning
+                # the original receipt.  A missing/conflicting/incomplete Store
+                # row fails closed here; no INSERT / restore_completed / dispatch.
+                self._reconcile_existing_record(
+                    con=con, operation_id=operation_id,
+                    binding_digest=binding_digest, local=local,
+                )
                 return dict(local["receipt"])
 
             # (3) RESULT-already-in-Journal -> recover (window 3).  Restore the
