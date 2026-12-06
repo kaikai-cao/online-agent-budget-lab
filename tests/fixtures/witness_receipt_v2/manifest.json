@@ -1,0 +1,110 @@
+{
+  "manifest_version": 1,
+  "protocol_name": "WitnessReceipt",
+  "receipt_version": 2,
+  "domain": "IAM2-WITNESS-RECEIPT-v2\\x00",
+  "domain_bytes_hex": "49414d322d5749544e4553532d524543454950542d763200",
+  "domain_length": 24,
+  "authoritative_source": "R5.1.7 authoritative WitnessReceipt v2 vector",
+  "authoritative_fields": {
+    "witness_receipt_version": 2,
+    "witness_id": "witness-A",
+    "external_witness_id": "ext-witness-A",
+    "witness_key_id": "wk-2026-01",
+    "activation_id": "activation-0001",
+    "activation_sequence": 7,
+    "config_version": 42,
+    "witness_counter": 1001,
+    "commit_record_digest": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "joint_decision_digest": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "witness_decision": 1
+  },
+  "field_name_note": "Task package section 3.1 uses historical aliases witness_epoch/sequence_number/confirmed_at/confirmed_record_digest/payload_digest for the values 7/42/1001/00..1f/20..3f. The implemented B1-B3 interface names are activation_sequence/config_version/witness_counter/commit_record_digest/joint_decision_digest. Byte layout and values are identical; this manifest uses the implemented interface names.",
+  "authoritative_public_key_hex": "ebc198b8b8bfae7723278c3b31629f29de72829797ccc8c2ccce6d9436a4cff2",
+  "fixtures": [
+    {
+      "id": "valid_v2",
+      "file": "valid_v2.bin",
+      "kind": "valid",
+      "length": 256,
+      "sha256": "8e3183facf9b4936e961fa08475e2fecc2521c37819effab9437b21a1b75de11",
+      "source": "R5.1.7 authoritative fixture: unsigned TLV (192 bytes) || Ed25519 signature (64 bytes)",
+      "derived_from": null,
+      "expected": "decode_encode_verify_success",
+      "expected_exception": null,
+      "test_purpose": "Verify byte-exact decode, encode roundtrip and Ed25519 verification of the authoritative Receipt."
+    },
+    {
+      "id": "invalid_missing_tag",
+      "file": "invalid_missing_tag.bin",
+      "kind": "invalid_encoding",
+      "length": 242,
+      "sha256": "9a39e212e0eec1dbe0677fef6c46c9e72edab76f007ec49ad557e61ae5b51b63",
+      "source": "Derived from valid_v2.bin by removing the complete TLV for tag 2 (witness_id), 14 bytes at unsigned offset [6:20].",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_rejected",
+      "expected_exception": "WitnessReceiptEncodingError",
+      "test_purpose": "Decoder must reject a missing required TLV tag (expects tag 2, reads tag 3) instead of silently skipping it."
+    },
+    {
+      "id": "invalid_truncated_length",
+      "file": "invalid_truncated_length.bin",
+      "kind": "invalid_encoding",
+      "length": 3,
+      "sha256": "fb50dc0717ff266cf9baf82b1ce7a1c2ef6d9247859680b11a19fb7077f5f222",
+      "source": "Derived from valid_v2.bin by taking the first 3 bytes: tag 1 (0x01) plus only a 2-byte uint32 length prefix.",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_rejected",
+      "expected_exception": "WitnessReceiptEncodingError",
+      "test_purpose": "Decoder must reject an incomplete 4-byte length prefix for tag 1 before attempting to read any value."
+    },
+    {
+      "id": "invalid_truncated_value",
+      "file": "invalid_truncated_value.bin",
+      "kind": "invalid_encoding",
+      "length": 14,
+      "sha256": "649adc90741fbc494761d94c64ee4e59379980974e0cb4ecc30776a80bd9a5e7",
+      "source": "Derived from valid_v2.bin by taking the first 14 bytes: tag 2 declares a 9-byte value but only 3 bytes are present.",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_rejected",
+      "expected_exception": "WitnessReceiptEncodingError",
+      "test_purpose": "Decoder must check declared length against remaining input before extracting the tag 2 value."
+    },
+    {
+      "id": "invalid_trailing_bytes",
+      "file": "invalid_trailing_bytes.bin",
+      "kind": "invalid_encoding",
+      "length": 257,
+      "sha256": "d3e4751cdf38e01fb346e8f94bfb6d8f8351e507908f8ce2f18fb352c64885ab",
+      "source": "Derived from valid_v2.bin by appending one extra trailing byte (0x00).",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_rejected",
+      "expected_exception": "WitnessReceiptEncodingError",
+      "test_purpose": "Decoder must require exactly 64 signature bytes after tag 11 and reject any trailing bytes."
+    },
+    {
+      "id": "invalid_version_marker",
+      "file": "invalid_version_marker.bin",
+      "kind": "cross_version_rejection",
+      "length": 256,
+      "sha256": "9f6e8fe40d0ba116c5b63403c661c9f14921e4dba8d36c85be07dbf793ca7aea",
+      "source": "Derived from valid_v2.bin by changing only the version marker byte (unsigned offset 5) from 2 to 3; signature unchanged.",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_rejected",
+      "expected_exception": "WitnessReceiptVersionError",
+      "test_purpose": "v2 decoder/field validation must reject a non-v2 version marker and must not implicitly downgrade or accept it. This is NOT an authoritative v1 Receipt and does not prove any v1 protocol format."
+    },
+    {
+      "id": "invalid_signature_bitflip",
+      "file": "invalid_signature_bitflip.bin",
+      "kind": "invalid_signature",
+      "length": 256,
+      "sha256": "987f2a5dea9fb1547525b3bacece35a29202370b7d2b2e2966f274fa1a32e5c1",
+      "source": "Derived from valid_v2.bin by flipping the least-significant bit of the first signature byte (0xc5 -> 0xc4); the 192-byte unsigned TLV is unchanged.",
+      "derived_from": "valid_v2.bin",
+      "expected": "decode_success_verify_rejected",
+      "expected_exception": "WitnessReceiptSignatureError",
+      "test_purpose": "A structurally valid and decodable Receipt with a tampered signature must fail Ed25519 verification, and the failure must come from signature verification rather than encoding."
+    }
+  ]
+}
