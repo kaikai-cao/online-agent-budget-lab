@@ -150,8 +150,10 @@ class TestInvalidEncodingFixtures(unittest.TestCase):
         entry = _fixture_by_id(self.manifest, fixture_id)
         expected_exc = EXPECTED_EXCEPTIONS[fixture_id]
         self.assertIs(expected_exc, globals()[entry["expected_exception"]])
-        with self.assertRaises(expected_exc):
+        with self.assertRaises(expected_exc) as context:
             decode_receipt_v2(data)
+
+        self.assertIs(type(context.exception), expected_exc)
 
     def test_missing_tag(self):
         self._assert_rejected("invalid_missing_tag")
@@ -177,15 +179,17 @@ class TestInvalidSignatureFixture(unittest.TestCase):
     def test_decode_succeeds_verify_fails(self):
         receipt = decode_receipt_v2(self.data)
         self.assertEqual(encode_receipt_v2(receipt), self.data)
-        with self.assertRaises(WitnessReceiptSignatureError):
+        with self.assertRaises(WitnessReceiptSignatureError) as context:
             verify_receipt_v2(receipt, AUTHORITATIVE_PUBLIC_KEY)
+
+        self.assertIs(type(context.exception), WitnessReceiptSignatureError)
 
     def test_failure_is_not_encoding_error(self):
         receipt = decode_receipt_v2(self.data)
         try:
             verify_receipt_v2(receipt, AUTHORITATIVE_PUBLIC_KEY)
-        except WitnessReceiptSignatureError:
-            pass
+        except WitnessReceiptSignatureError as exc:
+            self.assertIs(type(exc), WitnessReceiptSignatureError)
         except WitnessReceiptEncodingError as exc:  # pragma: no cover - wrong layer
             self.fail(f"signature failure raised at encoding layer: {exc}")
         else:  # pragma: no cover - must not happen
