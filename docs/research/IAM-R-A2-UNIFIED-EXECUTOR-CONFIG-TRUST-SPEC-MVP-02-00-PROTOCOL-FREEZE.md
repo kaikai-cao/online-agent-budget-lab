@@ -4,6 +4,8 @@
 >
 > 本文不重写既有规范，不创建 R3.2.11 全量文档。若本文与既有章节在上述字段上存在冲突，**以本文的冻结值为准**；其余章节继续遵循 R3.2.9 / R3.2.10 / R3.2.10-R1。
 >
+> **R1 修订**：本文在原冻结值基础上收紧摘要函数边界（§4.2 / §4.3）并补充 `uint64` 验证语义（§3.7）；不改变已冻结的字段取值、算法套件、版本规则、签名覆盖范围或域常量。
+>
 > 证据标签：`ARCH`（本轮冻结的协议值）、`SRC`（既有 `src/online_budget/canonical.py` 实现）、`DEPLOY-UNKNOWN`（外部配置文件的序列化与带外分发）。
 
 ---
@@ -36,10 +38,10 @@ MVP-02-01 的验签核心需要唯一确定的输入格式。冻结规范给出�
 | `root_key_digest_expected` | Anchor 字段 4 | Python 验证 API 接受 `bytes`，严格 32 字节 | raw32 |
 | `bootstrap_root_digest` | Anchor 字段 5 | Python 验证 API 接受 `bytes`，严格 32 字节 | raw32；MVP 中与当前摘要相等 |
 | `current_trust_root_digest` | Anchor 字段 6 | Python 验证 API 接受 `bytes`，严格 32 字节 | raw32；MVP 中与初始摘要相等 |
-| Trust Root 摘要字段（至少 `root_key_digest`、`root_cert_digest`） | Trust Root 顶层 | 字符串 `"sha256:" + 64 位小写十六进制` | 复用 `canonical.py` 既有 `digest` / `is_sha256` 规则 |
+| Trust Root 摘要字段（至少 `root_key_digest`、`root_cert_digest`） | Trust Root 顶层 | 字符串 `"sha256:" + 64 位小写十六进制` | 文本格式仅用 `is_sha256()` 校验；摘要值按 §4.2 域分离规则计算，禁止用 `digest()` / `public_key_digest()` 替代 |
 | `trust_root_signature` | Trust Root 字段 15 | 标准 Base64 字符串；严格解码后**恰好 64 字节** | 复用 `canonical.py` 既有 `b64decode(validate=True)` 规则 |
 
-上述值均为**本轮新增的 MVP 约定**，不是原冻结规范已写明的取值。
+上述值均为**本轮新增的 MVP 约定**，不是原冻结规范已写明的取值。所有 `uint64` 字段的验证语义统一见 §3.7。
 
 ---
 
@@ -55,7 +57,7 @@ MVP-02-01 的验签核心需要唯一确定的输入格式。冻结规范给出�
 
 ### 3.3 `bootstrap_version`
 
-`bootstrap_version` 是 Anchor 格式版本，`uint64`，MVP 仅接受 `1`。它不表示 Trust Root 版本，也不参与 `trust_root_version >= min_base` 比较。
+`bootstrap_version` 是 Anchor 格式版本，`uint64`，MVP 仅接受 `1`。它不表示 Trust Root 版本，也不参与 `trust_root_version >= min_base` 比较。按 §3.7 排除 `bool`，`bootstrap_version=True` 不得被当作 `1` 接受。
 
 ### 3.4 `min_base` 与 `trust_root_version`
 
@@ -77,6 +79,15 @@ trust_root_version >= min_base
 
 R3.2.10 §5.2 的规则继续有效：摘要相等只说明字节一致或不匹配，不能证明持有对应私钥的主体作了授权。固定根验签必须使用 Anchor 中 `root_public_key` 对 `trust_root_signature` 做真实 Ed25519 验证；公钥存在但签名无效同样 fail closed。
 
+### 3.7 `uint64` 验证语义（`ARCH`）
+
+本文所有 `uint64` 字段（`bootstrap_version`、`min_base`、`trust_root_version`、`bootstrap_epoch`）在 Python 验证 API 中必须同时满足：
+
+- 类型必须是整数 `int`，且**排除 `bool`**（Python 中 `bool` 是 `int` 的子类，`True` / `False` 必须拒绝）；
+- 数值范围必须满足 `0 <= x <= 2**64 - 1`（含端点）。
+
+任一条件不满足即 fail closed：不得把字符串、浮点数或布尔值隐式转换为整数，也不得对超范围值做截断或取模。
+
 ---
 
 ## 4. 编码边界
@@ -87,9 +98,23 @@ R3.2.10 §5.2 的规则继续有效：摘要相等只说明字节一致或不匹
 
 该约定**只描述验证 API 的输入类型**，不代表 `BOOTSTRAP_ANCHOR` 外部 JSON 配置文件可以或已经直接存储 Python `bytes`。外部文件的序列化格式属于接口边界与后续部署工作，标记 `DEPLOY-UNKNOWN`（见 §4.6）。
 
-### 4.2 Trust Root JSON 摘要字段（文本）
+### 4.2 Trust Root JSON 摘要字段（文本）与摘要函数边界
 
-Trust Root 作为部署配置对象，其摘要字段使用既有 `canonical.py` 的文本格式：`"sha256:" + 64 位小写十六进制`，总长 71 字符。`canonical.py:30 digest()` 生成该格式，`canonical.py:34 is_sha256()` 校验该格式。拒绝大写 hex、缺失前缀、空白填充或变长编码。
+Trust Root 作为部署配置对象，其摘要字段文本格式为 `"sha256:" + 64 位小写十六进制`，总长 71 字符。该格式只用 `canonical.py:34 is_sha256()` 校验；拒绝大写 hex、缺失前缀、空白填充或变长编码。`is_sha256()` 只检查文本形态，**不验证摘要值是否正确**。
+
+必须严格区分「文本格式校验」与「摘要值计算」，不得混用 `canonical.py` 的辅助函数：
+
+- `canonical.py:30 digest(value)` 实际计算 `SHA-256(canonical_json_bytes(value))`，是**无域分离**的 canonical JSON 摘要，**不得**用于本协议任何摘要值的计算；
+- `canonical.py:76 public_key_digest(key)` 实际计算 `SHA-256(raw_public_key)`，**不含** `DOMAIN_TRUST_ROOT`，**不得**用于 `root_key_digest_expected` 或 Trust Root `root_key_digest` 的计算或比对；
+- `canonical.py:34 is_sha256()` 仅用于文本格式校验，格式通过不能替代摘要值比对。
+
+本协议唯一允许的原始摘要计算方式为：
+
+```
+hashlib.sha256(DOMAIN_TRUST_ROOT + raw_bytes).digest()
+```
+
+其中 `raw_bytes` 为 `root_public_key` raw32 或 `trust_root_bytes`，输出 raw32；需要文本表示时，再把该 raw32 编码为 `sha256:` + 64 位小写 hex（即 `"sha256:" + raw32.hex()`，纯格式化操作）。**禁止**用 `digest()` 或 `public_key_digest()` 替代上述计算。这里 `+` 与 §4.3 的 `‖` 同义，都表示直接前置拼接，不加长度前缀。
 
 ### 4.3 摘要比对归一规则
 
@@ -98,6 +123,7 @@ Anchor 摘要为 raw32 `bytes`，Trust Root 摘要字段为 `sha256:<hex>` 字�
 1. **公钥摘要**：重算 `SHA-256(DOMAIN_TRUST_ROOT ‖ root_public_key raw32)` 得 raw32；编码为 `sha256:<lowerhex>` 后与 Trust Root `root_key_digest` 逐字节比较，等价于将 Trust Root 字段严格解码为 raw32 后比较。
 2. **Trust Root 摘要**：重算 `SHA-256(DOMAIN_TRUST_ROOT ‖ trust_root_bytes)` 得 raw32；直接与 Anchor `bootstrap_root_digest` / `current_trust_root_digest` 的 raw32 逐字节比较。MVP 中这两个 Anchor 摘要必须相等，且都必须等于重算值。
 3. 不得用 `root_cert_digest` 替代 `root_key_digest` 比对（R3.2.10 §5.1）。
+4. 上述两处重算必须使用 §4.2 固定的 `hashlib.sha256(DOMAIN_TRUST_ROOT + raw_bytes).digest()`；**不得**调用 `digest()` 或 `public_key_digest()` 代替。文本格式校验通过不等于摘要值正确。
 
 `‖` 表示直接前置拼接，不加长度前缀，不引入额外分隔符。
 
@@ -151,7 +177,9 @@ DOMAIN_TRUST_ROOT ‖ trust_root_bytes
 | `min_base` 是否为 Trust Root 字段且比较对象一致 | 是。R3.2.9 §11.1 字段 5、R3.2.10 §5.2 步骤 5 均为 `trust_root_version >= min_base`；R3.2.2/3/4 亦记 `min_base` 为 `uint64` |
 | 旧 `min_trust_root_version` 是否明确废止 | 是。仅 R3.2.8 / R3.2.9 §11.4.3 残留引用，本轮标记 deprecated 并统一到 `min_base` |
 | Anchor `bytes` 与 Trust Root JSON 文本编码是否分开 | 是。§4.1 与 §4.2 分别限定 API 输入与 JSON 字段，未把 Python `bytes` 写成外部文件存储格式 |
-| digest 格式是否与 `canonical.py` 既有 `sha256:` 规则一致 | 是。复用 `digest()` / `is_sha256()` 的 71 字符小写 hex 格式 |
+| digest 文本格式是否与 `canonical.py` 既有 `sha256:` 规则一致 | 是。§4.2 仅用 `is_sha256()` 校验 71 字符小写 hex 格式；摘要值按域分离规则重算，不用 `digest()` / `public_key_digest()` |
+| 域分离摘要计算是否唯一固定 | 是。§4.2 / §4.3 固定 `hashlib.sha256(DOMAIN_TRUST_ROOT + raw_bytes).digest()`，禁止用 `digest()` / `public_key_digest()` 替代 |
+| `uint64` 验证语义是否明确 | 是。§3.7 明确 `int` 类型、排除 `bool`、范围 `0..2^64-1` |
 | signature 格式是否与 `canonical.py` 既有 Base64 规则一致 | 是。复用 `b64decode(validate=True)`，解码后严格 64 字节 |
 | canonical JSON 是否复用既有 `canonical_json_bytes` | 是。§4.5 明确复用，未另造规则 |
 | `DOMAIN_TRUST_ROOT` 是否仍为 19 字节 | 是。§4.5 固定 19 字节，不加长度前缀 |
@@ -164,8 +192,8 @@ DOMAIN_TRUST_ROOT ‖ trust_root_bytes
 MVP-02-01 必须按本轮冻结值实现，且仅实现固定 Bootstrap Root 的密码学验证核心：
 
 1. 严格检查 Anchor 八字段、无多余字段；三个 digest 与公钥均为 32 字节 `bytes`；`bootstrap_version == 1`。
-2. Trust Root 顶层十五字段齐全且无多余字段；`schema`、`algorithm_suite` 取冻结值；`min_base`、`trust_root_version` 为 `uint64` 且满足比较关系。
-3. 摘要与签名按 §4 的归一与严格编码规则处理；Ed25519 验签使用 Anchor 固定公钥。
+2. Trust Root 顶层十五字段齐全且无多余字段；`schema`、`algorithm_suite` 取冻结值；`min_base`、`trust_root_version` 为 `uint64`，按 §3.7 语义（排除 `bool`、范围 `0..2^64-1`）验证并满足比较关系。
+3. 摘要按 §4.2 / §4.3 的域分离规则重算，只用 `is_sha256()` 做文本格式校验，禁止用 `digest()` / `public_key_digest()` 代替；签名按 §4.4 处理；Ed25519 验签使用 Anchor 固定公钥。
 4. 任何公钥替换、签名篡改、摘要不匹配、版本低于下界、未知枚举值一律 fail closed。
 5. 不解析 `TrustRootUpdate`，不接受运行期新根公钥，不输出 `CONFIG_LAYER_*`。
 6. 测试必须用独立生成的真实 Ed25519 密钥与真实签名，不得 mock 掉验签逻辑。
@@ -186,6 +214,6 @@ MVP-02-01 必须按本轮冻结值实现，且仅实现固定 Bootstrap Root 的
 
 ## 9. 最终状态
 
-`READY_FOR_MVP_02_00_INDEPENDENT_REVIEW`
+`READY_FOR_MVP_02_00_R1_INDEPENDENT_REVIEW`
 
 停止，等待独立审查；不进入 MVP-02-01 编码，不实现完整密钥表验证或阶段一装配。
