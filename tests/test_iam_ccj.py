@@ -285,6 +285,34 @@ class TestIamCcjPhysicalParsing(unittest.TestCase):
         self.assertEqual(ctx.exception.offset, len(first))
         self.assertEqual(ctx.exception.later_magic_offset, len(first) + HEADER_SIZE)
 
+    def test_mid_truncation_before_unknown_type_frame_is_mid_corruption(self) -> None:
+        first, first_digest = make_frame_bytes(sequence=1)
+        second, second_digest = make_frame_bytes(
+            sequence=2,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=first_digest,
+        )
+        unknown_frame, _ = make_frame_bytes(
+            sequence=3,
+            frame_type=99,
+            previous_digest=second_digest,
+        )
+        declared_payload_length = 100_000 - FRAME_OVERHEAD
+        middle_header = bytearray(second[:HEADER_SIZE])
+        middle_header[9:13] = struct.pack(">I", FRAME_OVERHEAD + declared_payload_length)
+        middle_header[53:57] = struct.pack(">I", declared_payload_length)
+        raw = first + bytes(middle_header) + unknown_frame
+        with self.assertRaises(CcjMidCorruption) as ctx:
+            parse_ccj_bytes(raw)
+        self.assertEqual(ctx.exception.offset, len(first))
+        self.assertEqual(ctx.exception.later_magic_offset, len(first) + HEADER_SIZE)
+
+    def test_unknown_type_frame_still_fails_closed_when_parsed_directly(self) -> None:
+        frame, _ = make_frame_bytes(sequence=FIRST_SEQUENCE, frame_type=99)
+        with self.assertRaises(CcjUnsupportedType) as ctx:
+            parse_ccj_bytes(frame)
+        self.assertEqual(ctx.exception.offset, 0)
+
     def test_tail_truncation_after_valid_frame_is_tail_partial(self) -> None:
         first, first_digest = make_frame_bytes(sequence=1)
         second, _ = make_frame_bytes(

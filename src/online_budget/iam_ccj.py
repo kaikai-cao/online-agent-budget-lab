@@ -250,19 +250,21 @@ def _sha256_with_domain(domain: bytes, value: bytes) -> bytes:
 
 
 def _looks_like_frame_header(buf: bytes, offset: int) -> bool:
-    """Recognise a later frame by structural fields, not by version equality.
+    """Recognise a later frame boundary by structural fields only.
 
-    A later frame with an unsupported version is still a later frame for
-    truncation classification. Recognition requires a complete frozen header,
-    a known frame type and self-consistent length fields; this keeps accidental
-    MAGIC bytes inside a payload from being treated as a frame boundary.
+    Boundary recognition is deliberately separate from frame validation: an
+    unsupported version or an unknown frame type does not stop these bytes from
+    being a later frame boundary. Unknown types still fail closed with
+    :class:`CcjUnsupportedType` when the parser actually reaches that frame.
+    A complete frozen header with self-consistent length fields keeps accidental
+    MAGIC bytes inside a payload from being mistaken for a frame boundary.
     """
     if offset < 0 or offset + HEADER_SIZE > len(buf):
         return False
     (
         magic,
         _version,
-        frame_type,
+        _frame_type,
         header_length,
         record_length,
         _sequence,
@@ -272,8 +274,6 @@ def _looks_like_frame_header(buf: bytes, offset: int) -> bool:
     if magic != MAGIC:
         return False
     if header_length != HEADER_SIZE:
-        return False
-    if frame_type not in SUPPORTED_FRAME_TYPES:
         return False
     if payload_length > UINT32_MAX - FRAME_OVERHEAD:
         return False
