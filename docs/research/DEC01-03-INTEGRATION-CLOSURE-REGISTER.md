@@ -2,7 +2,7 @@
 
 > 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**，用于形成正式规范修订前的唯一清单。
 > 它不修改 R3.2.x 规范，不修改 `src/` 与 `tests/`，不启动 B6-C，不实现任何 decoder。
-> 固定 parent：`2f99bb2aa13bbf843bf83428de57d1ea00e1cc90`；目标状态：`DEC01_03_INTEGRATION_REGISTER_READY_FOR_INDEPENDENT_REVIEW`。
+> 固定 parent：`80b9cef20e289a78978222051b72c780df88177e`；目标状态：`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW`。
 > 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 保留给审查后的正式批准，**本登记中没有任何项使用该状态**。
 
 ---
@@ -15,12 +15,16 @@
 |---|---|---|
 | 仓库 | `D:/Research/_publish/online-agent-budget-lab` | `REPORTED` |
 | origin | `https://github.com/kaikai-cao/online-agent-budget-lab.git` | `REPORTED` |
-| 固定 parent | `2f99bb2aa13bbf843bf83428de57d1ea00e1cc90` | `VERIFIED` |
-| parent tree | `abea1f7ae3e0c9a73d65d80cbc3b834790f49477` | `VERIFIED` |
-| parent 主题 | `docs(iam): add DEC03 confirmed record digest mirror dossier` | `VERIFIED` |
-| 目标分支 | `p2-5-1-r5-1-8-dec01-03-integration-register` | `REPORTED` |
-| 目标 worktree | `D:/Research/online-agent-budget-lab-dec01-03-integration-register` | `REPORTED` |
-| 唯一新增文件 | `docs/research/DEC01-03-INTEGRATION-CLOSURE-REGISTER.md` | `REPORTED` |
+| 固定 parent（本轮修正） | `80b9cef20e289a78978222051b72c780df88177e` | `VERIFIED` |
+| parent tree | `6f9bfea19da15b973f59fc2e8e590994f3118c48` | `VERIFIED` |
+| parent 主题 | `docs(iam): add DEC01-03 integration closure register` | `VERIFIED` |
+| 被修正文件 blob（修正前） | `18e3319cf5f9389df24a501b5ee435426e79605f` | `VERIFIED` |
+| 上一轮基线（仅记录，不重开） | commit `2f99bb2aa13bbf843bf83428de57d1ea00e1cc90` / tree `abea1f7ae3e0c9a73d65d80cbc3b834790f49477` | `VERIFIED` |
+| 目标分支 | `p2-5-1-r5-1-8-dec01-03-register-review-correction` | `REPORTED` |
+| 目标 worktree | `D:/Research/online-agent-budget-lab-dec01-03-register-review-correction` | `REPORTED` |
+| 唯一修改文件 | `docs/research/DEC01-03-INTEGRATION-CLOSURE-REGISTER.md` | `REPORTED` |
+
+本轮为独立审查后的**顺序修正**：只修复 DEC03 §6.1 中"内层验签早于可信公钥解析"的依赖倒置，并把无状态步骤由 8 步扩展为 9 步；不重开 D-1、D-2、三方 digest 等式或 counter 状态机。
 
 ### 1.2 Phase 0 门禁（只读，全部通过）
 
@@ -28,7 +32,7 @@
 |---|---|---|
 | 1 | 发布仓 origin 与固定 URL 一致 | PASS |
 | 2 | 固定 parent 存在且对象类型为 commit | PASS |
-| 3 | parent tree = `abea1f7ae3e0c9a73d65d80cbc3b834790f49477` | PASS |
+| 3 | parent tree = `6f9bfea19da15b973f59fc2e8e590994f3118c48` | PASS |
 | 4 | DEC01 REV1 / DEC02 REV2 / DEC03 / DEC04 REV2 blob 匹配 | PASS |
 | 5 | R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 存在且 blob 匹配 | PASS |
 | 6 | 目标本地分支不存在 | PASS |
@@ -213,19 +217,27 @@
 `PROPOSED` 固定顺序；任一步失败立即返回，不进入后续步骤，不写任何 counter 状态：
 
 1. CCJ 帧结构、长度、摘要链、prev 链、sequence 连续性。
-2. Writer 外层帧签名。
-3. Witness Receipt 严格解析（12 字段，字段 9 = 32B）与 Witness 内层签名。
-4. Witness 身份、`witness_key_id`、Trust Root、密钥用途、有效期、撤销状态。
-5. 内层字段 9 与**唯一最终有效 COMMIT** 的 `record_digest` 比较。
-6. 外层 `confirmed_record_digest` 与内层字段 9 比较。
-7. 外层 `external_witness_id` 与内层字段 3 比较。
-8. 外层 `witness_counter` 与内层字段 8 比较。
+2. Writer 外层帧签名验证。
+3. Witness Receipt 严格解析：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；**本步骤只做解析与字段提取，不宣称 Witness 内层签名验证成功**。
+4. Witness 身份绑定、`witness_key_id`、Trust Root 查询、密钥用途、有效期与撤销状态检查，并**确定唯一可信验签公钥**。
+5. 使用第 4 步确定的唯一可信公钥验证 Witness 内层签名。
+6. 内层字段 9 与**最终有效且唯一**的 COMMIT `record_digest` 比较；**不得使用候选 COMMIT**。
+7. 外层 `confirmed_record_digest` 与内层字段 9 比较。
+8. 外层 `external_witness_id` 与内层字段 3 比较。
+9. 外层 `witness_counter` 与内层字段 8 比较。
+
+顺序约束（`PROPOSED`）：
+
+- 第 3 步产出的签名原文与字段值尚未被信任；只有第 4 步确定可信公钥、第 5 步验签成功之后，第 6–9 步才可使用这些字段。
+- 第 4 步必须失败关闭：Trust Root 查询不唯一、密钥用途不符、过期、撤销或状态未知时，不得进入第 5 步。
+- 第 6 步依赖 R3.2.10 / R3.2.10-R1 的最终 `VALID_COMMIT_PRESENT` 且唯一命中；候选清点、帧存在或结构可识别均不足以进入本步。
+- 第 1–9 步全部成功之前，不得进入 §6.2 的 counter 裁决，不得写任何持久状态。
 
 `PROPOSED` 输出：一个不可变的 `VerifiedWitnessAckCandidate`（至少含 `witness_id`、内层 counter `C`、Receipt 字节摘要、COMMIT `record_digest`、帧摘要）。此阶段**不**更新 `M(witness_id)`，不写 SQLite，不把帧加入 `witnesses`。
 
 ### 6.2 D2：有状态 counter 裁决
 
-只有 D1 全部通过后，才允许使用**内层已验签** counter 执行：
+只有 §6.1 全部 9 步成功后，才允许使用**内层已验签** counter 执行：
 
 | 情形 | 裁决 | 状态动作 |
 |---|---|---|
@@ -234,13 +246,13 @@
 | `C == M` 但 Receipt 内容/绑定不同 | `CONFLICT` | fail closed |
 | `C < M` | `REPLAY / REGRESSION` | fail closed |
 
-外层 counter 只用于第 8 步镜像一致性；**绝不**作为单调性依据。
+外层 counter 只用于第 9 步镜像一致性；**绝不**作为单调性依据。
 
 ### 6.3 D3：事务化状态提交方案（`PROPOSED`）
 
 采用"**无状态 Phase 1 + 短事务 Phase 2**"：
 
-**Phase 1（纯验证）**：执行 §6.1 全部 8 步，构造候选事实；任何失败不触碰状态。
+**Phase 1（纯验证）**：执行 §6.1 全部 9 步，构造候选事实；任何失败不触碰状态。本阶段不更新 `M(witness_id)`、不写 SQLite、不把帧加入 `witnesses`。
 
 **Phase 2（事务提交）**：
 
@@ -268,7 +280,7 @@
 
 ### 6.4 不可违反的约束
 
-- 不得在 §6.1 第 1–8 步任一镜像比较之前更新 counter。
+- 不得在 §6.1 第 1–9 步任一检查（含第 7–9 步外层镜像比较）之前更新 counter。
 - 不得在全部无状态检查通过之前更新 counter。
 - 不得在整个 WITNESS_ACK 验证成功之前更新 counter。
 - counter 更新与接受状态变更必须同一事务提交。
@@ -287,12 +299,12 @@
 | R3.2.4 | §4.1.1 COMMIT 字段表 | `joint_decision_digest` 仍为必需 raw32 物理字段；`revocation_epoch` 可选与唯一 canonical 冲突；顶层字符串 NUL 未定 | DEC01 D2；DEC01-B；D-1 方案 B | 删除独立 digest 物理字段，改为完整 `joint_decision`；`revocation_epoch` 始终编码、缺省 0；`decided_by`/`key_id` 禁 NUL；保留其他字段与禁止字段 | DEC01/DEC02；D-1 审查 | 是 | `PROPOSED`（D-1 部分待批准） |
 | R3.2.4 | §4.1.2 WITNESS_ACK 外层字段/签名主体 | `confirmed_record_digest` 镜像未显式；"签名主体=见证服务"与 Writer 外层签名歧义 | DEC03 A3-1/A3-3 | 明确外层字段由 Writer 帧签名覆盖；新增 `confirmed_record_digest == 内层字段 9`；保留内层 Witness 签名独立 | DEC03；WITNESS_ACK schema | 是 | `PROPOSED` |
 | R3.2.4 | §4.3.1 COMMIT 验证 | step 7 让 digest 用决定者公钥验签，与 digest 非签名对象冲突 | DEC01/DEC04 | 删除"对 digest 验签"；改为完整 JD 双验签 + 重算 digest 比较；保留其余步骤 | DEC01/DEC04；B6-B | 是 | `PROPOSED` |
-| R3.2.4 | §4.3.2 WITNESS_ACK 验证 | 只要求外层命中某 COMMIT；未要求与内层字段 9 相等；未强调唯一最终有效 COMMIT | DEC03 A3-1/A3-5；R3.2.10-R1 | 增加第 6 步镜像比较；明确仅引用最终 `VALID_COMMIT_PRESENT` 且唯一的 COMMIT；保留悬空/乱序错误 | DEC03；R3.2.10-R1 | 是 | `PROPOSED` |
+| R3.2.4 | §4.3.2 WITNESS_ACK 验证 | 只要求外层命中某 COMMIT；未要求与内层字段 9 相等；未强调唯一最终有效 COMMIT | DEC03 A3-1/A3-5；R3.2.10-R1 | 增加第 7 步镜像比较；明确仅引用最终 `VALID_COMMIT_PRESENT` 且唯一的 COMMIT；保留悬空/乱序错误 | DEC03；R3.2.10-R1 | 是 | `PROPOSED` |
 | R3.2.4 | §5.3 域常量/版本规则 | 只有域常量规则，无逐版本映射表 | DEC02-G；D-2 | 增加 v1 映射行；映射键单射；新不兼容版本须新 frame version + 新域常量；旧路径保留；缺失 fail closed | D-2 审查；DEC02 | 是 | `PROPOSED`（非 COMMIT 行 `BLOCKED`） |
 | R3.2.4 | §12.2 / §12.3 槽位与计数 | E3 仍列 `joint_decision_digest`；与 R3.2.6 §11.2 的 `joint_decision` 槽位不一致 | DEC01 D2；DEC04 | E3 槽位改为 `joint_decision`；保留 `confirmed_record_digest` 镜像槽；保持 8/27/33 计数口径并同步说明 | DEC01/DEC04；规范计数勘误 | 是（计数口径） | `PROPOSED` / `BLOCKED` |
 | R3.2.6 | §6.3 counter 单调性与持久化 | 持久化为 `TODO`/`DEPLOY-UNKNOWN`；未定义事务边界 | DEC03 D2/D3 | 增加"无状态通过后才裁决"；增加事务/唯一约束/幂等重复/持久化失败 fail closed 要求 | DEC03；持久化实现 | 是 | `PROPOSED` + `TODO` |
 | R3.2.6 | §6.5 Writer 外层帧签名/payload | 原则要求镜像相等，但未显式列出 `confirmed_record_digest` | DEC03 | 外层镜像清单加入 `confirmed_record_digest`；明确 Writer 签名覆盖、Witness 签名不覆盖外层字段 | DEC03 | 是 | `PROPOSED` |
-| R3.2.6 | §6.6 恢复验签顺序 | 第 6 步只列 `external_witness_id`/`witness_counter`；counter 状态步骤与镜像步骤边界不够明确 | DEC03 D1/D2/D3 | 增加 `confirmed_record_digest` 镜像；明确 1–8 无状态、之后才 counter 裁决与事务提交 | DEC03 | 是 | `PROPOSED` |
+| R3.2.6 | §6.6 恢复验签顺序 | 规格现状第 6 步只列 `external_witness_id`/`witness_counter`；未规定"先解析可信公钥、再验签"；counter 状态步骤与镜像步骤边界不够明确 | DEC03 D1/D2/D3；本次评审修正 | 增加 `confirmed_record_digest` 镜像；明确 1–9 无状态顺序、验签前先确定唯一可信公钥、之后才 counter 裁决与事务提交 | DEC03 | 是 | `PROPOSED` |
 | R3.2.6 | §11.1 / §11.2 持久化字段 | 外层 counter 镜像已说明，但 `confirmed_record_digest` 的镜像性质可更明确 | DEC04；DEC03 | 明确 `confirmed_record_digest` 是镜像槽位，不是第二份 Witness 确认；计数不变 | DEC03/DEC04 | 否（文字澄清） | `PROPOSED` |
 | R3.2.10 | §1.2 / §3.1 有效 COMMIT 与 PRECHECK | 需明确 WITNESS_ACK 只能依赖最终有效 COMMIT | DEC03 A3-5；R3.2.10-R1 | 增加"WITNESS_ACK 引用必须满足最终 `VALID_COMMIT_PRESENT`；候选清点不满足" | R3.2.10-R1；DEC03 | 是 | `PROPOSED` |
 | R3.2.10 | §3.4 真值向量 | 缺少 WITNESS_ACK 悬空/歧义/未来引用的向量 | DEC03 §8 | 增加 witness 引用失败向量；保持既有七向量不变 | DEC03 | 否（测试设计） | `PROPOSED` |
@@ -373,7 +385,7 @@
 | D-1 方案 B | `PROPOSED` | 推荐；待整合审查批准 |
 | D-2 COMMIT v1 行 | `PROPOSED` | 冻结候选 |
 | D-2 WITNESS_ACK / SERVING_ADMITTED 行 | `BLOCKED` | schema/domain 未定义 |
-| DEC03 无状态顺序 | `PROPOSED` | 8 步 |
+| DEC03 无状态顺序 | `PROPOSED` | 9 步；第 4 步确定唯一可信公钥，第 5 步才验签 |
 | DEC03 counter 事务方案 | `PROPOSED` + `TODO` | 实现与故障测试未开始 |
 | 规范章节修改矩阵 | `PROPOSED` / `BLOCKED` | 13 行；未修改规范 |
 | B6-C / WITNESS_ACK 实现 | `TODO` / `BLOCKED` | 本阶段不启动 |
@@ -384,15 +396,17 @@
 ## 10. 自检清单
 
 ```text
-[REPORTED] 基线：parent=2f99bb2a...、tree=abea1f7a... 精确匹配；未更换基线。
+[REPORTED] 基线：本轮 parent=80b9cef2...、tree=6f9bfea1...、被修正 blob=18e3319c... 精确匹配；未更换基线。
 [REPORTED] 输入：DEC01 REV1 b95d6dd...、DEC02 REV2 499ab736...、DEC03 204757d...、DEC04 REV2 6e89886... 全部匹配。
 [REPORTED] 规范：R3.2.4 178e1569...、R3.2.6 8d0f644f...、R3.2.10 58085cdc...、R3.2.10-R1 ec5a82f4... 全部匹配。
-[REPORTED] 文件范围：仅新增本登记；未修改 R3.2.x、DEC01–04、src、tests、fixtures。
+[REPORTED] 文件范围：仅修改本登记册；未修改 R3.2.x、DEC01–04、src、tests、fixtures。
 [REPORTED] D-1：比较 A/B 六个维度；推荐 B；未添加 128B 上限；未做 Unicode normalization；未扩大到 activation_id。
 [REPORTED] D-2：只冻结 COMMIT v1 候选；WITNESS_ACK/SERVING_ADMITTED 标 UNSPECIFIED/BLOCKED；域常量不是线上字段。
-[REPORTED] DEC03：无状态 8 步与有状态 counter 裁决分离；事务化提交；镜像前不更新 counter；持久化失败 fail closed。
+[REPORTED] DEC03：无状态 9 步（可信公钥解析先于内层验签）与有状态 counter 裁决分离；事务化提交；9 步全部成功前不更新 counter；持久化失败 fail closed。
 [REPORTED] 规范矩阵：13 行覆盖 R3.2.4/R3.2.6/R3.2.10/R3.2.10-R1；未修改规范。
-[REPORTED] 依赖 DAG：9 步；COMMIT decoder 与 WITNESS_ACK decoder 职责分离。
+[REPORTED] 顺序修正：第 3 步仅解析/提取，第 4 步确定唯一可信公钥，第 5 步才做 Witness 内层验签；第 6 步只接受最终有效且唯一 COMMIT。
+[REPORTED] counter：§6.1 全部 9 步成功之后才进入 §6.2 裁决；§6.4 引用已由 1–8 改为 1–9。
+[REPORTED] 依赖 DAG：9 个阶段；COMMIT decoder 与 WITNESS_ACK decoder 职责分离。
 [REPORTED] 标注：PROPOSED/BLOCKED/TODO/VERIFIED 全程区分；无任何项标为 APPROVED。
 ```
 
@@ -401,7 +415,7 @@
 ## 11. 最终状态
 
 ```text
-DEC01_03_INTEGRATION_REGISTER_READY_FOR_INDEPENDENT_REVIEW
+DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW
 ```
 
-该状态仅表示本整合登记册已形成、可供独立审查；**不代表任何 D-1/D-2 建议、规范修订或实现已获批准或冻结**。正式规范修订、COMMIT decoder / B6-C、WITNESS_ACK decoder、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`。完成后立即停止，等待独立审查。
+该状态仅表示本登记册的顺序修正已完成、可供再次独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。R3.2.6 §6.6 的规范现状仍是旧顺序，本登记只记录拟议修改。正式规范修订、COMMIT decoder / B6-C、WITNESS_ACK decoder、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`。完成后立即停止，等待独立审查。
