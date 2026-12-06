@@ -2,7 +2,7 @@
 
 This module only composes the two independently reviewed verification layers:
 
-* MVP-02-01: ``validate_bootstrap_anchor`` + ``verify_trust_root``;
+* MVP-02-01: ``verify_trust_root`` (including Bootstrap Anchor validation);
 * MVP-02-02: ``validate_trust_root_key_records``.
 
 It does not extend either protocol, does not recompute or copy digests, does
@@ -17,7 +17,6 @@ from typing import Any
 
 from online_budget.iam_trust_root import (
     TrustRootVerificationResult,
-    validate_bootstrap_anchor,
     verify_trust_root,
 )
 from online_budget.iam_trust_root_keys import (
@@ -49,14 +48,13 @@ def verify_trust_root_configuration(
 
     Fixed call order:
 
-    1. ``validate_bootstrap_anchor(anchor)``;
-    2. ``verify_trust_root(anchor, trust_root)``;
-    3. ``validate_trust_root_key_records(...)``.
+    1. ``verify_trust_root(anchor, trust_root)`` -- includes Bootstrap Anchor
+       validation, Trust Root structure, digest checks and Ed25519 verification;
+    2. ``validate_trust_root_key_records(...)`` -- only after step 1 succeeds.
 
     No exception is caught or translated. If any layer fails, this function
     cannot return a result object.
     """
-    validate_bootstrap_anchor(anchor)
     trust_root_result = verify_trust_root(anchor, trust_root)
     key_record_result = validate_trust_root_key_records(
         trust_root,
