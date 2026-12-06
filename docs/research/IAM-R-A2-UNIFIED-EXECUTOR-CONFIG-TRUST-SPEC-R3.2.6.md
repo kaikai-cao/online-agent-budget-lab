@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.6 四项定向设计修订版）**
 
-- **目标状态**：`READY_FOR_R3_2_6_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；只新增本文档一份；不修改源码、测试、既有规范或审查报告；本轮不运行任何代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.5.md`（BASE `d5703012bd64b7d6c7c6890d862ed274047b29aa` 中 Blob `3e7e552d07b6a1affe3849a1ffcce015dca7b2c9`，633 行）。R3.2.5 的整体结构保留；独立审查已通过项（H1 调用顺序、H2 双存储、H6 字节长度）原样继承，**不重开、不降低**。
@@ -238,17 +238,17 @@
 
 **等级**：Writer 独占与 sequence 原子分配为 `ARCH`；Windows 互斥/fencing/flush 实现为 `UNKNOWN`/`TODO`；生产部署为 `DEPLOY-UNKNOWN`。不得把“架构上只有一个 Writer”写成已实现的 OS 级互斥保证。
 
-### 6.2 Witness Receipt 内层签名（重定义：`witness_counter` 进入受签字段）
+### 6.2 Witness Receipt v2 内层签名（`witness_counter` 进入受签字段）
 
 **对象字段（WitnessReceipt，12 个：11 unsigned + 1 签名）**：
 
 | # | 字段 | 类别 | 编码 | 约束 |
 |---|---|---|---|---|
-| 1 | `witness_receipt_version` | unsigned | uint8 | `1` |
-| 2 | `witness_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节，等于 `trust_root.witness_identity` |
-| 3 | `external_witness_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节；须经信任根 `external_witness_id → witness_id` 单射映射命中字段 2（§6.4） |
-| 4 | `witness_key_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节；须属于字段 2 对应 Witness 的密钥表、未撤销、在有效期内 |
-| 5 | `activation_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节，非空；仅 `==` 比较 |
+| 1 | `witness_receipt_version` | unsigned | uint8 | **`2`**；版本 ≠ 2 时拒绝，不降级、不尝试 v1 |
+| 2 | `witness_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节，等于 `trust_root.witness_identity` |
+| 3 | `external_witness_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节；须经信任根 `external_witness_id → witness_id` 单射映射命中字段 2（§6.4） |
+| 4 | `witness_key_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节；须属于字段 2 对应 Witness 的密钥表、未撤销、在有效期内 |
+| 5 | `activation_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节，非空；仅 `==` 比较 |
 | 6 | `activation_sequence` | unsigned | uint64 BE | 8 字节；与 COMMIT 相等 |
 | 7 | `config_version` | unsigned | uint64 BE | 8 字节；与 COMMIT 相等 |
 | 8 | `witness_counter` | unsigned | uint64 BE | **新增，受 Witness 签名保护**；per `witness_id` 全局严格单调（跨 activation），由 Witness 持久化发放（持久化实现 `TODO`/`DEPLOY-UNKNOWN`） |
@@ -262,28 +262,44 @@
 1. 前 **11** 个 unsigned 字段按上表顺序逐一编码为 `tag(uint8, 1..11) || length(uint32 BE, 4 字节) || value`，不得跳过、不得重排；
 2. `witness_id`/`external_witness_id`/`witness_key_id`/`activation_id` 的 `value` 为 UTF-8 字节，**禁止 NUL 字节**，长度 1–128；其余字段 `length` 固定：`uint8=1`、`uint64=8`、digest=32；
 3. 空值规则：11 个字段**必填且非空**；禁止 ABSENT/空字符串/零长度；违反 → `WITNESS_RECEIPT_FIELD_INVALID`；
-4. `witness_signature = Ed25519(witness_sk, DOMAIN_WITNESS_RECEIPT || witness_unsigned_bytes)`，其中 `witness_unsigned_bytes = concat(tag(u8,i)||len(u32be)||value(field_i) for i=1..11)`；
+4. `witness_signature = Ed25519(witness_sk, DOMAIN_WITNESS_RECEIPT_V2 || witness_unsigned_bytes)`，其中 `witness_unsigned_bytes = concat(tag(u8,i)||len(u32be)||value(field_i) for i=1..11)`；
 5. 验签主体只能由 `witness_key_id` 在信任根中查到的公钥确定，**不得**从 Receipt 内未认证声明推断（S35 纪律）；
 6. Receipt 同时绑定唯一 COMMIT（`commit_record_digest`）、具体激活决定（`joint_decision_digest` + activation 三元组）与 Witness 计数承诺（`witness_counter`），不能只签 `activation_id`。
+7. `witness_signature` 只使用 v2 Domain；v1 Domain 仅作历史定义保留。验签失败后不得尝试其他 Domain 或 Receipt 版本，不得通过试验不同 Domain 选择一个能验签的版本。
 
 > **H3 关键修正**：`witness_counter` 现位于字段 8，进入 `witness_unsigned_bytes` 并被 `witness_signature` 覆盖。Writer 无法在不使内层验签失败的情况下改动计数。外层 `WITNESS_ACK` payload 中的 `witness_counter` 降级为**派生镜像**（§6.3/§6.6）：必须与内层字段 8 相等，且不作为单调性判断依据。
 
-### 6.3 `witness_counter` 单调性与重放裁决（`ARCH`）
+### 6.3 Counter 状态模型：发行端与验证端分离（`ARCH`）
 
-设恢复扫描 CCJ 前缀时，对某 `witness_id` 已验证接收的 Receipt 计数最大值为 `M(witness_id)`（初始 0）。新 Receipt 计数为 `C`：
+必须区分两个**不同存储对象**，不得混写：
+
+#### A. Witness 发行端 counter
+
+- 由 Witness 服务按 `witness_id` **全局单调**维护，跨 activation 不重置。
+- 发行端必须持久化 counter 分配/预留状态，避免崩溃后重复发放旧值。
+- 只有 counter 分配持久化成功后，才能签发包含该 counter 的 Receipt。
+- 允许因崩溃或签名失败产生计数空洞；禁止回退或重复发放。
+- 发行端持久化与崩溃恢复仍为 `TODO/DEPLOY-UNKNOWN`，除非有真实实现证据；不得把验证端成功缓存描述为发行端持久化已完成。
+
+#### B. 验证端接收状态 `M(witness_id)`
+
+设恢复扫描 CCJ 前缀时，对某 `witness_id` 已验证接收的 Receipt 计数最大值为 `M(witness_id)`（初始 0）。新 Receipt 内层已验签计数为 `C`：
 
 | 情形 | 判定 | 处置 |
 |---|---|---|
-| `C > M(witness_id)` | `WITNESS_COUNTER_ADVANCE` | 接受；更新 `M(witness_id) = C`；该 Witness 加入 `witnesses` |
-| Receipt 字节**逐字节相同**且 `C == M(witness_id)` 且绑定同一 `commit_record_digest` | `DUPLICATE_WITNESS_RECEIPT` | 幂等忽略：不新增 witness、不改变状态、不重复计数；保留原证据 |
-| `C == M(witness_id)` 但 Receipt 内容/绑定不同 | `WITNESS_COUNTER_CONFLICT` | fail closed → S7；不得择一 |
-| `C < M(witness_id)`（旧 Receipt 重放 / 跨 activation 重放） | `WITNESS_COUNTER_REPLAY` | fail closed → S7；不得作为新见证 |
-| `witness_key_id` 不属于 `witness_id` 密钥表 / 撤销 / 过期 | `WITNESS_KEY_UNAUTHORIZED` | fail closed → S7 |
-| `external_witness_id` 映射不到字段 2 的 `witness_id` | `WITNESS_IDENTITY_MISMATCH` | fail closed → S7 |
+| `C > M(witness_id)` | `WITNESS_COUNTER_ADVANCE` | 接受；事务内更新 `M(witness_id) = C`；该 Witness 加入 `witnesses` |
+| Receipt 字节逐字节相同且 `C == M(witness_id)` 且绑定同一 `commit_record_digest` | `EXACT_DUPLICATE` | 幂等：不推进、不重复计数、不新增 witness |
+| `C == M(witness_id)` 但 Receipt 内容/绑定不同 | `CONFLICT` | fail closed → S7；不得择一 |
+| `C < M(witness_id)`（旧 Receipt 重放 / 跨 activation 重放） | `REPLAY / REGRESSION` | fail closed → S7；不得作为新见证 |
+| `witness_key_id` 不属于 `witness_id` 密钥表 / 用途不符 / 撤销 / 过期 / 状态未知 | `WITNESS_KEY_UNAUTHORIZED` | fail closed → S7 |
+| `external_witness_id` 映射不唯一或映射不到字段 2 的 `witness_id` | `WITNESS_IDENTITY_MISMATCH` / `WITNESS_TRUST_ROOT_AMBIGUOUS` | fail closed → S7 |
 
-- **跨 activation 重放**：计数器按 `witness_id` **全局**单调（不按 activation 重置），旧 activation 的低计数 Receipt 被 `C < M` 拒绝；同时 activation 三元组与 `commit_record_digest` 必须与当前引用 COMMIT 相等（§6.6 步 6），双重阻断。
-- **计数持久化**：单调状态由 Witness 侧维护；其崩溃恢复/持久化实现为 `TODO`/`DEPLOY-UNKNOWN`。若 Witness 无法证明单调发放，基于计数的防回滚论证标 `NOT_ESTABLISHED`。
-- **Writer 外层镜像**：外层 `witness_counter` 与内层字段 8 不等 → `WITNESS_COUNTER_MISMATCH` → S7；单调性**只**用内层已验签值。
+- `M` 是验证端状态，可由完整验证通过的 CCJ 前缀重建；它不是 Witness 发行端计数器。
+- 恢复时若在 SQLite 等材料中维护 materialized acceptance index，`M(witness_id)` 与接受记录必须在**同一事务**内更新；不得出现 counter 已推进但对应帧未接受，或帧已接受但 counter 未推进。
+- 使用 SQLite 时可采用 `BEGIN IMMEDIATE` 或等价串行化方案；事务内必须重新读取状态与重复索引后再裁决。
+- 持久化失败不得静默接受；提交失败必须 fail closed。
+- 跨 activation 重放：按 `witness_id` 全局比较 `C < M`；同时 activation 三元组与 `commit_record_digest` 必须与前序 `ValidatedCommitAnchor` 相等（§6.6 步 6），双重阻断。
+- Writer 外层镜像：外层 `witness_counter` 与内层字段 8 不等 → `WITNESS_COUNTER_MISMATCH` → S7；单调性**只**用内层已验签值。
 
 ### 6.4 三标识绑定关系（`external_witness_id` / `witness_id` / `witness_key_id`）
 
@@ -300,6 +316,9 @@
 - `witness_signature` 由字段 4 对应公钥验证（S35 纪律）；
 - 三者任一不一致 → 对应 `WITNESS_*` fail closed（§6.3 表）；
 - Writer 不得单独解释或替换三者：三者均在 `witness_unsigned_bytes` 内，改动即破坏内层签名。
+- `external_witness_id → witness_id` 映射必须唯一；查询不唯一、未命中或状态未知均 fail closed。
+- key ID 必须在对应 Witness 的密钥表中精确命中，`key_purpose` 必须为 `witness_receipt`；未撤销且在有效期内。用途不符、过期、撤销、状态未知均 fail closed。
+- Writer 签名只覆盖外层 payload；Writer 不得改写已签名 Receipt 的任何字段。Witness 内层签名与 Writer 外层签名不可互相替代。
 
 ### 6.5 Writer 外层帧签名（继承并收紧）
 
@@ -307,17 +326,21 @@
 - `frame_signature = Ed25519(writer_sk, DOMAIN_SIGNATURE || frame_body_without_signature)`；签名本身是帧尾定长字段。
 - Writer 签名**不替代** Witness 内层签名；二者缺一不可。
 - Writer 只能**原样嵌入** Witness 已签名的 Receipt 字节，不得修改任何受 Witness 签名保护字段（1–11）；外层镜像字段必须与内层对应值逐字节相等，否则 fail closed（§6.3）。
+- 外层镜像字段含 `external_witness_id`、`witness_counter`、`confirmed_record_digest`；其中 `confirmed_record_digest` 不进入 Witness Receipt 的签名消息，但受 Writer 外层帧签名覆盖。
 
 ### 6.6 恢复验签顺序（`ARCH`，更新）
 
-1. 公共帧结构/长度/摘要链验证（R3.2.4 §4.2 阶段 1–3）；
-2. 用 `trust_root.writer_key_id` 公钥验 `frame_signature`；失败 → `WRITER_FRAME_SIGNATURE_INVALID`；
-3. 解析内嵌 Witness Receipt 原文，按 §6.2 重建 11 字段 `witness_unsigned_bytes`；用 `witness_key_id` 对应信任根 Witness 公钥验 `witness_signature`；失败 → `WITNESS_SIGNATURE_INVALID`；
-4. 校验三标识绑定（§6.4）：`external_witness_id → witness_id` 单射命中、`witness_key_id ∈ witness_keys[witness_id]` 且未撤销/有效；
-5. 校验 `commit_record_digest` / `joint_decision_digest` / activation 三元组与被引用 COMMIT 相等；
-6. 校验外层镜像 `external_witness_id`、`witness_counter` 等于内层字段 3、8；
-7. 按 §6.3 表对**内层已验签** `witness_counter` 做单调/重复/冲突/重放裁决；
-8. 全部通过才把该帧加入 `witnesses` 并用于 D-P3 检测能力。
+1. CCJ 帧结构、长度、摘要链、prev 链、sequence 连续性。
+2. 用 `trust_root.writer_key_id` 公钥验 Writer 外层 `frame_signature`；失败 → `WRITER_FRAME_SIGNATURE_INVALID`。
+3. 严格解析 Witness Receipt v2：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；本步只解析与提取，**不宣称内层签名验证成功**。
+4. 校验三标识绑定与 Trust Root：`external_witness_id → witness_id` 唯一命中、`witness_key_id ∈ witness_keys[witness_id]`、`key_purpose=witness_receipt`、未撤销且在有效期内；状态未知/查询不唯一均 fail closed；本步确定唯一可信验签公钥。
+5. 使用第 4 步确定的唯一可信公钥验证 `witness_signature`（仅 `DOMAIN_WITNESS_RECEIPT_V2`）；失败 → `WITNESS_SIGNATURE_INVALID`。
+6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受完整验证通过、前序前缀内唯一有效的 COMMIT 锚点；不得使用 candidate。
+7. 外层 `confirmed_record_digest` 与内层字段 9 raw32 精确比较。
+8. 外层 `external_witness_id` 与内层字段 3 精确比较。
+9. 外层 `witness_counter` 与内层字段 8 精确比较。
+
+第 1–9 步全部成功前不得进入 counter 状态裁决，不得更新 `M(witness_id)`、不得写 SQLite 或任何持久化状态。最终全局 `COMMIT_PRECHECK` 仍由 R3.2.10-R1 在阶段一所有适用检查完成后输出；逐帧 `ValidatedCommitAnchor` 不等同于该最终枚举。
 
 **防伪造论证**：Writer 若重写任何 Witness Receipt 字段，步骤 3 内层签名立即失败；Writer 只改外层镜像，步骤 6 立即失败；Writer 无 Witness 私钥，无法生成含期望 `witness_counter` 的有效 Receipt。两套公钥信任来源（`writer_key_id` 与 `witness_key_id`）分离，任一失陷不自动授予另一方权限。
 
@@ -344,18 +367,18 @@
 | # | 字段 | 类别 | 编码 | 约束 |
 |---|---|---|---|---|
 | 1 | `decision_version` | unsigned | uint8 | `1` |
-| 2 | `decision_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节，全局唯一 |
-| 3 | `activation_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节；仅 `==` 比较 |
+| 2 | `decision_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节，全局唯一 |
+| 3 | `activation_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节；仅 `==` 比较 |
 | 4 | `activation_sequence` | unsigned | uint64 BE | 与 COMMIT 相等 |
 | 5 | `config_version` | unsigned | uint64 BE | 与 COMMIT 相等 |
 | 6 | `service_config_digest` | unsigned | raw 32 字节 | 与 COMMIT 配置摘要元组相等 |
 | 7 | `executor_config_digest` | unsigned | raw 32 字节 | 同上 |
 | 8 | `manifest_digest` | unsigned | raw 32 字节 | 同上 |
-| 9 | `decision_policy_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节 |
-| 10 | `actor_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | **新增**；1–128 字节；激活主体逻辑身份，须与 Trust Root `actor_keys[actor_key_id].actor_id` 相等 |
-| 11 | `actor_key_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | **新增**；1–128 字节；激活主体签名密钥标识，用于定位 Trust Root 公钥（§7.4） |
-| 12 | `decider_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节，须属于信任根决定者集合 |
-| 13 | `decider_key_id` | unsigned | opaque UTF-8，长度前缀 uint16 BE | 1–128 字节，须属于信任根决定者密钥表且未撤销 |
+| 9 | `decision_policy_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节 |
+| 10 | `actor_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | **新增**；1–128 字节；激活主体逻辑身份，须与 Trust Root `actor_keys[actor_key_id].actor_id` 相等 |
+| 11 | `actor_key_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | **新增**；1–128 字节；激活主体签名密钥标识，用于定位 Trust Root 公钥（§7.4） |
+| 12 | `decider_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节，须属于信任根决定者集合 |
+| 13 | `decider_key_id` | unsigned | opaque UTF-8，长度前缀 uint32 BE | 1–128 字节，须属于信任根决定者密钥表且未撤销 |
 | 14 | `decision` | unsigned | uint8 enum | `1=ACTIVATE`、`2=REJECT`；`REJECT` 不产生 COMMIT |
 | 15 | `activation_confirmation_signature` | 签名 | Ed25519 64 字节 raw | 激活主体对 §7.3 消息的转签；**不进 unsigned 摘要输入** |
 | 16 | `decision_signature` | 签名 | Ed25519 64 字节 raw | 决定者对 unsigned 字段 1–14 的签名 |
@@ -624,24 +647,25 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 
 ## 10. 域分离常量表（H6 继承，本轮不改字节）
 
-### 10.1 精确字节（脚本逐字节复算）
+### 10.1 精确字节（v2 Domain 显式化）
 
 | 常量 | ASCII 可见表示（含末尾 NUL） | 十六进制（空格分隔） | 实际字节数 | 使用位置 | 版本规则 |
 |---|---|---|---|---|---|
 | `DOMAIN_PAYLOAD` | `IAM2-PAYLOAD-v1\0` | `49 41 4D 32 2D 50 41 59 4C 4F 41 44 2D 76 31 00` | **16** | `payload_digest = SHA256(DOMAIN_PAYLOAD || payload_bytes)` | v1 固定；升级需新常量并双版本并存 |
 | `DOMAIN_RECORD` | `IAM2-RECORD-v1\0` | `49 41 4D 32 2D 52 45 43 4F 52 44 2D 76 31 00` | **15** | `record_digest = SHA256(DOMAIN_RECORD || record_core)` | v1 固定；同上 |
 | `DOMAIN_SIGNATURE` | `IAM2-SIG-v1\0` | `49 41 4D 32 2D 53 49 47 2D 76 31 00` | **12** | `frame_signature`、激活确认签名（§7.3）、所有帧签名 | v1 固定；同上 |
-| `DOMAIN_WITNESS_RECEIPT` | `IAM2-WITNESS-RECEIPT-v1\0` | `49 41 4D 32 2D 57 49 54 4E 45 53 53 2D 52 45 43 45 49 50 54 2D 76 31 00` | **24** | Witness Receipt 内层签名（§6.2） | v1 固定；同上 |
+| `DOMAIN_WITNESS_RECEIPT_V1` | `IAM2-WITNESS-RECEIPT-v1\0` | `49 41 4D 32 2D 57 49 54 4E 45 53 53 2D 52 45 43 45 49 50 54 2D 76 31 00` | **24** | 历史 v1 Receipt 定义（保留，不作当前验签） | v1 历史；不得 fallback |
+| `DOMAIN_WITNESS_RECEIPT_V2` | `IAM2-WITNESS-RECEIPT-v2\0` | `49 41 4D 32 2D 57 49 54 4E 45 53 53 2D 52 45 43 45 49 50 54 2D 76 32 00` | **24** | 当前 Witness Receipt v2 内层签名（§6.2） | v2 固定；唯一使用 |
 | `DOMAIN_JOINT_DECISION` | `IAM2-JOINT-DECISION-v1\0` | `49 41 4D 32 2D 4A 4F 49 4E 54 2D 44 45 43 49 53 49 4F 4E 2D 76 31 00` | **23** | `joint_decision_digest` 与 `decision_signature`（§7.3） | v1 固定；同上 |
 
 ### 10.2 拼接与终止规则
 
 1. 每个常量由**纯 ASCII 可见字符 + 单个 `0x00`** 组成；禁止 UTF-8 可变长编码、禁止隐式编码、禁止省略或重复 NUL；
 2. 常量作为对应哈希/签名输入的**第一段固定字节**，直接前置拼接，不加额外长度前缀；
-3. 五个常量两两不同且无前缀包含关系（长度 16/15/12/24/23，主体互异）；
+3. 六个常量两两不同且无前缀包含关系（长度 16/15/12/24/24/23，主体互异）；
 4. 版本升级必须定义新字节值（v2 常量），旧常量继续用于验证旧对象；不得“原地改字节”；
 5. 任何验签输入不得把摘要本身当 payload（§7.1/S35）；签名验证一律重建原始 canonical bytes；
-6. 本轮新增的两个签名字段（`activation_confirmation_signature` 用 `DOMAIN_SIGNATURE`、`witness_signature` 用 `DOMAIN_WITNESS_RECEIPT`）**复用既有常量**，不新增域值。
+6. `activation_confirmation_signature` 用 `DOMAIN_SIGNATURE`；当前 Witness Receipt v2 的 `witness_signature` **只**用 `DOMAIN_WITNESS_RECEIPT_V2`。`DOMAIN_WITNESS_RECEIPT_V1` 仅作历史定义保留，v2 验签失败后不得自动尝试 v1 或其他 Domain。
 
 ---
 
@@ -652,7 +676,7 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 | 层级 | 变化 | 说明 |
 |---|---|---|
 | E3 | `joint_decision` 对象 14 → **16 字段**（新增 `actor_id`、`actor_key_id`） | §7.2；digest 仍为派生值 |
-| E3 | `witness_receipt` 对象 10 → **12 字段**（新增 `witness_counter`，`external_witness_id` 进入受签字段） | §6.2；H3 核心 |
+| E3 | `witness_receipt` 对象为 **v2 / 12 字段**（11 unsigned + 1 签名；字段 1 版本固定 2） | §6.2；R5.1.8 与当前实现对齐 |
 | E3 | 外层 `witness_counter` 降级为**派生镜像** | 必须与内层字段 8 相等，不独立赋予语义（§6.3） |
 | 派生 | `serving_state`、`joint_decision_digest` | 不计入持久化输入字段 |
 
@@ -671,6 +695,7 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 | 派生（不计入） | serving_state, joint_decision_digest（两处引用实例仍按槽位计） | 0 |
 
 > 33 为**帧层槽位实例数**，与 R3.2.4/R3.2.5 的 33 对齐（E3 顶层槽位数量不变，仅内部对象字段增加）；28 为两个内嵌对象的展开字段（R3.2.5 为 24，本轮 +4 = `witness_counter` + `external_witness_id` 进入 WitnessReceipt、`actor_id` + `actor_key_id` 进入 JointDecision）；61 为实例总数。
+R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signature）；JointDecision 固定为 16 字段（14 unsigned + 2 signature）。27/33/61 口径不变；E3 的 `joint_decision` 槽位承载完整对象，`joint_decision_digest` 仍是派生比较值，不作为独立持久化输入字段。
 
 ### 11.3 与状态转换守卫的对应
 
@@ -742,7 +767,7 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 | 5 | S7 恢复守卫与重启流程一致 | 一致：§8.6 重启规则逐步引用 §8.5(a)(b)(c)；§8.4 #21/#22/#23/#24 守卫逐项对应三层判定 | §8.4/§8.5/§8.6 |
 | 6 | 状态机不暗示自动 redispatch / exactly-once | 一致：S5 定义为准入态；#11 禁止“一次/已发生/exactly-once”；S6 禁止 redispatch；P6-B2/P6-C 未上调 | §8.1/§8.2/§8.4/§9.1 |
 | 7 | D-P0 与 D-P1–D-P4 的证据等级一致 | 一致：D-P0-L `ESTABLISHED_UNDER_ASSUMPTIONS`、D-P0-P `NOT_ESTABLISHED`/`TODO`；D-P1 `UNKNOWN`、D-P2 `NOT_ESTABLISHED`；无 `ESTABLISHED` 误标 | §9.2/§9.3/§9.4 |
-| 8 | 域常量与全部签名算法一致 | 一致：Witness=`DOMAIN_WITNESS_RECEIPT`；激活确认=`DOMAIN_SIGNATURE`；决定者签名/摘要=`DOMAIN_JOINT_DECISION`；帧签名=`DOMAIN_SIGNATURE`；无抽象名代替字节 | §10/§6.2/§6.5/§7.3 |
+| 8 | 域常量与全部签名算法一致 | 一致：当前 Witness v2=`DOMAIN_WITNESS_RECEIPT_V2`（V1 仅历史、不 fallback）；激活确认=`DOMAIN_SIGNATURE`；决定者签名/摘要=`DOMAIN_JOINT_DECISION`；帧签名=`DOMAIN_SIGNATURE`；无抽象名代替字节 | §10/§6.2/§6.5/§7.3 |
 | 9 | `commit_record_digest` 始终为不可变派生值 | 一致：由 `record_core` 单向派生；被 WITNESS_ACK/SERVING_ADMITTED 引用时不重算、不改写 | §5.1/§6.2/§11.2 |
 | 10 | 不把 `ARCH` 写成 `SRC`、`TEST` 写成 `TEST-RUN` | 一致：`SRC` 仅限 §3.1 S21–S36；`TEST-RUN` 为空；CCJ/Writer/Witness/Trust Root 设计均标 `ARCH`/`TODO`/`DEPLOY-UNKNOWN` | §3.1/§16.1 |
 | 11 | 历史源码基线仍为 `305a7d6` | 一致：所有 `SRC` 经 `git show 305a7d6:<path>` 实读；S36 为新增实读；未用当前 HEAD | 文档头/§3.1 |
@@ -780,7 +805,25 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 
 ### 16.2 最终边界声明
 
-- 本轮**仅新增本文件**；未修改源码、测试、R3.2.5 或任何既有文件；未运行测试；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
+- 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3.2.5、DEC01–04 或其他文件；未运行源码测试（Receipt v2 只读回归另见交付报告）；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE` 不变。
 - 本文件不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，不提供 exactly-once。`READY_FOR_R3_2_6_INDEPENDENT_REVIEW` 仅表示修订稿已提交供独立审查，不表示 H3/H4/H5/D-P0 已通过。
-- **最终状态：`READY_FOR_R3_2_6_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7 或源码实现。
+- **最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+
+
+## 17. R5.1.8 正式规范修订记录（本轮覆盖层）
+
+> 若本文件早期章节与本节或 §6.2–§6.6、§7.2、§10.1/§10.2、§11.1/§11.2、§14.2 冲突，以本节及这些章节为准；旧表述仅作历史修订记录。
+
+| 项目 | R5.1.8 裁决 |
+|---|---|
+| Witness Receipt | 固定 v2；`witness_receipt_version = 2`；12 字段（11 unsigned + 1 signature）；tag 1–11 TLV，字段 12 raw 64B Ed25519 suffix 不进入 unsigned bytes |
+| 字符串 | 四个 opaque UTF-8 字符串禁 NUL、1–128B；长度前缀 u32 BE；严格 UTF-8；所有必需字段存在且非空 |
+| Domain | 当前验签只用 `DOMAIN_WITNESS_RECEIPT_V2`（`IAM2-WITNESS-RECEIPT-v2\0`，24B）；V1 仅历史，不自动尝试、不作为 fallback |
+| 发行端 counter | 按 `witness_id` 全局单调，跨 activation 不重置；分配/预留持久化成功后才签发；允许空洞，禁止回退/重复；持久化实现 `TODO/DEPLOY-UNKNOWN` |
+| 验证端 `M(witness_id)` | 当前已验证接受前缀中内层已验签 Receipt 最大 counter；与发行端不是同一存储；可从完整前缀重建；事务内与接受记录同提交 |
+| 事务 | `BEGIN IMMEDIATE` 或等价串行化；事务内重读状态与重复索引；`EXACT_DUPLICATE` 幂等；`CONFLICT`/`REPLAY/REGRESSION` fail closed；持久化失败不静默接受 |
+| 九步顺序 | 帧结构 → Writer 验签 → Receipt 解析（不可信） → Trust Root/key 状态并确定唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像；全部成功前不写 counter 状态 |
+| JD 长度前缀 | §7.2 表格与 §7.3 canonical 统一为 uint32 BE；字段顺序、数量、签名覆盖与 digest 公式不变 |
+| 计数口径 | 27/33/61 不变；61 另含内嵌 JD 与 WitnessReceipt 展开字段 |
+| 状态 | `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。

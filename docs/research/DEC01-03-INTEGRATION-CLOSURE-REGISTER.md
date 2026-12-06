@@ -1,8 +1,8 @@
 # P2.5.1-R5.1.8 — DEC01–03 Integration Closure Register
 
-> 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**，用于形成正式规范修订前的唯一清单。
-> 它不修改 R3.2.x 规范，不修改 `src/` 与 `tests/`，不启动 B6-C，不实现任何 decoder。
-> 固定 parent：`80b9cef20e289a78978222051b72c780df88177e`；目标状态：`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW`。
+> 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**。R5.1.8 前序轮次用它形成正式规范修订前的唯一清单；本轮按已通过独立审查的登记结论，正式修订 R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 并同步本登记册。
+> 本轮不修改 `src/` 与 `tests/`，不启动 B6-C，不实现 WITNESS_ACK decoder，不发明 WITNESS_ACK 外层物理编码。
+> 本轮固定 parent：`eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72`；目标状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`。前序登记状态 `DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。
 > 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 保留给审查后的正式批准，**本登记中没有任何项使用该状态**。
 
 ---
@@ -24,7 +24,7 @@
 | 目标 worktree | `D:/Research/online-agent-budget-lab-dec01-03-register-review-correction` | `REPORTED` |
 | 唯一修改文件 | `docs/research/DEC01-03-INTEGRATION-CLOSURE-REGISTER.md` | `REPORTED` |
 
-本轮为独立审查后的**顺序修正**：只修复 DEC03 §6.1 中"内层验签早于可信公钥解析"的依赖倒置，并把无状态步骤由 8 步扩展为 9 步；不重开 D-1、D-2、三方 digest 等式或 counter 状态机。
+前序登记轮次为独立审查后的**顺序修正**：修复 DEC03 §6.1 中"内层验签早于可信公钥解析"的依赖倒置，并把无状态步骤由 8 步扩展为 9 步；不重开 D-1、D-2、三方 digest 等式或 counter 状态机。R5.1.8 本轮据该已审结论执行正式规范写入，并新增 `ValidatedCommitAnchor` 与发行端/验证端 counter 状态边界，避免跨文档循环依赖。
 
 ### 1.2 Phase 0 门禁（只读，全部通过）
 
@@ -111,7 +111,7 @@
 | A3-2 | 三者均为 raw 32B，按完整原始字节精确相等 | DEC03 §6.2 | 保留 |
 | A3-3 | 外层由 Writer 外层帧签名覆盖；内层字段 9 由 Witness 签名保护 | DEC03 §6.2；R3.2.6 §6.5 | 保留 |
 | A3-4 | 镜像比较不构成独立 Witness 证明、第二份确认或新信任根 | DEC03 §9 | 保留 |
-| A3-5 | 必须引用当前已验证前缀内最终有效且唯一的 COMMIT | DEC03 §6.2；R3.2.10 §1.2；R3.2.10-R1 §4 | 保留 |
+| A3-5 | 必须引用当前 ACK 前序已验证前缀内唯一 `ValidatedCommitAnchor`；它不是最终全局 `COMMIT_PRECHECK` | DEC03 §6.2；R3.2.10 §1.2；R3.2.10-R1 §4；R5.1.8 | 保留并按 R5.1.8 收严 |
 | A3-6 | 不改变 Receipt v2 的 12 字段结构；字段 9 语义不变 | DEC03 §4 | 保留 |
 | A3-7 | 不把外层镜像比较塞入 B6-A；不把 CCJ parser 扩展为 Witness 语义验证器 | DEC03 §10 | 保留 |
 
@@ -221,17 +221,17 @@
 3. Witness Receipt 严格解析：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；**本步骤只做解析与字段提取，不宣称 Witness 内层签名验证成功**。
 4. Witness 身份绑定、`witness_key_id`、Trust Root 查询、密钥用途、有效期与撤销状态检查，并**确定唯一可信验签公钥**。
 5. 使用第 4 步确定的唯一可信公钥验证 Witness 内层签名。
-6. 内层字段 9 与**最终有效且唯一**的 COMMIT `record_digest` 比较；**不得使用候选 COMMIT**。
+6. 内层字段 9 与当前 WITNESS_ACK 前序已验证前缀中的唯一 `ValidatedCommitAnchor.record_digest` 比较；**不得使用 raw candidate、结构可识别但未验证的 COMMIT、未来 COMMIT 或歧义锚点**。该锚点是逐帧内部事实，不是最终全局 `COMMIT_PRECHECK`。
 7. 外层 `confirmed_record_digest` 与内层字段 9 比较。
 8. 外层 `external_witness_id` 与内层字段 3 比较。
 9. 外层 `witness_counter` 与内层字段 8 比较。
 
 顺序约束（`PROPOSED`）：
 
-- 第 3 步产出的签名原文与字段值尚未被信任；只有第 4 步确定可信公钥、第 5 步验签成功之后，第 6–9 步才可使用这些字段。
+- 第 3 步产出的身份与 `witness_key_id` 只作为**不可信 Trust Root 检索输入**；它们尚未被信任。第 4 步确定唯一可信公钥、第 5 步验签成功之后，第 6–9 步才可使用这些字段。
 - 第 4 步必须失败关闭：Trust Root 查询不唯一、密钥用途不符、过期、撤销或状态未知时，不得进入第 5 步。
-- 第 6 步依赖 R3.2.10 / R3.2.10-R1 的最终 `VALID_COMMIT_PRESENT` 且唯一命中；候选清点、帧存在或结构可识别均不足以进入本步。
-- 第 1–9 步全部成功之前，不得进入 §6.2 的 counter 裁决，不得写任何持久状态。
+- 第 6 步依赖当前 ACK 前序已验证前缀中的唯一 `ValidatedCommitAnchor`；候选清点、帧存在、结构可识别或未验证 COMMIT 均不足以进入本步，且该锚点不是最终全局 `COMMIT_PRECHECK`。
+- 第 1–9 步全部成功、且阶段一所有适用检查完成之前，不得进入 §6.2 的 counter 裁决，不得写任何持久状态。
 
 `PROPOSED` 输出：一个不可变的 `VerifiedWitnessAckCandidate`（至少含 `witness_id`、内层 counter `C`、Receipt 字节摘要、COMMIT `record_digest`、帧摘要）。此阶段**不**更新 `M(witness_id)`，不写 SQLite，不把帧加入 `witnesses`。
 
@@ -250,7 +250,12 @@
 
 ### 6.3 D3：事务化状态提交方案（`PROPOSED`）
 
-采用"**无状态 Phase 1 + 短事务 Phase 2**"：
+采用"**无状态 Phase 1 + 短事务 Phase 2**"。先明确两个不同状态对象：
+
+- **Witness 发行端 counter**：按 `witness_id` 全局单调，跨 activation 不重置；分配/预留持久化成功后才签发；允许空洞，禁止回退/重复；实现仍为 `TODO/DEPLOY-UNKNOWN`。
+- **验证端 `M(witness_id)`**：当前已验证接受前缀中内层已验签 Receipt 的最大 counter；不是 Witness 发行端计数器；可从完整验证通过的 CCJ 前缀重建；与接受记录在同一事务更新。
+
+不得把验证端缓存成功描述为发行端持久化已完成。
 
 **Phase 1（纯验证）**：执行 §6.1 全部 9 步，构造候选事实；任何失败不触碰状态。本阶段不更新 `M(witness_id)`、不写 SQLite、不把帧加入 `witnesses`。
 
@@ -292,7 +297,7 @@
 
 ## 7. 整合内容 E — 规范章节修改矩阵
 
-> 本矩阵只列后续正式修订清单，**本阶段不修改任何规范文件**。状态列中的 `PROPOSED` 表示建议语句，`BLOCKED` 表示仍需正式决议，`TODO` 表示实现未开始。
+> 本矩阵记录前序登记建议到 R5.1.8 正式规范写入的映射。状态列中的 `PROPOSED` 表示**前序登记建议**，正式写入状态见 §12；`BLOCKED` 表示仍需正式决议，`TODO` 表示实现未开始。矩阵不代表任何项已 `APPROVED`。
 
 | 文件 | 章节 | 现有问题 | 采用的已固定决议 | 需要替换/新增的规范语句 | 上下游依赖 | 阻塞实现 | 状态 |
 |---|---|---|---|---|---|---|---|
@@ -387,7 +392,7 @@
 | D-2 WITNESS_ACK / SERVING_ADMITTED 行 | `BLOCKED` | schema/domain 未定义 |
 | DEC03 无状态顺序 | `PROPOSED` | 9 步；第 4 步确定唯一可信公钥，第 5 步才验签 |
 | DEC03 counter 事务方案 | `PROPOSED` + `TODO` | 实现与故障测试未开始 |
-| 规范章节修改矩阵 | `PROPOSED` / `BLOCKED` | 13 行；未修改规范 |
+| 规范章节修改矩阵 | `NORMATIVE_REVISED`（待审）/ `BLOCKED` | 13 行建议已写入五份允许文件；WITNESS_ACK 外层物理编码仍 BLOCKED |
 | B6-C / WITNESS_ACK 实现 | `TODO` / `BLOCKED` | 本阶段不启动 |
 | 正式规范 APPROVED | **无** | 本登记不作任何批准 |
 
@@ -399,13 +404,15 @@
 [REPORTED] 基线：本轮 parent=80b9cef2...、tree=6f9bfea1...、被修正 blob=18e3319c... 精确匹配；未更换基线。
 [REPORTED] 输入：DEC01 REV1 b95d6dd...、DEC02 REV2 499ab736...、DEC03 204757d...、DEC04 REV2 6e89886... 全部匹配。
 [REPORTED] 规范：R3.2.4 178e1569...、R3.2.6 8d0f644f...、R3.2.10 58085cdc...、R3.2.10-R1 ec5a82f4... 全部匹配。
-[REPORTED] 文件范围：仅修改本登记册；未修改 R3.2.x、DEC01–04、src、tests、fixtures。
+[REPORTED] R5.1.8 文件范围：仅修改 R3.2.4/R3.2.6/R3.2.10/R3.2.10-R1/本登记册五份允许文件；未修改 DEC01–04、R3.2.9、src、tests、fixtures。
 [REPORTED] D-1：比较 A/B 六个维度；推荐 B；未添加 128B 上限；未做 Unicode normalization；未扩大到 activation_id。
 [REPORTED] D-2：只冻结 COMMIT v1 候选；WITNESS_ACK/SERVING_ADMITTED 标 UNSPECIFIED/BLOCKED；域常量不是线上字段。
 [REPORTED] DEC03：无状态 9 步（可信公钥解析先于内层验签）与有状态 counter 裁决分离；事务化提交；9 步全部成功前不更新 counter；持久化失败 fail closed。
-[REPORTED] 规范矩阵：13 行覆盖 R3.2.4/R3.2.6/R3.2.10/R3.2.10-R1；未修改规范。
-[REPORTED] 顺序修正：第 3 步仅解析/提取，第 4 步确定唯一可信公钥，第 5 步才做 Witness 内层验签；第 6 步只接受最终有效且唯一 COMMIT。
-[REPORTED] counter：§6.1 全部 9 步成功之后才进入 §6.2 裁决；§6.4 引用已由 1–8 改为 1–9。
+[REPORTED] 规范矩阵：13 行建议已正式写入五份允许文件；规范修订仍待独立审查，未标 APPROVED。
+[REPORTED] 顺序修正：第 3 步仅解析/提取且身份/key ID 为不可信检索输入，第 4 步确定唯一可信公钥，第 5 步才做 Witness 内层验签；第 6 步只接受当前 ACK 前序唯一 `ValidatedCommitAnchor`，不是最终全局 `COMMIT_PRECHECK`。
+[REPORTED] counter：§6.1 全部 9 步且阶段一全量检查成功之后才进入 §6.2 裁决；发行端 counter 与验证端 `M(witness_id)` 明确分离；§6.4 引用已由 1–8 改为 1–9。
+[REPORTED] R5.1.8 基线：parent=eb6238a5...、tree=bd942740...；四份规范与四份输入 blob 逐一匹配；原分支/原 worktree 未触碰。
+[REPORTED] WITNESS_ACK：外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，未启动 type 2 decoder。
 [REPORTED] 依赖 DAG：9 个阶段；COMMIT decoder 与 WITNESS_ACK decoder 职责分离。
 [REPORTED] 标注：PROPOSED/BLOCKED/TODO/VERIFIED 全程区分；无任何项标为 APPROVED。
 ```
@@ -415,7 +422,23 @@
 ## 11. 最终状态
 
 ```text
-DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW
+R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW
 ```
 
-该状态仅表示本登记册的顺序修正已完成、可供再次独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。R3.2.6 §6.6 的规范现状仍是旧顺序，本登记只记录拟议修改。正式规范修订、COMMIT decoder / B6-C、WITNESS_ACK decoder、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`。完成后立即停止，等待独立审查。
+该状态仅表示 R5.1.8 正式规范修订与登记同步已完成、可供独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。前序状态 `DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。COMMIT decoder / B6-C、WITNESS_ACK decoder、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`；WITNESS_ACK 外层物理格式继续 `UNSPECIFIED/BLOCKED`。完成后立即停止，等待独立审查。
+
+
+## 12. R5.1.8 正式规范修订同步记录
+
+| 同步项 | 结论 |
+|---|---|
+| 固定 parent | `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72`；原分支/原 worktree 保留为历史状态，未触碰 |
+| 允许文件 | R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 / 本登记册；无其他文件修改 |
+| COMMIT | 13 TLV tag 1–13、tag 7 完整 JD、tag 12 恒显式、顶层字符串禁 NUL 且绑定 JD、digest 不独立物理编码 |
+| JD 双签 | `decider_key_id → decider_keys` 验 `decision_signature`；`actor_key_id → actor_keys` 验 `activation_confirmation_signature`；`key_id` 只作守卫 |
+| 九步顺序 | 第 3 步身份/key ID 为不可信检索输入；第 4 步确定唯一可信公钥；第 5 步才验签；第 6 步用前序 `ValidatedCommitAnchor` |
+| 三层边界 | `COMMIT_CANDIDATE_SCAN` / `ValidatedCommitAnchor` / `COMMIT_PRECHECK` 严格分离；最终 precheck 在阶段一全量检查后 |
+| Counter | Witness 发行端 counter 与验证端 `M(witness_id)` 分离；阶段一全量完成前不写状态；事务内重读与同提交 |
+| Domain | Receipt v2 只用 `DOMAIN_WITNESS_RECEIPT_V2`；V1 仅历史、不 fallback；JD 长度前缀 u32 BE |
+| 未冻结 | WITNESS_ACK 外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED` |
+| 状态 | `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。

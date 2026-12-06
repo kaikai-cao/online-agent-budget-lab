@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.9 定向修订补充：COMMIT 恢复收口、单 activation 撤销 MVP、固定 Bootstrap Root MVP）**
 
-- **目标状态**：`READY_FOR_R3_2_10_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
 - **文档性质**：R3.2.9 的**定向修订补充**。R3.2.9 与 R3.2.10 共同构成当前设计材料；若二者在本轮三个问题上冲突，以 R3.2.10 的明确修订为准，其余未涉及章节仍以 R3.2.9 为准。
 - **本轮范围**：只处理三项阻塞问题：① 恢复分类的 COMMIT 缺失矛盾；② Activation Revocation 收窄为单 activation；③ Trust Root 收窄为固定初始根。
 - **明确不做**：不重写 R3.2.9；不修改源码、测试、依赖、既有文档；不运行代码测试；不扩展协议能力；不解除 H1′/H2 `DESIGN_HOLD`；不上调任何安全性质等级。
@@ -69,6 +69,16 @@ R3.2.9 §11.5 已给出完整更新链设计，但 MVP 原型只需要验证固�
 
 该判定在 R3.2.9 §8.5.1 的步骤 1–4 之后、步骤 5–7 与阶段二分类之前执行。它只读 `CCJ` 与 Trust Root，不读取 `BEJ`/`IS`/`ES`。
 
+R5.1.8 明确三层边界，三者不得混用：
+
+| 层级 | 名称 | 产生时机 | 效力 |
+|---|---|---|---|
+| 1 | `COMMIT_CANDIDATE_SCAN` | Pass A 公共帧解析后 | 只做候选清点；不输出最终有效性 |
+| 2 | `ValidatedCommitAnchor` | COMMIT 专属验证形成 `ValidatedCommitIndex` 后 | 某条依赖记录前序前缀内最新且唯一、已完整验证的 COMMIT 锚点；逐帧内部事实 |
+| 3 | `COMMIT_PRECHECK` | 阶段一全部适用检查完成后 | 最终全局判定；用于恢复分类前置守卫 |
+
+WITNESS_ACK 只能引用第 2 层 `ValidatedCommitAnchor`，不需要提前读取第 3 层尚未产生的最终 `COMMIT_PRECHECK`；第 3 层仍必须在阶段一所有适用帧类型、引用、密钥、Trust Root、Bootstrap 与 deployment 检查完成后产生。`ValidatedCommitAnchor` 不得对外冒充最终 `VALID_COMMIT_PRESENT`。
+
 ```
 COMMIT_PRECHECK ∈ {
   NO_COMMIT_EMPTY,
@@ -134,6 +144,15 @@ COMMIT_PRECHECK ∈ {
 | C-V5 | COMMIT 帧签名失败或摘要链断裂 | `P=INVALID`，`CP=INVALID_OR_CONFLICT` | `CONFIG_INVALID`（步 0，#25） | S7 | 禁止 |
 | C-V6 | 同 activation 两个不同摘要的 COMMIT，或撤销引用跨 deployment COMMIT | `P=INVALID`，`CP=INVALID_OR_CONFLICT` | `CONFIG_INVALID`（步 0，#25） | S7 | 禁止 |
 | C-V7 | 有效 COMMIT 存在，但 BEJ 完整性失败 | `P=VALID`，`CP=VALID_COMMIT_PRESENT`，`B=false` | `BUSINESS_INVALID`（步 2，#23） | S7 | 禁止 |
+| C-V8 | WITNESS_ACK 引用不存在的 COMMIT | `anchor=MISSING` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止；不得输出 `VALID_COMMIT_PRESENT` |
+| C-V9 | WITNESS_ACK 引用未来 COMMIT | `anchor=FUTURE` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止 |
+| C-V10 | WITNESS_ACK 引用未通过 COMMIT 专属验证的 candidate | `anchor=UNVALIDATED` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止；candidate 不构成锚点 |
+| C-V11 | 前序 COMMIT 锚点不唯一或冲突 | `anchor=AMBIGUOUS` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止；不得择一 |
+| C-V12 | Receipt 字段 9 ≠ COMMIT `record_digest` | `anchor=VALID`，`field9≠anchor.digest` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止 |
+| C-V13 | 外层 `confirmed_record_digest` ≠ 内层字段 9 | `mirror mismatch` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止 |
+| C-V14 | 外层身份或 counter 镜像不一致 | `mirror mismatch` | `CONFIG_LAYER_INVALID` / 最终 `INVALID` → #25 | S7 | 禁止 |
+| C-V15 | Witness Trust Root 查询不唯一或未知 | `TRUST_ROOT_AMBIGUOUS/UNKNOWN` | `CONFIG_LAYER_UNKNOWN` → 步 0 fail closed | S7 | 禁止；不得提升为 VALID |
+| C-V16 | Witness key 用途/有效期/撤销状态 UNKNOWN | `KEY_STATUS_UNKNOWN` | `CONFIG_LAYER_UNKNOWN` → 步 0 fail closed | S7 | 禁止；不得提升为 VALID |
 
 > C-V1 明确满足“`EMPTY_CCJ + NO_COMMIT` 不得分类为 `FULLY_RESOLVED`”。C-V4/C-V5/C-V6 均不是 `BUSINESS_INVALID`，而是配置层 fail closed。C-V7 说明有效 COMMIT 不能掩盖业务损坏。
 
@@ -278,6 +297,7 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 | 威胁模型 | 仍包含整机回滚、管理员替换锚、旧根泄露、伪造撤销、只有摘要无公钥；本轮只明确 MVP 的 fail-closed 处理，不宣称消除威胁 |
 | 证据矩阵 | 本轮新增内容均为 `ARCH`；实现为 `TODO`；外部渠道与生产装配为 `DEPLOY-UNKNOWN`；无 `TEST-RUN` |
 | FUTURE WORK | actor 级撤销、动态 Trust Root 更新链、根轮换、外部单调锚、独立 Witness 高水位、整机回滚检测继续保留 |
+| R5.1.8 三层边界 | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是逐帧前序锚点；`COMMIT_PRECHECK` 是阶段一全部适用检查后的最终判定；三者不得混用 |
 
 **不得推导清单（本轮追加）**：
 
@@ -322,7 +342,7 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 
 | 类别 | 数量 | 位置 | 结果 |
 |---|---:|---|---|
-| COMMIT 真值向量 | 7 | §3.4 | 唯一处置/分类，覆盖空 CCJ、合法无 COMMIT、有效 COMMIT、缺失但有依赖、损坏/冲突 |
+| COMMIT 真值向量 | 16 | §3.4 | C-V1–C-V7 保留；C-V8–C-V16 覆盖 WITNESS_ACK 锚点缺失/未来/未验证/歧义、镜像不一致与 Trust Root/key UNKNOWN，均唯一 fail-closed |
 | 撤销反例 | 6 | §4.4 | `ALL_FUTURE`、未知 scope、activation_id 不匹配、deployment_id 不匹配、COMMIT 不存在、重复提交 |
 | Bootstrap Root 反例 | 6 | §5.4 | 无公钥、公钥格式、摘要不匹配、验签失败、摘要冲突、运行期替换/更新链 |
 | 状态守卫 | — | §3.3 | #1/#2/#3/#7/#10/#13/#17/#20/#21–#25/#26 已逐项检查 |
@@ -338,4 +358,16 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 - R3.2.9 Blob `6fa886764171b7f3adbe97eb17d3a892c9b00310` 保持不变；唯一新增文件为本文档。
 - 历史源码审计基线仍为 `305a7d6`；本轮未新增 `SRC` 事实，未把 `ARCH` 写成 `SRC`，未把 `TEST` 写成 `TEST-RUN`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2`、`P6-C`、`P3`、`D-P3`、`TR-ROLL` 不上调；不声称 exactly-once 或整机回滚已解决。
-- **最终状态：`READY_FOR_R3_2_10_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.11，不进入源码实现。
+- R5.1.8 同步：§3.1 三层边界、§3.4 C-V8–C-V16、§6 交叉一致性均已补齐；WITNESS_ACK 外层物理编码仍 `UNSPECIFIED/BLOCKED`，不启动 type 2 decoder。
+- **最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.11，不进入 B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+
+
+## 11. R5.1.8 正式规范修订记录
+
+| 项目 | R5.1.8 裁决 |
+|---|---|
+| 三层边界 | `COMMIT_CANDIDATE_SCAN`（候选清点）→ `ValidatedCommitAnchor`（逐帧前序内部锚点）→ `COMMIT_PRECHECK`（阶段一最终全局判定） |
+| 循环依赖 | WITNESS_ACK 用前序唯一锚点完成绑定，不读取尚未产生的最终全局 `COMMIT_PRECHECK`；最终判定仍在阶段一全部适用检查之后 |
+| 真值向量 | C-V1–C-V7 含义不变；新增 C-V8–C-V16，覆盖引用不存在/未来/未验证 candidate、锚点歧义、字段 9/外层镜像不一致、Trust Root/key UNKNOWN；均不输出 `VALID_COMMIT_PRESENT` |
+| 边界 | 不修改 R3.2.9；不启动 B6-C 或 WITNESS_ACK decoder；不把设计性要求写成已实现或已部署 |
+| 状态 | 待独立审查，不表示 APPROVED。

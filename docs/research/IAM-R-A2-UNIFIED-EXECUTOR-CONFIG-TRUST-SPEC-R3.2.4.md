@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.4 定向阻断修复版）**
 
-- **目标状态**：`READY_FOR_R3_2_4_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；仅新增本文档一份，不修改源码、测试、R3/R3.1/R3.2/R3.2.1/R3.2.2/R3.2.3 规范或任何独立审查报告；本轮不运行代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.3.md`（Blob `5b7e1554d6aec8ea7b244d825a3bf1cb41bba740`，849 行）。R3.2.3 独立审查的 `REJECTED` 结论与本任务包给出的五项阻断问题为唯一修订对象；R3.2.3 整体设计保留。
@@ -129,36 +129,43 @@ R3.2.3 中经本轮复核仍成立的设计，原样保留或仅作交叉引用�
 
 #### 4.1.1 type 1 = COMMIT（配置提交）
 
-| 字段 | 类别 | 类型/编码 | 长度/约束 | 绑定对象 | 签名主体 |
-|---|---|---|---|---|---|
-| `activation_id` | 必需 | opaque string（UTF-8） | 1–128 字节，非空 | 单次激活 | 激活主体 `actor_key` |
-| `activation_sequence` | 必需 | uint64 BE | 严格 > 前序最大值 | 激活顺序 | 同上 |
-| `config_version` | 必需 | uint64 BE | ≥ `trust_root.min_base` | 配置版本 | 同上 |
-| `service_config_digest` | 必需 | raw SHA-256（32 字节） | — | Service 实际配置 | 同上 |
-| `executor_config_digest` | 必需 | raw SHA-256 | — | Executor 实际配置 | 同上 |
-| `manifest_digest` | 必需 | raw SHA-256 | — | 配置清单 | 同上 |
-| `joint_decision_digest` | 必需 | raw SHA-256 | — | 共同激活决定 | 决定者签名，激活主体转签确认 |
-| `decided_by` | 必需 | string | 匹配信任根决定者 | 决定主体 | 同上 |
-| `key_id` | 必需 | string | 信任根已知 key | 签名密钥 | — |
-| `not_before` / `expiry` | 必需 | int64 BE（Unix 秒） | `not_before < expiry` | 授权有效期 | 决定者 |
-| `revocation_epoch` | 可选 | uint64 BE | 缺省 0 | 撤销起点 | ADMIN/决定者 |
-| `durability_level` | 必需 | uint8 enum（0–4 = D-P0..D-P4） | — | 声明的持久等级 | 激活主体 |
-| `external_witness_id` / `witness_counter` / `witness_receipt` | 禁止 | — | 属 WITNESS_ACK，不在此帧 | — | — |
-| `served_state` / `first_side_effect_guard` / `serving_state` | 禁止 | — | 动态状态，不得进 COMMIT（§7） | — | — |
-| 未知字段 | 禁止 | — | 出现即 `UNKNOWN_FIELD` | — | — |
+| Tag | 字段 | Value 编码 | 类别 | 约束/绑定 |
+|---|---|---|---|---|
+| 1 | `activation_id` | UTF-8 原始字节 | 必需 | 1–128 字节，非空；保留既有约束，不把本轮 D-1 的 NUL 规则擅自扩大到该字段 |
+| 2 | `activation_sequence` | uint64 BE | 必需 | 严格 > 前序最大值；单调性属 COMMIT 语义验证 |
+| 3 | `config_version` | uint64 BE | 必需 | ≥ `trust_root.min_base`；版本单调属 COMMIT 语义验证 |
+| 4 | `service_config_digest` | raw32 | 必需 | Service 实际配置 |
+| 5 | `executor_config_digest` | raw32 | 必需 | Executor 实际配置 |
+| 6 | `manifest_digest` | raw32 | 必需 | 配置清单 |
+| 7 | `joint_decision` | 完整 `jd_full_bytes` | 必需 | 完整 16 字段 JointDecision 对象，不是摘要；不重编码、不重排、不拆分签名 |
+| 8 | `decided_by` | UTF-8 原始字节 | 必需 | 严格 UTF-8、非空、禁止 NUL；不添加任意 128B 上限；不做 Unicode normalization；必须等于 `JD.decider_id` |
+| 9 | `key_id` | UTF-8 原始字节 | 必需 | 严格 UTF-8、非空、禁止 NUL；不添加任意 128B 上限；不做 Unicode normalization；必须等于 `JD.actor_key_id`；仅作一致性守卫，不是公钥解析入口 |
+| 10 | `not_before` | int64 BE | 必需 | Unix 秒；`not_before < expiry` |
+| 11 | `expiry` | int64 BE | 必需 | Unix 秒；`not_before < expiry` |
+| 12 | `revocation_epoch` | uint64 BE | 必需（canonical 物理） | 业务语义可选、缺省 0；但 tag 12 始终显式编码 8 字节，缺省写 uint64 BE 0；物理缺失必须拒绝 |
+| 13 | `durability_level` | uint8 enum | 必需 | 0–4 = D-P0..D-P4 |
+| — | `external_witness_id` / `witness_counter` / `witness_receipt` | 禁止 | 禁止 | 属 WITNESS_ACK，不在此帧 |
+| — | `served_state` / `first_side_effect_guard` / `serving_state` | 禁止 | 禁止 | 动态状态，不得进 COMMIT（§7） |
+| — | 未知 tag / 重复 tag / 缺失 tag / 乱序 tag / 尾随字节 | 禁止 | 禁止 | 出现即 fail closed；tag 1–13 各出现一次且严格递增 |
+
+外层 TLV 固定为 `tag(uint8) || length(uint32 BE) || value`，length 只计 value 字节数。payload 最大长度 `1,048,383B`；tag 7 的完整 JD 最大 `1,218B`。`joint_decision_digest` 是从完整 JD 重算的**逻辑比较值**，不再作为独立物理字段，不分配独立 tag。激活确认公钥只通过 `actor_key_id → actor_keys` 精确解析；`key_id` 不得用于取公钥。
 
 `config_content_identity(c) = (service_config_digest, executor_config_digest, manifest_digest)`。
 
 #### 4.1.2 type 2 = WITNESS_ACK（外部见证确认）
 
-| 字段 | 类别 | 类型/编码 | 长度/约束 | 绑定对象 | 签名主体 |
+| 字段 | 类别 | 类型/编码 | 约束 | 绑定对象 | 签名边界 |
 |---|---|---|---|---|---|
-| `external_witness_id` | 必需 | string | 匹配 `trust_root.witness_identity` | 见证服务身份 | 见证服务密钥 |
-| `witness_counter` | 必需 | uint64 BE | 严格 > 该见证前序 counter | 单调计数 | 同上 |
-| `witness_receipt` | 必需 | bytes（长度前缀） | ≤ 4096 字节 | 见证回执原文 | 同上 |
-| `confirmed_record_digest` | 必需 | raw SHA-256 | 必须命中某已验证 COMMIT 的 `record_digest` | 被确认的 COMMIT | 同上 |
-| `activation_id` / `activation_sequence` / `config_version` / 配置摘要 | **禁止** | — | WITNESS_ACK 不携带配置字段；不得读取未定义字段（本轮修复点） | — | — |
-| 未知字段 | 禁止 | — | 出现即 `UNKNOWN_FIELD` | — | — |
+| `external_witness_id` | 必需（逻辑） | string | 与内层 Receipt 字段 3 精确相等 | 见证服务身份 | Writer 外层帧签名覆盖；内层 Witness 签名覆盖字段 3 |
+| `witness_counter` | 必需（逻辑） | uint64 BE | 与内层 Receipt 字段 8 精确相等；外层只是镜像，不作单调性判断依据 | 单调计数镜像 | Writer 外层帧签名覆盖；内层 Witness 签名覆盖字段 8 |
+| `witness_receipt` | 必需 | bytes | 完整 WitnessReceipt v2 原文字节（12 字段，11 unsigned + 1 signature） | Witness 内层签名对象 | Witness 私钥签名；Writer 不得改写任何字段 |
+| `confirmed_record_digest` | 必需 | raw32 | 必须与内层 Receipt 字段 9 raw32 精确相等，并命中前序 `ValidatedCommitAnchor.record_digest` | 被确认 COMMIT 的镜像 | 外层字段，不进入 Witness Receipt 签名消息 |
+| `activation_id` / `activation_sequence` / `config_version` / 配置摘要 | **禁止** | — | WITNESS_ACK 不携带配置字段；不得读取未定义字段 | — | — |
+| 未知字段 | 禁止 | — | 出现即 fail closed | — | — |
+
+**签名边界**：外层 WITNESS_ACK payload 字段由 Writer 外层帧签名覆盖；内层 `witness_receipt` 由 Witness 私钥签名。Writer 签名不替代 Witness 内层签名，反之亦然。`confirmed_record_digest` 是外层镜像，不进入 Witness Receipt 的签名消息。
+
+**BLOCKED**：WITNESS_ACK 外层 TLV tag、字段顺序、长度前缀与 `DOMAIN_PAYLOAD` 映射均未冻结。本轮禁止猜测或实现 type 2 外层物理编码；type 2 decoder 不得因此提前启动。
 
 #### 4.1.3 type 3 = SERVING_ADMITTED（服务准入事件）
 
@@ -218,22 +225,38 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
         valid.append(fr)
         expected_seq += 1; prev = fr.record_digest
 
-    # ---- 阶段 4：按帧类型独立字段验证（本轮核心修复）----
+    # ---- Pass A：公共帧验证 + COMMIT 专属验证 ----
+    if not writer_frame_signatures_valid(valid, trust_root):
+        return RR("WRITER_FRAME_SIGNATURE_INVALID")
+    candidate_commits = scan_commit_candidates(valid)       # COMMIT_CANDIDATE_SCAN；不输出最终有效性
     commits, witnesses, admissions = [], [], []
     for fr in valid:
-        if not signature_valid(fr, trust_root):          return RR("SIGNATURE_INVALID")
         match fr.record_type:
-            case 1:  # COMMIT
-                validate_commit_frame(fr, trust_root)     # §4.3.1
+            case 1:
+                validate_commit_frame(fr, trust_root)        # §4.3.1：schema/JD双签/TrustRoot/绑定/单调/冲突
                 commits.append(fr)
-            case 2:  # WITNESS_ACK
-                validate_witness_ack_frame(fr, trust_root, commits)  # §4.3.2
-                witnesses.append(fr)
-            case 3:  # SERVING_ADMITTED
-                validate_serving_admitted_frame(fr, trust_root, commits)  # §4.3.3
-                admissions.append(fr)
+            case 2:
+                pass                                         # 延后到 Pass B
+            case 3:
+                pass                                         # 延后到 Pass B
             case _:
-                return RR("UNKNOWN_TYPE")                 # 不跳过未知类型
+                return RR("UNKNOWN_TYPE")
+    validated_index = build_validated_commit_index(commits)  # 仅含完整验证通过的 COMMIT
+
+    # ---- Pass B：依赖已验证 COMMIT 前缀的记录 ----
+    for fr in valid:
+        if fr.record_type not in (2, 3):
+            continue
+        anchor = select_validated_commit_anchor(validated_index, fr.sequence)
+        if anchor is None:                               return RR("COMMIT_ANCHOR_MISSING")
+        if anchor.ambiguous:                             return RR("COMMIT_ANCHOR_AMBIGUOUS")
+        if anchor.sequence > fr.sequence:                return RR("COMMIT_ANCHOR_FUTURE")
+        if fr.record_type == 2:
+            validate_witness_ack_frame(fr, trust_root, anchor)  # §4.3.2
+            witnesses.append(fr)
+        else:
+            validate_serving_admitted_frame(fr, trust_root, anchor)  # §4.3.3
+            admissions.append(fr)
 
     # ---- 阶段 5：尾部残缺一律保守 ----
     if tail_partial:
@@ -272,27 +295,28 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 
 输入：`fr`（已通过公共结构/链/签名验证的 COMMIT 帧）、`trust_root`。输出：无异常则通过；否则抛 `RR(code)`。检查顺序：
 
-1. 必需字段全集存在且非空；任一缺失 → `MISSING_COMMIT_FIELD`（**不得默认补值**）。
+1. 严格解析 tag 1–13 的 TLV 结构：顺序递增、各一次、无未知/重复/缺失 tag、无尾随字节；tag 12 必须物理存在；payload ≤ 1,048,383B，tag 7 value ≤ 1,218B。
 2. 禁止字段（`served_state`/`first_side_effect_guard`/`serving_state`/见证字段）任一出现 → `FORBIDDEN_COMMIT_FIELD`。
-3. 每个字段类型/长度/编码符合 §4.1.1；`activation_id` 用 `==` 比较（opaque string，禁止 `<`/`<=`）。
-4. `config_version ≥ trust_root.min_base`；否则 `VERSION_BELOW_BASE`。
-5. `not_before < expiry`；否则 `BAD_VALIDITY_WINDOW`。
-6. `decided_by` ∈ 信任根决定者集合；否则 `UNKNOWN_DECIDER`。
-7. `joint_decision_digest` 用决定者公钥验签通过；否则 `JOINT_DECISION_SIGNATURE_INVALID`。
-8. `key_id` ∈ 信任根已知 key 且未撤销；否则 `UNKNOWN_KEY`/`REVOKED_KEY`。
-9. `durability_level` ∈ {0,1,2,3,4}；否则 `BAD_DURABILITY_LEVEL`。
+3. 每个字段类型/长度/编码符合 §4.1.1；`activation_id` 用 `==` 比较（opaque string，禁止 `<`/`<=`）；`decided_by`/`key_id` 严格 UTF-8、非空、禁 NUL，不加 128B 上限、不归一化。
+4. 严格解析 tag 7 的完整 16 字段 JointDecision；解析失败或字段数/顺序不符 → `JOINT_DECISION_SCHEMA_INVALID`。
+5. 通过 `decider_key_id → decider_keys` 确定决定者公钥（用途 `decision`、未撤销、有效期内），验证 `decision_signature`；失败 → `JOINT_DECISION_SIGNATURE_INVALID`。
+6. 通过 `actor_key_id → actor_keys` 确定激活主体公钥（用途 `activation_confirmation`、未撤销、有效期内），验证 `activation_confirmation_signature`；失败 → `ACTIVATION_CONFIRMATION_INVALID`。
+7. 检查 COMMIT `key_id == JD.actor_key_id`、`decided_by == JD.decider_id`；不等 → `DECISION_ACTOR_BINDING_MISMATCH` / `DECIDER_BINDING_MISMATCH`。`key_id` 只作守卫，不用于取公钥。
+8. 重算 `joint_decision_digest = SHA256(DOMAIN_JOINT_DECISION || jd_unsigned_bytes)`；将重算值与 Witness Receipt 字段 10、SERVING_ADMITTED 对应摘要进行 raw32 精确比较；digest 不传给验签函数。
+9. 保留 `config_version ≥ trust_root.min_base`、`activation_sequence` 单调递增、`not_before < expiry`、撤销与 durability（0–4）约束；任一失败即对应 fail closed。
+10. 完成本函数仅形成 COMMIT 专属验证事实；B6-C/单体验证不得输出最终 `VALID_COMMIT_PRESENT`。
 
 #### 4.3.2 `validate_witness_ack_frame(fr, trust_root, commits)`
 
-1. 必需字段存在；缺失 → `MISSING_WITNESS_FIELD`。
-2. **禁止字段**（`activation_id`/`activation_sequence`/`config_version`/配置摘要）出现 → `FORBIDDEN_CONFIG_FIELD_IN_WITNESS`（本轮核心修复：WITNESS_ACK 不得被要求或读取配置字段）。
-3. `external_witness_id == trust_root.witness_identity`；否则 `UNKNOWN_WITNESS`（无见证信任根时该类型帧直接 `UNKNOWN_TYPE_IN_NO_WITNESS`）。
-4. `witness_counter > 该见证前序最大 counter`（维护 `witness_counter_max`）；回退 → `WITNESS_COUNTER_REGRESSION`；重复且 receipt 异 → `WITNESS_CONFLICT`；重复且 receipt 同 → 幂等去重。
-5. `witness_receipt` 长度 ≤ 4096；否则 `WITNESS_RECEIPT_TOO_LARGE`。
-6. 见证服务公钥验签通过；否则 `WITNESS_SIGNATURE_INVALID`。
-7. `confirmed_record_digest` 必须命中 `commits` 中某帧的 `record_digest`；否则 `WITNESS_DANGLING_REFERENCE`。**允许引用尚未出现在本扫描 COMMIT 集合的情况？否**——按帧 sequence 顺序，被确认 COMMIT 必须已在前序；否则 `WITNESS_REFERENCE_OUT_OF_ORDER`。
+1. 必需逻辑字段存在；外层物理编码仍 `BLOCKED`，本函数不猜测 TLV tag/顺序/长度前缀。
+2. 禁止字段（`activation_id`/`activation_sequence`/`config_version`/配置摘要）出现 → `FORBIDDEN_CONFIG_FIELD_IN_WITNESS`。
+3. 按 R3.2.6 §6.6 的九步无状态顺序执行：帧结构 → Writer 验签 → Receipt 解析 → Trust Root/key 状态与唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像比较。
+4. `anchor` 只能是当前 ACK 前序前缀内最新且唯一、已完成 COMMIT 专属验证的 `ValidatedCommitAnchor`；缺失/未验证/歧义/未来引用分别 fail closed。
+5. 内层字段 9 必须与 `anchor.record_digest` raw32 精确相等；字段 10 `joint_decision_digest` 与 activation 三元组按既有绑定检查。
+6. 外层 `confirmed_record_digest` 必须与内层字段 9 精确相等；外层 `external_witness_id`/`witness_counter` 必须分别与内层字段 3/8 精确相等。
+7. 内层 `witness_counter` 用于状态裁决；外层 counter 只作镜像，不推进单调状态。状态写入只在阶段一全部适用检查完成后进行。
 8. WITNESS_ACK 不推进配置版本、不参与 `config_content_identity`、不构成 Commit Point（§6.1）。
-9. 见证缺失**不使 COMMIT 失效**，仅降低 D-P3 检测能力（D-P4 `DEPLOY-UNKNOWN`）。
+9. 见证缺失不使 COMMIT 失效，仅降低 D-P3 检测能力（D-P4 `DEPLOY-UNKNOWN`）。
 
 #### 4.3.3 `validate_serving_admitted_frame(fr, trust_root, commits)`
 
@@ -324,6 +348,17 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 | 13 | SERVING_ADMITTED sequence ≤ COMMIT sequence | `RECOVERY_REQUIRED` | `ADMISSION_BEFORE_COMMIT` |
 | 14 | WITNESS_ACK counter 回退 | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_REGRESSION` |
 | 15 | SERVING_ADMITTED 签名者 ≠ COMMIT 激活主体 | `RECOVERY_REQUIRED` | `ADMISSION_SIGNER_MISMATCH` |
+| 16 | Witness Receipt 版本 ≠ 2 | `RECOVERY_REQUIRED` | `WITNESS_RECEIPT_VERSION_INVALID` |
+| 17 | Witness Trust Root 查询不唯一或未知 | `RECOVERY_REQUIRED` | `WITNESS_TRUST_ROOT_AMBIGUOUS` / `WITNESS_TRUST_ROOT_UNKNOWN` |
+| 18 | Witness key 用途不匹配 / 过期 / 撤销 / 状态未知 | `RECOVERY_REQUIRED` | `WITNESS_KEY_UNAUTHORIZED` |
+| 19 | Witness 内层签名无效 | `RECOVERY_REQUIRED` | `WITNESS_SIGNATURE_INVALID` |
+| 20 | Receipt 字段 9 ≠ COMMIT `record_digest` | `RECOVERY_REQUIRED` | `WITNESS_COMMIT_BINDING_MISMATCH` |
+| 21 | Receipt 字段 10 JD digest 或 activation 绑定不一致 | `RECOVERY_REQUIRED` | `WITNESS_JD_BINDING_MISMATCH` |
+| 22 | 外层 `confirmed_record_digest` ≠ 内层字段 9 | `RECOVERY_REQUIRED` | `WITNESS_CONFIRMED_DIGEST_MISMATCH` |
+| 23 | 外层 `external_witness_id` ≠ 内层字段 3 | `RECOVERY_REQUIRED` | `WITNESS_IDENTITY_MISMATCH` |
+| 24 | 外层 `witness_counter` ≠ 内层字段 8 | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_MISMATCH` |
+| 25 | COMMIT 锚点缺失 / 未验证 / 歧义 / 未来引用 | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_UNVALIDATED` / `COMMIT_ANCHOR_AMBIGUOUS` / `COMMIT_ANCHOR_FUTURE` |
+| 26 | counter conflict / replay / regression | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_CONFLICT` / `WITNESS_COUNTER_REPLAY` / `WITNESS_COUNTER_REGRESSION` |
 
 ### 4.5 尾部残缺仍一律 `RECOVERY_REQUIRED`（保留 R3.2.3 §4.4）
 
@@ -380,6 +415,17 @@ canonical payload bytes
 - 版本升级（如 v2）必须定义新的域常量字节值，且旧域常量仍可验证旧帧（双版本并存，不覆盖）；
 - 三个常量互不相同、无前缀包含关系（`IAM2-PAYLOAD-v1\0`/`IAM2-RECORD-v1\0`/`IAM2-SIG-v1\0` 两两不同），防止跨用途重放；
 - 禁止用抽象名称代替字节值——上述字节值是本规范的协议常量，不可"实现时自行选择"。
+
+### 5.3.1 Payload 版本映射（R5.1.8 冻结）
+
+| frame version | frame type | payload schema | decoder | `DOMAIN_PAYLOAD` | 状态 |
+|---|---|---|---|---|---|
+| `0x0002` | `1` COMMIT | COMMIT payload v1 / T1 / tags 1–13 | v1 T1 payload decoder | `IAM2-PAYLOAD-v1\0`（16B） | `ARCH` 冻结 |
+| `0x0002` | `2` WITNESS_ACK | 外层 schema 未冻结 | `UNSPECIFIED` | `UNSPECIFIED` | `UNSPECIFIED/BLOCKED` |
+| `0x0002` | `3` SERVING_ADMITTED | 外层 schema 未冻结 | `UNSPECIFIED` | `UNSPECIFIED` | `UNSPECIFIED/BLOCKED` |
+| 其他 | 其他 | — | 拒绝 | — | fail closed |
+
+映射键为 `(frame version, frame type)`；`DOMAIN_PAYLOAD` 是验证器内部摘要域，不是线上第三个版本字段，不进入 payload。映射缺失或未知组合必须 fail closed，不得按 payload 内容猜测版本。旧版本验证路径不得被新版本覆盖。WITNESS_ACK / SERVING_ADMITTED / ACTIVATION_REVOCATION 的物理 payload schema/domain mapping 仍为 `UNSPECIFIED/BLOCKED`，不得假定与 COMMIT 共用同一物理 schema。
 
 ### 5.4 `MAX_RECORD_LEN` 归属（协议固定常量）
 
@@ -790,7 +836,7 @@ def derive_serving_state(validated_frames, commits, activation_id):
 | E3 | `witness_counter` | uint64\|ABSENT | 是 | 见证服务 | 双端 | 单次提交 | 否 | 见证服务 | 条件（counter 单调） |
 | E3 | `witness_receipt` | bytes\|ABSENT | 是 | 见证服务 | 双端 | 单次提交 | 否 | 见证服务 | 条件（验签） |
 | E3 | `confirmed_record_digest` | digest\|ABSENT | 是 | 见证服务 | 双端 | 单次提交 | 是（payload） | 见证服务 | 条件（引用锚） |
-| E3 | `joint_decision_digest` | digest | 是 | 决定者 | 双端 | 单次激活 | 是（payload） | 决定者 | 是（绑定） |
+| E3 | `joint_decision` | 完整 16 字段 JD 对象 | 是 | 决定者 + 激活主体 | 双端 | 单次激活 | 是（payload；派生 digest 不独立持久化） | 决定者 + 激活主体 | 是（绑定） |
 | E3 | `durability_level` | enum D-P0..D-P4 | 是 | 激活主体 | 双端 | 单次提交 | 是（payload） | 激活主体 | 是（声明等级） |
 | E4* | `SERVING_ADMITTED.activation_id` | opaque string | 是 | 激活主体 | 双端 | 状态事件 | 是（payload） | 激活主体 | 是（绑定） |
 | E4* | `SERVING_ADMITTED.activation_sequence` | uint64 | 是 | 激活主体 | 双端 | 状态事件 | 是 | 激活主体 | 是（绑定） |
@@ -808,13 +854,14 @@ def derive_serving_state(validated_frames, commits, activation_id):
 |---|---|---|
 | E1 Trust Root 顶层 | schema, deployment_id, root_key_digest/root_cert_digest, min_base, witness_identity, algorithm_suite | 6 |
 | E2 Activation State 顶层 | activation_id, activation_sequence, config_version, epoch, sequence, service_config_digest, executor_config_digest, manifest_digest, decided_by, key_id, not_before, expiry, revocation_epoch | 13 |
-| E3 Commit/Witness State 顶层 | commit_record_digest, commit_state, external_witness_id, witness_counter, witness_receipt, confirmed_record_digest, joint_decision_digest, durability_level | 8 |
+| E3 Commit/Witness State 顶层 | commit_record_digest, commit_state, external_witness_id, witness_counter, witness_receipt, confirmed_record_digest, joint_decision, durability_level | 8 |
 | **持久化顶层合计** | 6 + 13 + 8 | **27** |
 | E4* 状态事件 payload 字段 | activation_id, activation_sequence, config_version, commit_record_digest, joint_decision_digest, event_reason | 6 |
 | **全部持久化字段（含事件实例）** | 27 + 6 | **33** |
 | 派生（不计入） | serving_state | 0 |
 
 **与 R3.2.3 的差异**：R3.2.3 顶层 26 / 全部持久化含事件 30。本轮 E3 新增 `confirmed_record_digest`（+1），E4* 新增 `commit_record_digest`、`event_reason`（+2），故顶层 27、含事件 33。`commit_record_digest` 可变性从"可变（帧级）"改为"不可变派生"（本轮阻断修复关联项）。`activation_id`/`activation_sequence`/`config_version`/`joint_decision_digest`/`commit_record_digest` 在 E2/E3/E4* 是同一语义值的实例引用，按存储位置列但不重复计为不同实体（33 为字段实例总数）。派生 `serving_state` 不计入。
+E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` 是由 JD 重算的派生比较值，不作为独立持久化输入字段。E4 `SERVING_ADMITTED.joint_decision_digest` 仍是引用/比较值，保持该槽位。R3.2.4 的 8/27/33 是**帧层字段实例计数**；R3.2.6 的 27/33/61 另外包含内嵌 JD 与 WitnessReceipt 展开字段，二者口径不同，不冲突。
 
 ---
 
@@ -976,8 +1023,27 @@ def derive_serving_state(validated_frames, commits, activation_id):
 
 ### 17.4 最终边界声明
 
-- 本轮**仅新增本文件**；未修改源码、测试、R3/R3.1/R3.2/R3.2.1/R3.2.2/R3.2.3 规范、独立审查报告；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
+- 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3/R3.1/R3.2/R3.2.1/R3.2.2/R3.2.3 规范、独立审查报告、DEC01–04 或其他文件；未运行源码测试；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - R3.2.3 的独立审查 `REJECTED` 结论不变；本文件不是对 R3.2.3 的覆盖或翻案；R3.1 的 `REJECTED` 不变。
 - 本文件是**设计协议阻断修复**，不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，**不提供 exactly-once**。
 - 保持：`P6-C = NOT_ESTABLISHED`、`P6-B2 = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE`、H1′/H2 `DESIGN_HOLD` 未解除。
-- **最终状态：`READY_FOR_R3_2_4_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 R-B/R-C，不进入 R3.2.5，不宣称生产级安全。完成后停止，等待独立审查。
+- **最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 B6-C / WITNESS_ACK decoder，不启动 R-B/R-C 或 R3.2.5，不宣称 APPROVED 或生产级安全。完成后停止，等待独立审查。
+
+
+## 18. R5.1.8 正式规范修订记录（本轮覆盖层）
+
+> 本节是 R5.1.8 的**正式执行解释**。若本文件早期章节的旧表述与本节冲突，以本节与 §4.1.1、§4.1.2、§4.2、§4.3.1、§4.3.2、§4.4、§5.3.1、§12.2/§12.3 为准；旧表述仅作历史修订记录，不再作为当前执行规则。
+
+| 项目 | R5.1.8 裁决 |
+|---|---|
+| COMMIT payload | v1 = 13 个 TLV，tag 1–13 严格递增；外层 `tag(u8)||length(u32BE)||value`；payload ≤ 1,048,383B；tag 7 = 完整 16 字段 JD（≤ 1,218B） |
+| `joint_decision_digest` | 从完整 JD 重算的逻辑比较值；不是签名对象、不是独立 COMMIT 物理字段、无独立 tag |
+| `revocation_epoch` | 业务可选、缺省 0；canonical 物理上 tag 12 恒显式 uint64 BE 0；物理缺失 fail closed |
+| 顶层字符串 | `decided_by == JD.decider_id`、`key_id == JD.actor_key_id`；严格 UTF-8、非空、禁 NUL；无独立 128B 上限、无 normalization |
+| 验签 | 严格解析 JD → `decider_key_id → decider_keys` 验 `decision_signature` → `actor_key_id → actor_keys` 验 `activation_confirmation_signature` → 守卫比较 → 重算 digest 比较；不得把 digest 传给验签函数 |
+| 恢复顺序 | Pass A 做公共帧验证与 COMMIT 专属验证，形成 `ValidatedCommitIndex`；Pass B 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录；最终 `COMMIT_PRECHECK` 在所有阶段一适用检查之后产生 |
+| Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是逐帧内部事实；`COMMIT_PRECHECK` 是最终全局判定；三者不得混用 |
+| WITNESS_ACK | 四个逻辑外层字段与签名边界已固定；外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，type 2 decoder 不得启动 |
+| 版本映射 | `(0x0002, type 1) → COMMIT payload v1 / T1 / IAM2-PAYLOAD-v1\0`；未知组合 fail closed；不得按 payload 猜测版本 |
+| 计数 | E3 槽位 8、顶层 27、含 E4* 33 不变；R3.2.6 的 61 为含内嵌对象的另一口径 |
+| 状态 | `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
