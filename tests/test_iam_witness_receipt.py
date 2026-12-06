@@ -1,10 +1,11 @@
-"""Tests for WitnessReceipt v2 data model, field validation, and B2 TLV codec.
+"""Tests for WitnessReceipt v2 data model, field validation, and B2/B2.1 TLV codec.
 
 B1 vectors are built by an independent helper that supplies valid field values
 directly; no validation logic is mocked. B2 adds an independently hardcoded
-canonical byte vector plus strict encoder/decoder negative cases. No Ed25519
-verification, Trust Root parsing, CCJ integration, or cryptographic operation
-is covered here.
+canonical byte vector plus strict encoder/decoder negative cases. B2.1 adds the
+R5.1.7 authoritative fixture as an additional byte-exact vector and keeps the
+original B2 vector. No Ed25519 verification, Trust Root parsing, CCJ
+integration, or cryptographic operation is covered by the test suite.
 """
 
 from __future__ import annotations
@@ -297,6 +298,105 @@ class TestWitnessReceiptV2FixedVector(unittest.TestCase):
 
     def test_fixed_vector_roundtrip(self):
         self.assertEqual(decode_receipt_v2(FIXED_RECEIPT), _fixed_receipt())
+
+
+# --- B2.1: R5.1.7 authoritative canonical fixture -----------------------------
+# These literals are historical protocol fixtures, not encoder output. B2.1
+# aligns the implementation test suite with the frozen R5.1.7 vector while
+# retaining the original B2 vector above.
+
+CANONICAL_UNSIGNED_HEX = (
+    "010000000102"
+    "02000000097769746e6573732d41"
+    "030000000d6578742d7769746e6573732d41"
+    "040000000a776b2d323032362d3031"
+    "050000000f61637469766174696f6e2d30303031"
+    "06000000080000000000000007"
+    "0700000008000000000000002a"
+    "080000000800000000000003e9"
+    "0900000020000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    "0a00000020202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    "0b0000000101"
+)
+CANONICAL_UNSIGNED = bytes.fromhex(CANONICAL_UNSIGNED_HEX)
+CANONICAL_SIGNATURE = bytes.fromhex(
+    "c5afd754c5703ac2bd4260b402b2941518b28180ac6b3b453c39993672f50c4ca"
+    "2dcf6c3d3cdd03d0eb37aa4a545075327a27de431a899d0fcb5ecde89c70f05"
+)
+CANONICAL_RECEIPT = CANONICAL_UNSIGNED + CANONICAL_SIGNATURE
+CANONICAL_UNSIGNED_SHA256 = (
+    "b0807d6729c3102800dda9ae60fa7bf6a6444de3b81c477fa6b5b441a037d028"
+)
+CANONICAL_RECEIPT_SHA256 = (
+    "8e3183facf9b4936e961fa08475e2fecc2521c37819effab9437b21a1b75de11"
+)
+
+
+def _canonical_receipt():
+    """Explicit field-only construction of the R5.1.7 authoritative vector."""
+    return WitnessReceiptV2(
+        witness_receipt_version=2,
+        witness_id="witness-A",
+        external_witness_id="ext-witness-A",
+        witness_key_id="wk-2026-01",
+        activation_id="activation-0001",
+        activation_sequence=7,
+        config_version=42,
+        witness_counter=1001,
+        commit_record_digest=bytes(range(DIGEST_LEN)),
+        joint_decision_digest=bytes(range(DIGEST_LEN, 2 * DIGEST_LEN)),
+        witness_decision=1,
+        witness_signature=CANONICAL_SIGNATURE,
+    )
+
+
+class TestWitnessReceiptV2AuthoritativeFixture(unittest.TestCase):
+    def test_canonical_unsigned_bytes_literal(self):
+        self.assertEqual(len(CANONICAL_UNSIGNED), 192)
+        self.assertEqual(build_unsigned_bytes(_canonical_receipt()), CANONICAL_UNSIGNED)
+
+    def test_canonical_unsigned_sha256(self):
+        self.assertEqual(
+            hashlib.sha256(CANONICAL_UNSIGNED).hexdigest(),
+            CANONICAL_UNSIGNED_SHA256,
+        )
+
+    def test_canonical_signature_suffix_exact(self):
+        receipt = _canonical_receipt()
+        self.assertEqual(len(receipt.witness_signature), SIGNATURE_LEN)
+        self.assertEqual(receipt.witness_signature, CANONICAL_SIGNATURE)
+
+    def test_canonical_full_receipt_literal(self):
+        self.assertEqual(len(CANONICAL_RECEIPT), 256)
+        self.assertEqual(encode_receipt_v2(_canonical_receipt()), CANONICAL_RECEIPT)
+        self.assertEqual(CANONICAL_RECEIPT[-SIGNATURE_LEN:], CANONICAL_SIGNATURE)
+
+    def test_canonical_full_receipt_sha256(self):
+        self.assertEqual(
+            hashlib.sha256(CANONICAL_RECEIPT).hexdigest(),
+            CANONICAL_RECEIPT_SHA256,
+        )
+
+    def test_canonical_decode_fields_exact(self):
+        decoded = decode_receipt_v2(CANONICAL_RECEIPT)
+        self.assertEqual(decoded, _canonical_receipt())
+        self.assertEqual(decoded.witness_id, "witness-A")
+        self.assertEqual(decoded.external_witness_id, "ext-witness-A")
+        self.assertEqual(decoded.witness_key_id, "wk-2026-01")
+        self.assertEqual(decoded.activation_id, "activation-0001")
+        self.assertEqual(decoded.activation_sequence, 7)
+        self.assertEqual(decoded.config_version, 42)
+        self.assertEqual(decoded.witness_counter, 1001)
+        self.assertEqual(decoded.commit_record_digest, bytes(range(DIGEST_LEN)))
+        self.assertEqual(
+            decoded.joint_decision_digest, bytes(range(DIGEST_LEN, 2 * DIGEST_LEN))
+        )
+        self.assertEqual(decoded.witness_decision, 1)
+        self.assertEqual(decoded.witness_signature, CANONICAL_SIGNATURE)
+
+    def test_canonical_decode_reencode_bytes_identical(self):
+        decoded = decode_receipt_v2(CANONICAL_RECEIPT)
+        self.assertEqual(encode_receipt_v2(decoded), CANONICAL_RECEIPT)
 
 
 class TestWitnessReceiptV2TLVPositive(unittest.TestCase):
