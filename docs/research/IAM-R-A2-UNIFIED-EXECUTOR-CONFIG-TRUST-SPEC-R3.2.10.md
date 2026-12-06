@@ -1,0 +1,341 @@
+# IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.10
+
+**统一 Executor 配置信任协议规范（R3.2.9 定向修订补充：COMMIT 恢复收口、单 activation 撤销 MVP、固定 Bootstrap Root MVP）**
+
+- **目标状态**：`READY_FOR_R3_2_10_INDEPENDENT_REVIEW`
+- **文档性质**：R3.2.9 的**定向修订补充**。R3.2.9 与 R3.2.10 共同构成当前设计材料；若二者在本轮三个问题上冲突，以 R3.2.10 的明确修订为准，其余未涉及章节仍以 R3.2.9 为准。
+- **本轮范围**：只处理三项阻塞问题：① 恢复分类的 COMMIT 缺失矛盾；② Activation Revocation 收窄为单 activation；③ Trust Root 收窄为固定初始根。
+- **明确不做**：不重写 R3.2.9；不修改源码、测试、依赖、既有文档；不运行代码测试；不扩展协议能力；不解除 H1′/H2 `DESIGN_HOLD`；不上调任何安全性质等级。
+- **仓库与分支**：`kaikai-cao/online-agent-budget-lab` / `p2-5-1-c-2-b2-3-1-b1-4-6-c2-c1-r1-r2-virgin-digest-binding`。
+- **固定 BASE**：`1cc120cdb268ac722a5cf43123c743804c313f56`；本文件 commit parent 必须等于该值。
+- **R3.2.9 文件**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.9.md`，Blob `6fa886764171b7f3adbe97eb17d3a892c9b00310`，固定不变。
+- **历史源码审计基线**：`305a7d6624f73003fdfb3aac2a8ed037ad9a3a6a`（下称 `305a7d6`）。本轮已只读核验其可读取，但**未新增源码事实**；§3 的 `SRC` 事实全部继承 R3.2.9。
+- **证据等级**：`SRC`（固定基线源码事实）/ `ARCH`（协议设计与逻辑推论）/ `TEST`（测试断言存在）/ `TEST-RUN`（实际运行结果，**本轮无**）/ `UNKNOWN`（缺证据）/ `TODO`（未实现）/ `DEPLOY-UNKNOWN`（生产或外部系统未验证）。
+
+> **边界声明**：本文件是设计收口，不是实现、不是形式化证明、不是审查通过、不是生产部署就绪。`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE`、`D-P3 = NOT_ESTABLISHED`、`D-P0-L/D-P0-P` 等级均不变。不声称 exactly-once，不声称整机快照回滚已检测，不声称 actor 级撤销、动态根轮换或旧根泄露恢复已解决。`READY_FOR_R3_2_10_INDEPENDENT_REVIEW` 只表示修订稿已提交供独立审查。
+
+---
+
+## 1. 修订目的与适用范围
+
+### 1.1 三项裁决摘要
+
+| # | R3.2.9 独立审查问题 | R3.2.10 裁决 | 修订位置 |
+|---|---|---|---|
+| C1 | `FULLY_RESOLVED` 未要求有效 COMMIT，与 §8.6 的“无 COMMIT → S1”矛盾 | 引入 `COMMIT_PRECHECK`，把“有效 COMMIT 存在且通过完整性验证”设为 #21–#24 的硬前置；无 COMMIT 不再进入恢复分类 | §3 |
+| C2 | `ALL_FUTURE` 撤销缺 actor 身份字段与绑定关系 | MVP 只支持 `PER_ACTIVATION`；`ALL_FUTURE` 为 `UNSUPPORTED` 且 fail closed，绝不按单 activation 近似 | §4 |
+| C3 | 动态 Trust Root 更新链与根轮换超出 MVP | MVP 固定 Bootstrap Root；不实现 `TrustRootUpdate`、动态根轮换与旧根泄露恢复 | §5 |
+
+### 1.2 术语继承与收紧
+
+- `CCJ`、`BEJ`、`IS`、`ES`、`ECLS`、`JointDecision`、`WitnessReceipt`、`ActivationRevocation`、`Trust Root`、`BOOTSTRAP_ANCHOR` 的含义全部继承 R3.2.9 §1.3。
+- 本轮新增的唯一判定量是 `COMMIT_PRECHECK`，它是**阶段一证据资格内部的前置判定**，不是新的存储、帧类型或安全性质。
+- “有效 COMMIT”在本轮固定为：COMMIT 帧结构完整、帧签名与摘要链通过、R3.2.4 §4.2 阶段 1–7 全过、JointDecision 绑定通过、在当前已验证前缀内唯一命中且引用一致。`commit_marker` 仍只是结构终止标记，不构成原子或持久性证明。
+- “依赖 COMMIT 的其他记录”指 `WITNESS_ACK`、`SERVING_ADMITTED`、`ACTIVATION_REVOCATION` 中按 `commit_record_digest` 或等价字段引用 COMMIT 的帧；不指 `BEJ`/`IS`/`ES` 中的业务记录。
+
+### 1.3 与 R3.2.9 的关系
+
+- R3.2.9 的 H1 调用顺序、H2 四存储故障模型、H3 双签名核心、H4 JointDecision、H5-A guard 互斥、H6 域常量字节、D-P0 分层继续有效，本轮不重开。
+- R3.2.9 §8.5.2 的六值 `RECOVERY_CLASS` 不变；本轮只增加进入它之前的 `COMMIT_PRECHECK`，并收紧 #21–#24 的守卫。
+- R3.2.9 §11.5 的 `TrustRootUpdate` 对象与更新链设计保留为 FUTURE WORK，不在 MVP 中启用。
+
+---
+
+## 2. R3.2.9 三项问题及裁决
+
+### 2.1 C1：COMMIT 缺失导致恢复状态矛盾
+
+R3.2.9 §8.5.2 第 4 步只要求“阶段一 VALID、业务完整性 OK、结果层全 RESOLVED、无撤销”，未显式要求存在有效 COMMIT；而 §8.6 第 2 步又规定“无 COMMIT → S1”。因此空 CCJ 在业务存储为空、结果层无 operation 时可能满足第 4 步并被 #21 送到 S2。该矛盾成立。
+
+**裁决**：#21 的必要条件增加 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` 且“有效 COMMIT 已通过完整性验证”。空 CCJ 与“合法但无 COMMIT”在恢复分类之前直接落到 S1，不进入 #21–#25。
+
+### 2.2 C2：撤销 scope 超出已定义主体身份协议
+
+R3.2.9 §8.9.2 将 `revocation_scope = 2` 定义为 `ALL_FUTURE`（该 actor），但协议没有定义 actor 身份字段、actor 到 activation 的 Trust Root 绑定，也没有定义 actor 级签名覆盖。按 `PER_ACTIVATION` 近似处理会把未定义主体塞进单 activation 绑定，属于语义越界。
+
+**裁决**：MVP 只接受 `revocation_scope = 1`（`PER_ACTIVATION`）。`ALL_FUTURE` 与未知枚举一律 fail closed，不进入 S8。
+
+### 2.3 C3：Trust Root 动态更新链超出 MVP
+
+R3.2.9 §11.5 已给出完整更新链设计，但 MVP 原型只需要验证固定初始根。动态更新链会引入额外的状态持久化、分叉裁决和旧根泄露恢复问题。
+
+**裁决**：MVP 固定 `BOOTSTRAP_ANCHOR.root_public_key`，以该公钥验 `trust_root_signature`；不实现 `TrustRootUpdate`，不运行期替换根密钥，不处理根轮换。
+
+---
+
+## 3. COMMIT 与恢复分类修订
+
+### 3.1 `COMMIT_PRECHECK` 定义
+
+该判定在 R3.2.9 §8.5.1 的步骤 1–4 之后、步骤 5–7 与阶段二分类之前执行。它只读 `CCJ` 与 Trust Root，不读取 `BEJ`/`IS`/`ES`。
+
+```
+COMMIT_PRECHECK ∈ {
+  NO_COMMIT_EMPTY,
+  NO_COMMIT_NONDEPENDENT,
+  VALID_COMMIT_PRESENT,
+  MISSING_WITH_DEPENDENTS,
+  INVALID_OR_CONFLICT
+}
+```
+
+| 取值 | 判定条件 | 阶段一输出 | 恢复前处置分类 | 目标状态 | 转换 |
+|---|---|---|---|---|---|
+| `NO_COMMIT_EMPTY` | CCJ 无任何完整帧，且无 `TAIL_PARTIAL`；无依赖 COMMIT 的记录 | `CONFIG_LAYER_VALID`（空前缀通过；但 `VALID_COMMIT=false`） | `LIFECYCLE_INITIAL` | S1 | 无 #21–#25 |
+| `NO_COMMIT_NONDEPENDENT` | 存在结构/签名/Schema 全过的帧，但没有 COMMIT，且没有任何依赖 COMMIT 的帧 | `CONFIG_LAYER_VALID`（`VALID_COMMIT=false`） | `LIFECYCLE_INITIAL` | S1 | 无 #21–#25 |
+| `VALID_COMMIT_PRESENT` | 当前已验证前缀内存在唯一有效 COMMIT，且 §8.5.1 步骤 5–7 全过 | `CONFIG_LAYER_VALID` | 进入 §8.5.2 | 按分类决定 | #21–#24 或 #25 |
+| `MISSING_WITH_DEPENDENTS` | 存在依赖 COMMIT 的帧，但其引用的 COMMIT 不在当前已验证前缀内 | `CONFIG_LAYER_INVALID` | `CONFIG_INVALID` | S7 | #25 |
+| `INVALID_OR_CONFLICT` | COMMIT 帧损坏/验签失败/摘要链断裂/同 activation 多 COMMIT 不同摘要/引用冲突/影响 COMMIT 的 `TAIL_PARTIAL` | `CONFIG_LAYER_INVALID` | `CONFIG_INVALID` | S7 | #25 |
+
+> `LIFECYCLE_INITIAL` 是**恢复分类之前的生命周期处置**，不是第六值以外的 `RECOVERY_CLASS`。本轮不扩展 `RECOVERY_CLASS` 枚举，也不改变 #21–#25 的互斥集合。空 CCJ 与合法但无 COMMIT 不是“恢复失败”，因此不赋 `RECOVERY_CLASS`，不调用 #21–#25。在当前帧类型集合下，除空前缀外没有与 COMMIT 无关的独立完整帧；`NO_COMMIT_NONDEPENDENT` 是为规则完备性保留的取值，若出现引用 COMMIT 的帧则归入 `MISSING_WITH_DEPENDENTS`。
+
+### 3.2 对 §8.5.2 的定向替换
+
+阶段二原第 4 步替换为：
+
+| 步 | 条件（按顺序求值，命中即停） | 产出 `RECOVERY_CLASS` | 转换 | target |
+|---|---|---|---|---|
+| 0 | `CONFIG_LAYER_OK ∈ {false, UNKNOWN}`，或 `COMMIT_PRECHECK ∈ {MISSING_WITH_DEPENDENTS, INVALID_OR_CONFLICT}` | `CONFIG_INVALID` | #25 | S7 |
+| 1 | `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` ∧ 阶段一 VALID ∧ 存在 R3.2.9 §8.9 且经 R3.2.10 §4 收紧后的可验证撤销证据 | `REVOKED` | #24 | S8 |
+| 2 | `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` ∧ 阶段一 VALID ∧ `BUSINESS_INTEGRITY_OK ∈ {false, UNKNOWN}` | `BUSINESS_INVALID` | #23 | S7 |
+| 3 | `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` ∧ 阶段一 VALID ∧ 业务完整性 OK ∧ 存在 operation 级不可区分证据 | `OPERATION_UNKNOWN` | #22 | S6 |
+| 4 | `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` ∧ 有效 COMMIT 已通过完整性验证 ∧ 阶段一 VALID ∧ 业务完整性 OK ∧ 结果层全 RESOLVED ∧ 无撤销 | `FULLY_RESOLVED` | #21 | S2 |
+| 5 | 其余 | `UNCLASSIFIED` | #25 | S7 |
+
+**互斥与完备性**：短路顺序不变；`COMMIT_PRECHECK` 的前两类在阶段二之前已被 `LIFECYCLE_INITIAL` 截走，后两类在第 0 步命中 `CONFIG_INVALID`。`BUSINESS_INTEGRITY_OK=false` 仍在步 2 短路，绝不转为 `OPERATION_UNKNOWN`。`EMPTY_CCJ + NO_COMMIT` 因 `VALID_COMMIT=false` 不满足步 4，且已经在阶段二之前落到 S1，**不可能**进入 `FULLY_RESOLVED` 或 #21。
+
+### 3.3 对 §8.1、§8.4、§8.6、§8.8 的守卫同步
+
+| 位置 | R3.2.10 修订 |
+|---|---|
+| §8.1 S1 | 定义保持“无有效 COMMIT”；补充：空 CCJ 与合法但无 COMMIT 均属 S1，不属于 S7 |
+| §8.1 S2 | 定义保持“存在经完整扫描验证的 COMMIT”；该 COMMIT 必须满足 §1.2 的有效 COMMIT 定义 |
+| §8.4 #1 | `COMMIT_VALIDATED` 隐含 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`；空前缀不满足 |
+| §8.4 #2 | 只有损坏/分叉/签名失败/`TAIL_PARTIAL` 才触发；空 CCJ 与合法但无 COMMIT 不触发 |
+| §8.4 #3、#7、#10、#13、#17、#20、#24 | 所有进入 S8 的撤销守卫增加 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`；引用不存在的 COMMIT 走 #25，不进 S8 |
+| §8.4 #21 | 增加 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` 与“有效 COMMIT 完整性验证通过” |
+| §8.4 #22、#23 | 增加 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`；无 COMMIT 不得被归类为业务损坏或结果不确定 |
+| §8.4 #25 | 显式包含 `COMMIT_PRECHECK ∈ {MISSING_WITH_DEPENDENTS, INVALID_OR_CONFLICT}` 导致的 `CONFIG_INVALID` |
+| §8.6 重启顺序 | 阶段一插入 `COMMIT_PRECHECK`；前两类直接 S1，后两类 S7；只有 `VALID_COMMIT_PRESENT` 才继续撤销、业务与结果层判定 |
+| §8.8 真值表 | 追加 §3.4 的七个向量；原十向量继续有效，但向量 7 的“全过”按本轮定义必须含有效 COMMIT |
+
+**无 COMMIT 不等于业务损坏**：`BEJ`/`IS`/`ES` 中出现孤立记录时，不由 `COMMIT_PRECHECK` 判为 `BUSINESS_INVALID`。在 MVP 中没有可派生的当前 activation，孤立业务记录保留为 `UNKNOWN`/`TODO` 人工核查输入，当前生命周期仍为 S1；不得据此自动进入 S6，也不得据此执行 redispatch。
+
+### 3.4 COMMIT 真值向量
+
+输入 `P` = 阶段一结果，`CP` = `COMMIT_PRECHECK`，`R` = 可验证撤销，`B` = `BUSINESS_INTEGRITY_OK`，`E` = `EXECUTION_RESOLVED`。
+
+| 向量 | 场景 | 输入 | 分类/处置 | 目标 | 副作用 |
+|---|---|---|---|---|---|
+| C-V1 | 空 CCJ，无 COMMIT | `P=VALID`，`CP=NO_COMMIT_EMPTY`，`VALID_COMMIT=false` | `LIFECYCLE_INITIAL` | S1 | 禁止 |
+| C-V2 | 有合法帧但无 COMMIT，且无依赖 COMMIT 的帧 | `P=VALID`，`CP=NO_COMMIT_NONDEPENDENT`，`VALID_COMMIT=false` | `LIFECYCLE_INITIAL` | S1 | 禁止 |
+| C-V3 | 存在有效 COMMIT，三层全过，无撤销 | `P=VALID`，`CP=VALID_COMMIT_PRESENT`，`B=true`，`E=true`，`R=false` | `FULLY_RESOLVED`（步 4，#21） | S2 | 仅经 S3→S4→S5 门控后准入 |
+| C-V4 | 有 SERVING_ADMITTED 但引用的 COMMIT 不存在 | `P=INVALID`，`CP=MISSING_WITH_DEPENDENTS` | `CONFIG_INVALID`（步 0，#25） | S7 | 禁止 |
+| C-V5 | COMMIT 帧签名失败或摘要链断裂 | `P=INVALID`，`CP=INVALID_OR_CONFLICT` | `CONFIG_INVALID`（步 0，#25） | S7 | 禁止 |
+| C-V6 | 同 activation 两个不同摘要的 COMMIT，或撤销引用跨 deployment COMMIT | `P=INVALID`，`CP=INVALID_OR_CONFLICT` | `CONFIG_INVALID`（步 0，#25） | S7 | 禁止 |
+| C-V7 | 有效 COMMIT 存在，但 BEJ 完整性失败 | `P=VALID`，`CP=VALID_COMMIT_PRESENT`，`B=false` | `BUSINESS_INVALID`（步 2，#23） | S7 | 禁止 |
+
+> C-V1 明确满足“`EMPTY_CCJ + NO_COMMIT` 不得分类为 `FULLY_RESOLVED`”。C-V4/C-V5/C-V6 均不是 `BUSINESS_INVALID`，而是配置层 fail closed。C-V7 说明有效 COMMIT 不能掩盖业务损坏。
+
+---
+
+## 4. Activation Revocation MVP
+
+### 4.1 MVP 边界
+
+- 支持的 scope 只有 `revocation_scope = 1`（`PER_ACTIVATION`）：撤销且仅撤销字段 3/4/5/6/7/8 共同绑定的那一个 activation。
+- `revocation_scope = 2`（`ALL_FUTURE`）在本轮标记为 `UNSUPPORTED`。收到时必须 fail closed，**不得**按 `PER_ACTIVATION` 处理，也不得只撤销当前 activation 后继续服务。
+- 其他 scope 枚举值为 `REVOCATION_SCOPE_INVALID`，fail closed。
+- 不新增 actor 身份字段，不定义 actor 到 activation 的映射，不声称解决 actor 级撤销。
+
+### 4.2 撤销对象绑定与编码
+
+R3.2.9 §8.9.2 的 18 字段 Schema 与字段计数保持不变。其中 `PER_ACTIVATION` 的撤销对象必须绑定：
+
+| 字段 | 名称 | 绑定要求 |
+|---|---|---|
+| 3 | `deployment_id` | 与 Trust Root `deployment_id` 和被引用 COMMIT 相等 |
+| 4 | `activation_id` | 与被引用 COMMIT 相等 |
+| 5 | `activation_sequence` | 与被引用 COMMIT 相等 |
+| 7 | `commit_record_digest` | 唯一命中当前已验证前缀内的有效 COMMIT |
+| 8 | `joint_decision_digest` | 与被引用 COMMIT 的派生摘要相等 |
+| 6 | `config_version` | 与被引用 COMMIT 相等，作为附加一致性约束 |
+| 11 | `revocation_scope` | MVP 必须为 `1` |
+
+`rv_unsigned_bytes` 继续覆盖字段 1–14（OPTIONAL 字段 16–18 本轮仍不启用），因此上述全部绑定字段与 scope 字段均在决定者签名覆盖内。字段 15 `decision_signature`、字段 16–18 的可选主体确认、Writer 外层 `frame_signature` 的边界均沿用 R3.2.9 §8.9.2–§8.9.3。
+
+### 4.3 签名职责区分（不合并）
+
+| 签名 | 主体 | 覆盖范围 | 职责 |
+|---|---|---|---|
+| `decision_signature` | Decider，经 `decider_keys` 中用途 `activation_revocation` 查表确定 | `DOMAIN_ACTIVATION_REVOCATION` + `rv_unsigned_bytes` | 授权“撤销该 activation”这一决定 |
+| `frame_signature` | CCJ Writer | `DOMAIN_SIGNATURE` + `frame_body_without_signature` | 证明该帧由单一 Writer 原样 append，维持帧链与顺序 |
+
+Writer 签名不替代 Decider 签名；Decider 签名不替代 CCJ 帧链、摘要链与 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`。二者任一失败都不能进入 S8。
+
+### 4.4 撤销反例与唯一结果
+
+| # | 反例 | 唯一处理结果 | 状态 |
+|---|---|---|---|
+| R1 | `revocation_scope = 2`（`ALL_FUTURE`），即使决定者签名有效 | `REVOCATION_SCOPE_UNSUPPORTED`，阶段一 Schema/语义验证失败，不按 `PER_ACTIVATION` 近似 | S7，`CONFIG_INVALID` |
+| R2 | `revocation_scope = 0` 或 `3+` | `REVOCATION_SCOPE_INVALID`，阶段一失败 | S7，`CONFIG_INVALID` |
+| R3 | `activation_id` 或 `activation_sequence` 与被引用 COMMIT 不等 | `REVOCATION_REF_MISMATCH`，引用验证失败 | S7，`CONFIG_INVALID` |
+| R4 | `deployment_id` 与 Trust Root 或被引用 COMMIT 不等 | `REVOCATION_DEPLOYMENT_MISMATCH`，引用验证失败 | S7，`CONFIG_INVALID` |
+| R5 | `commit_record_digest` 在当前已验证前缀内无命中 | `REVOCATION_COMMIT_MISSING`，`CP=MISSING_WITH_DEPENDENTS` | S7，`CONFIG_INVALID` |
+| R6 | 与既有有效撤销记录字段 1–14 完全相同、且同 epoch 的重复帧 | `DUPLICATE_REVOCATION` 幂等忽略；不新增状态转换，已有 S8 结论保持不变 | 不产生新状态 |
+
+> 撤销帧完整写入并通过阶段一、验签、引用与 epoch 裁决后，才允许 `REVOKED` → S8。R1–R5 中“签名有效”不能治愈 scope 或引用错误；R6 是幂等，不是新的撤销决定。
+
+### 4.5 FUTURE WORK：actor 级撤销
+
+后续若要支持 `ALL_FUTURE`，必须同时新增：① 明确的 actor 身份字段及与 `PER_ACTIVATION` 共存的 scope 语义；② Trust Root 中 actor 到 activation 的绑定表与 key purpose；③ `rv_unsigned_bytes` 对新字段的覆盖定义；④ 新旧 scope 冲突与 epoch 裁决。缺少任一项时，`ALL_FUTURE` 继续为 `UNSUPPORTED`。本轮不声称解决 actor 级撤销。
+
+---
+
+## 5. 固定 Bootstrap Root MVP
+
+### 5.1 MVP 定义
+
+MVP 只支持一个在部署时固定安装的根公钥：
+
+- `BOOTSTRAP_ANCHOR.root_public_key` 为 MUST，32 字节 raw Ed25519 公钥；PEM、文本编码、可变长表示一律拒绝。
+- 该公钥的可信性来自部署配置或带外安装过程，例如签名安装包内嵌、管理员控制台确认、指纹核对。具体渠道仍为 `DEPLOY-UNKNOWN`。
+- Trust Root 的 `trust_root_signature` 必须且只能用该固定根公钥验证。
+- MVP 中 Trust Root `root_key_digest` 为 MUST，且必须等于由锚公钥重算出的 `root_key_digest_expected`；不得用 `root_cert_digest` 替代该比对。
+- MVP 中 `bootstrap_root_digest` 与 `current_trust_root_digest` 必须相等；不存在合法更新链使二者分离。
+- 运行期间没有任何主体有权通过 API、CCJ、BEJ 或配置文件热替换根公钥。根公钥变化只能作为新的带外部署与新的 Bootstrap 过程处理，且不在 MVP 内自动接受。
+
+### 5.2 公钥、摘要与签名的计算关系
+
+```
+canonical_root_public_key = root_public_key raw32
+root_key_digest_expected = SHA-256(DOMAIN_TRUST_ROOT 直接拼接 canonical_root_public_key)
+
+trust_root_bytes = canonical_json_bytes(Trust Root 顶层字段 1 至 14)
+trust_root_digest = SHA-256(DOMAIN_TRUST_ROOT 直接拼接 trust_root_bytes)
+trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_root_bytes)
+```
+
+验证顺序：
+
+1. 检查锚 `bootstrap_version`、`deployment_id_expected`、`algorithm_suite_expected` 合法且匹配；
+2. 重算 `root_key_digest_expected`，与锚字段 4 及 Trust Root `root_key_digest` 比对；
+3. 用锚 `root_public_key` 验 `trust_root_signature`；
+4. 重算 `trust_root_digest`，与 `bootstrap_root_digest` 和 `current_trust_root_digest` 比对；MVP 两者必须相等；
+5. 检查 `trust_root_version ≥ min_base`、所有 key_id 用途/有效期/撤销状态；
+6. 全过才加载该 Trust Root；任一步失败 fail closed。
+
+摘要不能替代验签：摘要相等只说明字节一致或不匹配，不能证明持有对应私钥的主体作了授权；公钥存在但签名无效同样 fail closed。
+
+### 5.3 普通配置变化与根密钥变化
+
+- 普通运行期业务配置（不在 Trust Root 顶层签名字段内）可按其自身既有路径变化，但该路径不在本 MVP 授权范围内，且不得改变 Bootstrap Anchor、`root_public_key` 或根摘要。
+- 若某配置字段位于 Trust Root 顶层 1–14，其变更在 R3.2.9 中属于 Trust Root 对象更新；MVP 不实现该更新路径，须重新带外 Bootstrap。
+- 根密钥变化是比普通配置变化更强的操作：MVP 中没有运行期授权路径；任何声称的新根公钥或 `TrustRootUpdate` 都拒绝。
+
+### 5.4 Bootstrap Root 反例与唯一结果
+
+| # | 反例 | 唯一处理结果 | 状态 |
+|---|---|---|---|
+| B1 | 锚只有 `root_key_digest_expected`，无可取得的 `root_public_key` | `BOOTSTRAP_ANCHOR_INVALID`，无法验签 | 拒绝 Boot，S7 |
+| B2 | `root_public_key` 不是 32 字节 raw Ed25519 公钥 | `BOOTSTRAP_ANCHOR_INVALID` | 拒绝 Boot，S7 |
+| B3 | 重算公钥摘要与锚字段 4 或 Trust Root `root_key_digest` 不等 | `ROOT_KEY_DIGEST_MISMATCH` | 拒绝 Boot，S7 |
+| B4 | `trust_root_signature` 用固定根公钥验签失败 | `TRUST_ROOT_SIGNATURE_INVALID` | 拒绝 Boot，S7 |
+| B5 | `trust_root_digest` 与 `bootstrap_root_digest` 或 `current_trust_root_digest` 不等，或 MVP 中两者互不相等 | `TRUST_ROOT_DIGEST_MISMATCH` | 拒绝 Boot，S7 |
+| B6 | 运行期出现新的 `root_public_key`，或以 `TrustRootUpdate` 形式声称更换根密钥 | `RUNTIME_ROOT_REPLACEMENT_UNSUPPORTED`；保持当前固定根，不解析更新链 | 拒绝变更，S7 |
+
+### 5.5 六个必答问题
+
+| 问题 | 唯一答案 |
+|---|---|
+| 第一次启动使用哪个公钥？ | `BOOTSTRAP_ANCHOR.root_public_key`，且必须是 32 字节 raw Ed25519 公钥 |
+| 该公钥如何获得可信性？ | 由部署配置或带外安装过程提供；渠道本身 `DEPLOY-UNKNOWN`，不由 Trust Root 自证 |
+| 如何验证 Trust Root？ | 重算 canonical bytes 与摘要，用锚固定公钥验 `trust_root_signature`，并比对 deployment、算法、版本与摘要 |
+| 如何发现公钥和 digest 不匹配？ | 重算 `SHA-256(DOMAIN_TRUST_ROOT 拼接 root_public_key raw32)`，与锚字段 4 和 Trust Root `root_key_digest` 逐字节比对 |
+| 运行期间谁有权替换根公钥？ | 没有任何运行期主体有此权限；只能重新带外部署新锚并重启，且该路径不属于 MVP |
+| 根密钥发生变化时 MVP 如何处理？ | fail closed；拒绝新根、`TrustRootUpdate` 与版本回退，不自动回旧根，不宣称旧根泄露恢复已解决 |
+
+### 5.6 固定根的边界
+
+固定 Bootstrap Root 只闭合“第一个信任材料从何而来、如何验签”的 MVP 问题。它**不能**解决：
+
+- 整机快照回滚到旧 Trust Root 或旧锚：没有独立外部单调源，`TR-ROLL` 与 `D-P3` 仍为 `NOT_ESTABLISHED`；
+- 管理员恶意替换外部锚或其带外分发渠道：若新锚及其签名链自洽，本机无法仅靠固定根方案识别恶意替换，`DEPLOY-UNKNOWN`；
+- 根密钥泄露后的安全恢复：属于 FUTURE WORK，本轮不实现。
+
+`TrustRootUpdate`、动态根轮换、旧根泄露后的带外撤销/预置新锚、独立外部单调源，全部继续标记为 FUTURE WORK。
+
+---
+
+## 6. 跨章节一致性
+
+| 章节 | 一致性裁决 |
+|---|---|
+| §1 能力范围与术语 | 本轮只增加 `COMMIT_PRECHECK` 判定量与三项 MVP 边界；不新增存储、帧类型或运行期角色 |
+| §8 恢复分类与撤销 | `FULLY_RESOLVED` 与有效 COMMIT 条件一致；无 COMMIT 不进入 #21–#25；`ALL_FUTURE` 不再是 MVP 支持功能 |
+| §9 安全性质 | 全部等级不变；固定根的引入不上调 P3、P3′、P6-B2、P6-C、D-P3、TR-ROLL |
+| §11 Bootstrap Root | §11.4 的 MUST `root_public_key` 继续有效；§11.5 更新链整体降级为 FUTURE WORK，MVP 不执行 |
+| 威胁模型 | 仍包含整机回滚、管理员替换锚、旧根泄露、伪造撤销、只有摘要无公钥；本轮只明确 MVP 的 fail-closed 处理，不宣称消除威胁 |
+| 证据矩阵 | 本轮新增内容均为 `ARCH`；实现为 `TODO`；外部渠道与生产装配为 `DEPLOY-UNKNOWN`；无 `TEST-RUN` |
+| FUTURE WORK | actor 级撤销、动态 Trust Root 更新链、根轮换、外部单调锚、独立 Witness 高水位、整机回滚检测继续保留 |
+
+**不得推导清单（本轮追加）**：
+
+- `EMPTY_CCJ + NO_COMMIT` ⇏ `FULLY_RESOLVED`，也 ⇏ `S2`；
+- 无 COMMIT ⇏ 业务损坏；业务存储孤立记录 ⇏ 当前 activation 可执行；
+- `PER_ACTIVATION` 撤销签名有效 ⇏ `ALL_FUTURE` 可支持；Decider 签名有效 ⇏ scope 与引用正确；
+- 固定根公钥存在 ⇏ 带外分发可信；公钥摘要相等 ⇏ 签名有效；
+- `bootstrap_root_digest` 与 `current_trust_root_digest` 相等 ⇏ 整机未回滚；固定根 ⇏ 管理员无法替换外部锚。
+
+---
+
+## 7. MVP 能力边界
+
+| 能力 | MVP 状态 |
+|---|---|
+| 有效 COMMIT 存在性检查 | 设计闭合；实现 `TODO` |
+| 空 CCJ / 合法无 COMMIT → S1 | 设计闭合；实现 `TODO` |
+| COMMIT 缺失但有依赖帧 → S7 | 设计闭合；实现 `TODO` |
+| `PER_ACTIVATION` 撤销 | 设计闭合；实现 `TODO`/`DEPLOY-UNKNOWN` |
+| `ALL_FUTURE` 撤销 | `UNSUPPORTED`，fail closed |
+| actor 级撤销 | FUTURE WORK |
+| 固定 Bootstrap Root 验签 | 设计闭合；带外渠道 `DEPLOY-UNKNOWN`，实现 `TODO` |
+| 动态 Trust Root 更新链 | FUTURE WORK，不进入 MVP |
+| 根密钥轮换与旧根泄露恢复 | FUTURE WORK，不进入 MVP |
+| 整机快照回滚检测 | `NOT_ESTABLISHED` |
+| exactly-once | `NOT_ESTABLISHED` |
+
+---
+
+## 8. FUTURE WORK
+
+1. actor 级撤销：主体身份字段、Trust Root 身份绑定、签名覆盖与 scope 冲突裁决。
+2. Trust Root 动态更新：对象持久化、线性链、原子切换、重启后单调。
+3. 根密钥轮换：含旧根泄露时的带外新锚流程；本轮不实现、不声称安全恢复。
+4. 外部单调锚或 Witness 高水位，用于整机回滚检测；`D-P3`/`TR-ROLL` 保持 `NOT_ESTABLISHED`。
+5. `CCJ` Writer、fencing、flush/FUA、读回校验与阶段一/阶段二实际代码装配。
+6. 外部业务系统查询、幂等与人工受控恢复；`P6-B3`/`P6-C` 不因此升级。
+
+---
+
+## 9. 验收向量汇总
+
+| 类别 | 数量 | 位置 | 结果 |
+|---|---:|---|---|
+| COMMIT 真值向量 | 7 | §3.4 | 唯一处置/分类，覆盖空 CCJ、合法无 COMMIT、有效 COMMIT、缺失但有依赖、损坏/冲突 |
+| 撤销反例 | 6 | §4.4 | `ALL_FUTURE`、未知 scope、activation_id 不匹配、deployment_id 不匹配、COMMIT 不存在、重复提交 |
+| Bootstrap Root 反例 | 6 | §5.4 | 无公钥、公钥格式、摘要不匹配、验签失败、摘要冲突、运行期替换/更新链 |
+| 状态守卫 | — | §3.3 | #1/#2/#3/#7/#10/#13/#17/#20/#21–#25/#26 已逐项检查 |
+| 签名覆盖 | — | §4.2–§4.3、§5.2 | 绑定字段与 scope 进入内层签名；Writer 外层签名职责独立；根签名由锚公钥验证 |
+| 章节引用 | — | §1–§8 | 只修订 R3.2.9 的 §1/§8/§9/§11 与威胁模型、证据矩阵、FUTURE WORK 相关内容 |
+
+---
+
+## 10. 最终状态与自检
+
+- 本轮只新增本文件；未修改 R3.2.9、源码、测试、依赖或任何既有文档。
+- `TEST-RUN: NOT RUN`。本轮为纯文档任务，未运行任何代码测试。
+- R3.2.9 Blob `6fa886764171b7f3adbe97eb17d3a892c9b00310` 保持不变；唯一新增文件为本文档。
+- 历史源码审计基线仍为 `305a7d6`；本轮未新增 `SRC` 事实，未把 `ARCH` 写成 `SRC`，未把 `TEST` 写成 `TEST-RUN`。
+- H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2`、`P6-C`、`P3`、`D-P3`、`TR-ROLL` 不上调；不声称 exactly-once 或整机回滚已解决。
+- **最终状态：`READY_FOR_R3_2_10_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.11，不进入源码实现。
