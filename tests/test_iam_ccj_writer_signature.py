@@ -1,0 +1,620 @@
+"""Tests for MVP-02-04-01 CCJ Writer outer-frame signature verification.
+
+All vectors are built from raw frozen-layout frame bytes with REAL Ed25519
+writer signatures over ``DOMAIN_SIGNATURE || frame_body_without_signature``.
+Trust Roots carry REAL root signatures. No cryptographic verification and no
+underlying verifier is mocked; only real exceptions and real result objects are
+observed.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import struct
+import unittest
+from dataclasses import replace
+from typing import Callable
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from online_budget.canonical import b64encode, canonical_json_bytes, public_key_bytes
+from online_budget.iam_ccj import (
+    COMMIT_MARKER,
+    DOMAIN_PAYLOAD,
+    DOMAIN_RECORD,
+    DOMAIN_SIGNATURE,
+    FIRST_SEQUENCE,
+    FRAME_OVERHEAD,
+    FRAME_TYPE_ACTIVATION_REVOCATION,
+    FRAME_TYPE_COMMIT,
+    FRAME_TYPE_SERVING_ADMITTED,
+    FRAME_TYPE_WITNESS_ACK,
+    HEADER_SIZE,
+    MAGIC,
+    VERSION,
+    CcjDigestMismatch,
+    CcjCommitMarkerInvalid,
+    CcjPrefix,
+    parse_ccj_bytes,
+)
+from online_budget.iam_trust_root import (
+    ALGORITHM_SUITE,
+    BOOTSTRAP_VERSION,
+    DOMAIN_TRUST_ROOT,
+    SCHEMA,
+    TrustRootSignatureError,
+)
+from online_budget.iam_trust_root_keys import (
+    KeyRecordEncodingError,
+    KeyRecordPurposeError,
+    KeyRecordReferenceError,
+    KeyRecordRevocationError,
+    KeyRecordTimeError,
+)
+from online_budget.iam_trust_root_verifier import (
+    TrustRootConfigurationVerificationResult,
+)
+from online_budget.iam_ccj_writer_signature import (
+    CcjWriterSignatureInputError,
+    CcjWriterSignatureVerificationResult,
+    WriterFrameSignatureError,
+    verify_ccj_writer_signatures,
+)
+
+HEADER_STRUCT = struct.Struct(">4sHBHIQ32sI")
+GENESIS_PREV_DIGEST = bytes(32)
+
+NOW = 1_700_000_000
+EPOCH = 10
+NB = NOW - 1000
+EXP = NOW + 1000
+FAR_EPOCH = 2**64 - 1
+
+ALL_FRAME_TYPES = (
+    FRAME_TYPE_COMMIT,
+    FRAME_TYPE_WITNESS_ACK,
+    FRAME_TYPE_SERVING_ADMITTED,
+    FRAME_TYPE_ACTIVATION_REVOCATION,
+)
+
+
+# --- independent vector builders -----------------------------------------------
+
+
+def _digest(domain: bytes, value: bytes) -> bytes:
+    return hashlib.sha256(domain + value).digest()
+
+
+def _sha256_text(raw: bytes) -> str:
+    return "sha256:" + raw.hex()
+
+
+def _pk_b64() -> str:
+    key = Ed25519PrivateKey.generate()
+    return b64encode(public_key_bytes(key.public_key()))
+
+
+def _identity() -> dict:
+    return {
+        "witness_id": "wid-1",
+        "display_name": "Human-readable label",
+        "not_before": NB,
+        "expiry": EXP,
+        "revoked": False,
+        "revocation_epoch": FAR_EPOCH,
+    }
+
+
+def _key_record(identity_field: str | None, purpose: str, public_key: str | None = None) -> dict:
+    record = {
+        "public_key": public_key if public_key is not None else _pk_b64(),
+        "key_purpose": purpose,
+        "not_before": NB,
+        "expiry": EXP,
+        "revoked": False,
+        "revocation_epoch": FAR_EPOCH,
+    }
+    if identity_field is not None:
+        record[identity_field] = (
+            "dec-1" if identity_field == "decider_id"
+            else "act-1" if identity_field == "actor_id"
+            else "wrt-1"
+        )
+    return record
+
+
+def _make_trust_root(
+    writer_key: Ed25519PrivateKey,
+    *,
+    mutate: Callable[[dict], None] | None = None,
+    tamper_signature: bool = False,
+):
+    """Build (anchor, trust_root) with a real root signature and writer record."""
+    root_key = Ed25519PrivateKey.generate()
+    raw_public = public_key_bytes(root_key.public_key())
+    key_digest = _digest(DOMAIN_TRUST_ROOT, raw_public)
+    writer_b64 = b64encode(public_key_bytes(writer_key.public_key()))
+
+    unsigned = {
+        "schema": SCHEMA,
+        "deployment_id": "dep-A",
+        "root_key_digest": _sha256_text(key_digest),
+        "root_cert_digest": "",
+        "min_base": 1,
+        "algorithm_suite": ALGORITHM_SUITE,
+        "witness_identity": {"wid-1": _identity()},
+        "decider_keys": {"dec-1": _key_record("decider_id", "decision")},
+        "actor_keys": {"act-1": _key_record("actor_id", "activation_confirmation")},
+        "writer_key_id": "wrt-1",
+        "writer_keys": {"wrt-1": _key_record("writer_id", "writer_frame", writer_b64)},
+        "witness_keys": {"wid-1": {"wit-1": _key_record(None, "witness_receipt")}},
+        "external_witness_map": {"ext-1": {"witness_id": "wid-1"}},
+        "trust_root_version": 3,
+    }
+    assert len(unsigned) == 14
+    if mutate is not None:
+        mutate(unsigned)
+
+    signing_input = DOMAIN_TRUST_ROOT + canonical_json_bytes(unsigned)
+    signature = b"\x00" * 64 if tamper_signature else root_key.sign(signing_input)
+    trust_root = dict(unsigned)
+    trust_root["trust_root_signature"] = b64encode(signature)
+    trust_root_digest = _digest(DOMAIN_TRUST_ROOT, canonical_json_bytes(unsigned))
+
+    anchor = {
+        "bootstrap_version": BOOTSTRAP_VERSION,
+        "deployment_id_expected": "dep-A",
+        "root_public_key": raw_public,
+        "root_key_digest_expected": key_digest,
+        "bootstrap_root_digest": trust_root_digest,
+        "current_trust_root_digest": trust_root_digest,
+        "algorithm_suite_expected": ALGORITHM_SUITE,
+        "bootstrap_epoch": 1,
+    }
+    return anchor, trust_root
+
+
+def _assemble_frame(
+    *,
+    sequence: int,
+    frame_type: int,
+    previous_digest: bytes,
+    payload: bytes,
+    writer_key: Ed25519PrivateKey,
+    header: bytes | None = None,
+    marker: bytes | None = None,
+    signature: bytes | None = None,
+):
+    """Return (frame_bytes, record_digest, body_without_signature).
+
+    Digests are recomputed over the (possibly replaced) header/payload/marker,
+    so a replaced ``signature`` from an earlier body yields a structurally
+    valid frame whose Writer signature is wrong -- the exact case this layer
+    must reject.
+    """
+    if header is None:
+        header = HEADER_STRUCT.pack(
+            MAGIC,
+            VERSION,
+            frame_type,
+            HEADER_SIZE,
+            FRAME_OVERHEAD + len(payload),
+            sequence,
+            previous_digest,
+            len(payload),
+        )
+    if marker is None:
+        marker = COMMIT_MARKER
+    payload_digest = _digest(DOMAIN_PAYLOAD, payload)
+    record_core = header + payload + payload_digest + marker
+    record_digest = _digest(DOMAIN_RECORD, record_core)
+    body = record_core + record_digest
+    sig = writer_key.sign(DOMAIN_SIGNATURE + body) if signature is None else signature
+    return body + sig, record_digest, body
+
+
+def _make_prefix_bytes(
+    writer_key: Ed25519PrivateKey,
+    frame_types: tuple[int, ...] = ALL_FRAME_TYPES,
+) -> tuple[bytes, list[bytes]]:
+    """Build a linked prefix with a real Writer signature on every frame."""
+    result = bytearray()
+    previous_digest = GENESIS_PREV_DIGEST
+    bodies: list[bytes] = []
+    for index, frame_type in enumerate(frame_types):
+        sequence = FIRST_SEQUENCE + index
+        payload = b'{"kind":"mvp02-04","type":%d}' % frame_type
+        frame_bytes, previous_digest, body = _assemble_frame(
+            sequence=sequence,
+            frame_type=frame_type,
+            previous_digest=previous_digest,
+            payload=payload,
+            writer_key=writer_key,
+        )
+        result.extend(frame_bytes)
+        bodies.append(body)
+    return bytes(result), bodies
+
+
+def _verify(prefix_bytes: bytes, anchor: dict, trust_root: dict):
+    prefix = parse_ccj_bytes(prefix_bytes)
+    return verify_ccj_writer_signatures(
+        prefix,
+        anchor,
+        trust_root,
+        current_time=NOW,
+        current_epoch=EPOCH,
+    )
+
+
+# --- happy path -----------------------------------------------------------------
+
+
+class WriterSignatureHappyPath(unittest.TestCase):
+    def test_01_all_four_frame_types_pass(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        result = _verify(prefix_bytes, anchor, trust_root)
+
+        self.assertIsInstance(result, CcjWriterSignatureVerificationResult)
+        self.assertIsInstance(result.trust_root, TrustRootConfigurationVerificationResult)
+        self.assertEqual(result.writer_key_id, "wrt-1")
+        self.assertEqual(result.writer_id, "wrt-1")
+        self.assertEqual(
+            tuple(frame.frame_type for frame in result.verified_frames),
+            ALL_FRAME_TYPES,
+        )
+
+    def test_01b_result_frames_are_original_parser_objects(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        prefix = parse_ccj_bytes(prefix_bytes)
+        result = verify_ccj_writer_signatures(
+            prefix, anchor, trust_root, current_time=NOW, current_epoch=EPOCH
+        )
+        for expected, actual in zip(prefix.frames, result.verified_frames):
+            self.assertIs(expected, actual)
+
+    def test_01c_single_frame_of_each_type(self) -> None:
+        for frame_type in ALL_FRAME_TYPES:
+            with self.subTest(frame_type=frame_type):
+                writer_key = Ed25519PrivateKey.generate()
+                anchor, trust_root = _make_trust_root(writer_key)
+                prefix_bytes, _ = _make_prefix_bytes(writer_key, (frame_type,))
+                result = _verify(prefix_bytes, anchor, trust_root)
+                self.assertEqual(len(result.verified_frames), 1)
+
+    def test_01d_empty_ccj_contract(self) -> None:
+        """Empty prefix is valid; trust-root composition still runs."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        result = _verify(b"", anchor, trust_root)
+        self.assertEqual(result.verified_frames, ())
+        self.assertIsInstance(result.trust_root, TrustRootConfigurationVerificationResult)
+
+    def test_01e_result_type_is_frozen(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key, (FRAME_TYPE_COMMIT,))
+        result = _verify(prefix_bytes, anchor, trust_root)
+        with self.assertRaises(Exception):
+            result.writer_key_id = "other"  # type: ignore[misc]
+
+
+# --- tampering ------------------------------------------------------------------
+
+
+class TamperingFailures(unittest.TestCase):
+    def test_02_signature_byte_tampered(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        frame_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=b'{"kind":"c"}',
+            writer_key=writer_key,
+        )
+        tampered = bytearray(frame_bytes)
+        tampered[-1] ^= 0x01
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(bytes(tampered), anchor, trust_root)
+
+    def test_03_header_tampered_with_recomputed_digests(self) -> None:
+        """Genesis previous_digest is not parser-checked, but IS signed."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        payload = b'{"kind":"c"}'
+        good_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=payload,
+            writer_key=writer_key,
+        )
+        # Capture the signature over the original body, then rebuild with a
+        # different header but the SAME signature. Parser stays silent (first
+        # frame prev digest is not checked); the Writer signature must fail.
+        original_signature = good_bytes[-64:]
+        bad_header = HEADER_STRUCT.pack(
+            MAGIC,
+            VERSION,
+            FRAME_TYPE_COMMIT,
+            HEADER_SIZE,
+            FRAME_OVERHEAD + len(payload),
+            1,
+            b"\x09" * 32,
+            len(payload),
+        )
+        bad_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=payload,
+            writer_key=writer_key,
+            header=bad_header,
+            signature=original_signature,
+        )
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(bad_bytes, anchor, trust_root)
+
+    def test_04_payload_tampered_with_recomputed_digests(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        good_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=b'{"kind":"original"}',
+            writer_key=writer_key,
+        )
+        original_signature = good_bytes[-64:]
+        bad_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=b'{"kind":"tampered"}',
+            writer_key=writer_key,
+            signature=original_signature,
+        )
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(bad_bytes, anchor, trust_root)
+
+    def test_05a_record_digest_tampered_is_rejected_by_parser(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        frame_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=b'{"kind":"c"}',
+            writer_key=writer_key,
+        )
+        tampered = bytearray(frame_bytes)
+        digest_offset = HEADER_SIZE + len(b'{"kind":"c"}') + 32 + len(COMMIT_MARKER)
+        tampered[digest_offset] ^= 0x01
+        with self.assertRaises(CcjDigestMismatch):
+            _verify(bytes(tampered), anchor, trust_root)
+
+    def test_05b_commit_marker_tampered_is_rejected_by_parser(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        payload = b'{"kind":"c"}'
+        good_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=payload,
+            writer_key=writer_key,
+        )
+        original_signature = good_bytes[-64:]
+        bad_bytes, _, _ = _assemble_frame(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=GENESIS_PREV_DIGEST,
+            payload=payload,
+            writer_key=writer_key,
+            marker=b"X" * len(COMMIT_MARKER),
+            signature=original_signature,
+        )
+        with self.assertRaises(CcjCommitMarkerInvalid):
+            _verify(bad_bytes, anchor, trust_root)
+
+
+# --- trust root / writer key failures -------------------------------------------
+
+
+class TrustRootAndWriterKeyFailures(unittest.TestCase):
+    def test_06_unknown_writer_key_id(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(
+            writer_key, mutate=lambda tr: tr.__setitem__("writer_key_id", "missing")
+        )
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordReferenceError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_07_writer_key_wrong_purpose(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(
+            writer_key,
+            mutate=lambda tr: tr["writer_keys"]["wrt-1"].__setitem__(
+                "key_purpose", "decision"
+            ),
+        )
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordPurposeError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_08_writer_key_expired(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(
+            writer_key,
+            mutate=lambda tr: tr["writer_keys"]["wrt-1"].__setitem__("expiry", NOW - 1),
+        )
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordTimeError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_09_writer_key_revoked(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(
+            writer_key,
+            mutate=lambda tr: tr["writer_keys"]["wrt-1"].__setitem__("revoked", True),
+        )
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordRevocationError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_09b_writer_key_revocation_epoch_reached(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(
+            writer_key,
+            mutate=lambda tr: tr["writer_keys"]["wrt-1"].__setitem__(
+                "revocation_epoch", EPOCH
+            ),
+        )
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordRevocationError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_10a_non_canonical_base64_public_key(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        raw = public_key_bytes(writer_key.public_key())
+
+        def mutate(tr: dict) -> None:
+            tr["writer_keys"]["wrt-1"]["public_key"] = b64encode(raw) + "="
+
+        anchor, trust_root = _make_trust_root(writer_key, mutate=mutate)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordEncodingError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_10b_wrong_public_key_length(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+
+        def mutate(tr: dict) -> None:
+            tr["writer_keys"]["wrt-1"]["public_key"] = b64encode(b"short")
+
+        anchor, trust_root = _make_trust_root(writer_key, mutate=mutate)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(KeyRecordEncodingError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_11a_trust_root_signature_invalid_stops_before_frame_checks(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key, tamper_signature=True)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(TrustRootSignatureError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_11b_other_trust_root_writer_key_cannot_verify_frame(self) -> None:
+        """The key actually used comes from the passed Trust Root, not a claim."""
+        writer_key_a = Ed25519PrivateKey.generate()
+        writer_key_b = Ed25519PrivateKey.generate()
+        anchor_a, tr_a = _make_trust_root(writer_key_a)
+        anchor_b, tr_b = _make_trust_root(writer_key_b)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key_a)
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(prefix_bytes, anchor_b, tr_b)
+        # Sanity: the same prefix verifies with its own trust root.
+        self.assertEqual(len(_verify(prefix_bytes, anchor_a, tr_a).verified_frames), 4)
+
+    def test_11c_invalid_current_time_type(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        prefix = parse_ccj_bytes(prefix_bytes)
+        with self.assertRaises(Exception):
+            verify_ccj_writer_signatures(
+                prefix, anchor, trust_root, current_time=True, current_epoch=EPOCH
+            )
+
+    def test_11d_invalid_current_epoch_type(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        prefix = parse_ccj_bytes(prefix_bytes)
+        with self.assertRaises(Exception):
+            verify_ccj_writer_signatures(
+                prefix, anchor, trust_root, current_time=NOW, current_epoch=-1
+            )
+
+
+# --- composition and input integrity --------------------------------------------
+
+
+class CompositionAndInputIntegrity(unittest.TestCase):
+    def test_12_no_partial_result_when_later_frame_invalid(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        good_bytes, bodies = _make_prefix_bytes(
+            writer_key, (FRAME_TYPE_COMMIT, FRAME_TYPE_WITNESS_ACK, FRAME_TYPE_SERVING_ADMITTED)
+        )
+        prefix = parse_ccj_bytes(good_bytes)
+        bad_last = bytearray(prefix.frames[-1].raw_bytes)
+        bad_last[-1] ^= 0x01
+        combined = b"".join(
+            [prefix.frames[0].raw_bytes, prefix.frames[1].raw_bytes, bytes(bad_last)]
+        )
+        self.assertEqual(len(bodies), 3)
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(combined, anchor, trust_root)
+
+    def test_13_inputs_unchanged(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        prefix = parse_ccj_bytes(prefix_bytes)
+        anchor_before = copy.deepcopy(anchor)
+        tr_before = copy.deepcopy(trust_root)
+        prefix_before = copy.deepcopy(prefix)
+        verify_ccj_writer_signatures(
+            prefix, anchor, trust_root, current_time=NOW, current_epoch=EPOCH
+        )
+        self.assertEqual(anchor, anchor_before)
+        self.assertEqual(trust_root, tr_before)
+        self.assertEqual(prefix, prefix_before)
+
+    def test_14_illegal_prefix_input(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        with self.assertRaises(CcjWriterSignatureInputError):
+            verify_ccj_writer_signatures(
+                b"not-a-prefix", anchor, trust_root, current_time=NOW, current_epoch=EPOCH
+            )
+
+    def test_15_unsupported_frame_type_object(self) -> None:
+        """Defensive: parser rejects unknown types; this guards the layer too."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key, (FRAME_TYPE_COMMIT,))
+        prefix = parse_ccj_bytes(prefix_bytes)
+        bad_frame = replace(prefix.frames[0], frame_type=99)
+        bad_prefix = CcjPrefix(frames=(bad_frame,), raw_bytes=prefix_bytes)
+        with self.assertRaises(CcjWriterSignatureInputError):
+            verify_ccj_writer_signatures(
+                bad_prefix, anchor, trust_root, current_time=NOW, current_epoch=EPOCH
+            )
+
+    def test_16_result_keeps_composition_result_identity(self) -> None:
+        """The composition result object is retained, not rebuilt."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key, (FRAME_TYPE_COMMIT,))
+        result = _verify(prefix_bytes, anchor, trust_root)
+        self.assertEqual(
+            result.trust_root.trust_root.trust_root_version,
+            trust_root["trust_root_version"],
+        )
+        self.assertEqual(
+            result.trust_root.key_records.writer_key_count,
+            len(trust_root["writer_keys"]),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
