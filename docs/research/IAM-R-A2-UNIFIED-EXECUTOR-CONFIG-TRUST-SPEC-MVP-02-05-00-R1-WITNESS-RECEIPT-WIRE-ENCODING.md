@@ -1,307 +1,481 @@
-# IAM-R-A2 Unified Executor Config Trust — MVP-02-05-00-R1
+# IAM-R-A2 Unified Executor Config Trust — MVP-02-05-00-R2
 
-# Witness Receipt Wire Encoding Addendum — BLOCKED 证据裁决报告
+# Witness Receipt Wire Encoding — Evidence Correction Report
 
-> **状态：`BLOCKED`** — 本文件不是冻结规范。三个 HOLD 中 HOLD-1、HOLD-3 无法从固定基线语料中获得唯一裁决；按任务 §11 关键停止规则，不得以合理推测填补协议空白。本文只提供证据、差异表、可复算字节与待裁决问题，交独立审查与用户裁决。
+> **文档性质：证据审查报告，不是冻结协议规范。** 本文件修订并取代 MVP-02-05-00-R1（保留为提交 `e2382d6f…` 的历史记录）。R2 只纠正独立审查发现的三类证据错误，**不预设 `uint16` 或 `uint32` 谁正确、不把 E3 持久化状态字段当成 WITNESS_ACK 物理帧字段、不解除任何未解决的协议 HOLD**。
 >
-> 本阶段**未实现任何代码**、**未修改任何既有文件**、**未运行项目测试**、**未进入 MVP-02-05-01**。
+> 本阶段**未实现任何代码**、**未修改任何既有规范/源码/测试**、**未运行项目测试**、**未进入 MVP-02-05-01**。所有字节示例为本文内联复算（`ARCH`），不对应任何 fixture。
 
 ---
 
 ## 1. 适用范围与非目标
 
 ### 1.1 适用范围
-- 在 R-A2 冻结规范基础上，核对 Witness Receipt 的**历史物理编码定义链**，针对 MVP-02-05-00 审计确认的三个 HOLD 做证据裁决。
-- 产出：历史差异表、可确定项的字节级复算、不可确定项的精确"缺失决策"清单。
+针对 R1 的三处证据错误，基于历史原文做定向修订：
+1. **R2-A**：重新分析 `uint16 BE` / `uint32 BE` 长度前缀的**编码层次**，不在两种解释间预先选边。
+2. **R2-B**：重算全部字节示例，明确 R1 的 `164B/188B` 仅在一种候选解释下成立。
+3. **R2-C**：恢复 R3.2.6 §6.5/§6.6 已明确的 `external_witness_id`↔字段 3、`witness_counter`↔字段 8 镜像关系。
+4. **R2-D**：把 WITNESS_ACK 物理帧、payload、内层 Receipt、验证后 evidence、E3 持久化状态五个层次分开。
 
 ### 1.2 非目标
 - 不重新设计 Witness Receipt，不改变其安全语义，不扩展 Evidence Qualification。
 - 不进入 MVP-02-05-01（Receipt Decoder 实现）。
-- 不修改 R3.2.6–R3.2.10 主规范、MVP-02-00 至 MVP-02-04-01 补充件、`src/**`、`tests/**`、README 或项目配置。
-- 不把设计倾向写成"已冻结"，不把源码事实写成"已实现"，不把复算写成"测试已运行"。
-
-### 1.3 为什么是 BLOCKED 而不是 READY
-任务 §11 关键停止规则：**若历史规范与当前冻结规范无法支持某项唯一裁决，必须停止并报告 `BLOCKED`，不得以合理推测填补协议空白。** 经逐项核对：
-- **HOLD-1（Payload 物理编码）**：`BLOCKED` — 物理容器、字段集合、Receipt 承载形式、Base64 变体、重复键/顺序/错误处理全部无冻结依据。
-- **HOLD-2（TLV 长度前缀 uint16/uint32）**：存在**明显文本权威层级**（u32be 进入签名公式、uint16 仅在描述列），可给出倾向性裁决，但按整体验收规则**不在本文单方面冻结**；见 §5。
-- **HOLD-3（外层镜像映射）**：`BLOCKED` — `confirmed_record_digest` 与内层字段 9 的关系无依据；外层字段集合本身在 R3.2.4 §4.1.2 与 R3.2.9 §11.2 之间不一致。
+- 不修改 R3.2.4–R3.2.10 主规范、MVP-02-00 至 MVP-02-04-01 补充件、`src/**`、`tests/**`、README 或项目配置。
+- 不把设计倾向写成"已冻结"，不把复算写成"测试已运行"，不把 E3 状态字段写成物理帧 Schema。
 
 ---
 
-## 2. 固定基线与 Git 门禁
+## 2. 固定基线与 Git 门禁（本阶段）
 
 | 项 | 值 | 核验结果 |
 |---|---|---|
-| 任务固定 BASE | `f2c7dc894f60b9599f967a30127828ee4db648d7` | `SRC` `cat-file -t` = commit |
-| BASE parent | `b26e3829d6e12cc62311ef66db54c63dc6ae215c` | `SRC` `rev-parse BASE^1` 一致 |
-| BASE 名称 | MVP-02-04-01-R2.1 — APPROVED / FROZEN | — |
-| 本地权威 worktree | `D:/Research/online-agent-budget-lab-iam-mvp-02-04-r2-1` HEAD = BASE | `SRC` 一致、clean |
-| 发布仓主 worktree HEAD | `84fbb342910015acfdc2d293c4f6b5e37a3995a2` | 长期基线；非本阶段工作树，按项目 worktree 隔离惯例不视为门禁失败 |
-| `ls-remote` R2.1 分支 SHA | `f2c7dc894f60b9599f967a30127828ee4db648d7` | `SRC` 与 BASE 一致 |
-| R2.1 worktree / 发布仓 status | clean | `SRC` 无输出 |
-| 目标分支（本地+远端） | 不存在 | `SRC` 核验通过 |
-| 新建 worktree | `D:/Research/online-agent-budget-lab-iam-mvp-02-05-00-r1` | `SRC` HEAD = BASE、分支 `iam-mvp-02-05-00-r1-wire-encoding-addendum` |
-| 活动 worktree 冲突 | 无同名分支/路径 | `SRC` 核验通过 |
+| 固定 BASE / PARENT | `e2382d6f0a6ffc426218f058a7e56703ca622608` | `SRC` `cat-file -t` = commit |
+| BASE parent | `f2c7dc894f60b9599f967a30127828ee4db648d7` | `SRC` `rev-parse BASE^1` 一致 |
+| BASE 名称 | MVP-02-05-00-R1 — BLOCKED Evidence Report | — |
+| 目标分支 | `iam-mvp-02-05-00-r1-wire-encoding-addendum` | `SRC` 本地 HEAD = BASE |
+| 目标 worktree | `D:/Research/online-agent-budget-lab-iam-mvp-02-05-00-r1` | `SRC` HEAD = BASE、clean |
+| `ls-remote` 分支 SHA | `e2382d6f0a6ffc426218f058a7e56703ca622608` | `SRC` 与 BASE 一致 |
+| 目标文件在 BASE | 存在，blob `d1711f0bb5706d99071bfde8473233e9b4f4b480` | `SRC` `cat-file -e` 通过 |
+| 其他 worktree 占用目标分支 | 无 | `SRC` `worktree list` 核验通过 |
+| 其他 12 个 worktree / 主工作区 | 全部 clean | `SRC` 只读检查，未修改/未清理 |
 
-证据分级：`SRC` = 直接读取自 Git 对象/文件；`ARCH` = 规范文本推导；`TEST` = 已存在测试设计；`TEST-RUN` = 实际运行测试（本阶段无）；`UNKNOWN` = 未知；`TODO` = 待实现/待裁决。
+证据分级：`SRC` = 历史规范/源码直接定义或 Git 事实；`ARCH` = 由明确规则推导的架构/字节计算；`TEST` = 现有测试源码覆盖；`TEST-RUN` = 实际运行测试（本阶段无）；`UNKNOWN` = 冻结语料无法确定；`TODO` = 需规范维护者裁决/未来实现。
 
 ---
 
-## 3. 历史定义与权威性核对（逐项差异表）
+## 3. 相对 R1 的三处修正摘要
 
-核对来源：`R3.2.4 §4.1.2/§4.3.2`、`R3.2.5 §6.2`、`R3.2.6 §6.2`、`R3.2.7`、`R3.2.8`、`R3.2.9 §6.2/§6.5/§10.1/§11.2`、`R3.2.10`；`canonical.py`；`iam_ccj.py`；`iam_ccj_writer_signature.py`。`SRC`（均为只读读取）。
+| # | R1 的错误结论 | R2 修正 | 证据 |
+|---|---|---|---|
+| 1 | §5.2 断言 uint16 与 uint32 是"同一个长度字段"、"不存在两层解释空间"，并倾向性裁决 u32be 权威 | 撤回"同一字段"断言。两种写法**描述不同层次是可能的**；原文不足以唯一确定层次归属；保留 HOLD-2 为 `BLOCKED — SPECIFICATION OWNER DECISION REQUIRED` | R3.2.5–8 字段表 + canonical 规则同节并存；R2-A §5 |
+| 2 | §11 把 `external_witness_id`↔字段 3 标 BLOCKED，称"无任何文本指明逐字节相等" | 恢复为 `SRC` 明确的逐字节镜像：R3.2.6 §6.6 步 6、§6.5 L309、§6.4 | R3.2.6 L309/L318；R2-C §9 |
+| 3 | §4/§11 把 R3.2.4 §4.1.2 的 4 帧字段与 R3.2.9 §11.2 的 8 字段 E3 对象当作"同一物理 Schema 冲突" | 分离为不同抽象层：前者是 WITNESS_ACK 帧类型专属字段，后者是 L1 持久化状态对象；"4 vs 8"不是 Schema 冲突 | R3.2.9 §11.2 L668–679（L1/L2 分层）；R2-D §10 |
 
-| # | 定义项 | 历史版本定义 | R3.2.9 定义 | 当前源码/测试 | 裁决 |
+R1 中仍然成立的结论（12 字段语义、DOMAIN 常量、字段 12 排除、职责边界、HOLD-1）予以保留。
+
+---
+
+## 4. 历史定义逐项差异表（修订 R1 §3）
+
+核对来源：`R3.2.4 §4.1.2/§4.3.2`、`R3.2.5 §6.2`、`R3.2.6 §6.2/§6.4/§6.5/§6.6`、`R3.2.7 §6.2`、`R3.2.8 §6.2`、`R3.2.9 §6.2/§7.2/§7.3/§8.9/§10.1/§11.2`、`R3.2.10`；`canonical.py`、`iam_ccj.py`、`iam_ccj_writer_signature.py`。均为 `SRC` 只读读取。
+
+| # | 定义项 | 历史版本定义 | R3.2.9 定义 | 当前源码/测试 | R2 裁决 |
 |---|---|---|---|---|---|
-| 1 | 字符串字段长度前缀（编码列） | R3.2.5/6/7/8 字段表：`opaque UTF-8，长度前缀 uint16 BE`，1–128 字节 | §6.2 未列字段表，仅保留公式 | 无 Receipt 编解码实现 | 见 #2，冲突未消解 |
-| 2 | TLV 长度前缀（签名公式） | R3.2.5 `len(uint32 BE,4)`；R3.2.6/7/8 `tag(u8,i)||len(u32be)||value` | §6.2 L230：`witness_unsigned_bytes = concat(tag(u8,i)||len(u32be)||value(field_i) for i=1..11)` | 无实现 | **同一长度字段**：#1 与 #2 冲突；#2 有更强文本权威（见 §5） |
-| 3 | Receipt 原文字节承载形式 | R3.2.5：`原文字节（长度前缀 + 10 字段规范化对象）`；R3.2.6/7/8：`原文字节（12 字段规范化对象）` | §6.2 仅 12 字段语义；§11.2 列 `witness_receipt` 为 E3 字段 | `iam_ccj.py` 只保留 raw payload bytes；无 encoder/decoder | `BLOCKED`：JSON/二进制、嵌套对象/Base64/raw 未定 |
-| 4 | WITNESS_ACK payload 物理容器 | R3.2.4 §4.1.2 逻辑字段表（4 必需字段），无物理序列化 | §11.2 E3 列为 8 字段 | Parser 不解析 payload；Writer 验签只验帧体 | `BLOCKED`：UTF-8 JSON vs 二进制 TLV 未定 |
-| 5 | 外层字段集合 | R3.2.4 §4.1.2：`external_witness_id`/`witness_counter`/`witness_receipt`/`confirmed_record_digest`（并禁止配置字段） | §11.2 E3 8 字段：+`commit_record_digest`/`commit_state`/`joint_decision`/`durability_level` | 无 | `BLOCKED`：4 字段 vs 8 字段不一致 |
-| 6 | `confirmed_record_digest` 语义 | R3.2.4 §4.1.2：命中某已验证 COMMIT `record_digest`；§4.3.2#7 同 | §6.5：外层镜像须与内层逐字节相等（泛指） | 无 | `BLOCKED`：从未指明等于内层字段 9 |
-| 7 | 内层字段 9 `commit_record_digest` | R3.2.5/6：唯一命中某已验证 COMMIT 的 `record_digest` | §6.2 保留 | 无 | 与 #6 关系未定 |
-| 8 | 字段缺失/额外/重复/非规范编码失败行为 | R3.2.5 §6.2#3：`WITNESS_RECEIPT_FIELD_INVALID`；编码纪律：未知字段 fail closed | §6.2 继承 | 无 | 部分可确定（见 §9 错误处理矩阵），物理层仍 BLOCKED |
-| 9 | `DOMAIN_WITNESS_RECEIPT` | R3.2.4 §10：`IAM2-WITNESS-RECEIPT-v1\0`，24 字节 | R3.2.9 §10.1 L639：同，精确 hex 已列 | 源码无此常量 | 值可确定；源码装配 `TODO` |
-| 10 | 外层 Writer 验签 | R3.2.5 §6.3：`DOMAIN_SIGNATURE || frame_body_without_signature` | §6.5 保留 | `iam_ccj_writer_signature.py`：只验帧体、不解析 payload | 可确定（`SRC`+`ARCH`） |
+| 1 | 字符串字段长度前缀（字段表"编码"列） | R3.2.5 L251–253 / R3.2.6 L248–251 / R3.2.7 L252–255 / R3.2.8 L258–261：`opaque UTF-8，长度前缀 uint16 BE`，1–128 字节 | §6.2 L228 压缩为字段语义清单，**未列编码列**，故无 uint16 写法 | 无 Receipt 编解码实现 | `UNKNOWN`：uint16 的层次归属未定，见 §5 |
+| 2 | TLV 长度前缀（canonical 规则/签名公式） | 同节 canonical 规则 #1：`tag(uint8,i)||length(uint32 BE,4字节)||value`；公式 `concat(tag(u8,i)||len(u32be)||value…)` | §6.2 L230、§7.3 L288、§8.9.2 L532 全部 `len(u32be)` | 无 Receipt 编码器/字节 fixture；CCJ 帧头另用 u32BE（`iam_ccj.py` L92） | 写法定，`SRC`；是否等于字段表 uint16 的位置 → §5 `UNKNOWN` |
+| 3 | canonical 规则对字符串 value 的说明 | R3.2.5 L264 / R3.2.6 L263 / R3.2.7 L267 / R3.2.8 L273：`witness_id` 等 value 为 UTF-8 字节，禁止 NUL，长度 1–128 | §6.2 继承 | 无 | `SRC`：这是判断长度层次的关键句，见 §5.4 |
+| 4 | Receipt 原文字节承载形式 | R3.2.5 L272：`原文字节（长度前缀+10字段规范化对象）`；R3.2.6 L306：`原文字节（12字段规范化对象）` | §6.2 仅 12 字段语义；§11.2 L676 列 L2 对象 | Parser 只留 raw payload；Writer 验签只验帧体 | `BLOCKED`（HOLD-1）：措辞"原文字节"与"规范化对象"仍未统一 |
+| 5 | WITNESS_ACK 帧专属字段集合 | R3.2.4 §4.1.2 L154–161：4 必需字段 + 禁止配置字段 | §11.2 L672 是 **E3 持久化状态 8 字段**，非帧字段 | 无帧专属字段解析器 | **层次修正**：二者不同层，非"4 vs 8 冲突"，见 §10 |
+| 6 | `external_witness_id` 镜像 | R3.2.4 §4.1.2 L156：匹配 `trust_root.witness_identity`（旧义）；R3.2.6 §6.4：经 `external_witness_map` 单射解析到字段 2 | §6.4 L236 继承单射绑定 | 无 | `SRC` 逐字节镜像（R3.2.6 §6.6 L318），见 §9 |
+| 7 | `witness_counter` 镜像 | R3.2.6 §6.2 L269 / §6.3 L286 / §6.5 L309 / §6.6 L318：外层降为派生镜像，须等于内层字段 8 | §6.3 L233 继承 | 无 | `SRC` 逐字节镜像，见 §9 |
+| 8 | `confirmed_record_digest` 语义 | R3.2.4 §4.1.2 L159：命中某已验证 COMMIT 的 `record_digest` | §6.5 L239 泛称外层镜像须相等 | 无 | `UNKNOWN`：§6.6 步 6 只列两个镜像，未列此字段；不得推出与字段 9 逐字节相等 |
+| 9 | `DOMAIN_WITNESS_RECEIPT` | R3.2.4 §10：`IAM2-WITNESS-RECEIPT-v1\0`，24 字节 | §10.1 L639 精确 hex | 源码无此常量 | `SRC` 值可确定；源码装配 `TODO` |
+| 10 | 字段缺失/额外/重复/非规范编码失败行为 | R3.2.5 §6.2#3 / R3.2.6 §6.2#3：`WITNESS_RECEIPT_FIELD_INVALID`；未知字段 fail closed | §6.2 继承 | 无 | 内层语义 `SRC`；物理层 `BLOCKED` |
 
 ---
 
-## 4. HOLD-1 — Payload 物理序列化：`BLOCKED`
+## 5. R2-A — 长度前缀层次分析（核心修订）
 
-### 4.1 缺失的唯一决策（不得由实现者自行选择）
-以下每一项在冻结语料中均无唯一答案；若任意一项由实现者猜测，不同实现者会写出不同字节，违反任务 §9.11 的可复算要求：
+### 5.1 必须区分的四个层次
 
-1. **容器编码**：WITNESS_ACK payload 是否 UTF-8 JSON？还是二进制 TLV 直拼？历史出现"规范化对象"（含 JSON 语义）与"原文字节"（含二进制语义）两种措辞，互相矛盾。
-2. **JSON 顶层字段精确集合**：R3.2.4 §4.1.2 为 4 字段，R3.2.9 §11.2 E3 为 8 字段；且 R3.2.4 §4.1.2 明确**禁止** `activation_id`/`activation_sequence`/`config_version`/配置摘要进入 WITNESS_ACK，而任务 §7 要求映射这些字段——规范与任务清单不一致。
-3. **Receipt 字段名**：`witness_receipt` 的 JSON key 名未冻结。
-4. **Receipt 承载形式**：嵌套 JSON 对象 / Base64 字符串 / raw bytes 长度前缀——三种可能并存，无裁决。
-5. **Base64 变体与 padding**：若采用 Base64，标准/URL-safe、是否 padding、解码后是否重编码一致，未定。冻结源码 `canonical.py:43-50` 提供 `b64encode`/`b64decode(validate=True)` 标准 Base64 原语，但**未将其绑定到 WITNESS_ACK payload**。
-6. **Receipt 原始字节最大长度口径**：R3.2.4 §4.1.2 写 `≤ 4096 字节`，但"计算口径"（是否含长度前缀、是否含外层签名）未定。
-7. **重复键**：JSON 重复键行为未冻结（`allocation_snapshot.py:179 strict_json_loads` 存在于设计审计 R1 记载，但未绑定到 CCJ payload）。
-8. **字段缺失/额外/错误类型**：物理层错误裁决未冻结。
-9. **字段顺序对 payload digest 的影响**：`canonical_json_bytes()`（`canonical.py:13-23`，`sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False`）适用于 Trust Root/DAG 类对象；CCJ 帧 `payload_digest = SHA256(DOMAIN_PAYLOAD||payload)`（`iam_ccj.py:96`）作用于原始 payload 字节。二者是否对 WITNESS_ACK payload 同时生效、以谁为准，未定。
-10. **Receipt 内层字段顺序对内层签名的影响**：由 §6.2 公式确定为 1→11 固定顺序（唯一可确定项，见 §5/§6）。
+| 层 | 名称 | 结构 | 相关原文 |
+|---|---|---|---|
+| A | TLV 外层长度 | `tag(uint8) || outer_length(?) || value` | 各版本 canonical 规则 #1 |
+| B | 字符串字段内部长度 | `inner_string_length(?) || UTF8_bytes` | 字段表"编码"列 `opaque UTF-8，长度前缀 uint16 BE` |
+| C | 固定宽度二进制字段 | `raw fixed-width bytes`（uint8/uint64/raw32/raw64） | canonical 规则 #2"其余字段 length 固定" |
+| D | 整体 unsigned 编码与签名输入 | `witness_unsigned_bytes = concat(…)`；`DOMAIN || unsigned` | 各版本公式 |
 
-### 4.2 裁决
-`BLOCKED`。无法在不引入未经授权协议决定的前提下生成"完整合法 WITNESS_ACK payload 示例"或"canonical payload schema"。任务 §9 要求此类情形明确标记 BLOCKED，不得编造。
+**关键观察（`SRC`）**：字段表"编码"列只对 4 个 `opaque UTF-8` 字符串字段写"长度前缀 uint16 BE"，对 uint64/raw32/uint8 字段**没有**写长度前缀（R3.2.6 L247–258）；而 canonical 规则 #1 给**所有 11 个字段**（含 uint64/raw32/uint8）统一写 `length(uint32 BE, 4 字节)`，规则 #2 并说明"其余字段 `length` 固定：`uint8=1`、`uint64=8`、digest=32"（R3.2.6 L262–263）。这两个描述是否落在同一字节位置，**原文从未明示**。
 
----
+### 5.2 解释 A：`uint16 BE` 是 TLV 外层长度，`uint32 BE` 是另一层或公式错误
 
-## 5. HOLD-2 — TLV 长度前缀：`uint16` vs `uint32`
+1. **支持原文**：字段表"编码"列是该字段的编码定义，直接写 `opaque UTF-8，长度前缀 uint16 BE`（R3.2.5 L251–253、R3.2.6 L248–251）。若按字面理解"该字段编码 = uint16 长度前缀 + UTF-8 字节"，则 u16 处于 tag 之后的外层。
+2. **反对原文**：canonical 规则标注"**精确**"，且 #1 的 `length(uint32 BE, 4 字节)` 对 11 字段统一；若外层是 u16，则 uint64/raw32 字段也应有 u16 外层前缀，但字段表对这些字段未写任何长度前缀——规则 #1 与字段表无法同时按字面成立。签名公式（R3.2.6 L265 等）一律 `len(u32be)`，无 u16 版本。
+3. **字符串 value 定义**：`value = UTF8_bytes`（裸字节，1–128）。
+4. **固定宽度二进制字段**：按字段表编码为裸 uint8/uint64/raw32；若外层 u16，则每个 TLV 前 3 字节为 `tag||u16len`。
+5. **unsigned bytes 影响**：见 §8.3（164B→142B 示例）。
+6. **签名输入影响**：`DOMAIN(24) + 142B = 166B`（示例值），与 R1 的 188B 不同。
+7. **编码器/测试/兼容性负担**：`src/**`/`tests/**` 无 Receipt TLV 编码器或字节 fixture（`ARCH` 核查）；CCJ 帧头 struct 的 u32BE（`iam_ccj.py` L92）是帧层字段，非 Receipt 层，**不构成 u16 读法的兼容性证据**。未发现已部署 u16 接收方（`UNKNOWN`：未做部署面审计）。
 
-### 5.1 两种写法的准确出处（`SRC`）
-- **uint16 BE**：仅出现在字段表"编码"列。R3.2.5 L251–253、R3.2.6 L248–251、R3.2.7 L252–255、R3.2.8 L258–261。描述：`witness_id`/`external_witness_id`/`witness_key_id`/`activation_id` 为 `opaque UTF-8，长度前缀 uint16 BE`。**从未进入任何公式、编码器、测试或源码**。
-- **uint32 BE**：出现在紧随字段表的"canonical 编码规则（精确）"。R3.2.5 L263、R3.2.6 L262、R3.2.7 L266、R3.2.8 L272：`tag(uint8, i) || length(uint32 BE, 4 字节) || value`。签名公式 R3.2.5 L266、R3.2.6 L265、R3.2.7 L269、R3.2.8 L275、R3.2.9 L230 一律 `len(u32be)`。**全协议族一致**（JD §7.3、撤销 §8.9.2、Trust Root §11.5.1 均 `len(u32be)`）。
+### 5.3 解释 B：`uint32 BE` 是 TLV 外层长度，`uint16 BE` 是字符串 value 内部长度
 
-### 5.2 是否描述同一编码层次
-是。字段表"编码"列描述的正是该字段 value 之前的**同一个长度前缀**；"canonical（精确）"规则描述的也是该长度前缀。二者宽度互斥（2 字节 vs 4 字节），不存在"两层长度前缀"的第三解释空间。反例见 §8.4。
+1. **支持原文**：canonical 规则 #1 标"精确"且全字段统一 u32be；字段表只对字符串字段写 uint16——这与"uint16 是 opaque 字符串类型自带的内部前缀、非泛型 TLV 外层"一致；撤销对象字段表同样只对字符串字段写 uint16（R3.2.9 §8.9 L510–525），公式统一 `len(u32be)`（L532），全协议族同构。
+2. **反对原文**：canonical 规则 #2 明说字符串 `value` 为 UTF-8 字节、长度 1–128（R3.2.6 L263）；若 value 内含 2 字节 uint16 前缀，则实际 value 为 2–130 字节，与"value 为 UTF-8 字节、1–128"字面冲突。规则 #1 直接写 `|| value`，未说明字符串 value 还需内部前缀。
+3. **字符串 value 定义**：`value = uint16be(len(UTF8_bytes)) || UTF8_bytes`；外层 `outer_length = len(value) = 2 + len(UTF8_bytes)`。
+4. **固定宽度二进制字段**：`value` 为裸 uint8/uint64/raw32，无内部前缀，外层 u32be。
+5. **unsigned bytes 影响**：见 §8.4（164B→172B 示例）。
+6. **签名输入影响**：`DOMAIN(24) + 172B = 196B`（示例值）。
+7. **编码器/测试/兼容性负担**：同解释 A，无实现、无 fixture、无已部署证据（`UNKNOWN`）。
 
-### 5.3 文本权威层级（倾向性裁决，非单方面冻结）
-- 决定实际签名字节的是 `witness_unsigned_bytes`，而它由带 `len(u32be)` 的公式定义；`uint16` 写法不进入签名输入。
-- 带 `u32be` 的规则被显式标注"**精确**"，且跨 5 个规范版本稳定、跨所有对象类型一致。
-- 冻结源码中无任何 uint16 TLV 实现（`src/**` 无 Receipt 编解码），亦无 Base64/uint16 的已发布兼容性负担（`UNKNOWN`：未做全仓部署面审计）。
-- **倾向性裁决**：`u32be`（4 字节大端）是签名字节的权威长度前缀；字段表 `uint16 BE` 为陈旧描述标签，应废止。
-- **但**：按任务 §11 整体规则（HOLD-1/HOLD-3 已 BLOCKED）与用户"不得为了让 HOLD 变绿而自行裁决"的要求，本文**不将其写成已冻结规范**，留待独立审查确认。
+### 5.4 解释 C：字段表 `uint16 BE` 是历史描述错误，`uint32 BE` 是唯一外层长度（R1 的倾向性裁决）
 
-### 5.4 规范性措辞（建议，待裁决后生效）
-> Witness Receipt 的 11 个 unsigned 字段一律按 `tag(u8,i) || len(u32be,4) || value` 编码；`witness_receipt_version` 等非字符串字段的 `len` 固定为其 value 字节数。字段表"长度前缀 uint16 BE"表述作废。
+1. **支持原文**：canonical 规则标"精确"、跨 5 版本稳定、跨全协议族（JD §7.3、撤销 §8.9.2、Trust Root §11.5.1）一致；源码无任何 uint16 实现。
+2. **反对原文**：审查明确禁止"仅凭公式更精确/跨版本出现更多/其他协议族也这么写"直接废止字段定义；字段表"编码"列是字段定义的一部分，在 R3.2.5–8 四个版本中稳定复制，不呈偶发笔误特征；且 R3.2.6 的 canonical 规则 #2 特意区分了"字符串 value 为 UTF-8 字节"与"其余字段 length 固定"，这一区分在解释 C 下变得多余（因 u32be 已覆盖所有字段）。
+3. **字符串 value 定义**：`value = UTF8_bytes`（裸字节，1–128）。
+4. **固定宽度二进制字段**：裸字节，外层 u32be。
+5. **unsigned bytes 影响**：同 §8.2 的 164B 示例。
+6. **签名输入影响**：同 §8.2 的 188B。
+7. **编码器/测试/兼容性负担**：无实现、无 fixture；但"无实现"不等于"可任意裁决"，见 §5.6。
 
----
+### 5.5 其他可由原文支持的解释
 
-## 6. 12 字段 TLV 编码表（字段语义可确定；宽度裁决见 §5）
+- **解释 D（两层皆为真，分属不同抽象）**：字段表描述的是**逻辑 schema 字段的类型编码**（opaque 字符串按类型自带 uint16 内部长度），canonical 规则描述的是**序列化字节流的 TLV 外层封装**（u32be）。这是解释 B 的具体化，指出两处文字并非互相废止，而是"类型层"与"封装层"各写一次。支持：字段表只对字符串写 uint16；反对：同一文档未在两处之间建立层次标注。
+- **解释 E（u16 与 u32 均指外层，但 u32 是笔误）**：与解释 A 同类，反向把 u16 当权威。支持：字段表字面；反对：签名公式、全协议族、canonical"精确"标注均指向 u32be。
 
-| # | 字段 | 类别 | 编码 | 冻结状态 |
-|---|---|---|---|---|
-| 1 | `witness_receipt_version` | unsigned | uint8 = `1` | `SRC` R3.2.6 L247 |
-| 2 | `witness_id` | unsigned | UTF-8，1–128 字节，无 NUL | `SRC`；长度前缀宽度见 §5 |
-| 3 | `external_witness_id` | unsigned | UTF-8，1–128 字节，无 NUL | `SRC`；同上 |
-| 4 | `witness_key_id` | unsigned | UTF-8，1–128 字节，无 NUL | `SRC`；同上 |
-| 5 | `activation_id` | unsigned | UTF-8，1–128 字节，无 NUL | `SRC`；同上 |
-| 6 | `activation_sequence` | unsigned | uint64 BE | `SRC` R3.2.6 L252 |
-| 7 | `config_version` | unsigned | uint64 BE | `SRC` R3.2.6 L253 |
-| 8 | `witness_counter` | unsigned | uint64 BE，**受内层签名保护** | `SRC` R3.2.6 L254 |
-| 9 | `commit_record_digest` | unsigned | raw 32 字节 | `SRC` R3.2.6 L255 |
-| 10 | `joint_decision_digest` | unsigned | raw 32 字节 | `SRC` R3.2.6 L256 |
-| 11 | `witness_decision` | unsigned | uint8 enum：`1=WITNESS_CONFIRMED`、`2=WITNESS_DISPUTED` | `SRC` R3.2.6 L257 |
-| 12 | `witness_signature` | 签名 | Ed25519 raw 64 字节，**不进入 unsigned bytes** | `SRC` R3.2.6 L258/L265 |
+### 5.6 R2-A 结论：保留 HOLD
 
-字段顺序固定 1→11，禁止跳过/重排/缺失/重复/乱序/未知 tag/尾随字节（`ARCH` 由 R3.2.6 §6.2 编码纪律与 §6.5 fail-closed 推导；物理层解码实现 `TODO`）。
+**必须回答的问题**：R3.2.6 §6.2 字段表的 `opaque UTF-8，长度前缀 uint16 BE` 是否明确指向 TLV 外层长度？
+
+- **回答**：**否，原文未明确指向**。字段表写的是"编码"列，未出现"tag 之后的 length"或"TLV 外层"字样；canonical 规则 #1 才明确写 `tag(uint8,i)||length(uint32 BE,4字节)||value`。两者是否落同一字节位置，需规范维护者裁决。
+- **是否有足够历史证据证明它是字符串 value 内部长度**：**不足以唯一证明**。解释 B/D 有"只给字符串写 uint16"的同构证据，但与 canonical 规则 #2"value 为 UTF-8 字节、1–128"字面张力未消解。
+- **结论**：`BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`。四种解释在字节层互斥（见 §8），**R2 不选择其中任何一种作为冻结协议**。
 
 ---
 
-## 7. 完整签名输入公式（字段语义层可确定；宽度裁决见 §5）
+## 6. 12 字段逻辑结构（语义层，`SRC`）
+
+以 R3.2.9 §6.2 L228 为基准，字段语义与取值约束可确定；**编码宽度/层次未定**（§5）：
+
+| # | 字段 | 类别 | 约束（`SRC`） |
+|---|---|---|---|
+| 1 | `witness_receipt_version` | unsigned | uint8 = `1` |
+| 2 | `witness_id` | unsigned | opaque UTF-8，1–128 字节，无 NUL；等于 `trust_root.witness_identity`（R3.2.6 L248） |
+| 3 | `external_witness_id` | unsigned | opaque UTF-8，1–128 字节；经 `external_witness_map` 单射命中字段 2（§6.4） |
+| 4 | `witness_key_id` | unsigned | opaque UTF-8，1–128 字节；属字段 2 的密钥表、未撤销、有效期内 |
+| 5 | `activation_id` | unsigned | opaque UTF-8，1–128 字节，非空；仅 `==` 比较 |
+| 6 | `activation_sequence` | unsigned | uint64 BE；与 COMMIT 相等 |
+| 7 | `config_version` | unsigned | uint64 BE；与 COMMIT 相等 |
+| 8 | `witness_counter` | unsigned | uint64 BE，受内层签名保护；per `witness_id` 前缀内单调 |
+| 9 | `commit_record_digest` | unsigned | raw 32 字节；唯一命中某已验证 COMMIT 的 `record_digest` |
+| 10 | `joint_decision_digest` | unsigned | raw 32 字节；等于被确认 COMMIT 的派生摘要（§7.3） |
+| 11 | `witness_decision` | unsigned | uint8 enum：`1=WITNESS_CONFIRMED`、`2=WITNESS_DISPUTED`；其它 fail closed |
+| 12 | `witness_signature` | 签名 | Ed25519 raw 64 字节；**不进入 unsigned bytes** |
+
+字段顺序固定 1→11，禁止跳过/重排/缺失/重复/乱序/未知 tag/尾随字节（`ARCH`，由 R3.2.6 §6.2 编码纪律与 §6.5 fail-closed 推导；物理层解码实现 `TODO`）。
+
+---
+
+## 7. 完整签名输入公式（语义层可确定；字节布局待裁决）
 
 ```
-witness_unsigned_bytes = concat(tag(u8,i) || len(u32be) || value(field_i) for i = 1..11)
+witness_unsigned_bytes = concat( TLV(field_i) for i = 1..11 )     # TLV(field_i) 布局见 §5，未定
 witness_signature_input = DOMAIN_WITNESS_RECEIPT || witness_unsigned_bytes
-witness_signature       = Ed25519(witness_sk, witness_signature_input)   # 12 字段，raw 64 字节
+witness_signature       = Ed25519(witness_sk, witness_signature_input)   # 字段 12，raw 64 字节
 ```
-`SRC`：R3.2.9 §6.2 L230、§10.1 L639；R3.2.6 §6.2 L265。字段 12 完全排除在 `witness_unsigned_bytes` 之外——它是被验证对象，不是被签对象。
+
+`SRC`：R3.2.9 §6.2 L230、§10.1 L639；R3.2.6 §6.2 L265。**字段 12 完全排除在 `witness_unsigned_bytes` 之外**——它是被验证对象，不是被签对象。R1 曾写出 `concat(tag(u8,i)||len(u32be)||value(field_i))` 的确定公式；R2 将其降级为**候选 A/C 的写法**，因为 §5 表明该布局尚未唯一确定。
 
 ---
 
-## 8. 可复算字节示例（本文内联复算，非项目测试）
+## 8. R2-B — 全部字节示例重算（`ARCH`，非 `TEST-RUN`）
 
-> 标注：以下字节由本文按 §6/§7 规则**内联计算**得到（计算方法：`python3` 标准库 `struct.pack`/`bytes.hex`），属于 `ARCH` 复算证据，**不是** `TEST-RUN`，不对应任何已存在 fixture。
+> 以下字节由本文按 §5/§6/§7 规则内联复算（Python 标准库 `struct.pack`），属 `ARCH`，**不是** `TEST-RUN`，不对应任何 fixture、未运行项目测试。
 
 ### 8.1 `DOMAIN_WITNESS_RECEIPT`（`SRC` + 复算一致）
-- 文本：`IAM2-WITNESS-RECEIPT-v1\0`，长度 24 字节。
+- 文本 `IAM2-WITNESS-RECEIPT-v1\0`，长度 **24 字节**。
 - hex：`49 41 4d 32 2d 57 49 54 4e 45 53 53 2d 52 45 43 45 49 50 54 2d 76 31 00`
-- 与 R3.2.9 §10.1 L639 所列 hex 逐字节一致。
+- 与 R3.2.9 §10.1 L639 逐字节一致。
 
-### 8.2 完整合法 Receipt 字段取值示例（语义层；物理承载形式未定）
-| # | 字段 | value | 字节数 |
+### 8.2 字段取值示例（语义层；与 R1 相同）
+| # | 字段 | value | UTF-8/value 字节数 |
 |---|---|---|---|
 | 1 | version | `01` | 1 |
 | 2 | witness_id | `77 2d 31`（"w-1"） | 3 |
 | 3 | external_witness_id | `65 78 74 2d 77 2d 31`（"ext-w-1"） | 7 |
 | 4 | witness_key_id | `77 6b 2d 31`（"wk-1"） | 4 |
 | 5 | activation_id | `61 63 74 2d 31`（"act-1"） | 5 |
-| 6 | activation_sequence | `00..01`（uint64 BE = 1） | 8 |
-| 7 | config_version | `00..02`（uint64 BE = 2） | 8 |
-| 8 | witness_counter | `00..01`（uint64 BE = 1） | 8 |
-| 9 | commit_record_digest | `00 01 .. 1f` | 32 |
-| 10 | joint_decision_digest | `20 21 .. 3f` | 32 |
+| 6 | activation_sequence | uint64 BE = 1 | 8 |
+| 7 | config_version | uint64 BE = 2 | 8 |
+| 8 | witness_counter | uint64 BE = 1 | 8 |
+| 9 | commit_record_digest | `00 01 … 1f` | 32 |
+| 10 | joint_decision_digest | `20 21 … 3f` | 32 |
 | 11 | witness_decision | `01`（CONFIRMED） | 1 |
 | 12 | witness_signature | 未给出（签名输入依赖私钥） | 64 |
 
-### 8.3 12 字段 `witness_unsigned_bytes`（逐字段 TLV，u32be 读法）
+### 8.3 候选 A — 外层 u32be，字符串 value 不含内部 u16（R1 的 164/188 适用前提）
+逐字段 TLV：`f_i = tag(u8) || u32be(len(value)) || value`，字符串 `value = UTF8_bytes`。
+
+| f | 字段 | 类别 | utf8 | value | TLV 字节 | TLV hex |
+|---|---|---|---|---|---|---|
+| 1 | version | uint8 | 1 | 1 | 6 | `01 00 00 00 01 01` |
+| 2 | witness_id | str | 3 | 3 | 8 | `02 00 00 00 03 77 2d 31` |
+| 3 | external_witness_id | str | 7 | 7 | 12 | `03 00 00 00 07 65 78 74 2d 77 2d 31` |
+| 4 | witness_key_id | str | 4 | 4 | 9 | `04 00 00 00 04 77 6b 2d 31` |
+| 5 | activation_id | str | 5 | 5 | 10 | `05 00 00 00 05 61 63 74 2d 31` |
+| 6 | activation_sequence | u64 | 8 | 8 | 13 | `06 00 00 00 08 00 00 00 00 00 00 00 01` |
+| 7 | config_version | u64 | 8 | 8 | 13 | `07 00 00 00 08 00 00 00 00 00 00 00 02` |
+| 8 | witness_counter | u64 | 8 | 8 | 13 | `08 00 00 00 08 00 00 00 00 00 00 00 01` |
+| 9 | commit_record_digest | raw32 | 32 | 32 | 37 | `09 00 00 00 20 00 01 … 1f` |
+| 10 | joint_decision_digest | raw32 | 32 | 32 | 37 | `0a 00 00 00 20 20 21 … 3f` |
+| 11 | witness_decision | uint8 | 1 | 1 | 6 | `0b 00 00 00 01 01` |
+
+unsigned 逐字节 hex：
 ```
-01 00 00 00 01 01
-02 00 00 00 03 77 2d 31
-03 00 00 00 07 65 78 74 2d 77 2d 31
-04 00 00 00 04 77 6b 2d 31
-05 00 00 00 05 61 63 74 2d 31
-06 00 00 00 08 00 00 00 00 00 00 00 01
-07 00 00 00 08 00 00 00 00 00 00 00 02
-08 00 00 00 08 00 00 00 00 00 00 00 01
-09 00 00 00 20 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f
-                 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
-0a 00 00 00 20 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f
-                 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f
+01 00 00 00 01 01 02 00 00 00 03 77 2d 31 03 00 00 00 07 65 78 74 2d 77 2d 31
+04 00 00 00 04 77 6b 2d 31 05 00 00 00 05 61 63 74 2d 31 06 00 00 00 08 00 00 00 00 00 00 00 01
+07 00 00 00 08 00 00 00 00 00 00 00 02 08 00 00 00 08 00 00 00 00 00 00 00 01
+09 00 00 00 20 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
+0a 00 00 00 20 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f
 0b 00 00 00 01 01
 ```
-- `witness_unsigned_bytes` 总长 = **164 字节**。
-- `witness_signature_input` = DOMAIN(24) || unsigned(164) = **188 字节**。
-- 字段 12（64 字节签名）不在上述 164 字节内。
+- `witness_unsigned_bytes` = **164 B**；`DOMAIN` = 24 B；`signature_input` = **188 B**。
+- 字段 12（64 B 签名）不在上述 164 B 内。
 
-### 8.4 字符串长度边界示例与长度前缀冲突反例
-- 边界：`witness_id` = `"w-1"` → UTF-8 3 字节。R3.2.6 约束 1–128 字节；128 字节合法、129 字节违规；空字符串违规（编码纪律 #3）。
-- 冲突反例（同一字段 `tag=02`, value=`77 2d 31`）：
-  - uint16 读法：`02 00 03 77 2d 31`（5 字节）
-  - uint32 读法：`02 00 00 00 03 77 2d 31`（7 字节）
-  - 两者长度不同、后续字节错位，签名输入不同 → Ed25519 结果不同。**这是必须裁决 HOLD-2 的直接原因。**
+### 8.4 候选 B — 外层 u32be，字符串 value 含内部 uint16 前缀
+逐字段 TLV：`f_i = tag(u8) || u32be(len(value)) || value`；字符串 `value = u16be(len(UTF8)) || UTF8_bytes`。
 
-### 8.5 外层镜像不一致反例（概念，非物理字节）
-- 内层字段 8 `witness_counter = 1`；若外层 `witness_counter = 2` → `WITNESS_COUNTER_MISMATCH` → S7（`SRC` R3.2.9 §6.3）。
-- `confirmed_record_digest` ≠ 内层字段 9 时应如何处理：**未定义**（HOLD-3，`BLOCKED`）。
+| f | 字段 | utf8 | value（含内部 u16） | TLV 字节 | TLV hex |
+|---|---|---|---|---|---|
+| 1 | version | 1 | 1 | 6 | `01 00 00 00 01 01` |
+| 2 | witness_id | 3 | 5 | 10 | `02 00 00 00 05 00 03 77 2d 31` |
+| 3 | external_witness_id | 7 | 9 | 14 | `03 00 00 00 09 00 07 65 78 74 2d 77 2d 31` |
+| 4 | witness_key_id | 4 | 6 | 11 | `04 00 00 00 06 00 04 77 6b 2d 31` |
+| 5 | activation_id | 5 | 7 | 12 | `05 00 00 00 07 00 05 61 63 74 2d 31` |
+| 6 | activation_sequence | 8 | 8 | 13 | `06 00 00 00 08 00 00 00 00 00 00 00 01` |
+| 7 | config_version | 8 | 8 | 13 | `07 00 00 00 08 00 00 00 00 00 00 00 02` |
+| 8 | witness_counter | 8 | 8 | 13 | `08 00 00 00 08 00 00 00 00 00 00 00 01` |
+| 9 | commit_record_digest | 32 | 32 | 37 | `09 00 00 00 20 00 01 … 1f` |
+| 10 | joint_decision_digest | 32 | 32 | 37 | `0a 00 00 00 20 20 21 … 3f` |
+| 11 | witness_decision | 1 | 1 | 6 | `0b 00 00 00 01 01` |
 
-### 8.6 完整 WITNESS_ACK payload 示例
-`BLOCKED` — 见 §4.2，无法在不发明协议的前提下构造。
+unsigned 逐字节 hex（字符串字段前 3 字节后多出 `00 03/00 07/00 04/00 05` 内部前缀）：
+```
+01 00 00 00 01 01 02 00 00 00 05 00 03 77 2d 31 03 00 00 00 09 00 07 65 78 74 2d 77 2d 31
+04 00 00 00 06 00 04 77 6b 2d 31 05 00 00 00 07 00 05 61 63 74 2d 31 06 00 00 00 08 00 00 00 00 00 00 00 01
+07 00 00 00 08 00 00 00 00 00 00 00 02 08 00 00 00 08 00 00 00 00 00 00 00 01
+09 00 00 00 20 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
+0a 00 00 00 20 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f
+0b 00 00 00 01 01
+```
+- `witness_unsigned_bytes` = **172 B**；`DOMAIN` = 24 B；`signature_input` = **196 B**。
+
+### 8.5 解释 A — 外层 u16be，字符串 value 不含内部前缀
+逐字段 TLV：`f_i = tag(u8) || u16be(len(value)) || value`。
+
+| f | 字段 | utf8 | value | TLV 字节 | TLV hex |
+|---|---|---|---|---|---|
+| 1 | version | 1 | 1 | 4 | `01 00 01 01` |
+| 2 | witness_id | 3 | 3 | 6 | `02 00 03 77 2d 31` |
+| 3 | external_witness_id | 7 | 7 | 10 | `03 00 07 65 78 74 2d 77 2d 31` |
+| 4 | witness_key_id | 4 | 4 | 7 | `04 00 04 77 6b 2d 31` |
+| 5 | activation_id | 5 | 5 | 8 | `05 00 05 61 63 74 2d 31` |
+| 6 | activation_sequence | 8 | 8 | 11 | `06 00 08 00 00 00 00 00 00 00 01` |
+| 7 | config_version | 8 | 8 | 11 | `07 00 08 00 00 00 00 00 00 00 02` |
+| 8 | witness_counter | 8 | 8 | 11 | `08 00 08 00 00 00 00 00 00 00 01` |
+| 9 | commit_record_digest | 32 | 32 | 35 | `09 00 20 00 01 … 1f` |
+| 10 | joint_decision_digest | 32 | 32 | 35 | `0a 00 20 20 21 … 3f` |
+| 11 | witness_decision | 1 | 1 | 4 | `0b 00 01 01` |
+
+- `witness_unsigned_bytes` = **142 B**；`DOMAIN` = 24 B；`signature_input` = **166 B**。
+
+### 8.6 解释 B/A2 — 外层 u16be + 字符串内部 u16（第四种，完整性列出）
+字符串 value = `u16be(len) || UTF8`；外层 u16be。TLV 示例：`f2 = 02 00 05 00 03 77 2d 31`（10 B）、`f3 = 03 00 09 00 07 65 78 74 2d 77 2d 31`（14 B）。
+- `witness_unsigned_bytes` = **150 B**；`DOMAIN` = 24 B；`signature_input` = **174 B**。
+
+### 8.7 四种候选的长度汇总与 164/188 的适用前提
+
+| 候选 | 外层宽度 | 字符串内部前缀 | unsigned | DOMAIN | signature_input |
+|---|---|---|---|---|---|
+| A（R1 采用） | u32be (4B) | 无 | **164 B** | 24 B | **188 B** |
+| B | u32be (4B) | 有 (u16) | 172 B | 24 B | 196 B |
+| 解释 A | u16be (2B) | 无 | 142 B | 24 B | 166 B |
+| 解释 B/A2 | u16be (2B) | 有 (u16) | 150 B | 24 B | 174 B |
+
+**明确结论**：R1 的 `164B/188B` **只适用于候选 A**（外层 u32be 且字符串 value 不含内部 u16），不是"唯一正确的字节长度"。四种候选两两互斥（前缀位置/宽度不同导致后续字节错位），Ed25519 输入不同 → 签名结果不同。这正是 HOLD-2 必须保留的原因。
+
+### 8.8 字符串长度边界示例与冲突反例
+- 边界：`witness_id = "w-1"` → UTF-8 3 字节；R3.2.6 约束 1–128 字节，128 合法、129 违规、空串违规（编码纪律 #3）。含内部 u16 时 value 为 5 字节，外层 length 写 5（候选 B）。
+- 长度前缀冲突反例（同一字段 `tag=02`，value=`77 2d 31`）：
+  - 候选 A：`02 00 00 00 03 77 2d 31`（7 B）
+  - 候选 B：`02 00 00 00 05 00 03 77 2d 31`（9 B）
+  - 解释 A：`02 00 03 77 2d 31`（5 B）
+  - 解释 B/A2：`02 00 05 00 03 77 2d 31`（7 B）
+- 外层镜像不一致反例（概念，非物理字节）：内层字段 8 `witness_counter=1`、外层 `=2` → `WITNESS_COUNTER_MISMATCH` → S7（`SRC` R3.2.6 §6.3 L286）。
+- 字段 12 排除验证：上述所有 unsigned hex 均止于 `0b …`（字段 11），不含 tag `0c`；64 字节 `witness_signature` 仅作为 `Ed25519` 输出附加，**不进入** `witness_unsigned_bytes`。
+- 完整 WITNESS_ACK payload 示例：`BLOCKED`（HOLD-1，§11）。
 
 ---
 
-## 9. 错误处理矩阵（`SRC` R3.2.4 §4.3.2、R3.2.6 §6.2/§6.5；`ARCH` 推导）
+## 9. R2-C — 镜像关系裁决表（修订 R1 §11）
 
-| 错误 | 裁决 | 层级 |
-|---|---|---|
-| Receipt 字段缺失/空/零长度 | `WITNESS_RECEIPT_FIELD_INVALID` fail closed | 内层（语义可确定，物理解码 `TODO`） |
-| 未知 tag / 乱序 / 重复 / 尾随字节 | fail closed（`ARCH`，R3.2.6 编码纪律 + §6.5） | 内层 |
-| 字符串含 NUL / 超 128 字节 | fail closed | 内层 |
-| `witness_decision` 非 1/2 | fail closed | 内层 |
-| `confirmed_record_digest` 未命中已验证 COMMIT | `WITNESS_DANGLING_REFERENCE` / `WITNESS_REFERENCE_OUT_OF_ORDER` | 外层 |
-| 外层 `witness_counter` ≠ 内层字段 8 | `WITNESS_COUNTER_MISMATCH` → S7 | 外层 |
-| JSON 重复键 / 非法 UTF-8 / 非法 Base64 | **未定义** | 物理层 `BLOCKED` |
-| 外层字段缺失/冲突/类型错误 | **未定义**（字段集合本身不一致） | 物理层 `BLOCKED` |
+主要依据：R3.2.6 §6.5（L306/L309）、§6.6（L318）、§6.4（L298）；R3.2.9 §6.5/§6.6。
+
+| 外层字段 | 内层字段 | 历史原文（`SRC`） | 关系 | 缺失行为 | 不一致行为 | 当前结论 | 证据等级 |
+|---|---|---|---|---|---|---|---|
+| `external_witness_id` | 字段 3 | R3.2.6 L309"外层镜像字段必须与内层对应值逐字节相等"；L318"校验外层镜像 `external_witness_id`、`witness_counter` 等于内层字段 3、8" | **逐字节镜像**（派生）+ 经 §6.4 单射解析到字段 2 | `MISSING_WITNESS_FIELD` / fail closed（R3.2.4 §4.3.2） | `WITNESS_IDENTITY_MISMATCH` → S7（§6.3 L282） | **已明确**（R1 误标 BLOCKED） | `SRC` |
+| `witness_counter` | 字段 8 | R3.2.6 L269"外层降为派生镜像，必须与内层字段 8 相等"；L286；L318 | **逐字节镜像**（派生）；单调性只用内层已验签值 | `MISSING_WITNESS_FIELD` | `WITNESS_COUNTER_MISMATCH` → S7（§6.3 L286） | **已明确**（R1 已标可确定，此处补原文） | `SRC` |
+| `witness_receipt` | 内层 Receipt 对象（12 字段） | R3.2.6 L306 payload 含"Witness Receipt 原文字节（12 字段规范化对象）"；L309"只能原样嵌入" | 承载关系；原始字节/解码对象/签名部分须区分 | 未定义 | 修改受签字段 → 内层验签失败（§6.6 步 3 防伪造论证） | 承载形式 `BLOCKED`（HOLD-1）；"原样嵌入"要求 `SRC` | 混合：`SRC`+`BLOCKED` |
+| `confirmed_record_digest` | 字段 9 `commit_record_digest` | R3.2.4 §4.1.2 L159："命中某已验证 COMMIT 的 `record_digest`"；字段 9："唯一命中某已验证 COMMIT 的 `record_digest`"。R3.2.6 §6.5 列为外层镜像之一，但 §6.6 L318 只列两个镜像 | **绑定同一 COMMIT 的引用关系**，但**无文本规定二者逐字段相等** | 未命中 → `WITNESS_DANGLING_REFERENCE`；乱序 → `WITNESS_REFERENCE_OUT_OF_ORDER`（§4.3.2） | 不一致（各自命中不同 COMMIT）时行为未定义 | **未决**：不得由"同一 COMMIT"推出"字节相等"；见 §9.1 | `SRC`+`UNKNOWN` |
+| `joint_decision` | 字段 10 `joint_decision_digest` | R3.2.4 §4.1.2 的 WITNESS_ACK **无** `joint_decision` 帧字段；R3.2.9 §11.2 把 `joint_decision` 列为 E3 状态字段 | **对象 vs 摘要**，分属不同层（§10） | — | — | 非帧字段，见 §10；内层字段 10 的摘要绑定 `SRC` | `SRC`+层次分离 |
+| `commit_record_digest` / `joint_decision_digest` / `activation_*` / `config_version` | 字段 9/10/5/6/7 | R3.2.4 §4.1.2 L160 **禁止**这些作为 WITNESS_ACK 帧字段；它们是内层 Receipt 字段与 E2/E3 状态字段 | 内层/状态层字段，**非**帧专属字段 | — | — | 见 §10；不是"字段冲突" | `SRC` |
+
+### 9.1 `confirmed_record_digest` 专项（保持未决）
+- `SRC`：外层 `confirmed_record_digest` 的约束是"命中某已验证 COMMIT 的 `record_digest`"（R3.2.4 §4.1.2 L159、§4.3.2 #7）；内层字段 9 约束是"唯一命中某已验证 COMMIT 的 `record_digest`"（R3.2.6 L255）。
+- **不得推导**："两个字段都引用某 COMMIT"只说明它们各自满足引用约束，**不**说明它们必须逐字节相等，也不说明必须引用同一 COMMIT。R3.2.6 §6.6 L318 明确列出需逐字节相等的外层镜像只有两个（`external_witness_id`、`witness_counter`），未列 `confirmed_record_digest`。
+- **未决项（`TODO`）**：规范维护者需裁决——(a) 外层 `confirmed_record_digest` 是否必须等于内层字段 9；(b) 若必须，二者引用不同 COMMIT 时的失败码；(c) R3.2.6 §6.5泛称"外层镜像字段必须与内层对应值相等"是否包含 `confirmed_record_digest`。
 
 ---
 
-## 10. 验证职责与顺序（`SRC` R3.2.9 §6.6；任务 §8；本阶段只冻结职责，不实现）
+## 10. R2-D — 帧字段与 E3 持久化状态字段分离（修订 R1 §4/§11）
+
+### 10.1 五层数据层次
+
+| 层 | 名称 | 定义 | 字段来源 |
+|---|---|---|---|
+| L0 | WITNESS_ACK 物理帧 | CCJ type 2 帧：帧头 + payload + payload_digest + record_digest + frame_signature | `iam_ccj.py` 帧结构；`SRC` |
+| L1 | WITNESS_ACK payload | 承载 Witness Receipt 原文字节 + 外层镜像字段 | R3.2.4 §4.1.2（4 专属字段）；物理序列化 `BLOCKED` |
+| L2 | 内层 WitnessReceipt 对象 | 12 字段（11 unsigned + 1 签名） | R3.2.9 §6.2；TLV 布局待裁决 |
+| L3 | 验证后的 Witness evidence | 内层验签 + 三标识绑定 + digest/activation 绑定 + 镜像校验 + 前缀内单调裁决全部通过 | R3.2.6 §6.6 步 3–8 |
+| L4 | E3 Commit/Witness 持久化状态对象 | 8 字段，**L1 schema 层**（R3.2.9 §11.2 L672） | 从已验证 COMMIT / JointDecision / Activation / 验证后 evidence 派生 |
+
+**关键更正**：R3.2.9 §11.2 L668–679 把 E3 列为 **L1 状态对象**、WitnessReceipt 列为 **L2 对象**。R3.2.4 §4.1.2 的 4 字段是 **WITNESS_ACK 帧专属字段**，不是 E3 schema。"4 字段 vs 8 字段"是**不同抽象层的字段数**，不构成同一物理 Schema 冲突。
+
+### 10.2 逐字段来源映射
+
+| 字段 | L0 物理帧 | L1 payload | L2 Receipt | L3 evidence | L4 E3 状态 | 说明 / 证据 |
+|---|---|---|---|---|---|---|
+| `commit_record_digest` | 否（帧专属字段中无此项） | 否 | 字段 9（raw32） | 已验签绑定 | 是（E3 L1 字段） | 从 Receipt 派生 + E3 状态字段；**非物理帧字段**。`SRC` R3.2.9 §11.2 L672 |
+| `commit_state` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；历史规范未规定物理帧来源 → `UNKNOWN`/`TODO` |
+| `external_witness_id` | 是（帧专属） | 是（外层镜像） | 字段 3 | 单射绑定通过 | 是 | 直接来自物理帧 + 从 Receipt 解码 + 镜像逐字节相等（§9）。`SRC` |
+| `witness_counter` | 是（帧专属） | 是（外层镜像） | 字段 8 | 前缀内单调裁决 | 是 | 直接来自物理帧 + 内层受签；单调只用内层值（§9）。`SRC` |
+| `witness_receipt` | 否（帧头无此项） | 是（承载 Receipt 原文字节） | 整个对象 | 解码后验证 | 是 | 承载形式 `BLOCKED`；"原样嵌入" `SRC`。见 §9 |
+| `confirmed_record_digest` | 是（帧专属） | 是 | 否（不等于字段 9，未决） | 引用绑定 | 是 | 帧专属 + 状态字段；与字段 9 关系 `TODO`（§9.1） |
+| `joint_decision` | 否 | 否 | 否（只有其摘要） | 派生 | 是 | **E3 状态字段**；JointDecision 本身是 L2 独立对象（16 字段，§7.2），其摘要是 Receipt 字段 10。`SRC` R3.2.9 §11.2 |
+| `durability_level` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；无物理帧来源 → `UNKNOWN`/`TODO` |
+| `activation_id` | **禁止**（R3.2.4 §4.1.2 L160） | 否 | 字段 5 | 绑定校验 | 是（E2） | 内层 Receipt 字段 + E2 状态；**不是** WITNESS_ACK 帧专属字段。`SRC` |
+| `activation_sequence` | 禁止 | 否 | 字段 6 | 绑定校验 | 是（E2） | 同上 |
+| `config_version` | 禁止 | 否 | 字段 7 | 绑定校验 | 是（E2） | 同上 |
+
+**结论**：E3 中的 `commit_state`、`durability_level`、`joint_decision`（对象）在历史规范中**没有 WITNESS_ACK 物理帧来源**，标 `UNKNOWN`/`TODO`；不得把它们写入帧 payload schema。`activation_*`/`config_version` 被 R3.2.4 §4.1.2 明确禁止作为帧字段，但仍合法存在于内层 Receipt（字段 5/6/7）与 E2 状态——这是层次差异，不是协议冲突。
+
+---
+
+## 11. HOLD-1 — Payload 物理序列化：`BLOCKED`（保留 R1 结论）
+
+### 11.1 仍然缺失的唯一决策
+1. **容器编码**：UTF-8 JSON / 二进制 TLV 直拼——历史"规范化对象"（JSON 语义）与"原文字节"（二进制语义）措辞矛盾（R3.2.5 L272、R3.2.6 L306）。
+2. **顶层字段精确集合**：帧专属字段 4 个（R3.2.4 §4.1.2）与 E3 状态字段 8 个（§10）属不同层；payload 承载集合未冻结。
+3. **Receipt 字段名 / 承载形式**：嵌套对象 / Base64 字符串 / raw bytes 长度前缀——无裁决。
+4. **Base64 变体与 padding**：`canonical.py` L43–50 提供标准 Base64 原语，但**未绑定**到 WITNESS_ACK payload（`SRC`）。
+5. **Receipt 原始字节最大长度口径**：R3.2.4 §4.1.2 L158 `≤ 4096 字节`，但计算口径（是否含前缀/外层签名）未定。
+6. **JSON 重复键 / 缺失 / 额外 / 类型错误**：物理层错误裁决未冻结。
+7. **canonicalization 边界**：`canonical_json_bytes()`（`canonical.py` L13–23：`sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False`）适用于 Trust Root/DAG 对象；CCJ `payload_digest = SHA256(DOMAIN_PAYLOAD||payload)` 作用于原始 payload 字节。二者是否同时作用于 WITNESS_ACK payload、以谁为准，未定。**不得因该函数存在就认定 payload 必须 canonical JSON。**
+8. **外层 payload digest 与 Receipt 内层签名的关系**：未定。
+
+### 11.2 裁决
+`BLOCKED`。不再声称存在"完整合法 WITNESS_ACK payload 示例"；任务要求的该示例按关键停止规则标记 `BLOCKED`（§8.8）。
+
+---
+
+## 12. HOLD-2 — TLV 长度前缀：`BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`
+
+R2-A（§5）表明：uint16 与 uint32 是否描述同一字节位置无法由原文唯一确定；四种候选字节互斥（§8.7）。**R2 不选择任何一种**。
+
+**最小裁决问题（供规范维护者）**：
+1. R3.2.6 §6.2 字段表的 `opaque UTF-8，长度前缀 uint16 BE` 是 (a) TLV 外层长度、(b) 字符串 value 内部长度，还是 (c) 不应进入字节流的历史描述错误？
+2. canonical 规则 `length(uint32 BE, 4 字节)` 与字段表 uint16 是否落在同一字节位置？
+3. 字符串字段的 `value` 究竟是裸 UTF-8 字节（R3.2.6 L263 字面）还是 `uint16be(len)||UTF8`？
+4. 上述裁决是否适用于撤销对象 / JointDecision / Trust Root Update（全协议族一致性如何保持）？
+5. 是否存在依赖某种读法的已部署接收方（`UNKNOWN`：未做部署面审计）？
+
+---
+
+## 13. HOLD-3 — 外层镜像与状态绑定：部分恢复，部分保留
+
+- **已恢复（`SRC`）**：`external_witness_id`↔字段 3、`witness_counter`↔字段 8 的逐字节镜像（§9）。
+- **保留未决（`TODO`）**：`confirmed_record_digest` 与字段 9 的关系（§9.1）；`witness_receipt` 承载形式（HOLD-1）；E3 字段来源（§10）。
+- **层次更正**：R3.2.4 帧字段与 R3.2.9 E3 状态字段分属不同层（§10），不再判为"Schema 冲突"。
+
+---
+
+## 14. 验证职责与顺序（`SRC` R3.2.9 §6.6；本阶段只冻结职责，不实现）
 
 1. **CCJ Parser**：只做物理帧结构、raw payload、摘要链；不解析 Receipt（`SRC iam_ccj.py`）。
 2. **Writer 外层验签**：只验 Writer 对完整帧体签名（`DOMAIN_SIGNATURE || frame_body_without_signature`）；不解析 payload（`SRC iam_ccj_writer_signature.py`）。
 3. **Payload Decoder**：严格解码 WITNESS_ACK payload — `TODO`（HOLD-1 阻塞）。
-4. **Receipt Decoder**：严格解码 12 字段 Receipt — `TODO`（HOLD-2/物理层阻塞）。
-5. **Witness Identity Resolver**：从经认证的 Trust Root **快照**解析身份与公钥（快照纪律见 §10.1）。
+4. **Receipt Decoder**：严格解码 12 字段 Receipt — `TODO`（HOLD-2 阻塞）。
+5. **Witness Identity Resolver**：从经认证的 Trust Root **快照**解析身份与公钥（§14.1）。
 6. **Witness Signature Verifier**：验 `DOMAIN_WITNESS_RECEIPT || witness_unsigned_bytes`。
 7. **Evidence Binder**：绑定已验证 COMMIT、JD、activation。
-8. **Prefix Monotonicity Checker**：per-witness 前缀内计数裁决（R3.2.9 §6.3/§6.8，仅前缀内，**不得**声称整机防回滚）。
+8. **Prefix Monotonicity Checker**：前缀内 per-witness 计数裁决（R3.2.9 §6.3/§6.8，**不得**声称整机防回滚）。
 
 **边界声明**：外层 Writer 签名有效 **不代表** 内层 Witness Receipt 有效（`SRC` R3.2.9 §6.5）。
 
-### 10.1 Trust Root 快照纪律
-Bootstrap 验证、Trust Root 组合验证、身份映射、公钥读取必须针对**同一规范化快照**；禁止验签后回读原始 Trust Root；遵循 MVP-02-04-01-R2.1 的严格结构规范化（精确 dict/list 类型、精确 `str` 键、拒绝循环引用、不调用用户 `__deepcopy__`/`__copy__`）。`SRC`：`iam_ccj_writer_signature.py` R2.1 实现。
+### 14.1 Trust Root 快照纪律
+Bootstrap 验证、Trust Root 组合验证、身份映射、公钥读取必须针对**同一规范化快照**；禁止验签后回读原始 Trust Root；遵循 MVP-02-04-01-R2.1 严格结构规范化（精确 dict/list 类型、精确 `str` 键、拒绝循环引用、不调用用户 `__deepcopy__`/`__copy__`）。`SRC`：`iam_ccj_writer_signature.py` R2.1 实现。
 
 ---
 
-## 11. 外层镜像映射表（HOLD-3 — `BLOCKED`）
+## 15. 错误处理矩阵（`SRC` R3.2.4 §4.3.2、R3.2.6 §6.2/§6.3/§6.5；`ARCH` 推导）
 
-| 外层字段 | 内层字段 | 关系 | 失败条件 | 裁决 |
-|---|---|---|---|---|
-| `external_witness_id` | 字段 3 | 任务要求逐字节镜像 | 未定义 | `BLOCKED`（R3.2.4 §4.1.2 仅写"匹配 trust_root.witness_identity"，未写与字段 3 逐字节相等） |
-| `witness_counter` | 字段 8 | 派生镜像，逐字节相等 | `WITNESS_COUNTER_MISMATCH` → S7 | 可确定（`SRC` R3.2.9 §6.3） |
-| `witness_receipt` | Receipt 12 字段 | 承载/绑定 | 未定义 | `BLOCKED`（承载形式未定，§4） |
-| `confirmed_record_digest` | 字段 9 `commit_record_digest` | 任务要求裁决是否相等 | 未定义 | **`BLOCKED`**（无任何历史文本指明二者相等） |
-| `joint_decision` | 字段 10 `joint_decision_digest` | 摘要 vs 对象 | 未定义 | `BLOCKED` |
-| `commit_record_digest` | 字段 9 | 未定义 | 未定义 | `BLOCKED` |
-| `joint_decision_digest` | 字段 10 | 未定义 | 未定义 | `BLOCKED` |
-| `activation_id` | 字段 5 | R3.2.4 §4.1.2 **禁止**进入 WITNESS_ACK | 未定义 | 冲突（任务要求 vs 规范禁止） |
-| `activation_sequence` | 字段 6 | 同上，禁止 | 未定义 | 冲突 |
-| `config_version` | 字段 7 | 同上，禁止 | 未定义 | 冲突 |
-
-**`confirmed_record_digest` 专项**：R3.2.4 §4.1.2 与 §4.3.2#7 只要求"命中某已验证 COMMIT 的 `record_digest`"，字段 9 要求"唯一命中某已验证 COMMIT 的 `record_digest`"。二者措辞相似，但**从未有文本声明二者是同一值或须逐字节相等**。若强行断言相等，属于发明安全语义。按任务额外要求，此处必须 `BLOCKED`。
+| 错误 | 裁决 | 层级 |
+|---|---|---|
+| Receipt 字段缺失/空/零长度 | `WITNESS_RECEIPT_FIELD_INVALID` fail closed | 内层（语义 `SRC`，物理解码 `TODO`） |
+| 未知 tag / 乱序 / 重复 / 尾随字节 | fail closed（`ARCH`） | 内层 |
+| 字符串含 NUL / 超 128 字节 | fail closed | 内层 |
+| `witness_decision` 非 1/2 | fail closed | 内层 |
+| `confirmed_record_digest` 未命中已验证 COMMIT | `WITNESS_DANGLING_REFERENCE` / `WITNESS_REFERENCE_OUT_OF_ORDER` | 外层 |
+| 外层 `witness_counter` ≠ 内层字段 8 | `WITNESS_COUNTER_MISMATCH` → S7 | 外层 |
+| 外层 `external_witness_id` 解析失败 | `WITNESS_IDENTITY_MISMATCH` → S7 | 外层 |
+| JSON 重复键 / 非法 UTF-8 / 非法 Base64 | 未定义 | 物理层 `BLOCKED` |
+| 外层字段缺失/冲突/类型错误 | 未定义 | 物理层 `BLOCKED` |
 
 ---
 
-## 12. 兼容性说明
-- `uint16` 写法仅存于描述列，无编码器/测试/源码实例；若最终裁决 u32be，**未发现已发布兼容性负担**（`UNKNOWN`：未做全仓部署面审计）。
-- 冻结源码 `canonical.py` 的标准 Base64 原语已存在，但**未绑定**到 WITNESS_ACK payload；不能据此推断 Base64 为已冻结承载形式。
+## 16. 兼容性说明
+- 四种长度候选在 `src/**`/`tests/**` 均**无**对应编码器或字节 fixture（`ARCH` 核查）：唯一 struct 是 CCJ 帧头的 `>4sHBHIQ32sI`（`iam_ccj.py` L92），属帧层，非 Receipt 层。
+- 未发现 uint16 读法的已部署兼容性负担（`UNKNOWN`：未做部署面审计）。
+- `canonical.py` 的标准 Base64 原语存在但未绑定 payload；不能据此推断 Base64 为已冻结承载形式。
 - 本阶段无代码变更，`src/**`、`tests/**` 与 BASE 一致。
 
 ---
 
-## 13. 证据分级汇总
+## 17. 证据分级汇总
 
 | 项 | 分级 |
 |---|---|
-| Git 门禁、BASE/parent/remote SHA | `SRC` |
+| Git 门禁、BASE/parent/remote SHA、worktree 状态 | `SRC` |
 | 12 字段语义与取值约束 | `SRC` |
 | `DOMAIN_WITNESS_RECEIPT` 文本与 hex | `SRC` + 复算一致 |
-| 签名字段公式（u32be） | `SRC` + `ARCH` |
-| 字节示例 §8.2/8.3/8.4 | `ARCH`（本文内联复算，非 `TEST-RUN`） |
+| 字段 12 排除规则 | `SRC` |
+| 两个镜像关系（§9） | `SRC` |
+| 五层数据分离（§10） | `SRC` + `ARCH` |
+| 长度层次分析（§5） | `SRC` + `ARCH`；结论 `UNKNOWN`/`TODO` |
+| 字节示例 §8（四种候选） | `ARCH`（本文内联复算，非 `TEST-RUN`） |
 | 验证职责与顺序 | `SRC` + `ARCH` |
-| HOLD-2 倾向性裁决 | `ARCH`（待裁决，不单方面冻结） |
-| HOLD-1 / HOLD-3 | `BLOCKED` / `UNKNOWN`（缺唯一决策） |
+| HOLD-1 / HOLD-2 / HOLD-3 未决项 | `BLOCKED` / `UNKNOWN` / `TODO` |
 | Payload Decoder / Receipt Decoder 实现 | `TODO` |
 
 ---
 
-## 14. 三个 HOLD 逐项关闭/未关闭证明
+## 18. 三个 HOLD 最新状态
 
-| HOLD | 结果 | 依据 |
-|---|---|---|
-| HOLD-1 Payload 物理编码 | **未关闭 — BLOCKED** | §4：10 项唯一决策缺失；无法构造完整 payload 示例 |
-| HOLD-2 TLV 长度前缀 | **未关闭 — 有倾向性裁决，待确认** | §5：u32be 文本权威更强，但按整体规则不在本文单方面冻结 |
-| HOLD-3 外层镜像映射 | **未关闭 — BLOCKED** | §11：`confirmed_record_digest` 关系无依据；外层字段集合 4 vs 8 冲突 |
+| HOLD | R1 状态 | R2 状态 | 依据 |
+|---|---|---|---|
+| HOLD-1 Payload 物理编码 | BLOCKED | **BLOCKED（不变）** | §11：8 项唯一决策缺失；不得因 canonical_json_bytes 存在而冻结 |
+| HOLD-2 TLV 长度前缀 | 有倾向性裁决（u32be）待确认 | **`BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`**（撤回倾向性裁决） | §5/§12：层次归属未定，四种候选字节互斥，5 个最小裁决问题 |
+| HOLD-3 外层镜像与状态绑定 | BLOCKED（全标） | **部分已恢复 / 部分保留** | §9/§13：两个镜像 `SRC` 恢复；confirmed_record_digest 与 E3 来源保留 `TODO`；层次分离 |
 
 ---
 
-## 15. UNKNOWN / TODO
+## 19. UNKNOWN / TODO
 
 **UNKNOWN：**
-- 是否存在依赖 uint16 读法的已部署接收方（未做部署面审计）。
-- WITNESS_ACK payload 是否有本语料之外的物理编码补充定义。
+- 字段表 uint16 的层次归属（TLV 外层 / 字符串内部 / 描述错误）——§5.6。
+- 是否存在依赖某长度候选的已部署接收方（未做部署面审计）。
+- `commit_state`、`durability_level`、`joint_decision`（对象）的物理帧来源——§10.2。
+- WITNESS_ACK payload 是否有本语料外的物理编码补充定义。
 
-**TODO（待用户/独立审查裁决的唯一决策）：**
-1. 裁决 HOLD-2：确认 u32be 为唯一权威并废止 uint16，或给出其他权威依据。
-2. 裁决 HOLD-1 的 10 项 payload 物理编码决策（容器、字段集、Receipt 承载、Base64、长度口径、重复键/错误/顺序、canonical 边界）。
-3. 裁决 HOLD-3：`confirmed_record_digest` 与字段 9 的关系；外层字段集合（4 或 8）；`activation_*`/`config_version` 是否解禁。
+**TODO（待规范维护者裁决的唯一决策）：**
+1. HOLD-2 的 5 个最小裁决问题（§12）。
+2. HOLD-1 的 8 项 payload 物理编码决策（§11.1）。
+3. HOLD-3：`confirmed_record_digest` 与字段 9 关系（§9.1）、E3 字段来源（§10.2）。
 4. 裁决完成后，方可考虑 MVP-02-05-01；本阶段严禁进入。
 
 ---
 
-## 16. FINAL STATUS
+## 20. FINAL STATUS
 
 `BLOCKED`
 
-（本文件为 BLOCKED 证据报告，非冻结规范；未进入 MVP-02-05-01。）
+（本文件为证据审查报告，不是冻结协议规范；HOLD-1 保持 BLOCKED，HOLD-2 由"倾向性裁决"回退为 `BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`，HOLD-3 恢复两项明确镜像、其余保留未决；未进入 MVP-02-05-01。）
