@@ -58,6 +58,7 @@ from online_budget.iam_trust_root_verifier import (
 from online_budget.iam_ccj_writer_signature import (
     CcjWriterSignatureInputError,
     CcjWriterSignatureVerificationResult,
+    TrustRootSnapshotError,
     WriterFrameSignatureError,
     verify_ccj_writer_signatures,
 )
@@ -246,6 +247,39 @@ def _verify(prefix_bytes: bytes, anchor: dict, trust_root: dict):
         current_time=NOW,
         current_epoch=EPOCH,
     )
+
+
+class _MutateAfterSnapshot(dict):
+    """Trust Root mapping that swaps its writer key after being deep-copied.
+
+    ``__deepcopy__`` returns a faithful, independent snapshot (the good state),
+    then mutates the ORIGINAL object's writer key to the attacker key. This
+    simulates a concurrent/shared-reference replacement occurring right after
+    the verifier takes its snapshot. A correct implementation verifies and
+    verifies-against the good snapshot; a TOCTOU implementation that re-reads
+    the original object after verification would use the attacker key and fail.
+    """
+
+    def __init__(self, *args, attacker_public_key: str, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._attacker_public_key = attacker_public_key
+        self._snapshot_taken = False
+
+    def __deepcopy__(self, memo):
+        snapshot = dict(self)
+        for key in list(snapshot):
+            snapshot[key] = copy.deepcopy(snapshot[key], memo)
+        if not self._snapshot_taken:
+            self._snapshot_taken = True
+            self["writer_keys"]["wrt-1"]["public_key"] = self._attacker_public_key
+        return snapshot
+
+
+class _Uncopyable:
+    """Object whose deepcopy fails, to exercise snapshot fail-closed."""
+
+    def __deepcopy__(self, memo):
+        raise RuntimeError("deliberate deepcopy failure")
 
 
 # --- happy path -----------------------------------------------------------------
@@ -614,6 +648,119 @@ class CompositionAndInputIntegrity(unittest.TestCase):
             result.trust_root.key_records.writer_key_count,
             len(trust_root["writer_keys"]),
         )
+
+
+# --- R1: snapshot / TOCTOU boundary ---------------------------------------------
+
+
+class SnapshotBoundary(unittest.TestCase):
+    def test_17_post_verification_mutation_uses_verified_snapshot_key(self) -> None:
+        """Frames signed by the real writer key must verify even though the
+        caller's trust_root is swapped to an attacker key right after the
+        snapshot is taken. This proves the verified snapshot, not the mutable
+        original, supplied the public key."""
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
+
+        wrapped = _MutateAfterSnapshot(trust_root, attacker_public_key=attacker_b64)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)  # signed by REAL writer
+
+        result = verify_ccj_writer_signatures(
+            parse_ccj_bytes(prefix_bytes),
+            anchor,
+            wrapped,
+            current_time=NOW,
+            current_epoch=EPOCH,
+        )
+        # Snapshot was actually taken and the original was indeed swapped.
+        self.assertTrue(wrapped._snapshot_taken)
+        self.assertEqual(wrapped["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+        # Verification still succeeded using the good snapshot key.
+        self.assertEqual(len(result.verified_frames), 4)
+        self.assertEqual(result.writer_key_id, "wrt-1")
+
+    def test_18_attacker_signed_frames_rejected_even_if_original_swapped(self) -> None:
+        """Converse of test_17: frames signed by the attacker key must FAIL,
+        because the verifier uses the snapshot's real writer key and never
+        re-reads the mutated original (which holds the attacker key)."""
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
+
+        wrapped = _MutateAfterSnapshot(trust_root, attacker_public_key=attacker_b64)
+        prefix_bytes, _ = _make_prefix_bytes(attacker_key)  # signed by ATTACKER
+
+        with self.assertRaises(WriterFrameSignatureError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                wrapped,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        self.assertEqual(wrapped["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+
+    def test_19_original_anchor_and_trust_root_unchanged(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        a_before = copy.deepcopy(anchor)
+        t_before = copy.deepcopy(trust_root)
+        verify_ccj_writer_signatures(
+            parse_ccj_bytes(prefix_bytes),
+            anchor,
+            trust_root,
+            current_time=NOW,
+            current_epoch=EPOCH,
+        )
+        self.assertEqual(anchor, a_before)
+        self.assertEqual(trust_root, t_before)
+
+    def test_20_anchor_snapshot_failure_fails_closed(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        anchor["uncopyable"] = _Uncopyable()
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+    def test_21_trust_root_snapshot_failure_fails_closed(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        trust_root["uncopyable"] = _Uncopyable()
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+    def test_22_failed_verification_does_not_return_partial_result(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key, (FRAME_TYPE_COMMIT,))
+        bad = bytearray(prefix_bytes)
+        bad[-1] ^= 0x01
+        with self.assertRaises(WriterFrameSignatureError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(bytes(bad)),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
 
 
 if __name__ == "__main__":

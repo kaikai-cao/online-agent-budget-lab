@@ -23,7 +23,17 @@ Trust Root top-level ``writer_key_id`` and resolved against ``writer_keys``
 only AFTER the full MVP-02-03 composition has verified that very Trust Root
 object. There is no "already verified" shortcut parameter: the caller cannot
 declare trust by assertion, because this function itself always runs
-``verify_trust_root_configuration(anchor, trust_root, ...)``.
+``verify_trust_root_configuration``.
+
+R1 (TOCTOU fix): before verification, independent deep-copy snapshots of the
+caller's mutable ``anchor`` and ``trust_root`` are created. Both the MVP-02-03
+composition and every subsequent ``writer_key_id`` / ``writer_keys`` /
+``public_key`` / ``writer_id`` read use ONLY these snapshots. The caller's
+original objects are never read again after snapshot creation, so a concurrent
+mutation cannot swap the verified Trust Root for a different key table between
+"verified" and "key used". Snapshot creation failure is fail closed. This does
+NOT claim full linearisability of concurrent mutation of the caller's objects;
+it removes the verified-vs-read object-identity gap.
 
 Empty-prefix contract: an empty CCJ prefix is valid. The Trust Root
 composition still runs first; with zero frames there is nothing to verify, so
@@ -33,6 +43,7 @@ claim that any COMMIT exists (no ``CONFIG_LAYER_*`` output).
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,6 +66,7 @@ __all__ = [
     "CcjWriterSignatureVerificationResult",
     "CcjWriterSignatureError",
     "CcjWriterSignatureInputError",
+    "TrustRootSnapshotError",
     "WriterKeyLookupError",
     "WriterPublicKeyError",
     "WriterFrameSignatureError",
@@ -71,6 +83,10 @@ class CcjWriterSignatureError(ValueError):
 
 class CcjWriterSignatureInputError(CcjWriterSignatureError):
     """Illegal prefix object, or an unsupported frame type reached here."""
+
+
+class TrustRootSnapshotError(CcjWriterSignatureError):
+    """A caller's anchor/trust_root could not be snapshotted; fail closed."""
 
 
 class WriterKeyLookupError(CcjWriterSignatureError):
@@ -105,6 +121,23 @@ class CcjWriterSignatureVerificationResult:
 
 
 # --- helpers --------------------------------------------------------------------
+
+
+def _snapshot(value: Any, label: str) -> Any:
+    """Return an independent deep copy; fail closed if it cannot be made.
+
+    ``copy.deepcopy`` is used so nested tables (not just the top-level mapping)
+    are detached from the caller. If copying raises for any reason, this layer
+    must NOT fall back to the original mutable object: verification and key
+    consumption would then observe different states again.
+    """
+    try:
+        return copy.deepcopy(value)
+    except Exception as exc:
+        raise TrustRootSnapshotError(
+            f"cannot create independent snapshot of {label}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def _decode_writer_public_key(value: Any) -> bytes:
@@ -148,32 +181,40 @@ def verify_ccj_writer_signatures(
 
     Fixed order:
 
-    1. ``verify_trust_root_configuration(anchor, trust_root, ...)`` -- the
-       Trust Root object used below is the one this function verifies itself;
-    2. resolve ``writer_key_id`` -> ``writer_keys[writer_key_id]`` and decode
-       its ``public_key`` to a raw32 Ed25519 key;
-    3. for each frame in prefix order, verify
+    1. take independent snapshots of ``anchor`` and ``trust_root``;
+    2. ``verify_trust_root_configuration(anchor_snapshot, trust_root_snapshot,
+       ...)`` -- the snapshot used below is the one this function verifies;
+    3. resolve ``writer_key_id`` -> ``writer_keys[writer_key_id]`` from that
+       same snapshot and decode its ``public_key`` to a raw32 Ed25519 key;
+    4. for each frame in prefix order, verify
        ``frame.frame_signature`` over ``frame.signature_input``.
 
-    Underlying Trust Root / key-record exceptions are propagated unchanged.
-    No partial result is ever returned: any failed frame raises and the
-    function produces no result object at all.
+    The caller's original objects are never read again after step 1, so a
+    mutation between verification and key consumption cannot change which
+    Trust Root state is used. Underlying Trust Root / key-record exceptions
+    are propagated unchanged. No partial result is ever returned: any failed
+    frame raises and the function produces no result object at all.
     """
     if not isinstance(prefix, CcjPrefix):
         raise CcjWriterSignatureInputError(
             f"prefix must be a CcjPrefix, got {type(prefix).__name__}"
         )
 
-    # Always verify the very object we later read keys from. No shortcut.
+    # Detach caller-owned mutable state BEFORE verification. Every later read
+    # comes from these snapshots, never from the original objects again.
+    anchor_snapshot = _snapshot(anchor, "anchor")
+    trust_root_snapshot = _snapshot(trust_root, "trust_root")
+
     configuration = verify_trust_root_configuration(
-        anchor,
-        trust_root,
+        anchor_snapshot,
+        trust_root_snapshot,
         current_time=current_time,
         current_epoch=current_epoch,
     )
 
-    writer_key_id = trust_root["writer_key_id"]
-    writer_keys = trust_root["writer_keys"]
+    # All reads below use the SAME verified snapshot, not the caller's objects.
+    writer_key_id = trust_root_snapshot["writer_key_id"]
+    writer_keys = trust_root_snapshot["writer_keys"]
     if not isinstance(writer_key_id, str) or writer_key_id not in writer_keys:
         raise WriterKeyLookupError(
             f"writer_key_id {writer_key_id!r} does not hit writer_keys"
