@@ -14,6 +14,7 @@ import copy
 import hashlib
 import socket
 import sqlite3
+import struct
 import time
 import unittest
 from dataclasses import FrozenInstanceError, replace
@@ -309,6 +310,156 @@ def _chunks(data: bytes) -> list[tuple[int, int, bytes, bytes]]:
         pos += 5 + length
     assert pos == len(data)
     return result
+
+
+# --- B6-B.1 independent golden vector -----------------------------------------
+#
+# These values are derived offline from R3.2.6 §7.3 using only struct/hashlib and
+# test-owned Ed25519 keys. They are NOT produced by copying results from the
+# production codec. The production encoder/digest/verifier must match them.
+
+_GOLDEN_DOMAIN_JD = b"IAM2-JOINT-DECISION-v1\x00"
+_GOLDEN_DOMAIN_SIG = b"IAM2-SIG-v1\x00"
+
+_GOLDEN_UNSIGNED_HEX = (
+    "01000000010102000000076a642d30303031030000000f61637469766174696f6e2d"
+    "30303031040000000800000000000000070500000008000000000000002a0600000020"
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f070000"
+    "0020202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f08"
+    "00000020404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e"
+    "5f0900000008706f6c6963792d310a000000076163746f722d310b000000056163742d"
+    "310c00000009646563696465722d310d000000056465632d310e0000000101"
+)
+_GOLDEN_UNSIGNED_LENGTH = 240
+_GOLDEN_DIGEST_HEX = (
+    "0777c1ba3b1176fb1dee7877cafb5451cb4c2590f8e55bc420b10760c1bfb980"
+)
+_GOLDEN_DECIDER_PUBLIC_KEY_HEX = (
+    "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"
+)
+_GOLDEN_ACTOR_PUBLIC_KEY_HEX = (
+    "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7"
+)
+_GOLDEN_DECIDER_SIGNATURE_HEX = (
+    "9ccf75fccb3a010661de2d8cd922df1a5c4db2fc8457072ebfc20f6edf69508a"
+    "ab18cc12058b5e543f7e452ed807f65633f8d41c0e549d6016c7f74463e0a30e"
+)
+_GOLDEN_ACTOR_SIGNATURE_HEX = (
+    "b4f8ea01800903488e5b3d261578ef76290ecd510f347623a3065b52eaa3ccca"
+    "4723372f2842c79d30aafd0a9c3eaa309eb585e8198bddaf8c3b26c55ae56b0d"
+)
+_GOLDEN_FULL_HEX = (
+    "01000000010102000000076a642d30303031030000000f61637469766174696f6e2d"
+    "30303031040000000800000000000000070500000008000000000000002a0600000020"
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f070000"
+    "0020202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f08"
+    "00000020404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e"
+    "5f0900000008706f6c6963792d310a000000076163746f722d310b000000056163742d"
+    "310c00000009646563696465722d310d000000056465632d310e00000001010f000000"
+    "40b4f8ea01800903488e5b3d261578ef76290ecd510f347623a3065b52eaa3ccca4723"
+    "372f2842c79d30aafd0a9c3eaa309eb585e8198bddaf8c3b26c55ae56b0d1000000040"
+    "9ccf75fccb3a010661de2d8cd922df1a5c4db2fc8457072ebfc20f6edf69508aab18cc"
+    "12058b5e543f7e452ed807f65633f8d41c0e549d6016c7f74463e0a30e"
+)
+_GOLDEN_FULL_LENGTH = 378
+
+
+def _golden_tlv(tag: int, value: bytes) -> bytes:
+    """Independent TLV writer: tag(u8) || length(uint32 BE) || value."""
+    return struct.pack("B", tag) + struct.pack(">I", len(value)) + value
+
+
+def _golden_decider_private_key() -> Ed25519PrivateKey:
+    return Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+
+
+def _golden_actor_private_key() -> Ed25519PrivateKey:
+    return Ed25519PrivateKey.from_private_bytes(bytes(range(32, 64)))
+
+
+def _independent_golden_unsigned_bytes() -> bytes:
+    """Build R3.2.6 §7.3 fields 1..14 without any production codec call."""
+    fields = (
+        (1, bytes([1])),
+        (2, b"jd-0001"),
+        (3, b"activation-0001"),
+        (4, struct.pack(">Q", 7)),
+        (5, struct.pack(">Q", 42)),
+        (6, bytes(range(32))),
+        (7, bytes(range(32, 64))),
+        (8, bytes(range(64, 96))),
+        (9, b"policy-1"),
+        (10, b"actor-1"),
+        (11, b"act-1"),
+        (12, b"decider-1"),
+        (13, b"dec-1"),
+        (14, bytes([1])),
+    )
+    return b"".join(_golden_tlv(tag, value) for tag, value in fields)
+
+
+def _independent_golden_full_bytes() -> bytes:
+    """Build all 16 TLV fields and both signatures without production encoding."""
+    unsigned = _independent_golden_unsigned_bytes()
+    decider_signature = _golden_decider_private_key().sign(
+        _GOLDEN_DOMAIN_JD + unsigned
+    )
+    actor_message = (
+        unsigned
+        + struct.pack("B", 16)
+        + struct.pack(">I", 64)
+        + decider_signature
+    )
+    actor_signature = _golden_actor_private_key().sign(
+        _GOLDEN_DOMAIN_SIG + actor_message
+    )
+    return (
+        unsigned
+        + _golden_tlv(15, actor_signature)
+        + _golden_tlv(16, decider_signature)
+    )
+
+
+def _golden_decision() -> JointDecisionV1:
+    """Dataclass carrying the fixed golden values, built without production codec."""
+    return JointDecisionV1(
+        decision_version=1,
+        decision_id="jd-0001",
+        activation_id="activation-0001",
+        activation_sequence=7,
+        config_version=42,
+        service_config_digest=bytes(range(32)),
+        executor_config_digest=bytes(range(32, 64)),
+        manifest_digest=bytes(range(64, 96)),
+        decision_policy_id="policy-1",
+        actor_id="actor-1",
+        actor_key_id="act-1",
+        decider_id="decider-1",
+        decider_key_id="dec-1",
+        decision=DECISION_ACTIVATE,
+        activation_confirmation_signature=bytes.fromhex(_GOLDEN_ACTOR_SIGNATURE_HEX),
+        decision_signature=bytes.fromhex(_GOLDEN_DECIDER_SIGNATURE_HEX),
+    )
+
+
+def _replace_golden_tlv(
+    data: bytes,
+    index: int,
+    value: bytes,
+    *,
+    declared_length: int | None = None,
+) -> bytes:
+    """Replace one TLV in a golden wire object, preserving all other raw bytes."""
+    chunks = _chunks(data)
+    tag = chunks[index][0]
+    length = len(value) if declared_length is None else declared_length
+    chunks[index] = (
+        tag,
+        length,
+        value,
+        struct.pack("B", tag) + struct.pack(">I", length) + value,
+    )
+    return b"".join(chunk[3] for chunk in chunks)
 
 
 def _noncanonical_b64(raw: bytes) -> str:
@@ -1043,6 +1194,135 @@ class TestJointDecisionInvariants(_ExactRaisesMixin, unittest.TestCase):
         self.assertEqual(DOMAIN_SIGNATURE, b"IAM2-SIG-v1\x00")
         self.assertEqual(len(DOMAIN_JOINT_DECISION), 23)
         self.assertEqual(len(DOMAIN_SIGNATURE), 12)
+
+
+# --- B6-B.1 independent golden vector tests -----------------------------------
+
+
+class TestJointDecisionIndependentGoldenVector(_ExactRaisesMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        anchor, trust_root, _, _ = _make_vector(
+            decider_sk=_golden_decider_private_key(),
+            actor_sk=_golden_actor_private_key(),
+        )
+        self.snapshot = _snapshot(anchor, trust_root)
+        self.golden = _independent_golden_full_bytes()
+
+    def test_001_golden_constants_are_offline_self_consistent(self) -> None:
+        unsigned = _independent_golden_unsigned_bytes()
+        self.assertEqual(unsigned.hex(), _GOLDEN_UNSIGNED_HEX)
+        self.assertEqual(len(unsigned), _GOLDEN_UNSIGNED_LENGTH)
+        digest = hashlib.sha256(_GOLDEN_DOMAIN_JD + unsigned).digest()
+        self.assertEqual(digest.hex(), _GOLDEN_DIGEST_HEX)
+        self.assertEqual(self.golden.hex(), _GOLDEN_FULL_HEX)
+        self.assertEqual(len(self.golden), _GOLDEN_FULL_LENGTH)
+        self.assertEqual(
+            _golden_decider_private_key().public_key().public_bytes_raw().hex(),
+            _GOLDEN_DECIDER_PUBLIC_KEY_HEX,
+        )
+        self.assertEqual(
+            _golden_actor_private_key().public_key().public_bytes_raw().hex(),
+            _GOLDEN_ACTOR_PUBLIC_KEY_HEX,
+        )
+
+    def test_002_golden_construction_never_calls_production_codec(self) -> None:
+        with mock.patch(
+            "online_budget.iam_joint_decision.build_joint_decision_unsigned_bytes"
+        ) as build, mock.patch(
+            "online_budget.iam_joint_decision.encode_joint_decision_v1"
+        ) as encode, mock.patch(
+            "online_budget.iam_joint_decision.compute_joint_decision_digest"
+        ) as digest:
+            unsigned = _independent_golden_unsigned_bytes()
+            full = _independent_golden_full_bytes()
+            decision = _golden_decision()
+        build.assert_not_called()
+        encode.assert_not_called()
+        digest.assert_not_called()
+        self.assertEqual(len(unsigned), _GOLDEN_UNSIGNED_LENGTH)
+        self.assertEqual(len(full), _GOLDEN_FULL_LENGTH)
+        self.assertIs(type(decision), JointDecisionV1)
+
+    def test_003_production_codec_matches_independent_golden_bytes(self) -> None:
+        decision = _golden_decision()
+        unsigned = _independent_golden_unsigned_bytes()
+        self.assertEqual(
+            build_joint_decision_unsigned_bytes(decision),
+            unsigned,
+        )
+        self.assertEqual(
+            compute_joint_decision_digest(decision),
+            bytes.fromhex(_GOLDEN_DIGEST_HEX),
+        )
+        self.assertEqual(encode_joint_decision_v1(decision), self.golden)
+        self.assertEqual(decode_joint_decision_v1(self.golden), decision)
+        self.assertEqual([tag for tag, _, _, _ in _chunks(unsigned)], list(range(1, 15)))
+        self.assertEqual([tag for tag, _, _, _ in _chunks(self.golden)], list(range(1, 17)))
+
+    def test_004_golden_full_verifies_with_real_b5_snapshot(self) -> None:
+        result = verify_joint_decision_v1(self.golden, self.snapshot)
+        self.assertEqual(
+            result.jd_unsigned_bytes,
+            bytes.fromhex(_GOLDEN_UNSIGNED_HEX),
+        )
+        self.assertEqual(
+            result.joint_decision_digest,
+            bytes.fromhex(_GOLDEN_DIGEST_HEX),
+        )
+        self.assertEqual(result.joint_decision, _golden_decision())
+        self.assertEqual(result.decider_key_id, "dec-1")
+        self.assertEqual(result.actor_key_id, "act-1")
+        self.assertEqual(
+            result.decider_public_key,
+            bytes.fromhex(_GOLDEN_DECIDER_PUBLIC_KEY_HEX),
+        )
+        self.assertEqual(
+            result.actor_public_key,
+            bytes.fromhex(_GOLDEN_ACTOR_PUBLIC_KEY_HEX),
+        )
+
+    def test_005_wire_level_invalid_utf8_fails_closed(self) -> None:
+        data = _replace_golden_tlv(
+            self.golden, 1, b"\xff\xfe", declared_length=2
+        )
+        self.assertExactRaises(JointDecisionStringError, decode_joint_decision_v1, data)
+        self.assertExactRaises(
+            JointDecisionStringError, verify_joint_decision_v1, data, self.snapshot
+        )
+
+    def test_006_wire_level_nul_byte_fails_closed(self) -> None:
+        data = _replace_golden_tlv(
+            self.golden, 1, b"jd\x00", declared_length=3
+        )
+        self.assertExactRaises(JointDecisionStringError, decode_joint_decision_v1, data)
+        self.assertExactRaises(
+            JointDecisionStringError, verify_joint_decision_v1, data, self.snapshot
+        )
+
+    def test_007_wire_level_empty_string_fails_closed(self) -> None:
+        data = _replace_golden_tlv(self.golden, 1, b"", declared_length=0)
+        self.assertExactRaises(JointDecisionEncodingError, decode_joint_decision_v1, data)
+        self.assertExactRaises(
+            JointDecisionEncodingError, verify_joint_decision_v1, data, self.snapshot
+        )
+
+    def test_008_wire_level_overlong_string_fails_closed(self) -> None:
+        data = _replace_golden_tlv(
+            self.golden, 1, b"a" * 129, declared_length=129
+        )
+        self.assertExactRaises(JointDecisionEncodingError, decode_joint_decision_v1, data)
+        self.assertExactRaises(
+            JointDecisionEncodingError, verify_joint_decision_v1, data, self.snapshot
+        )
+
+    def test_009_wire_level_tlv_length_value_mismatch_fails_closed(self) -> None:
+        data = _replace_golden_tlv(
+            self.golden, 1, b"jd-0001", declared_length=8
+        )
+        self.assertExactRaises(JointDecisionEncodingError, decode_joint_decision_v1, data)
+        self.assertExactRaises(
+            JointDecisionEncodingError, verify_joint_decision_v1, data, self.snapshot
+        )
 
 
 if __name__ == "__main__":
