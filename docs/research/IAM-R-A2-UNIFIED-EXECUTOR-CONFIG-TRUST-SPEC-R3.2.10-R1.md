@@ -1,0 +1,177 @@
+# IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.10-R1
+
+**COMMIT_PRECHECK 顺序一致性修复：候选清点先于阶段一全量验证，最终 COMMIT 判定后于阶段一全量验证**
+
+- **目标状态**：`READY_FOR_R3_2_10_R1_INDEPENDENT_REVIEW`
+- **文档性质**：R3.2.10 的**简短定向补充**。R3.2.10 原文件继续保留；本文仅对本轮涉及的 H5-C 阶段一顺序、最终 COMMIT 判定和真值向量具有补充及优先解释效力；其他章节继续遵循 R3.2.10 与 R3.2.9。
+- **唯一修订问题**：R3.2.10 把 `COMMIT_PRECHECK` 放在阶段一原步骤 1–4 之后、步骤 5–7 之前，使候选清点结果可能被提前当作最终 COMMIT 有效性结论。本轮把 COMMIT 检查拆为“候选清点”和“最终判定”两个阶段。
+- **仓库与分支**：`kaikai-cao/online-agent-budget-lab` / `p2-5-1-c-2-b2-3-1-b1-4-6-c2-c1-r1-r2-virgin-digest-binding`。
+- **固定 BASE**：`ec4c4b686d79c95486de3f614e5017b133c6e208`；本文件 commit parent 必须等于该值。
+- **R3.2.10 原文件**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.10.md`，在 BASE 中 Blob 为 `58085cdc641f083e0e59a9e48dedf85f1a73783b`，本轮保持不变。
+- **R3.2.9 历史文件**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.9.md`，Blob 固定为 `6fa886764171b7f3adbe97eb17d3a892c9b00310`，本轮保持不变。
+- **证据标记**：`ARCH`（设计定义）/ `TODO`（待实现）/ `TEST`（测试向量定义）/ `TEST-RUN: NOT RUN`（本轮未运行代码测试）/ `DEPLOY-UNKNOWN`（部署事实尚未建立）。
+
+> **边界声明**：本文不修改 Activation Revocation 的 `PER_ACTIVATION` 限制，不修改固定 Bootstrap Root 的 MVP 边界，不实现源码，不声称形式化安全证明，不解除 H1′/H2 `DESIGN_HOLD`，不上调任何安全性质等级。
+
+---
+
+## 1. 顺序修复裁决
+
+R3.2.10 §3.1 把 `COMMIT_PRECHECK` 放在阶段一原步骤 1–4 之后、步骤 5–7 之前。这会让“发现 COMMIT 帧存在”先于 Trust Root、密钥授权、deployment 绑定和引用完整性验证形成结论，存在把候选清点误当最终有效性的风险。独立审查发现的该矛盾成立。
+
+**R1 裁决**：
+
+1. `COMMIT_CANDIDATE_SCAN` 只做候选清点，发生在阶段一原步骤 1–4 完成之后。
+2. 阶段一原步骤 1–7 的全部**适用**检查必须继续完成；COMMIT 候选状态不得跳过 Trust Root、Bootstrap Anchor、deployment_id 或密钥授权检查。
+3. 最终 `COMMIT_PRECHECK` 必须在阶段一全部适用检查完成之后执行。
+4. 只有最终 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`，且阶段一输出 `CONFIG_LAYER_VALID`，才允许进入后续恢复分类。
+
+---
+
+## 2. COMMIT 候选清点（`ARCH`）
+
+`COMMIT_CANDIDATE_SCAN` 仅允许：
+
+- 清点 CCJ 是否为空；
+- 识别是否存在 COMMIT 帧；
+- 检查是否存在依赖 COMMIT 的记录；
+- 对 COMMIT 帧进行初步结构识别；
+- 产生候选状态。
+
+它**不得**输出最终 `VALID_COMMIT_PRESENT`，也不代表配置层证据已通过验证。
+
+候选状态至少包括：
+
+| 候选状态 | 含义 | 是否最终结论 |
+|---|---|---|
+| `EMPTY_CCJ` | CCJ 中无任何完整帧 | 否 |
+| `NO_COMMIT_NO_DEPENDENCY` | 未发现 COMMIT 帧，也未发现依赖 COMMIT 的记录 | 否 |
+| `NO_COMMIT_WITH_DEPENDENCY` | 未发现 COMMIT 帧，但存在依赖 COMMIT 的记录 | 否 |
+| `COMMIT_CANDIDATE_PRESENT` | 发现至少一个初步结构可识别的 COMMIT 帧 | 否 |
+
+R3.2.10 中 `NO_COMMIT_EMPTY`、`NO_COMMIT_NONDEPENDENT`、`MISSING_WITH_DEPENDENTS`、`INVALID_OR_CONFLICT` 的语义，在本轮统一通过上述候选状态与下方最终判定重新解释；任何候选名称都不得单独作为“有效 COMMIT 已成立”的证据。
+
+---
+
+## 3. 阶段一三值语义（`ARCH`）
+
+H5-C 阶段一最终输出仍为：
+
+`CONFIG_LAYER_VALID / CONFIG_LAYER_INVALID / CONFIG_LAYER_UNKNOWN`
+
+| 输出 | 含义 | 允许进入后续分类 |
+|---|---|---|
+| `CONFIG_LAYER_VALID` | 所有适用的阶段一检查均已完成且通过 | 仅在最终 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT` 或 `NO_COMMIT` 时按规则处理 |
+| `CONFIG_LAYER_INVALID` | 存在已确定的结构错误、签名错误、摘要冲突、非法引用或其他确定性违规 | 否 |
+| `CONFIG_LAYER_UNKNOWN` | 关键验证材料缺失、Trust Root 无法取得或验证状态不确定，且尚不能确定为 INVALID | 否 |
+
+判定优先级为：**确定性 INVALID 高于 UNKNOWN，高于 VALID**。存在确定性违规时不得因为另有未知材料而降级为 UNKNOWN；不存在确定性违规但关键材料缺失时，不得把 UNKNOWN 静默转换成 VALID。
+
+**EMPTY_CCJ 不等于 CONFIG_LAYER_VALID**。即使 CCJ 为空，仍必须执行适用的 Bootstrap Anchor、Trust Root 和 deployment_id 验证。空日志只表示没有 COMMIT 记录，不表示外部信任配置有效；若 Bootstrap 缺失或 Trust Root 无法验证，阶段一输出必须为 `CONFIG_LAYER_UNKNOWN`，不是 `CONFIG_LAYER_VALID`。
+
+---
+
+## 4. 最终 COMMIT_PRECHECK（`ARCH`）
+
+最终 `COMMIT_PRECHECK` 在阶段一原步骤 1–7 全部适用检查完成后执行。其输出为：
+
+`VALID_COMMIT_PRESENT / NO_COMMIT / INVALID / UNKNOWN`
+
+| 候选状态 | 阶段一结果 | 最终 COMMIT 结果 | 说明 |
+|---|---|---|---|
+| `EMPTY_CCJ` | `VALID` | `NO_COMMIT` | 空日志且外部信任配置全过；没有 COMMIT |
+| `EMPTY_CCJ` | `UNKNOWN` | `UNKNOWN` | Bootstrap/Trust Root 等仍未知；不得判为 VALID |
+| `NO_COMMIT_NO_DEPENDENCY` | `VALID` | `NO_COMMIT` | 无 COMMIT、无悬空依赖，且其他适用检查通过 |
+| `NO_COMMIT_WITH_DEPENDENCY` | `INVALID` | `INVALID` | 依赖记录存在但被引用 COMMIT 不存在 |
+| `COMMIT_CANDIDATE_PRESENT` | `VALID` | `VALID_COMMIT_PRESENT` | 仅在 COMMIT 结构、签名、摘要链、Schema、引用、密钥授权、Trust Root/Bootstrap、绑定与冲突检查全部通过时 |
+| `COMMIT_CANDIDATE_PRESENT` | `INVALID` | `INVALID` | 签名、摘要、Schema、引用或分叉等确定性违规 |
+| `COMMIT_CANDIDATE_PRESENT` | `UNKNOWN` | `UNKNOWN` | 关键验证材料缺失或验证状态不确定 |
+
+输出 `VALID_COMMIT_PRESENT` 的必要条件全部满足：
+
+1. COMMIT 帧存在；
+2. 帧结构、签名、摘要链验证通过；
+3. COMMIT Schema 验证通过；
+4. COMMIT 所引用记录均合法；
+5. 涉及的密钥授权、用途、有效期及撤销状态验证通过；
+6. Bootstrap Anchor 和 Trust Root 验证通过；
+7. deployment_id 等绑定检查通过；
+8. 不存在分叉、冲突、悬空引用或其他完整性异常。
+
+候选清点结果不得提前替代上述八项条件。
+
+---
+
+## 5. 最终恢复分类规则（`ARCH`）
+
+| 条件 | 分类/处置 | 目标 |
+|---|---|---|
+| 阶段一 `VALID` + 最终 `NO_COMMIT` | `LIFECYCLE_INITIAL`，不赋 `RECOVERY_CLASS`，不调用 #21–#25 | S1 |
+| 阶段一 `VALID` + 最终 `VALID_COMMIT_PRESENT` | 进入 §8.5.2 阶段二；#21–#24 仍须各自守卫 | 按分类决定 |
+| 阶段一 `INVALID` 或最终 `INVALID` | `CONFIG_INVALID`，#25 | S7 |
+| 阶段一 `UNKNOWN` 或最终 `UNKNOWN` | 按既有 H5-C 步 0 fail closed 映射为 `CONFIG_INVALID`，#25；证据标签仍保留 `UNKNOWN` | S7 |
+| 最终 `NO_COMMIT` 且存在依赖 COMMIT 的记录 | 不可能成立；该场景为最终 `INVALID` | S7 |
+
+**硬约束**：
+
+- `FULLY_RESOLVED` 与 #21 继续要求阶段一 `VALID`、最终 `VALID_COMMIT_PRESENT`、业务完整性 OK、结果层全 RESOLVED、无撤销。
+- `VALID_COMMIT_PRESENT` 继续是 #21–#24 的必要前置条件。
+- `CONFIG_LAYER_UNKNOWN` 不得进入 S2 或 S8；不得被描述成确定性 `INVALID` 的证据事实，只在恢复分类映射中保持 fail-closed。
+- 不得因为 COMMIT 缺失而跳过阶段一其余验证。
+- 不改变 S1、S7、S8 的含义，不改变其他状态转换。
+
+---
+
+## 6. 八个必补真值向量（`TEST`）
+
+| 场景 | 候选清点结果 | 阶段一结果 | 最终 COMMIT 结果 | 最终状态/处置 |
+|---|---|---|---|---|
+| 空 CCJ，Bootstrap 有效 | `EMPTY_CCJ` | `VALID` | `NO_COMMIT` | S1，`LIFECYCLE_INITIAL` |
+| 空 CCJ，Bootstrap 缺失 | `EMPTY_CCJ` | `UNKNOWN` | `UNKNOWN` | S7，#25 fail closed |
+| 无 COMMIT、无依赖，Trust Root 有效 | `NO_COMMIT_NO_DEPENDENCY` | `VALID` | `NO_COMMIT` | S1，`LIFECYCLE_INITIAL` |
+| 无 COMMIT、有依赖 | `NO_COMMIT_WITH_DEPENDENCY` | `INVALID` | `INVALID` | S7，#25 |
+| COMMIT 存在但签名错误 | `COMMIT_CANDIDATE_PRESENT` | `INVALID` | `INVALID` | S7，#25 |
+| COMMIT 存在但 Trust Root 未知 | `COMMIT_CANDIDATE_PRESENT` | `UNKNOWN` | `UNKNOWN` | S7，#25，不进 S2/S8 |
+| COMMIT 有效、引用完整 | `COMMIT_CANDIDATE_PRESENT` | `VALID` | `VALID_COMMIT_PRESENT` | 允许进入后续分类，不直接定 S2 |
+| COMMIT 存在但引用分叉 | `COMMIT_CANDIDATE_PRESENT` | `INVALID` | `INVALID` | S7，#25 |
+
+> 八个向量逐项唯一。第二、第六向量明确 `UNKNOWN` 不提升为 `VALID`；第一、第三向量明确只有“候选清点 + 阶段一全过”才得到 `NO_COMMIT → S1`；第七向量只授权进入阶段二，仍需满足 #21–#24 各自守卫。
+
+---
+
+## 7. 交叉一致性核查
+
+| 检查对象 | R1 裁决 |
+|---|---|
+| R3.2.10 `COMMIT_PRECHECK` 定义 | 以本文 §2/§4 为准：候选清点与最终判定分离；候选不得输出 `VALID_COMMIT_PRESENT` |
+| H5-C 阶段一原步骤 1–7 | 全部适用检查必须在最终 COMMIT 判定前完成；空日志不跳过 Trust Root/Bootstrap/deployment 检查 |
+| H5-C 阶段二短路顺序 | 不变；`CONFIG_LAYER_UNKNOWN` 仍在步 0 fail closed |
+| `FULLY_RESOLVED` 必要条件 | 不变且保留有效 COMMIT 条件；增加“最终 `VALID_COMMIT_PRESENT`”的明确表述 |
+| #21–#25 转换守卫 | 不变；#21–#24 仍需 `VALID_COMMIT_PRESENT`，#25 承接 INVALID/UNKNOWN 的 fail-closed 映射 |
+| Evidence Matrix | 本轮新增定义为 `ARCH`，向量为 `TEST`，实现为 `TODO`，部署事实为 `DEPLOY-UNKNOWN`，实际运行结果为 `TEST-RUN: NOT RUN` |
+| UNKNOWN / TODO / DEPLOY-UNKNOWN | `UNKNOWN` 保持“材料缺失或状态不确定”，不改写为确定性 `INVALID` 证据；fail closed 只发生在恢复分类映射层 |
+
+额外确认：Activation Revocation 仍仅 `PER_ACTIVATION`，`ALL_FUTURE` 仍 `UNSUPPORTED` 且 fail closed；Trust Root MVP 仍固定 Bootstrap Root，不实现 `TrustRootUpdate`、动态轮换或旧根泄露恢复。
+
+---
+
+## 8. MVP 边界与 FUTURE WORK
+
+- 本轮只闭合设计顺序：`COMMIT_CANDIDATE_SCAN` → H5-C 阶段一全部适用验证 → 最终 `COMMIT_PRECHECK` → 阶段二恢复分类。
+- `COMMIT_CANDIDATE_SCAN`、最终 `COMMIT_PRECHECK`、阶段一/二装配均为 `TODO`。
+- 带外 Bootstrap 分发、Trust Root 生产装配和真实部署状态仍为 `DEPLOY-UNKNOWN`。
+- 不进入源码实现，不创建 R3.2.11，不扩展其他协议能力。
+
+---
+
+## 9. 自检与最终状态
+
+- 8 个真值向量全部存在，候选清点、阶段一结果、最终 COMMIT 结果和最终状态逐项一致。
+- 候选清点与最终 COMMIT 判定严格分离；没有任何文字暗示候选清点等于 COMMIT 验证成功。
+- 空 CCJ 不会绕过 Bootstrap Anchor、Trust Root 或 deployment_id 验证。
+- `CONFIG_LAYER_UNKNOWN` 不进入 S2/S8；仅在 H5-C 步 0 映射为 `CONFIG_INVALID` → S7。
+- `FULLY_RESOLVED` 仍要求有效 COMMIT；#21–#24 仍以 `VALID_COMMIT_PRESENT` 为必要前置。
+- R3.2.10 原文件与 R3.2.9 历史文件均未修改；本轮唯一新增文件为本文档。
+- `TEST-RUN: NOT RUN`。本轮未运行代码测试。
+
+**最终状态：`READY_FOR_R3_2_10_R1_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入源码实现或后续设计轮次。
