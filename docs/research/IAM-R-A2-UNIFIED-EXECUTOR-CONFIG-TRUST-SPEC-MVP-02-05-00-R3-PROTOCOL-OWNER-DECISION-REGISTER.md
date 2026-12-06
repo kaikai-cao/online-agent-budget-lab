@@ -127,19 +127,29 @@ R2.1（`b66595c9…`）是**证据审查报告**；本文是**裁决输入清单
 `DEC-01`（对应 R2.1 HOLD-1）。当前状态：`BLOCKED`。
 
 ### 5.2 问题描述
-四个 payload 逻辑字段（F1）已确定，但它们如何组成物理 payload 字节、Receipt 原文字节如何嵌入、以及由此决定的 `payload_digest` / Writer 签名覆盖范围均未冻结。工程师无法据此写出唯一的编码器或解码器。
+四个 payload 逻辑字段（F1）已确定，且三个摘要/签名**抽象公式**已有规范定义（见 §5.3 A 类）；尚未冻结的是这些公式所依赖的**物理编码与 canonical byte 构造**（§5.5 B 类）。因此不能把"公式已定义"误列为"公式待裁决"，也不能把"物理编码未定"误读为"公式不存在"。
 
 ### 5.3 已确认事实
+
+**A. 已确定的抽象协议公式（`SRC`）**：
+- `payload_digest = SHA256(DOMAIN_PAYLOAD || payload_bytes)`（R3.2.4 §5.3 L340、L374；`DOMAIN_PAYLOAD` = 16 字节 `IAM2-PAYLOAD-v1\0`）。
+- WitnessReceipt 内层签名输入：`DOMAIN_WITNESS_RECEIPT || witness_unsigned_bytes`（R3.2.6 §6.2 L265；域常量 24 字节，E-12）。
+- Writer 外层签名输入：`DOMAIN_SIGNATURE || frame_body_without_signature`（R3.2.6 §6.5 L307）。
+- 上述三个公式的域分离常量与拼接顺序已有精确定义，**不属于维护者待裁决事项**。
+
+**B. 有关但未由公式确定的事实**：
 - 4 个必需逻辑字段及其禁止字段清单（F1，E-01）。
 - `witness_receipt` 长度约束 ≤ 4096 字节与 `WITNESS_RECEIPT_TOO_LARGE` 失败码（E-02）；**计算口径未定**。
 - 历史措辞同时出现"原文字节"与"（12 字段的）规范化对象"（E-04、E-07）。
 - Writer 只能原样嵌入已签名 Receipt 字节（E-07、E-11）。
-- CCJ Parser 只保留 raw payload；`payload_digest = SHA256(DOMAIN_PAYLOAD || payload)` 作用于原始 payload 字节（`SRC`）。
+- CCJ Parser 只保留 raw payload；`payload_digest` 作用于原始 payload 字节（`SRC`）——但 `payload_bytes` 的唯一构造方式仍未定。
 
 ### 5.4 原始规范证据
-E-01（R3.2.4 §4.1.2 L154–161）、E-02（§4.3.2 L285–295）、E-04（R3.2.5 §6.3 L272）、E-07（R3.2.6 §6.5 L306–309）、E-11（R3.2.9 §6.5 L238–239）；源码证据见 §2.2（`canonical.py:13–23`、`:43–50`，`iam_ccj.py` 帧层职责）。
+已有公式：R3.2.4 §5.3 L340 / L374（`payload_digest`）、R3.2.6 §6.2 L265（内层签名输入）、R3.2.6 §6.5 L307（外层签名输入）。
+未决物理编码：E-01（R3.2.4 §4.1.2 L154–161）、E-02（§4.3.2 L285–295）、E-04（R3.2.5 §6.3 L272）、E-07（R3.2.6 §6.5 L306–309）、E-11（R3.2.9 §6.5 L238–239）；源码证据见 §2.2（`canonical.py:13–23`、`:43–50`，`iam_ccj.py` 帧层职责）。
 
 ### 5.5 当前无法确定的内容
+以下均为 **B 类（物理编码与字节构造）**未决项；§5.3 A 类的三个摘要/签名公式已由规范定义，**不在待裁决之列**：
 1. 容器：UTF-8 JSON / 二进制 TLV / 其他。
 2. 字段名、字段顺序、类型标签、长度前缀宽度。
 3. `witness_receipt` 承载形式：裸 raw bytes + 长度前缀 / 嵌套对象 / Base64 字符串。
@@ -147,7 +157,7 @@ E-01（R3.2.4 §4.1.2 L154–161）、E-02（§4.3.2 L285–295）、E-04（R3.2
 5. 4096 字节上限的计算口径（是否含长度前缀、外层封装、签名）。
 6. 缺失 / 重复 / 额外字段、错误类型、非 UTF-8、非法 JSON 的失败行为。
 7. canonicalization 边界：`canonical_json_bytes()` 是否作用于 WITNESS_ACK payload；它只覆盖外层还是也参与 Receipt 内层签名。
-8. `payload_digest`、Receipt 内层签名、外层 Writer 签名分别覆盖哪些字节。
+8. 四个逻辑字段如何编码成唯一的 `payload_bytes` 并使已确定的 `payload_digest` 公式成立；WitnessReceipt 字段编码如何唯一生成 `witness_unsigned_bytes` 并使已确定的内层签名公式成立；Receipt 编码与外层 payload 编码之间的边界如何明确。
 
 ### 5.6 候选解释
 | 候选 | 容器 | Receipt 嵌入 | 状态 |
@@ -159,12 +169,13 @@ E-01（R3.2.4 §4.1.2 L154–161）、E-02（§4.3.2 L285–295）、E-04（R3.2
 > 项目存在 `canonical_json_bytes()` 与原语级 Base64 helper **不构成**选择 JSON/Base64 的依据（`SRC`）。四种长度候选（DEC-02）与本项的容器选择是**正交**决策。
 
 ### 5.7 维护者必须回答的问题
-1. 最终 payload schema 是什么（逐字段的物理类型、顺序、编码）？
-2. `witness_receipt` 的嵌入方式是什么？
-3. canonical byte representation 由哪条规则唯一确定？
-4. 编码错误与验证错误分别返回什么失败码？
-5. 三个签名/摘要各自覆盖哪些字节？
-6. 该规则写入哪个规范章节，并要求哪些测试 fixture？
+1. WITNESS_ACK 的物理 payload schema 是什么（四个字段的物理类型与编码）？
+2. 四个逻辑字段分别使用什么物理类型与编码？
+3. `witness_receipt` 是直接嵌入原始 canonical bytes，还是采用其他封装？
+4. canonical bytes 的生成规则是否足以唯一确定 `payload_bytes`？
+5. WitnessReceipt 的字段编码如何唯一生成 `witness_unsigned_bytes`？
+6. 现有签名和摘要公式是否需要补充编码层面的规范说明？
+7. 是否需要提供完整的 WITNESS_ACK payload 与 WitnessReceipt canonical byte fixtures？
 
 ### 5.8 推荐的规范修改位置
 R3.2.4 §4.1.2 之后新增"WITNESS_ACK payload 物理编码"小节；并在 R3.2.6 §6.5 明确"原文字节"与"规范化对象"的统一含义。修订需由维护者确认后方可生效。
@@ -176,7 +187,7 @@ R3.2.4 §4.1.2 之后新增"WITNESS_ACK payload 物理编码"小节；并在 R3.
 至少一个完整合法 payload 的 canonical byte fixture、Receipt 裸字节 fixture、缺失/重复/额外字段与非 UTF-8/非法编码的负例向量；fixture 必须在裁决后生成，不得由实现方自行拟定。
 
 ### 5.11 当前状态
-`BLOCKED`。缺少规范维护者对物理序列化的决定，不能安全实现。
+`BLOCKED`。抽象摘要与签名公式已有定义（§5.3 A 类），但其依赖的物理编码及 canonical byte 构造尚不能从现有规范唯一确定（§5.5 B 类）。本次文字修订不解决该协议问题。
 
 ---
 
@@ -186,11 +197,19 @@ R3.2.4 §4.1.2 之后新增"WITNESS_ACK payload 物理编码"小节；并在 R3.
 `DEC-02`（对应 R2.1 HOLD-2）。当前状态：`BLOCKED`。
 
 ### 6.2 问题描述
-字段表对四个 opaque UTF-8 字符串写"长度前缀 `uint16 BE`"，同节 canonical 规则对 11 个字段写 `length(uint32 BE, 4 字节)`。原文未能唯一确定这两组长度是否落在同一字节位置、抑或分属外层与内层。
+字段表对 opaque UTF-8 字符串写"长度前缀 `uint16 BE`"，同节 canonical 规则对全部 unsigned 字段写 `length(uint32 BE, 4 字节)`。字符串字段**数量随版本变化**（R3.2.5 为 3 个，R3.2.6 起为 4 个，见 §6.3），但两组长度是否落在同一字节位置、抑或分属外层与内层，原文未能唯一确定。
 
 ### 6.3 已确认事实
-- 12 字段逻辑结构与字段顺序 1→11；字段 12 排除在 unsigned bytes 之外（F2、F3）。
-- 字段表 `uint16 BE` 只标注 4 个 opaque UTF-8 字符串（R3.2.5–R3.2.8）；R3.2.9 §6.2 压缩字段表后不再逐项标注。
+- 12 字段逻辑结构与字段顺序 1→11；字段 12 排除在 unsigned bytes 之外（F2、F3）。该 12 字段结构自 R3.2.6 起确立；R3.2.5 为 10 字段版本。
+- **字段表 `uint16 BE` 的字符串字段逐版本核对（`SRC`，见下表）**：R3.2.5 仅 3 个字符串字段；R3.2.6 新增字段 3 `external_witness_id` 后为 4 个，R3.2.7 / R3.2.8 原文逐项核对延续 4 个。R3.2.9 §6.2 压缩字段表后不再逐项标注 `uint16 BE`。
+
+| 规范版本 | 字段数 | opaque UTF-8 字符串字段（`uint16 BE`） | 原文行号 |
+|---|---|---|---|
+| R3.2.5 | 10 | `witness_id`、`witness_key_id`、`activation_id`（3 个） | §6.2 L251–253 |
+| R3.2.6 | 12 | 上述 3 个 + `external_witness_id`（字段 3，共 4 个） | §6.2 L248–251 |
+| R3.2.7 | 12 | `witness_id`、`external_witness_id`、`witness_key_id`、`activation_id`（4 个，延续） | §6.2 L252–255 |
+| R3.2.8 | 12 | `witness_id`、`external_witness_id`、`witness_key_id`、`activation_id`（4 个，延续） | §6.2 L258–261 |
+
 - canonical 规则同时明确："其余字段 `length` 固定：`uint8=1`、`uint64=8`、digest=32"（E-05 L263）。
 - 同构写法出现在撤销对象 / JD / Trust Root Update 等协议族（E-16 及 R3.2.9 §8.9），说明这是跨协议族的文本模式，而非单一孤立笔误。
 - 当前源码/测试中**没有** Receipt TLV 编码器、字节 fixture 或部署接收方可作为兼容性证据（§2.2）。
@@ -234,7 +253,7 @@ R3.2.6 §6.2 "canonical 编码规则（精确）"与字段表"编码"列；R3.2.
 至少一份完整、可复现的 canonical byte fixture（含 4 个字符串字段、3 个 uint64、2 个 raw32、2 个 uint8、字段 12 排除说明）；以及长度前缀宽度冲突的反例向量。
 
 ### 6.11 当前状态
-`BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`。本阶段不选择任何候选作为冻结协议。
+`BLOCKED — SPECIFICATION OWNER DECISION REQUIRED`。本阶段不选择任何候选作为冻结协议。R3.1 仅纠正字段版本的字符串数量描述，不构成长度编码规则的裁决；§6.6 四候选及其字节计算结果原样保留。
 
 ---
 
@@ -310,6 +329,13 @@ R3.2.9 §11.2 定义 E3 Commit/Witness 为 8 字段持久化状态对象；这�
 E-13（R3.2.9 §11.2 L672）、E-14（R3.2.4 §12.2 L787–794、§12.3 L811）、E-15（R3.2.4 §4.1.1 L131–145、§4.3.1 L283）、E-16（R3.2.9 §7.2/§7.3）、E-06/E-07/E-08（镜像与绑定）。
 
 ### 8.5 当前无法确定的内容
+
+**`external_witness_id` 身份映射的版本表达（`SRC` 原文区分）**：
+- **A. 历史版本表达**：R3.2.4 §4.3.2 L289 写 `external_witness_id == trust_root.witness_identity`，否则 `UNKNOWN_WITNESS`。
+- **B. 后续映射模型**：R3.2.6 §6.4 定义 `external_witness_map`（`external_witness_id → witness_id`，**单射**）；R3.2.7 §6.2 L252–253 明确字段 2 `witness_id` "须命中 Trust Root `witness_identity` 表的键（§11.1）"、字段 3 经单射映射命中字段 2；R3.2.9 §11.1 L662 规定 `external_witness_map` 单射且值命中 `witness_identity`。即 `external_witness_id` 是外部标识、`witness_id` 是内部逻辑身份，二者经单射 map 关联。该模型已较完整，**不得描述为"映射关系完全未知"**。
+- **C. 仍待裁决**：历史相等表达与后续映射模型之间的替代关系、规范效力与兼容性尚未正式裁决。本阶段既不把 R3.2.4 旧式表达认定为当前有效规则，也不擅自宣告其已废止；不把后续模型描述为不存在，也不在缺少正式裁决证据时将其标为 `RESOLVED`。
+
+其余未决项：
 - R3.2.4 §12.3 L811 把 E3 第 8 字段写为 `joint_decision_digest`，R3.2.9 §11.2 L672 写为 `joint_decision`（对象）；两处都计 8 字段。应持久化摘要、对象本身还是对象引用，未裁决。
 - 每个 E3 字段的权威来源层与转换规则未逐字段冻结。
 
@@ -319,7 +345,7 @@ E-13（R3.2.9 §11.2 L672）、E-14（R3.2.4 §12.2 L787–794、§12.3 L811）�
 |---|---|---|---|---|
 | `commit_record_digest` | 内层 Receipt 字段 9 / 已验证 COMMIT 帧计算 | E-05 L255；E-14 L787 标"不可变派生（帧计算）" | 部分明确 | 持久化值取 Receipt 字段 9 还是 COMMIT 重算值；两者不等时如何处理 |
 | `commit_state` | 仅 E3 持久化状态 | E-13 L672；无 WITNESS_ACK payload 来源 | **否** | 来源字段与生成规则（`UNKNOWN`/`TODO`） |
-| `external_witness_id` | payload 逻辑字段 / 内层字段 3 / 信任根映射 | E-01、E-06、E-08 L318 | 基本明确（两处逐字节相等） | 持久化时以 payload 解码值为准还是以信任根映射解析值为准；R3.2.4 §4.3.2 L289 的 `== trust_root.witness_identity` 与 R3.2.6 §6.4 单射映射表述如何统一 |
+| `external_witness_id` | payload 逻辑字段 / 内层字段 3 / 信任根单射映射 | E-01、E-06、E-08 L318；R3.2.6 §6.4、R3.2.7 §6.2 L252–253、R3.2.9 §11.1 L662（§8.5 B） | 基本明确（两处逐字节相等；后续映射模型已定义） | 持久化时以 payload 解码值为准还是以信任根映射解析值为准；R3.2.4 §4.3.2 L289 的旧式相等表达与后续单射映射模型的替代关系/规范效力（§8.5 C） |
 | `witness_counter`（镜像） | 内层字段 8（已验签）/ payload 外层镜像 | E-05 L254、E-07 L309、E-08 L318；R3.2.6 §6.3"单调只用内层值" | 部分明确 | E3 标注"镜像"是否指外层值；持久化应取内层已验签值还是外层值 |
 | `witness_receipt` | payload 承载的 Receipt 原文字节 | E-07 L306/L309；承载形式见 DEC-01 | 否（依赖 DEC-01） | 持久化原始字节还是解码对象；与 Receipt 内层签名的关系 |
 | `confirmed_record_digest` | payload 逻辑字段；可能与字段 9 相等 | E-01、E-07、E-08；见 DEC-03 | **否** | 等值关系与对应内层字段（DEC-03 裁决后回填） |
@@ -332,7 +358,9 @@ E-13（R3.2.9 §11.2 L672）、E-14（R3.2.4 §12.2 L787–794、§12.3 L811）�
 3. E3 中标注"镜像"的 `witness_counter` 取内层已验签值还是外层 payload 值？
 4. `commit_record_digest` 取 Receipt 字段 9 还是 COMMIT 重算值？
 5. `commit_state` 的来源规则是什么？
-6. 上述映射写入哪个规范章节？是否需要与 schema 计数表同步修订？
+6. R3.2.4 §4.3.2 的 `external_witness_id == trust_root.witness_identity` 是否属于旧版本模型？后续单射映射模型是否正式取代它？R3.2.4 是否需要正式修订、废止或增加历史兼容说明？
+7. 后续规范是否已足以确定运行时身份解析流程？是否还存在需要补充的映射唯一性或异常处理规则？
+8. 上述映射写入哪个规范章节？是否需要与 schema 计数表同步修订？
 
 ### 8.8 推荐的规范修改位置
 R3.2.9 §11.2 增加"E3 字段来源"列；R3.2.4 §12.2/§12.3 同步字段名；必要时新增 E3 schema addendum。修订需由维护者确认。
@@ -344,7 +372,7 @@ R3.2.9 §11.2 增加"E3 字段来源"列；R3.2.4 §12.2/§12.3 同步字段名�
 每个 E3 字段至少一条来源可追溯的恢复向量；字段名差异二选一后的 schema fixture；`joint_decision` 对象与 `joint_decision_digest` 摘要的对应关系向量。
 
 ### 8.11 当前状态
-`BLOCKED`。依赖 DEC-01/DEC-02/DEC-03 的裁决结果，且自身字段名差异须由维护者裁决。
+`BLOCKED`。依赖 DEC-01/DEC-02/DEC-03 的裁决结果，且自身字段名差异须由维护者裁决。`external_witness_id` 项理由已从"映射关系完全未知"调整为"后续映射模型已有定义（§8.5 B），但历史表达的规范效力与版本替代关系尚未正式裁决（§8.5 C）"。
 
 ---
 
