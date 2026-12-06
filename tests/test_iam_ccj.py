@@ -235,6 +235,86 @@ class TestIamCcjPhysicalParsing(unittest.TestCase):
         with self.assertRaises(CcjMidCorruption):
             parse_ccj_bytes(bytes(bad))
 
+    def test_mid_truncation_before_normal_later_frame_is_mid_corruption(self) -> None:
+        first, first_digest = make_frame_bytes(sequence=1)
+        second, second_digest = make_frame_bytes(
+            sequence=2,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=first_digest,
+        )
+        third, _ = make_frame_bytes(
+            sequence=3,
+            frame_type=FRAME_TYPE_SERVING_ADMITTED,
+            previous_digest=second_digest,
+        )
+        # The middle frame carries only a structurally valid header and
+        # declares a record longer than the whole buffer, so parsing reaches
+        # the incomplete-frame classifier while a complete frame still follows.
+        declared_payload_length = 100_000 - FRAME_OVERHEAD
+        middle_header = bytearray(second[:HEADER_SIZE])
+        middle_header[9:13] = struct.pack(">I", FRAME_OVERHEAD + declared_payload_length)
+        middle_header[53:57] = struct.pack(">I", declared_payload_length)
+        raw = first + bytes(middle_header) + third
+        with self.assertRaises(CcjMidCorruption) as ctx:
+            parse_ccj_bytes(raw)
+        self.assertEqual(ctx.exception.offset, len(first))
+        self.assertEqual(ctx.exception.later_magic_offset, len(first) + HEADER_SIZE)
+
+    def test_mid_truncation_before_unsupported_version_frame_is_mid_corruption(
+        self,
+    ) -> None:
+        first, first_digest = make_frame_bytes(sequence=1)
+        second, second_digest = make_frame_bytes(
+            sequence=2,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=first_digest,
+        )
+        third, _ = make_frame_bytes(
+            sequence=3,
+            frame_type=FRAME_TYPE_SERVING_ADMITTED,
+            previous_digest=second_digest,
+            version=VERSION + 1,
+        )
+        declared_payload_length = 100_000 - FRAME_OVERHEAD
+        middle_header = bytearray(second[:HEADER_SIZE])
+        middle_header[9:13] = struct.pack(">I", FRAME_OVERHEAD + declared_payload_length)
+        middle_header[53:57] = struct.pack(">I", declared_payload_length)
+        raw = first + bytes(middle_header) + third
+        with self.assertRaises(CcjMidCorruption) as ctx:
+            parse_ccj_bytes(raw)
+        self.assertEqual(ctx.exception.offset, len(first))
+        self.assertEqual(ctx.exception.later_magic_offset, len(first) + HEADER_SIZE)
+
+    def test_tail_truncation_after_valid_frame_is_tail_partial(self) -> None:
+        first, first_digest = make_frame_bytes(sequence=1)
+        second, _ = make_frame_bytes(
+            sequence=2,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=first_digest,
+        )
+        raw = first + second[:-5]
+        with self.assertRaises(CcjTailPartial) as ctx:
+            parse_ccj_bytes(raw)
+        self.assertEqual(ctx.exception.offset, len(first))
+        self.assertEqual(ctx.exception.remaining_bytes, len(second) - 5)
+
+    def test_payload_magic_without_frame_header_is_not_a_later_frame(self) -> None:
+        fake_header = HEADER_STRUCT.pack(
+            MAGIC,
+            VERSION,
+            FRAME_TYPE_COMMIT,
+            0,  # structurally invalid: header_length is not HEADER_SIZE
+            FRAME_OVERHEAD,
+            FIRST_SEQUENCE,
+            bytes(32),
+            0,
+        )
+        payload = b"x" + fake_header + b"y"
+        raw, _ = make_frame_bytes(sequence=FIRST_SEQUENCE, payload=payload)
+        cut = HEADER_SIZE + 1 + len(fake_header) + 1
+        with self.assertRaises(CcjTailPartial):
+            parse_ccj_bytes(raw[:cut])
+
     def test_sequence_gap_fails_closed(self) -> None:
         first, first_digest = make_frame_bytes(sequence=1)
         second, _ = make_frame_bytes(sequence=3, previous_digest=first_digest)

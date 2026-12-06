@@ -249,17 +249,55 @@ def _sha256_with_domain(domain: bytes, value: bytes) -> bytes:
     return hashlib.sha256(domain + value).digest()
 
 
+def _looks_like_frame_header(buf: bytes, offset: int) -> bool:
+    """Recognise a later frame by structural fields, not by version equality.
+
+    A later frame with an unsupported version is still a later frame for
+    truncation classification. Recognition requires a complete frozen header,
+    a known frame type and self-consistent length fields; this keeps accidental
+    MAGIC bytes inside a payload from being treated as a frame boundary.
+    """
+    if offset < 0 or offset + HEADER_SIZE > len(buf):
+        return False
+    (
+        magic,
+        _version,
+        frame_type,
+        header_length,
+        record_length,
+        _sequence,
+        _previous_digest,
+        payload_length,
+    ) = HEADER_STRUCT.unpack_from(buf, offset)
+    if magic != MAGIC:
+        return False
+    if header_length != HEADER_SIZE:
+        return False
+    if frame_type not in SUPPORTED_FRAME_TYPES:
+        return False
+    if payload_length > UINT32_MAX - FRAME_OVERHEAD:
+        return False
+    if record_length != FRAME_OVERHEAD + payload_length:
+        return False
+    if record_length > MAX_RECORD_LEN:
+        return False
+    return True
+
+
 def _later_frame_magic(buf: bytes, offset: int) -> int | None:
-    """Find a plausible later frame start, avoiding payload byte false positives."""
+    """Find a plausible later frame start, avoiding payload byte false positives.
+
+    The version field is deliberately not constrained: a later frame whose
+    version is unsupported still proves the current frame is not at the
+    physical tail. Structural header recognition replaces version equality.
+    """
     search_from = offset + len(MAGIC)
     while search_from < len(buf):
         found = buf.find(MAGIC, search_from)
         if found < 0:
             return None
-        if found + 6 <= len(buf):
-            version = int.from_bytes(buf[found + 4 : found + 6], "big")
-            if version == VERSION:
-                return found
+        if _looks_like_frame_header(buf, found):
+            return found
         search_from = found + 1
     return None
 
