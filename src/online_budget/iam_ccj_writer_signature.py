@@ -25,15 +25,18 @@ object. There is no "already verified" shortcut parameter: the caller cannot
 declare trust by assertion, because this function itself always runs
 ``verify_trust_root_configuration``.
 
-R1 (TOCTOU fix): before verification, independent deep-copy snapshots of the
-caller's mutable ``anchor`` and ``trust_root`` are created. Both the MVP-02-03
-composition and every subsequent ``writer_key_id`` / ``writer_keys`` /
-``public_key`` / ``writer_id`` read use ONLY these snapshots. The caller's
-original objects are never read again after snapshot creation, so a concurrent
-mutation cannot swap the verified Trust Root for a different key table between
-"verified" and "key used". Snapshot creation failure is fail closed. This does
-NOT claim full linearisability of concurrent mutation of the caller's objects;
-it removes the verified-vs-read object-identity gap.
+R1 (TOCTOU fix) / R2 (strict normalization): before verification, the caller's
+mutable ``anchor`` and ``trust_root`` are normalized into independent snapshots
+composed ONLY of exact ``dict`` / ``list`` containers and immutable scalar
+types (``str``, ``int``, ``bool``, ``bytes``, ``None``). R2 never invokes a
+user-defined ``__deepcopy__`` / ``__copy__`` hook: custom Mappings, container
+subclasses, arbitrary objects, unsupported scalars, non-basic dict keys and
+cyclic references are all rejected fail-closed. Both the MVP-02-03 composition
+and every subsequent ``writer_key_id`` / ``writer_keys`` / ``public_key`` /
+``writer_id`` read use ONLY these snapshots; the caller's original objects are
+never read again after snapshot creation. This removes the verified-vs-read
+object-identity gap. It does NOT claim full linearisability: the caller MUST
+NOT mutate the inputs concurrently while the snapshot is being created.
 
 Empty-prefix contract: an empty CCJ prefix is valid. The Trust Root
 composition still runs first; with zero frames there is nothing to verify, so
@@ -43,7 +46,6 @@ claim that any COMMIT exists (no ``CONFIG_LAYER_*`` output).
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass
 from typing import Any
 
@@ -123,16 +125,78 @@ class CcjWriterSignatureVerificationResult:
 # --- helpers --------------------------------------------------------------------
 
 
-def _snapshot(value: Any, label: str) -> Any:
-    """Return an independent deep copy; fail closed if it cannot be made.
+# Basic immutable scalar types that may be reused verbatim in a snapshot.
+# ``type(x) in _BASIC_SCALARS`` is an EXACT type match: bool is listed
+# explicitly and int subclasses (e.g. IntEnum) are intentionally rejected.
+_BASIC_SCALARS = (str, int, bool, bytes, type(None))
 
-    ``copy.deepcopy`` is used so nested tables (not just the top-level mapping)
-    are detached from the caller. If copying raises for any reason, this layer
-    must NOT fall back to the original mutable object: verification and key
-    consumption would then observe different states again.
+
+def _normalize_snapshot(value: Any, label: str, active: set[int]) -> Any:
+    """Recursively rebuild ``value`` from exact built-in containers/scalars.
+
+    This never calls ``__deepcopy__`` / ``__copy__`` or any other user hook:
+    item access is performed only on objects whose ``type`` is exactly
+    ``dict`` or ``list``. A custom Mapping, a dict/list subclass, an arbitrary
+    object, an unsupported scalar, a non-basic dict key, or a cyclic reference
+    is rejected fail-closed with :class:`TrustRootSnapshotError`.
+    """
+    value_type = type(value)
+
+    # Immutable basic scalars are safe to reuse as-is.
+    if value_type in _BASIC_SCALARS:
+        return value
+
+    # Containers must be EXACT built-in types. Subclasses could override item
+    # access / iteration with side effects, which R2 must not trust.
+    if value_type is dict:
+        object_id = id(value)
+        if object_id in active:
+            raise TrustRootSnapshotError(f"cyclic reference while snapshotting {label}")
+        active.add(object_id)
+        try:
+            rebuilt: dict[Any, Any] = {}
+            for key, item in value.items():
+                if type(key) not in _BASIC_SCALARS:
+                    raise TrustRootSnapshotError(
+                        f"unsupported dict key type {type(key).__name__} in {label}"
+                    )
+                rebuilt[key] = _normalize_snapshot(item, f"{label}[{key!r}]", active)
+            return rebuilt
+        finally:
+            active.remove(object_id)
+
+    if value_type is list:
+        object_id = id(value)
+        if object_id in active:
+            raise TrustRootSnapshotError(f"cyclic reference while snapshotting {label}")
+        active.add(object_id)
+        try:
+            return [
+                _normalize_snapshot(item, f"{label}[{index}]", active)
+                for index, item in enumerate(value)
+            ]
+        finally:
+            active.remove(object_id)
+
+    raise TrustRootSnapshotError(
+        f"unsupported type {value_type.__name__} in {label}: only exact "
+        "dict/list and str/int/bool/bytes/None are allowed"
+    )
+
+
+def _snapshot(value: Any, label: str) -> Any:
+    """Return an independent, strictly normalized snapshot; fail closed.
+
+    Nested tables are rebuilt into brand-new plain ``dict``/``list`` objects,
+    so no alias to any caller-owned mutable container survives. Any failure
+    (including an unexpected recursion error) is converted to
+    :class:`TrustRootSnapshotError`; this layer never falls back to the
+    original object, which would re-open the verified-vs-read gap.
     """
     try:
-        return copy.deepcopy(value)
+        return _normalize_snapshot(value, label, set())
+    except TrustRootSnapshotError:
+        raise
     except Exception as exc:
         raise TrustRootSnapshotError(
             f"cannot create independent snapshot of {label}: "
@@ -191,9 +255,14 @@ def verify_ccj_writer_signatures(
 
     The caller's original objects are never read again after step 1, so a
     mutation between verification and key consumption cannot change which
-    Trust Root state is used. Underlying Trust Root / key-record exceptions
-    are propagated unchanged. No partial result is ever returned: any failed
-    frame raises and the function produces no result object at all.
+    Trust Root state is used. Snapshots are built by strict structural
+    normalization (NOT ``copy.deepcopy``): only exact built-in containers and
+    basic scalars are accepted, and no user-defined copy hook is invoked.
+    This is NOT a full linearisability guarantee -- the caller MUST NOT mutate
+    the inputs concurrently while the snapshot is being created. Underlying
+    Trust Root / key-record exceptions are propagated unchanged. No partial
+    result is ever returned: any failed frame raises and the function produces
+    no result object at all.
     """
     if not isinstance(prefix, CcjPrefix):
         raise CcjWriterSignatureInputError(

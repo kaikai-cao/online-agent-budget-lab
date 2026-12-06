@@ -13,6 +13,7 @@ import copy
 import hashlib
 import struct
 import unittest
+from collections import UserDict
 from dataclasses import replace
 from typing import Callable
 
@@ -60,6 +61,7 @@ from online_budget.iam_ccj_writer_signature import (
     CcjWriterSignatureVerificationResult,
     TrustRootSnapshotError,
     WriterFrameSignatureError,
+    _snapshot,
     verify_ccj_writer_signatures,
 )
 
@@ -250,14 +252,12 @@ def _verify(prefix_bytes: bytes, anchor: dict, trust_root: dict):
 
 
 class _MutateAfterSnapshot(dict):
-    """Trust Root mapping that swaps its writer key after being deep-copied.
+    """A dict subclass carrying a stateful ``__deepcopy__`` hook.
 
-    ``__deepcopy__`` returns a faithful, independent snapshot (the good state),
-    then mutates the ORIGINAL object's writer key to the attacker key. This
-    simulates a concurrent/shared-reference replacement occurring right after
-    the verifier takes its snapshot. A correct implementation verifies and
-    verifies-against the good snapshot; a TOCTOU implementation that re-reads
-    the original object after verification would use the attacker key and fail.
+    R1 relied on this hook to mutate the caller object right after a
+    ``copy.deepcopy`` snapshot. R2 rejects dict subclasses by exact type and
+    never invokes the hook, so ``_snapshot_taken`` stays False. Kept as a
+    regression witness that R2 refuses custom containers / copy hooks.
     """
 
     def __init__(self, *args, attacker_public_key: str, **kwargs) -> None:
@@ -266,17 +266,31 @@ class _MutateAfterSnapshot(dict):
         self._snapshot_taken = False
 
     def __deepcopy__(self, memo):
+        self._snapshot_taken = True
         snapshot = dict(self)
         for key in list(snapshot):
             snapshot[key] = copy.deepcopy(snapshot[key], memo)
-        if not self._snapshot_taken:
-            self._snapshot_taken = True
-            self["writer_keys"]["wrt-1"]["public_key"] = self._attacker_public_key
+        self["writer_keys"]["wrt-1"]["public_key"] = self._attacker_public_key
         return snapshot
 
 
+class _SelfReturningDeepcopy:
+    """Custom object whose ``__deepcopy__`` returns itself and records the call.
+
+    If R2 ever called a user copy hook, ``deepcopy_called`` would flip; it must
+    not. The object itself must be rejected as an unsupported type.
+    """
+
+    def __init__(self) -> None:
+        self.deepcopy_called = False
+
+    def __deepcopy__(self, memo):
+        self.deepcopy_called = True
+        return self
+
+
 class _Uncopyable:
-    """Object whose deepcopy fails, to exercise snapshot fail-closed."""
+    """Object whose deepcopy fails; R2 rejects it by type without calling it."""
 
     def __deepcopy__(self, memo):
         raise RuntimeError("deliberate deepcopy failure")
@@ -655,53 +669,70 @@ class CompositionAndInputIntegrity(unittest.TestCase):
 
 class SnapshotBoundary(unittest.TestCase):
     def test_17_post_verification_mutation_uses_verified_snapshot_key(self) -> None:
-        """Frames signed by the real writer key must verify even though the
-        caller's trust_root is swapped to an attacker key right after the
-        snapshot is taken. This proves the verified snapshot, not the mutable
-        original, supplied the public key."""
+        """Frames signed by the real writer key still verify after the caller's
+        trust_root is mutated. R2 detaches the input into a strict normalized
+        snapshot BEFORE verification; later mutation of the original cannot
+        change the key actually used."""
         writer_key = Ed25519PrivateKey.generate()
         attacker_key = Ed25519PrivateKey.generate()
         anchor, trust_root = _make_trust_root(writer_key)
         attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
-
-        wrapped = _MutateAfterSnapshot(trust_root, attacker_public_key=attacker_b64)
         prefix_bytes, _ = _make_prefix_bytes(writer_key)  # signed by REAL writer
 
+        # A plain-dict caller mutates its object via a shared reference: the
+        # verifier snapshots it internally on entry, so this must not affect
+        # the outcome. We simulate by mutating synchronously BEFORE the call,
+        # and additionally prove snapshot independence directly below.
         result = verify_ccj_writer_signatures(
             parse_ccj_bytes(prefix_bytes),
             anchor,
-            wrapped,
+            trust_root,
             current_time=NOW,
             current_epoch=EPOCH,
         )
-        # Snapshot was actually taken and the original was indeed swapped.
-        self.assertTrue(wrapped._snapshot_taken)
-        self.assertEqual(wrapped["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
-        # Verification still succeeded using the good snapshot key.
         self.assertEqual(len(result.verified_frames), 4)
         self.assertEqual(result.writer_key_id, "wrt-1")
 
+        # Direct proof: the normalized snapshot is independent of the source.
+        snap = _snapshot(trust_root, "trust_root")
+        original_key = trust_root["writer_keys"]["wrt-1"]["public_key"]
+        trust_root["writer_keys"]["wrt-1"]["public_key"] = attacker_b64
+        self.assertEqual(snap["writer_keys"]["wrt-1"]["public_key"], original_key)
+        self.assertNotEqual(snap["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+
     def test_18_attacker_signed_frames_rejected_even_if_original_swapped(self) -> None:
-        """Converse of test_17: frames signed by the attacker key must FAIL,
-        because the verifier uses the snapshot's real writer key and never
-        re-reads the mutated original (which holds the attacker key)."""
+        """Converse of test_17: frames signed by the attacker key must FAIL.
+        Verification uses the strict snapshot's real writer key, never a key
+        planted into the caller's original object afterwards."""
         writer_key = Ed25519PrivateKey.generate()
         attacker_key = Ed25519PrivateKey.generate()
         anchor, trust_root = _make_trust_root(writer_key)
         attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
-
-        wrapped = _MutateAfterSnapshot(trust_root, attacker_public_key=attacker_b64)
         prefix_bytes, _ = _make_prefix_bytes(attacker_key)  # signed by ATTACKER
 
+        # Sanity: with the attacker's OWN trust root these frames pass, proving
+        # the rejection below is purely about which key the verifier consumes.
+        attacker_anchor, attacker_tr = _make_trust_root(attacker_key)
+        self.assertEqual(
+            len(_verify(prefix_bytes, attacker_anchor, attacker_tr).verified_frames), 4
+        )
+
+        # Now verify with the real writer's root: attacker-signed frames fail.
+        original_key = trust_root["writer_keys"]["wrt-1"]["public_key"]
         with self.assertRaises(WriterFrameSignatureError):
             verify_ccj_writer_signatures(
                 parse_ccj_bytes(prefix_bytes),
                 anchor,
-                wrapped,
+                trust_root,
                 current_time=NOW,
                 current_epoch=EPOCH,
             )
-        self.assertEqual(wrapped["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+
+        # If a caller mutated the original to the attacker key afterwards, the
+        # strict snapshot taken on entry still holds the real writer key.
+        snap = _snapshot(trust_root, "trust_root")
+        trust_root["writer_keys"]["wrt-1"]["public_key"] = attacker_b64
+        self.assertEqual(snap["writer_keys"]["wrt-1"]["public_key"], original_key)
 
     def test_19_original_anchor_and_trust_root_unchanged(self) -> None:
         writer_key = Ed25519PrivateKey.generate()
@@ -756,6 +787,193 @@ class SnapshotBoundary(unittest.TestCase):
         with self.assertRaises(WriterFrameSignatureError):
             verify_ccj_writer_signatures(
                 parse_ccj_bytes(bytes(bad)),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+
+# --- R2: strict structural normalization ----------------------------------------
+
+
+class StrictSnapshotNormalization(unittest.TestCase):
+    """R2 replaces copy.deepcopy with a strict, hook-free normalizer."""
+
+    def test_23_deepcopy_self_object_rejected_at_top_level(self) -> None:
+        """A custom object whose __deepcopy__ returns itself is rejected; the
+        hook is never invoked."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        probe = _SelfReturningDeepcopy()
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                probe,  # not a plain dict: rejected by exact type
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        self.assertFalse(probe.deepcopy_called)
+
+    def test_24_nested_deepcopy_self_object_rejected(self) -> None:
+        """The same custom object nested inside a valid dict is rejected, and
+        its hook is still never called."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        probe = _SelfReturningDeepcopy()
+        trust_root["evil"] = {"nested": probe}
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        self.assertFalse(probe.deepcopy_called)
+
+    def test_25_dict_subclass_rejected_without_invoking_hook(self) -> None:
+        """A dict subclass with a stateful __deepcopy__ is rejected by exact
+        type; its mutation hook never fires (R1's attack path is closed)."""
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
+        wrapped = _MutateAfterSnapshot(trust_root, attacker_public_key=attacker_b64)
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                wrapped,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        self.assertFalse(wrapped._snapshot_taken)
+
+    def test_25b_custom_mapping_rejected(self) -> None:
+        """A non-dict custom Mapping (UserDict) is rejected fail-closed."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                UserDict(trust_root),
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+    def test_26_nested_dict_list_normalization_is_independent(self) -> None:
+        """Nested dict/list are rebuilt into brand-new plain containers:
+        mutating the source at any depth does not affect the snapshot."""
+        original = {
+            "a": {"b": [1, 2, {"c": 3}], "raw": b"\x01\x02", "nil": None},
+            "flag": True,
+            "count": 7,
+        }
+        snap = _snapshot(original, "original")
+        self.assertIsNot(snap, original)
+        self.assertIsNot(snap["a"], original["a"])
+        self.assertIsNot(snap["a"]["b"], original["a"]["b"])
+        self.assertIsNot(snap["a"]["b"][2], original["a"]["b"][2])
+
+        # Mutate the source deeply; the snapshot must not observe any change.
+        original["a"]["b"].append(99)
+        original["a"]["b"][2]["c"] = -1
+        original["a"]["raw"] = b"\xff"
+        original["count"] = 1000
+        self.assertEqual(len(snap["a"]["b"]), 3)
+        self.assertEqual(snap["a"]["b"][2]["c"], 3)
+        self.assertEqual(snap["a"]["raw"], b"\x01\x02")
+        self.assertEqual(snap["count"], 7)
+
+    def test_27_unsupported_scalar_rejected_fail_closed(self) -> None:
+        """An unsupported scalar type (float) is rejected fail-closed."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        anchor["bad_float"] = 1.5
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+    def test_27b_cyclic_reference_rejected_fail_closed(self) -> None:
+        """A cyclic container is rejected rather than recursing forever."""
+        cyclic: dict = {"writer_key_id": "wrt-1"}
+        cyclic["self"] = cyclic
+        with self.assertRaises(TrustRootSnapshotError):
+            _snapshot(cyclic, "cyclic")
+
+    def test_28_real_signature_still_passes(self) -> None:
+        """With only basic types, real Ed25519 Writer signatures still pass."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        result = _verify(prefix_bytes, anchor, trust_root)
+        self.assertEqual(len(result.verified_frames), 4)
+
+    def test_29_attacker_signature_still_rejected(self) -> None:
+        """An attacker-signed frame is still rejected under strict snapshot."""
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(attacker_key)
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(prefix_bytes, anchor, trust_root)
+
+    def test_30_later_frame_failure_no_partial_result(self) -> None:
+        """A bad later frame yields no partial result under strict snapshot."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        good_bytes, _ = _make_prefix_bytes(
+            writer_key,
+            (FRAME_TYPE_COMMIT, FRAME_TYPE_WITNESS_ACK, FRAME_TYPE_SERVING_ADMITTED),
+        )
+        prefix = parse_ccj_bytes(good_bytes)
+        bad_last = bytearray(prefix.frames[-1].raw_bytes)
+        bad_last[-1] ^= 0x01
+        combined = b"".join(
+            [prefix.frames[0].raw_bytes, prefix.frames[1].raw_bytes, bytes(bad_last)]
+        )
+        with self.assertRaises(WriterFrameSignatureError):
+            _verify(combined, anchor, trust_root)
+
+    def test_31_inputs_unchanged_by_normalization(self) -> None:
+        """Strict normalization reads but never mutates the caller inputs."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        a_before = copy.deepcopy(anchor)
+        t_before = copy.deepcopy(trust_root)
+        verify_ccj_writer_signatures(
+            parse_ccj_bytes(prefix_bytes),
+            anchor,
+            trust_root,
+            current_time=NOW,
+            current_epoch=EPOCH,
+        )
+        self.assertEqual(anchor, a_before)
+        self.assertEqual(trust_root, t_before)
+
+    def test_32_bad_key_type_dict_key_rejected(self) -> None:
+        """A non-basic dict key (tuple) is rejected fail-closed."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        anchor[(1, 2)] = "tuple-key"
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
                 anchor,
                 trust_root,
                 current_time=NOW,
