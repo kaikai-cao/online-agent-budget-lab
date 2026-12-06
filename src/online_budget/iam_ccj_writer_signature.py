@@ -30,7 +30,7 @@ mutable ``anchor`` and ``trust_root`` are normalized into independent snapshots
 composed ONLY of exact ``dict`` / ``list`` containers and immutable scalar
 types (``str``, ``int``, ``bool``, ``bytes``, ``None``). R2 never invokes a
 user-defined ``__deepcopy__`` / ``__copy__`` hook: custom Mappings, container
-subclasses, arbitrary objects, unsupported scalars, non-basic dict keys and
+subclasses, arbitrary objects, unsupported scalars, non-``str`` dict keys and
 cyclic references are all rejected fail-closed. Both the MVP-02-03 composition
 and every subsequent ``writer_key_id`` / ``writer_keys`` / ``public_key`` /
 ``writer_id`` read use ONLY these snapshots; the caller's original objects are
@@ -137,8 +137,9 @@ def _normalize_snapshot(value: Any, label: str, active: set[int]) -> Any:
     This never calls ``__deepcopy__`` / ``__copy__`` or any other user hook:
     item access is performed only on objects whose ``type`` is exactly
     ``dict`` or ``list``. A custom Mapping, a dict/list subclass, an arbitrary
-    object, an unsupported scalar, a non-basic dict key, or a cyclic reference
-    is rejected fail-closed with :class:`TrustRootSnapshotError`.
+    object, an unsupported scalar, a non-``str`` dict key (including int/bool/
+    bytes/None and str subclasses), or a cyclic reference is rejected
+    fail-closed with :class:`TrustRootSnapshotError`.
     """
     value_type = type(value)
 
@@ -156,9 +157,14 @@ def _normalize_snapshot(value: Any, label: str, active: set[int]) -> Any:
         try:
             rebuilt: dict[Any, Any] = {}
             for key, item in value.items():
-                if type(key) not in _BASIC_SCALARS:
+                # R2.1: dict keys must be EXACTLY ``str``. Trust Root / Anchor
+                # are canonical-JSON objects whose keys are strings; int/bool/
+                # bytes/None, str subclasses and custom key objects are all
+                # rejected fail-closed. No conversion hook is ever invoked.
+                if type(key) is not str:
                     raise TrustRootSnapshotError(
-                        f"unsupported dict key type {type(key).__name__} in {label}"
+                        f"unsupported dict key type {type(key).__name__} in {label}: "
+                        "only exact str keys are allowed"
                     )
                 rebuilt[key] = _normalize_snapshot(item, f"{label}[{key!r}]", active)
             return rebuilt

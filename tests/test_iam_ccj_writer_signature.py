@@ -16,6 +16,7 @@ import unittest
 from collections import UserDict
 from dataclasses import replace
 from typing import Callable
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -55,6 +56,7 @@ from online_budget.iam_trust_root_keys import (
 )
 from online_budget.iam_trust_root_verifier import (
     TrustRootConfigurationVerificationResult,
+    verify_trust_root_configuration,
 )
 from online_budget.iam_ccj_writer_signature import (
     CcjWriterSignatureInputError,
@@ -294,6 +296,12 @@ class _Uncopyable:
 
     def __deepcopy__(self, memo):
         raise RuntimeError("deliberate deepcopy failure")
+
+
+class _StrSubclass(str):
+    """A str subclass; R2.1 requires exact ``type(key) is str``, so rejected."""
+
+    pass
 
 
 # --- happy path -----------------------------------------------------------------
@@ -979,6 +987,196 @@ class StrictSnapshotNormalization(unittest.TestCase):
                 current_time=NOW,
                 current_epoch=EPOCH,
             )
+
+
+# --- R2.1: exact-str dict keys + mid-composition TOCTOU --------------------------
+
+
+class DictKeyStrictnessR21(unittest.TestCase):
+    """R2.1: dict keys must be EXACTLY ``str`` (canonical-JSON object keys)."""
+
+    def _verify_with_extra_key(self, key: object) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        # Add the illegal key to the very objects passed to verification.
+        anchor[key] = "extra"
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+    def test_33_plain_str_key_accepted(self) -> None:
+        """An ordinary str key (the normal case) is accepted end-to-end."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        result = _verify(prefix_bytes, anchor, trust_root)
+        self.assertEqual(len(result.verified_frames), 4)
+        snap = _snapshot(trust_root, "trust_root")
+        self.assertTrue(all(type(k) is str for k in snap))
+
+    def test_34_int_key_rejected(self) -> None:
+        self._verify_with_extra_key(7)
+
+    def test_35_bool_key_rejected(self) -> None:
+        self._verify_with_extra_key(True)
+
+    def test_36_bytes_key_rejected(self) -> None:
+        self._verify_with_extra_key(b"key")
+
+    def test_37_none_key_rejected(self) -> None:
+        self._verify_with_extra_key(None)
+
+    def test_38_str_subclass_key_rejected(self) -> None:
+        """Even a str subclass key is rejected: exact check, not isinstance."""
+        self._verify_with_extra_key(_StrSubclass("sub"))
+
+    def test_39_nested_non_str_key_rejected(self) -> None:
+        """A non-str key nested at depth is rejected fail-closed."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        trust_root["evil_nested"] = {"deep": {"deeper": {(1, 2): "x"}}}
+        with self.assertRaises(TrustRootSnapshotError):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+
+
+class MidCompositionToctouR21(unittest.TestCase):
+    """R2.1: prove the key is read from the verified snapshot, not the original.
+
+    A wrapper around ``verify_trust_root_configuration`` calls the REAL
+    composition first, then -- after it succeeds but before control returns to
+    ``verify_ccj_writer_signatures`` -- swaps the ORIGINAL caller's writer
+    public key to an attacker key. If the writer layer re-read the original
+    object (the R1 bug), these tests would fail; with the strict snapshot the
+    verified key is used and the outcomes below hold. Cryptography is real;
+    only the composition function is wrapped (as a side-effect injection
+    point), never the Ed25519 verification.
+    """
+
+    def _run_with_mid_composition_swap(self, prefix_bytes, anchor, trust_root, attacker_b64):
+        real_composition = verify_trust_root_configuration
+        state = {"called": 0}
+
+        def wrapping_composition(anchor_arg, trust_root_arg, *, current_time, current_epoch):
+            result = real_composition(
+                anchor_arg,
+                trust_root_arg,
+                current_time=current_time,
+                current_epoch=current_epoch,
+            )
+            trust_root["writer_keys"]["wrt-1"]["public_key"] = attacker_b64
+            state["called"] += 1
+            return result
+
+        with patch(
+            "online_budget.iam_ccj_writer_signature.verify_trust_root_configuration",
+            side_effect=wrapping_composition,
+        ):
+            result = verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        return result, state["called"]
+
+    def test_40_real_writer_sig_passes_after_mid_composition_swap(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)  # REAL writer signature
+        attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
+        original_key = trust_root["writer_keys"]["wrt-1"]["public_key"]
+
+        result, called = self._run_with_mid_composition_swap(
+            prefix_bytes, anchor, trust_root, attacker_b64
+        )
+
+        self.assertEqual(called, 1)
+        self.assertEqual(trust_root["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+        self.assertNotEqual(attacker_b64, original_key)
+        self.assertEqual(len(result.verified_frames), 4)
+        self.assertEqual(result.writer_key_id, "wrt-1")
+
+    def test_41_attacker_sig_rejected_after_mid_composition_swap(self) -> None:
+        writer_key = Ed25519PrivateKey.generate()
+        attacker_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(attacker_key)  # ATTACKER signature
+        attacker_b64 = b64encode(public_key_bytes(attacker_key.public_key()))
+
+        real_composition = verify_trust_root_configuration
+
+        def wrapping_composition(anchor_arg, trust_root_arg, *, current_time, current_epoch):
+            result = real_composition(
+                anchor_arg,
+                trust_root_arg,
+                current_time=current_time,
+                current_epoch=current_epoch,
+            )
+            trust_root["writer_keys"]["wrt-1"]["public_key"] = attacker_b64
+            return result
+
+        a_anchor, a_tr = _make_trust_root(attacker_key)
+        self.assertEqual(len(_verify(prefix_bytes, a_anchor, a_tr).verified_frames), 4)
+
+        with patch(
+            "online_budget.iam_ccj_writer_signature.verify_trust_root_configuration",
+            side_effect=wrapping_composition,
+        ):
+            with self.assertRaises(WriterFrameSignatureError):
+                verify_ccj_writer_signatures(
+                    parse_ccj_bytes(prefix_bytes),
+                    anchor,
+                    trust_root,
+                    current_time=NOW,
+                    current_epoch=EPOCH,
+                )
+        self.assertEqual(trust_root["writer_keys"]["wrt-1"]["public_key"], attacker_b64)
+
+    def test_42_inputs_unchanged_by_snapshot_under_wrapper(self) -> None:
+        """With the wrapper installed but no mutation, inputs stay equal."""
+        writer_key = Ed25519PrivateKey.generate()
+        anchor, trust_root = _make_trust_root(writer_key)
+        prefix_bytes, _ = _make_prefix_bytes(writer_key)
+        a_before = copy.deepcopy(anchor)
+        t_before = copy.deepcopy(trust_root)
+        real_composition = verify_trust_root_configuration
+
+        def wrapping_composition(anchor_arg, trust_root_arg, *, current_time, current_epoch):
+            return real_composition(
+                anchor_arg,
+                trust_root_arg,
+                current_time=current_time,
+                current_epoch=current_epoch,
+            )
+
+        with patch(
+            "online_budget.iam_ccj_writer_signature.verify_trust_root_configuration",
+            side_effect=wrapping_composition,
+        ):
+            verify_ccj_writer_signatures(
+                parse_ccj_bytes(prefix_bytes),
+                anchor,
+                trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+            )
+        self.assertEqual(anchor, a_before)
+        self.assertEqual(trust_root, t_before)
 
 
 if __name__ == "__main__":
