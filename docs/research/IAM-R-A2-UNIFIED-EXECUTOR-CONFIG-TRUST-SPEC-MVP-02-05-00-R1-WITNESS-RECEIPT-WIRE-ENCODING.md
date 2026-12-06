@@ -1,8 +1,8 @@
-# IAM-R-A2 Unified Executor Config Trust — MVP-02-05-00-R2
+# IAM-R-A2 Unified Executor Config Trust — MVP-02-05-00-R2 / R2.1
 
 # Witness Receipt Wire Encoding — Evidence Correction Report
 
-> **文档性质：证据审查报告，不是冻结协议规范。** 本文件修订并取代 MVP-02-05-00-R1（保留为提交 `e2382d6f…` 的历史记录）。R2 只纠正独立审查发现的三类证据错误，**不预设 `uint16` 或 `uint32` 谁正确、不把 E3 持久化状态字段当成 WITNESS_ACK 物理帧字段、不解除任何未解决的协议 HOLD**。
+> **文档性质：证据审查报告，不是冻结协议规范。** 本文件修订并取代 MVP-02-05-00-R1（保留为提交 `e2382d6f…` 的历史记录）。R2 纠正独立审查发现的三类证据错误；**R2.1** 在同一分支追加修订第二轮审查的三处问题（payload 逻辑字段层次、HOLD-1 字段集合表述、`confirmed_record_digest` 规范张力），不推翻 R2 的长度分析、不重开两个已确认镜像关系、不做大规模考古。**不预设 `uint16` 或 `uint32` 谁正确、不把 E3 持久化状态字段当成 WITNESS_ACK payload 逻辑字段或帧头字段、不解除任何未解决的协议 HOLD**。
 >
 > 本阶段**未实现任何代码**、**未修改任何既有规范/源码/测试**、**未运行项目测试**、**未进入 MVP-02-05-01**。所有字节示例为本文内联复算（`ARCH`），不对应任何 fixture。
 
@@ -49,7 +49,7 @@
 |---|---|---|---|
 | 1 | §5.2 断言 uint16 与 uint32 是"同一个长度字段"、"不存在两层解释空间"，并倾向性裁决 u32be 权威 | 撤回"同一字段"断言。两种写法**描述不同层次是可能的**；原文不足以唯一确定层次归属；保留 HOLD-2 为 `BLOCKED — SPECIFICATION OWNER DECISION REQUIRED` | R3.2.5–8 字段表 + canonical 规则同节并存；R2-A §5 |
 | 2 | §11 把 `external_witness_id`↔字段 3 标 BLOCKED，称"无任何文本指明逐字节相等" | 恢复为 `SRC` 明确的逐字节镜像：R3.2.6 §6.6 步 6、§6.5 L309、§6.4 | R3.2.6 L309/L318；R2-C §9 |
-| 3 | §4/§11 把 R3.2.4 §4.1.2 的 4 帧字段与 R3.2.9 §11.2 的 8 字段 E3 对象当作"同一物理 Schema 冲突" | 分离为不同抽象层：前者是 WITNESS_ACK 帧类型专属字段，后者是 L1 持久化状态对象；"4 vs 8"不是 Schema 冲突 | R3.2.9 §11.2 L668–679（L1/L2 分层）；R2-D §10 |
+| 3 | §4/§11 把 R3.2.4 §4.1.2 的 4 字段与 R3.2.9 §11.2 的 8 字段 E3 对象当作"同一物理 Schema 冲突" | 分离为不同抽象层：前者是 WITNESS_ACK **payload 逻辑字段**（L1，非帧头字段），后者是 E3 持久化状态对象；"4 vs 8"不是 Schema 冲突 | R3.2.9 §11.2 L668–679；R2.1 §10 层次修正 |
 
 R1 中仍然成立的结论（12 字段语义、DOMAIN 常量、字段 12 排除、职责边界、HOLD-1）予以保留。
 
@@ -65,10 +65,10 @@ R1 中仍然成立的结论（12 字段语义、DOMAIN 常量、字段 12 排除
 | 2 | TLV 长度前缀（canonical 规则/签名公式） | 同节 canonical 规则 #1：`tag(uint8,i)||length(uint32 BE,4字节)||value`；公式 `concat(tag(u8,i)||len(u32be)||value…)` | §6.2 L230、§7.3 L288、§8.9.2 L532 全部 `len(u32be)` | 无 Receipt 编码器/字节 fixture；CCJ 帧头另用 u32BE（`iam_ccj.py` L92） | 写法定，`SRC`；是否等于字段表 uint16 的位置 → §5 `UNKNOWN` |
 | 3 | canonical 规则对字符串 value 的说明 | R3.2.5 L264 / R3.2.6 L263 / R3.2.7 L267 / R3.2.8 L273：`witness_id` 等 value 为 UTF-8 字节，禁止 NUL，长度 1–128 | §6.2 继承 | 无 | `SRC`：这是判断长度层次的关键句，见 §5.4 |
 | 4 | Receipt 原文字节承载形式 | R3.2.5 L272：`原文字节（长度前缀+10字段规范化对象）`；R3.2.6 L306：`原文字节（12字段规范化对象）` | §6.2 仅 12 字段语义；§11.2 L676 列 L2 对象 | Parser 只留 raw payload；Writer 验签只验帧体 | `BLOCKED`（HOLD-1）：措辞"原文字节"与"规范化对象"仍未统一 |
-| 5 | WITNESS_ACK 帧专属字段集合 | R3.2.4 §4.1.2 L154–161：4 必需字段 + 禁止配置字段 | §11.2 L672 是 **E3 持久化状态 8 字段**，非帧字段 | 无帧专属字段解析器 | **层次修正**：二者不同层，非"4 vs 8 冲突"，见 §10 |
+| 5 | WITNESS_ACK payload 逻辑字段集合 | R3.2.4 §4.1.2 L154–161：4 必需字段 + 禁止配置字段；R3.2.6 §6.5 L306 同 | §11.2 L672 是 **E3 持久化状态 8 字段**，非 payload 逻辑字段 | 无 payload 逻辑字段解析器（Parser 只留 raw payload） | **层次修正**：二者不同层，非"4 vs 8 冲突"；payload 逻辑字段 ≠ 帧头字段，见 §10 |
 | 6 | `external_witness_id` 镜像 | R3.2.4 §4.1.2 L156：匹配 `trust_root.witness_identity`（旧义）；R3.2.6 §6.4：经 `external_witness_map` 单射解析到字段 2 | §6.4 L236 继承单射绑定 | 无 | `SRC` 逐字节镜像（R3.2.6 §6.6 L318），见 §9 |
 | 7 | `witness_counter` 镜像 | R3.2.6 §6.2 L269 / §6.3 L286 / §6.5 L309 / §6.6 L318：外层降为派生镜像，须等于内层字段 8 | §6.3 L233 继承 | 无 | `SRC` 逐字节镜像，见 §9 |
-| 8 | `confirmed_record_digest` 语义 | R3.2.4 §4.1.2 L159：命中某已验证 COMMIT 的 `record_digest` | §6.5 L239 泛称外层镜像须相等 | 无 | `UNKNOWN`：§6.6 步 6 只列两个镜像，未列此字段；不得推出与字段 9 逐字节相等 |
+| 8 | `confirmed_record_digest` 语义 | R3.2.4 §4.1.2 L159：命中某已验证 COMMIT 的 `record_digest` | §6.5 L306 列为 payload 外层字段、L309 泛化镜像规则；§6.6 步 6 显式清单只列两个镜像 | 无 | `UNKNOWN`：存在规范内部张力（§9.1）——§6.5 泛化规则可能覆盖但未点名字段 9、§6.6 显式清单未列；既不预设相等也不预设无等值要求 |
 | 9 | `DOMAIN_WITNESS_RECEIPT` | R3.2.4 §10：`IAM2-WITNESS-RECEIPT-v1\0`，24 字节 | §10.1 L639 精确 hex | 源码无此常量 | `SRC` 值可确定；源码装配 `TODO` |
 | 10 | 字段缺失/额外/重复/非规范编码失败行为 | R3.2.5 §6.2#3 / R3.2.6 §6.2#3：`WITNESS_RECEIPT_FIELD_INVALID`；未知字段 fail closed | §6.2 继承 | 无 | 内层语义 `SRC`；物理层 `BLOCKED` |
 
@@ -305,14 +305,27 @@ unsigned 逐字节 hex（字符串字段前 3 字节后多出 `00 03/00 07/00 04
 | `external_witness_id` | 字段 3 | R3.2.6 L309"外层镜像字段必须与内层对应值逐字节相等"；L318"校验外层镜像 `external_witness_id`、`witness_counter` 等于内层字段 3、8" | **逐字节镜像**（派生）+ 经 §6.4 单射解析到字段 2 | `MISSING_WITNESS_FIELD` / fail closed（R3.2.4 §4.3.2） | `WITNESS_IDENTITY_MISMATCH` → S7（§6.3 L282） | **已明确**（R1 误标 BLOCKED） | `SRC` |
 | `witness_counter` | 字段 8 | R3.2.6 L269"外层降为派生镜像，必须与内层字段 8 相等"；L286；L318 | **逐字节镜像**（派生）；单调性只用内层已验签值 | `MISSING_WITNESS_FIELD` | `WITNESS_COUNTER_MISMATCH` → S7（§6.3 L286） | **已明确**（R1 已标可确定，此处补原文） | `SRC` |
 | `witness_receipt` | 内层 Receipt 对象（12 字段） | R3.2.6 L306 payload 含"Witness Receipt 原文字节（12 字段规范化对象）"；L309"只能原样嵌入" | 承载关系；原始字节/解码对象/签名部分须区分 | 未定义 | 修改受签字段 → 内层验签失败（§6.6 步 3 防伪造论证） | 承载形式 `BLOCKED`（HOLD-1）；"原样嵌入"要求 `SRC` | 混合：`SRC`+`BLOCKED` |
-| `confirmed_record_digest` | 字段 9 `commit_record_digest` | R3.2.4 §4.1.2 L159："命中某已验证 COMMIT 的 `record_digest`"；字段 9："唯一命中某已验证 COMMIT 的 `record_digest`"。R3.2.6 §6.5 列为外层镜像之一，但 §6.6 L318 只列两个镜像 | **绑定同一 COMMIT 的引用关系**，但**无文本规定二者逐字段相等** | 未命中 → `WITNESS_DANGLING_REFERENCE`；乱序 → `WITNESS_REFERENCE_OUT_OF_ORDER`（§4.3.2） | 不一致（各自命中不同 COMMIT）时行为未定义 | **未决**：不得由"同一 COMMIT"推出"字节相等"；见 §9.1 | `SRC`+`UNKNOWN` |
-| `joint_decision` | 字段 10 `joint_decision_digest` | R3.2.4 §4.1.2 的 WITNESS_ACK **无** `joint_decision` 帧字段；R3.2.9 §11.2 把 `joint_decision` 列为 E3 状态字段 | **对象 vs 摘要**，分属不同层（§10） | — | — | 非帧字段，见 §10；内层字段 10 的摘要绑定 `SRC` | `SRC`+层次分离 |
-| `commit_record_digest` / `joint_decision_digest` / `activation_*` / `config_version` | 字段 9/10/5/6/7 | R3.2.4 §4.1.2 L160 **禁止**这些作为 WITNESS_ACK 帧字段；它们是内层 Receipt 字段与 E2/E3 状态字段 | 内层/状态层字段，**非**帧专属字段 | — | — | 见 §10；不是"字段冲突" | `SRC` |
+| `confirmed_record_digest` | 字段 9 `commit_record_digest` | R3.2.4 §4.1.2 L159："命中某已验证 COMMIT 的 `record_digest`"；字段 9："唯一命中某已验证 COMMIT 的 `record_digest`"。R3.2.6 §6.5 L306 列为 payload 外层字段、L309 泛化镜像规则；§6.6 L318 显式清单只列两个镜像 | **引用/绑定关系**；等值关系存在**规范内部张力**（§6.5 泛化规则可能覆盖但未点名字段 9；§6.6 显式清单未列） | 未命中 → `WITNESS_DANGLING_REFERENCE`；乱序 → `WITNESS_REFERENCE_OUT_OF_ORDER`（§4.3.2） | 不一致（各自命中不同 COMMIT）时行为未定义 | **未决**：既不预设相等、也不预设无等值要求；见 §9.1 | `SRC`+`UNKNOWN` |
+| `joint_decision` | 字段 10 `joint_decision_digest` | R3.2.4 §4.1.2 的 WITNESS_ACK payload **无** `joint_decision` 逻辑字段；R3.2.9 §11.2 把 `joint_decision` 列为 E3 状态字段 | **对象 vs 摘要**，分属不同层（§10） | — | — | 非 payload 逻辑字段，见 §10；内层字段 10 的摘要绑定 `SRC` | `SRC`+层次分离 |
+| `commit_record_digest` / `joint_decision_digest` / `activation_*` / `config_version` | 字段 9/10/5/6/7 | R3.2.4 §4.1.2 L160 **禁止**这些作为 WITNESS_ACK payload 逻辑字段；它们是内层 Receipt 字段与 E2/E3 状态字段 | 内层/状态层字段，**非** payload 逻辑字段 | — | — | 见 §10；不是"字段冲突" | `SRC` |
 
-### 9.1 `confirmed_record_digest` 专项（保持未决）
-- `SRC`：外层 `confirmed_record_digest` 的约束是"命中某已验证 COMMIT 的 `record_digest`"（R3.2.4 §4.1.2 L159、§4.3.2 #7）；内层字段 9 约束是"唯一命中某已验证 COMMIT 的 `record_digest`"（R3.2.6 L255）。
-- **不得推导**："两个字段都引用某 COMMIT"只说明它们各自满足引用约束，**不**说明它们必须逐字节相等，也不说明必须引用同一 COMMIT。R3.2.6 §6.6 L318 明确列出需逐字节相等的外层镜像只有两个（`external_witness_id`、`witness_counter`），未列 `confirmed_record_digest`。
-- **未决项（`TODO`）**：规范维护者需裁决——(a) 外层 `confirmed_record_digest` 是否必须等于内层字段 9；(b) 若必须，二者引用不同 COMMIT 时的失败码；(c) R3.2.6 §6.5泛称"外层镜像字段必须与内层对应值相等"是否包含 `confirmed_record_digest`。
+### 9.1 `confirmed_record_digest` 专项（保持未决；R2.1 补充规范内部张力）
+- `SRC`：外层 `confirmed_record_digest` 的约束是"命中某已验证 COMMIT 的 `record_digest`"（R3.2.4 §4.1.2 L159、§4.3.2 #7）；内层字段 9 `commit_record_digest` 约束是"唯一命中某已验证 COMMIT 的 `record_digest`"（R3.2.6 L255）。
+
+**规范内部张力（三句话必须并列呈现，不得简化为"没有任何等值要求"）**：
+1. **§6.5 L306**（`SRC`）：明确 `confirmed_record_digest` 是 payload 的一个外层字段——它具有"外层字段"身份。
+2. **§6.5 L309**（`SRC`）：泛化规则"外层镜像字段必须与内层对应值逐字节相等"。该规则**可能覆盖** `confirmed_record_digest`——因 §6.5 把它与 `external_witness_id`/`witness_counter` 并列列为 payload 外层字段。但 §6.5 **没有直接点名** `confirmed_record_digest` 对应内层哪个字段（未写"等于字段 9"）。
+3. **§6.6 L318**（`SRC`）：显式校验清单只列 `external_witness_id` 与 `witness_counter` 两个镜像须等于内层字段 3、8，**没有列出** `confirmed_record_digest`。
+
+- **不得推导（双向）**：
+  - "两个字段都引用某 COMMIT"仅说明各自满足引用约束，**不**说明必须逐字节相等，也**不**说明必须引用同一 COMMIT。
+  - 但也不能反过来说"§6.6 未列 = 明确无等值要求"——因为 §6.5 L309 的泛化镜像规则措辞未设例外清单，其与 L318 显式清单的关系本身未澄清。R2 原文"无文本规定二者逐字段相等"忽略了 §6.5 L309 的泛化规则，本修订更正为"存在未裁决的规范张力"。
+- **未决项（`TODO`——需规范维护者裁决的最小问题）**：
+  - (a) R3.2.6 §6.5 L309 的"外层镜像字段须逐字节相等"泛化规则**是否适用于** `confirmed_record_digest` ↔ 内层字段 9 `commit_record_digest`？
+  - (b) 若适用，§6.6 L318 显式清单为何未列该字段——是遗漏还是有意排除？
+  - (c) 若要求相等，二者引用不同 COMMIT 时的失败码是什么（沿用 `WITNESS_DANGLING_REFERENCE` 还是新码）？
+
+在 (a)–(c) 裁决前，`confirmed_record_digest` 与字段 9 的关系**保持 `BLOCKED`，不预设相等、也不预设无等值要求**。
 
 ---
 
@@ -322,31 +335,33 @@ unsigned 逐字节 hex（字符串字段前 3 字节后多出 `00 03/00 07/00 04
 
 | 层 | 名称 | 定义 | 字段来源 |
 |---|---|---|---|
-| L0 | WITNESS_ACK 物理帧 | CCJ type 2 帧：帧头 + payload + payload_digest + record_digest + frame_signature | `iam_ccj.py` 帧结构；`SRC` |
-| L1 | WITNESS_ACK payload | 承载 Witness Receipt 原文字节 + 外层镜像字段 | R3.2.4 §4.1.2（4 专属字段）；物理序列化 `BLOCKED` |
+| L0 | CCJ 物理帧 | **只含物理部件**：帧头（magic/version/type/长度/sequence/prev_digest）+ payload **原始字节**（opaque）+ payload_digest + record_digest + frame_signature。**不含任何逻辑字段**——payload 在此层只作为不透明字节存在 | `iam_ccj.py` 帧结构（L16–19、L92、L391）；`SRC` |
+| L1 | WITNESS_ACK payload（逻辑字段） | 4 个逻辑字段：`external_witness_id`、`witness_counter`、`witness_receipt`、`confirmed_record_digest`（R3.2.4 §4.1.2 L154–159）；R3.2.6 §6.5 L306 明确 payload 含 Witness Receipt 原文字节 + 三个外层字段 | R3.2.4 §4.1.2 + R3.2.6 §6.5；`SRC`；物理序列化 `BLOCKED` |
 | L2 | 内层 WitnessReceipt 对象 | 12 字段（11 unsigned + 1 签名） | R3.2.9 §6.2；TLV 布局待裁决 |
 | L3 | 验证后的 Witness evidence | 内层验签 + 三标识绑定 + digest/activation 绑定 + 镜像校验 + 前缀内单调裁决全部通过 | R3.2.6 §6.6 步 3–8 |
-| L4 | E3 Commit/Witness 持久化状态对象 | 8 字段，**L1 schema 层**（R3.2.9 §11.2 L672） | 从已验证 COMMIT / JointDecision / Activation / 验证后 evidence 派生 |
+| L4 | E3 Commit/Witness 持久化状态对象 | 8 字段，**schema 计数中的 L1 状态对象**（R3.2.9 §11.2 L672） | 从已验证 COMMIT / JointDecision / Activation / 验证后 evidence 派生 |
 
-**关键更正**：R3.2.9 §11.2 L668–679 把 E3 列为 **L1 状态对象**、WitnessReceipt 列为 **L2 对象**。R3.2.4 §4.1.2 的 4 字段是 **WITNESS_ACK 帧专属字段**，不是 E3 schema。"4 字段 vs 8 字段"是**不同抽象层的字段数**，不构成同一物理 Schema 冲突。
+**L0 与 L1 的区分（R2.1 修正）**："物理帧包含 payload" ≠ "字段直接属于物理帧头"。CCJ 帧头（L0）只有固定结构字段与原始 payload 字节，**不解析** `external_witness_id`/`witness_counter`/`confirmed_record_digest`；这三个字段与 `witness_receipt` 一起构成 payload 的**逻辑字段集合**（L1）。R2 曾把三者标为 L0"帧专属字段"是层次误置，本修订更正。
+
+**关键更正**：R3.2.9 §11.2 L668–679 把 E3 列为 schema 计数的 **L1 状态对象**、WitnessReceipt 列为 **L2 对象**（此处"L1/L2"是 §11.2 的 schema 计数层级，与本表数据层次 L0–L4 是两套编号，不可混同）。R3.2.4 §4.1.2 的 4 字段是 **WITNESS_ACK payload 逻辑字段（本表 L1）**，既不是帧头字段（本表 L0），也不是 E3 schema（本表 L4）。"4 字段 vs 8 字段"是**不同抽象层的字段数**，不构成同一物理 Schema 冲突。
 
 ### 10.2 逐字段来源映射
 
-| 字段 | L0 物理帧 | L1 payload | L2 Receipt | L3 evidence | L4 E3 状态 | 说明 / 证据 |
+| 字段 | L0 帧部件（物理） | L1 payload（逻辑） | L2 Receipt | L3 evidence | L4 E3 状态 | 说明 / 证据 |
 |---|---|---|---|---|---|---|
-| `commit_record_digest` | 否（帧专属字段中无此项） | 否 | 字段 9（raw32） | 已验签绑定 | 是（E3 L1 字段） | 从 Receipt 派生 + E3 状态字段；**非物理帧字段**。`SRC` R3.2.9 §11.2 L672 |
-| `commit_state` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；历史规范未规定物理帧来源 → `UNKNOWN`/`TODO` |
-| `external_witness_id` | 是（帧专属） | 是（外层镜像） | 字段 3 | 单射绑定通过 | 是 | 直接来自物理帧 + 从 Receipt 解码 + 镜像逐字节相等（§9）。`SRC` |
-| `witness_counter` | 是（帧专属） | 是（外层镜像） | 字段 8 | 前缀内单调裁决 | 是 | 直接来自物理帧 + 内层受签；单调只用内层值（§9）。`SRC` |
-| `witness_receipt` | 否（帧头无此项） | 是（承载 Receipt 原文字节） | 整个对象 | 解码后验证 | 是 | 承载形式 `BLOCKED`；"原样嵌入" `SRC`。见 §9 |
-| `confirmed_record_digest` | 是（帧专属） | 是 | 否（不等于字段 9，未决） | 引用绑定 | 是 | 帧专属 + 状态字段；与字段 9 关系 `TODO`（§9.1） |
+| `external_witness_id` | **否**（payload 逻辑字段，非帧头字段） | 是（4 逻辑字段之一；外层镜像） | 字段 3 | 单射绑定通过 | 是 | 来自 **payload 解码** + 从 Receipt 解码 + 镜像逐字节相等（§9）。`SRC` R3.2.6 §6.5/§6.6 |
+| `witness_counter` | **否**（payload 逻辑字段，非帧头字段） | 是（4 逻辑字段之一；外层镜像） | 字段 8 | 前缀内单调裁决 | 是 | 来自 **payload 解码** + 内层受签；单调只用内层值（§9）。`SRC` R3.2.6 §6.5/§6.6 |
+| `witness_receipt` | 否（帧头无此项；L0 仅含其原始字节） | 是（4 逻辑字段之一；承载 Receipt 原文字节） | 整个对象 | 解码后验证 | 是 | 承载形式 `BLOCKED`；"原样嵌入" `SRC`。见 §9 |
+| `confirmed_record_digest` | **否**（payload 逻辑字段，非帧头字段） | 是（4 逻辑字段之一；镜像关系未决） | 否（未决是否等于字段 9） | 引用绑定 | 是 | payload 逻辑字段 + 状态字段；与字段 9 关系 `TODO`（§9.1） |
+| `commit_record_digest` | 否 | 否（不在 4 逻辑字段中） | 字段 9（raw32） | 已验签绑定 | 是（E3 状态字段） | 从 Receipt 派生 + E3 状态字段；**非帧头字段、非 payload 逻辑字段**。`SRC` R3.2.9 §11.2 L672 |
+| `commit_state` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；历史规范未规定 payload 逻辑字段来源 → `UNKNOWN`/`TODO` |
 | `joint_decision` | 否 | 否 | 否（只有其摘要） | 派生 | 是 | **E3 状态字段**；JointDecision 本身是 L2 独立对象（16 字段，§7.2），其摘要是 Receipt 字段 10。`SRC` R3.2.9 §11.2 |
-| `durability_level` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；无物理帧来源 → `UNKNOWN`/`TODO` |
-| `activation_id` | **禁止**（R3.2.4 §4.1.2 L160） | 否 | 字段 5 | 绑定校验 | 是（E2） | 内层 Receipt 字段 + E2 状态；**不是** WITNESS_ACK 帧专属字段。`SRC` |
-| `activation_sequence` | 禁止 | 否 | 字段 6 | 绑定校验 | 是（E2） | 同上 |
-| `config_version` | 禁止 | 否 | 字段 7 | 绑定校验 | 是（E2） | 同上 |
+| `durability_level` | 否 | 否 | 否 | 否 | 是 | **仅 E3 状态模型**；无 payload 逻辑字段来源 → `UNKNOWN`/`TODO` |
+| `activation_id` | 否 | **禁止**（R3.2.4 §4.1.2 L160 明确禁止进入 payload） | 字段 5 | 绑定校验 | 是（E2） | 内层 Receipt 字段 + E2 状态；**不是** WITNESS_ACK payload 逻辑字段。`SRC` |
+| `activation_sequence` | 否 | 禁止（同上） | 字段 6 | 绑定校验 | 是（E2） | 同上 |
+| `config_version` | 否 | 禁止（同上） | 字段 7 | 绑定校验 | 是（E2） | 同上 |
 
-**结论**：E3 中的 `commit_state`、`durability_level`、`joint_decision`（对象）在历史规范中**没有 WITNESS_ACK 物理帧来源**，标 `UNKNOWN`/`TODO`；不得把它们写入帧 payload schema。`activation_*`/`config_version` 被 R3.2.4 §4.1.2 明确禁止作为帧字段，但仍合法存在于内层 Receipt（字段 5/6/7）与 E2 状态——这是层次差异，不是协议冲突。
+**结论（R2.1 修正）**：WITNESS_ACK 的 4 个 payload 逻辑字段（L1）是 `external_witness_id`、`witness_counter`、`witness_receipt`、`confirmed_record_digest`（R3.2.4 §4.1.2 + R3.2.6 §6.5）；**它们都不是 CCJ 帧头字段（L0）**——帧头只承载不透明 payload 字节。E3 中的 `commit_state`、`durability_level`、`joint_decision`（对象）在历史规范中**没有 payload 逻辑字段来源**，标 `UNKNOWN`/`TODO`；不得把它们写入 payload schema。`activation_*`/`config_version` 被 R3.2.4 §4.1.2 明确禁止进入 payload，但仍合法存在于内层 Receipt（字段 5/6/7）与 E2 状态——这是层次差异，不是协议冲突。
 
 ---
 
@@ -354,7 +369,10 @@ unsigned 逐字节 hex（字符串字段前 3 字节后多出 `00 03/00 07/00 04
 
 ### 11.1 仍然缺失的唯一决策
 1. **容器编码**：UTF-8 JSON / 二进制 TLV 直拼——历史"规范化对象"（JSON 语义）与"原文字节"（二进制语义）措辞矛盾（R3.2.5 L272、R3.2.6 L306）。
-2. **顶层字段精确集合**：帧专属字段 4 个（R3.2.4 §4.1.2）与 E3 状态字段 8 个（§10）属不同层；payload 承载集合未冻结。
+2. **物理序列化方式（R2.1 修正表述）**：**"逻辑字段集合"与"物理序列化方式"必须分开**——
+   - **已知（有历史依据，不是 HOLD）**：WITNESS_ACK payload 的 **4 个逻辑字段** = `external_witness_id`、`witness_counter`、`witness_receipt`、`confirmed_record_digest`（R3.2.4 §4.1.2 L154–159 的 4 个必需字段；R3.2.6 §6.5 L306 进一步明确 payload 含 Receipt 原文字节 + 三个外层字段）。该集合有明确 `SRC` 依据，**不因 HOLD-1 而未冻结**。
+   - **未知（HOLD-1 的真正阻塞点）**：这 4 个逻辑字段与 Receipt 原文字节**如何物理序列化**——容器、字段名、承载形式、长度前缀、Base64、canonicalization、错误处理（见本条 1/3/4/5/6/7/8 项）。
+   - R2 原文"payload 承载集合未冻结"过宽，已修正为"逻辑字段集合已知、物理序列化未冻结"。E3 的 8 个状态字段（§10）属不同层，不属于 payload 逻辑字段集合。
 3. **Receipt 字段名 / 承载形式**：嵌套对象 / Base64 字符串 / raw bytes 长度前缀——无裁决。
 4. **Base64 变体与 padding**：`canonical.py` L43–50 提供标准 Base64 原语，但**未绑定**到 WITNESS_ACK payload（`SRC`）。
 5. **Receipt 原始字节最大长度口径**：R3.2.4 §4.1.2 L158 `≤ 4096 字节`，但计算口径（是否含前缀/外层签名）未定。
@@ -383,8 +401,8 @@ R2-A（§5）表明：uint16 与 uint32 是否描述同一字节位置无法由�
 ## 13. HOLD-3 — 外层镜像与状态绑定：部分恢复，部分保留
 
 - **已恢复（`SRC`）**：`external_witness_id`↔字段 3、`witness_counter`↔字段 8 的逐字节镜像（§9）。
-- **保留未决（`TODO`）**：`confirmed_record_digest` 与字段 9 的关系（§9.1）；`witness_receipt` 承载形式（HOLD-1）；E3 字段来源（§10）。
-- **层次更正**：R3.2.4 帧字段与 R3.2.9 E3 状态字段分属不同层（§10），不再判为"Schema 冲突"。
+- **保留未决（`TODO`）**：`confirmed_record_digest` 与字段 9 的关系（§9.1，规范内部张力：§6.5 泛化镜像规则 vs §6.6 显式清单未列）；`witness_receipt` 承载形式（HOLD-1）；E3 字段来源（§10）。
+- **层次更正**：R3.2.4 的 payload 逻辑字段（L1，非帧头字段 L0）与 R3.2.9 E3 状态字段分属不同层（§10），不再判为"Schema 冲突"。
 
 ---
 
