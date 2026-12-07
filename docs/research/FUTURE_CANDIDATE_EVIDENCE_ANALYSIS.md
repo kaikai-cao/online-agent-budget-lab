@@ -1,173 +1,150 @@
-# P2.5.1 — Stage E.1-P.1：Future Candidate Evidence & Status Closure
-## 文档 1：原始 COMMIT digest 与 Stage B/C/D 数据可用性分析
+# P2.5.1 — Stage E.1-P.1-R1：Protocol Evidence & Status Consistency Revision
+## 文档 1：原始 COMMIT digest 与 Stage B/C/D 数据可用性分析（R1-1 / R1-2 修订版）
 
-> 状态：本阶段为只读代码分析 + PROPOSED 裁决材料。本文所有结论均标注证据来源；`FROZEN` 仅指既有正式冻结内容，`PROPOSED` 为待审建议，`UNSPECIFIED_BY_FROZEN_SPEC` 表示冻结规范未规定。
-> 固定基线：E.1-P commit `30f48716306204a59257ed367e4efc4696e3e55f`（tree `49417dd575bf8b88d707c578562d669e86c956e8`，parent `a272463501176537039eaa126a0cdfcd1763fc48`）。
+> 本文件为 Stage E.1-P.1-R1 修订稿。相对 `0b9791a` 基线，本版按独立审查意见 R1-1、R1-2 纠正证据边界：不再把对象内部关联等同于生产调用链关联，不再把 Stage A frame 解析等同于 Writer 签名验证。
+> 状态标记统一为：`VERIFIED`（代码/冻结规范直接支持）、`REPORTED`（执行者本地报告）、`PROPOSED`（待协议批准）、`UNSPECIFIED_BY_FROZEN_SPEC`（冻结规范未规定）、`NOT_VERIFIED`（证据不足）、`BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`（需新协议授权）。
+> 固定父提交：`0b9791a127be5805d773d125db8ee43ab45052e7`。
 
 ---
 
-## 0. 六个实现文件真实路径（任务 §1.2 核对结果）
+## 0. 七个实现文件真实路径（任务 §6 重新核对）
 
-| 任务清单路径 | 实际路径（相对仓库根） | 存在 | 行数 |
+| 清单路径 | 实际路径 | 存在 | 本轮重新核对的关键点 |
 |---|---|---|---|
-| `src/online_budget/iam_commit_payload.py` | 同名 | 是 | 321 |
-| `src/online_budget/iam_commit_validation.py` | 同名 | 是 | 228 |
-| `src/online_budget/iam_commit_prefix.py` | 同名 | 是 | 330 |
-| `src/online_budget/iam_commit_index.py` | 同名 | 是 | 377 |
-| `src/online_budget/iam_commit_anchor.py` | 同名 | 是 | 401 |
-| `src/online_budget/iam_witness_receipt.py` | 同名 | 是 | 365 |
+| `iam_ccj.py` | `src/online_budget/iam_ccj.py` | 是 | 模块头明确"does NOT verify Writer frame signatures"；`parse_ccj_bytes` 只做物理解析+摘要链+sequence 连续 |
+| `iam_commit_payload.py` | 同名 | 是 | TLV v1 解码，13 tag，无 digest 计算 |
+| `iam_commit_validation.py` | 同名 | 是 | 三态 outcome；INVALID/UNKNOWN `fact=None` |
+| `iam_commit_prefix.py` | 同名 | 是 | `CommitPrefixFact` 无 digest 字段；prefix_status 单调 |
+| `iam_commit_index.py` | 同名 | 是 | 无按 digest 查询 API |
+| `iam_commit_anchor.py` | 同名 | 是 | `prefix_status` 取 `window[-1]`；FUTURE 由 `future` 列表直接触发 |
+| `iam_witness_receipt.py` | 同名 | 是 | 字段 9 raw32；构造只做字段级校验，不验签 |
 
-补充发现：仓库另有 `iam_witness_key_resolution.py`、`iam_witness_receipt_semantics.py`、`iam_witness_receipt_verifier.py`，均与本问题相关但不在任务必读清单中，仅只读定位，未改动。
-
----
-
-## 1. 原始 COMMIT digest（核对任务 §4.1）
-
-### 1.1 冻结计算定义 — 已找到（停止条件 1 不触发）
-
-- **规范**：R3.2.4 §5.3 域分离常量表，`DOMAIN_RECORD` = `49 41 4D 32 2D 52 45 43 4F 52 44 2D 76 31 00`（`IAM2-RECORD-v1\0`），用途 `record_digest = SHA256(DOMAIN_RECORD || record_core)`（原文行 494）；§5.1 摘要链 `payload→payload_digest→record_core→record_digest→signature`（原文行 461）。
-- **实现**：`iam_ccj.py:97` `DOMAIN_RECORD = b"IAM2-RECORD-v1\x00"`；`:248` `_sha256_with_domain(domain, value) = sha256(domain + value).digest()`；`:414` `expected_record_digest = _sha256_with_domain(DOMAIN_RECORD, record_core)`；`:449` 写入 `CcjFrame.record_digest`。
-- **结论（VERIFIED）**：原始 digest 在 Stage A / CCJ 物理解析阶段即由原始字节和冻结 framing 规则计算得出，早于 Stage B。
-  - 是否只依赖原始字节与冻结 framing：**是**（`record_core` = 帧体不含签名，`DOMAIN_RECORD` 冻结）。
-  - 是否需要先通过 Stage B 语义验证才能使用：**否**，digest 的计算不依赖 JointDecision 验证或任何 COMMIT 语义绑定。
-  - 身份识别 vs 有效性证明：**digest 只用于识别记录身份**（§5.3「不可变派生」、§12.2「可变性修正：不可变派生」）；它不是有效性证明——§18.2.4 第 2 条明确 raw candidate 与未过 Stage B/C 的 COMMIT 不可作为锚点。把「digest 命中」当作语义有效即为混淆两个事实，本阶段明令禁止。
-
-### 1.2 digest 与记录身份的关联强度（停止条件 2 核对）
-
-- **原始记录与 Stage B outcome 的唯一关联**：`CommitValidationOutcome.source_sequence = frame.sequence`（`iam_commit_validation.py:131,192`）；Stage B VALID 的 `CommitValidationFact.frame` 持有完整 `CcjFrame`（含 `raw_bytes`、`record_digest`、`payload_digest`，`iam_ccj.py:193-209`）。
-- **Stage B → Stage C 关联**：`CommitPrefixFact.commit_validation_outcome` 直接持有同一 outcome 对象（`iam_commit_prefix.py:300`），并要求 `commit_sequence == outcome.source_sequence`（`:132,191`）。
-- **Stage C → Stage D 关联**：`PrefixAwareCommitIndexEntry.commit_validation_outcome` 与 `commit_prefix_fact` 同时持有对象；`_validate_entries` 强制 `fact.commit_validation_outcome is outcome`（`iam_commit_index.py:272`）、`outcome.source_sequence == entry.commit_sequence == fact.commit_sequence`（`:268`）、严格递增 sequence（`:262`）。
-- **结论（VERIFIED）**：原始记录与 Stage B/C/D 对象的唯一关联通过 **sequence + 对象 identity** 建立，不通过 digest。该关联可确认（停止条件 2 不触发），但**与「后续绑定阶段能否用 digest 找到未来 COMMIT 对象」是两个不同问题**（见 §2）。
+另核对到独立验签模块 `iam_ccj_writer_signature.py`（不在任务清单内，但为 R1-2 的关键证据）：`verify_ccj_writer_signatures` 单独完成 Writer 外层签名验证，且**只有测试调用、无生产装配点**。
 
 ---
 
-## 2. Stage B 验证结果数据可用性（任务 §4.2）
+## 1. 关联状态的三类区分（R1-1 核心修订）
 
-对象定义原文（`iam_commit_validation.py:52-81`）：
+审查意见指出原版"原始记录与 outcome 唯一关联已得到完整验证"是过度概括。本版替换为三类显式分离的状态标记：
 
-```
-CommitValidationFact(frozen):
-    record_digest: bytes
-    activation_id, activation_sequence, config_version
-    config_content_identity: tuple[bytes,bytes,bytes]
-    commit_payload: CommitPayloadV1
-    joint_decision_verification: JointDecisionVerificationResult
-    joint_decision_digest: bytes
-    frame: CcjFrame
-
-CommitValidationOutcome(frozen):
-    status: VALID | INVALID | UNKNOWN
-    source_sequence: int
-    fact: CommitValidationFact | None
-    code: str | None
-    diagnostic_code: str | None
-```
-
-| 状态 | 构造路径 | fact | 可用数据 | 错误来源 | 可信边界 |
-|---|---|---|---|---|---|
-| VALID | `:206` 直接构造 | 非 None | 含 `record_digest`、`frame`、activation 三元组、config identity、JD 验证结果、`joint_decision_digest` | 无 code | 单帧密码学+语义绑定已过（Stage A 假设已过）；跨帧/前缀仍由 Stage C/D 决定 |
-| INVALID | `_invalid()` `:84-91` | **None** | 仅 `source_sequence`、`code`、`diagnostic_code`；**无 digest、无 frame、无原始记录引用** | 确定性 code（`:34-43`：`UNSUPPORTED_COMMIT_FRAME` / `TRUST_ROOT_SNAPSHOT_MISSING`(仅 UNKNOWN) / `JOINT_DECISION_SCHEMA_INVALID` / `JOINT_DECISION_SIGNATURE_INVALID` / `ACTIVATION_CONFIRMATION_INVALID` / `DECISION_ACTOR_BINDING_MISMATCH` / `DECIDER_BINDING_MISMATCH` / `PAYLOAD_SEMANTIC` 及其 diagnostic） | 确定性失败，不抛全局异常；不得伪装 UNKNOWN（§4.3.1 行 340） |
-| UNKNOWN | `_unknown()` `:94-101` | **None** | 仅 `source_sequence`、`code`、`diagnostic_code`；**无 digest、无 frame** | 当前唯一来源 `TRUST_ROOT_SNAPSHOT_MISSING`（`:147-149`，`type(snapshot) is not VerifiedTrustRootSnapshot`） | 证据不足/外部验证状态无法确定；不得掩盖确定性失败；不得静默降级为 MISSING（§18.2.4 第 6 条） |
-
-**核心结论（VERIFIED）**：**INVALID / UNKNOWN 的 Stage B outcome 自身不携带 `record_digest`。** 这是独立审查指出的问题在本实现中的确切位置。因此，"Receipt 字段 9 未匹配到有效前序 anchor ⇒ 一定显式引用未来 COMMIT"在本实现中不能成立——因为即便某未来 COMMIT 的 digest 与字段 9 相同，其 Stage B outcome 也没有可供匹配的 digest 字段。
-
----
-
-## 3. Stage C 前缀结果数据可用性（任务 §4.3）
-
-对象定义（`iam_commit_prefix.py:69-100`）：`PrefixErrorSource(commit_sequence, error_code, error_class, diagnostic_code)`；`CommitPrefixFact(commit_sequence, commit_validation_outcome, prefix_global_status, prefix_error_source, activation_sequence_state, config_version_state, activation_id_state, applicable_conflicts)`。
-
-| 状态 | 来源 | 可用数据 | 失败候选能否与原始 digest 关联 |
+| 状态标记 | 含义 | 本基线判定 | 证据 |
 |---|---|---|---|
-| PREFIX_VALID | `:194` `_outcome_status(VALID)`；无全局冲突 | 持有 VALID outcome（含 fact → digest/frame） | 能：经 `fact.record_digest` |
-| PREFIX_INVALID | Stage B INVALID（`:201-209`）或 Stage C 全局冲突（`:220-293`：activation_sequence 非单调、版本回归、同版本内容分叉、activation_id 重复） | 持有 outcome；`prefix_error_source` 保留原始 code/class/sequence；冲突记 `applicable_conflicts` | **Stage B INVALID 情形：不能**（outcome.fact=None，fact 无 digest 字段）；**Stage C 全局冲突情形：能**（outcome VALID 且 fact 含 digest） |
-| PREFIX_UNKNOWN | Stage B UNKNOWN（`:210-218`） | 持有 outcome（fact=None）；error source 记 `STAGE_B_UNKNOWN` | **不能**（同 INVALID） |
+| `VERIFIED_OBJECT_ASSOCIATION` | 现有代码通过 `sequence`、`object identity` 等约束建立的**对象内部**关联 | **VERIFIED**（仅限对象内部） | `iam_commit_validation.py:131,192` `source_sequence = frame.sequence`；`iam_commit_index.py:268` `outcome.source_sequence == entry.commit_sequence == fact.commit_sequence`；`:272` `fact.commit_validation_outcome is outcome` |
+| `NOT_VERIFIED_PRODUCTION_WIRING` | 生产代码没有完整调用链，**不能证明真实运行时**已把 Stage A frame、Stage B outcome、Stage C prefix fact、Stage D index 正确装配 | **NOT VERIFIED** | 全树 grep：`validate_commit_frame` / `validate_commit_prefixes` / `build_prefix_aware_commit_index` / `select_validated_commit_anchor` / `verify_ccj_writer_signatures` 在 `src/` **只有定义、无调用点**；调用仅在 `tests/` |
+| `MISSING_INVALID_UNKNOWN_DIGEST` | INVALID/UNKNOWN outcome `fact=None`，**不能直接提供原始 digest/frame** | **VERIFIED（缺失事实成立）** | `iam_commit_validation.py:52-101`：`_invalid`/`_unknown` 均构造 `fact=None`；`CommitValidationFact` 是唯一携带 `record_digest`/`frame` 的结构，仅 VALID 持有 |
 
-**结论（VERIFIED）**：Stage C 没有引入 `record_digest` 字段。失败候选的「原始 digest 关联」完全继承 Stage B：Stage B VALID（含 Stage C 全局冲突条目）可关联；Stage B INVALID/UNKNOWN 不可从 Stage C 对象恢复 digest。前缀传播是单调的（`_worse_status`，`:103-113`），失败来源完整保留（`:295-308`）。
+**修订声明（PROPOSED 表述边界）**：对象内部关联约束存在 ≠ 生产生命周期已完成装配。上述 `VERIFIED_OBJECT_ASSOCIATION` 只在"给定对象已按冻结构造路径产生"的前提下成立；`NOT_VERIFIED_PRODUCTION_WIRING` 表示这一前提在真实运行时的成立性**没有生产代码证据**。原版"唯一关联已得到完整验证"的表述予以撤回，不再使用。
 
 ---
 
-## 4. Stage D 索引数据可用性（任务 §4.4）
+## 2. Stage A 信任边界的四状态分离（R1-2 核心修订）
 
-`PrefixAwareValidatedCommitIndex` / `PrefixAwareCommitIndexEntry`（`iam_commit_index.py:107-116,160-228`）：
+审查意见指出原版把 Stage A frame parsing 与 Writer 签名验证混同。本版按冻结证据分离四个状态，**不得合并**：
 
-| 任务问题 | 当前实现中确实存在的信息 | 理论上可从上游重新计算 | 判断 |
+| 状态标记 | 含义 | 本基线实现证据 | 是否隐含后续状态 |
 |---|---|---|---|
-| 索引是否保存全部原始 COMMIT 位置 | 是，`entries` 保序保留全部条目（含 INVALID/UNKNOWN/冲突），`_by_sequence` 映射 | — | 确实存在 |
-| 是否保留 INVALID/UNKNOWN 候选 | 是（`:15-16` 明确「keeps every COMMIT position, including INVALID / UNKNOWN / conflict entries」；`eligible_anchor_candidate=False`） | — | 确实存在 |
-| 是否保存原始记录 digest | **仅当 outcome VALID 时**，经 `outcome.fact.record_digest` 间接持有；INVALID/UNKNOWN 条目**无 digest** | 可从 Stage A 的 `CcjFrame.record_digest` 重算（`_sha256_with_domain(DOMAIN_RECORD, record_core)`），但当前对象链不持有该 frame | 必须区分：当前不存在于失败条目；理论可重算≠索引已具备 |
-| 是否保存 Stage B outcome | 是，`commit_validation_outcome` | — | 确实存在 |
-| 是否保存 Stage C prefix fact | 是，`commit_prefix_fact` | — | 确实存在 |
-| 能否通过既有对象恢复候选与原始记录的唯一关联 | **对 VALID 条目能**（fact.frame + sequence identity）；**对 INVALID/UNKNOWN 条目只能靠 sequence**，不能靠 digest | 重算需 Stage A frame，当前调用链未持有 | 部分能，见 §5 |
-| 是否有足够信息支持后续引用绑定 | **不足**：字段 9 是 digest，而失败条目无 digest；索引无按 digest 查询的 API（只有 `get_entry(sequence)` / `by_sequence` / `eligible_entries`） | 需上游 frame 或索引扩展 | 不足（PROPOSED 结论） |
+| `FRAME_PARSED` | 物理帧解析成功，`CcjFrame` 各字段被提取（含 `frame_signature` 字节、**但不验证其真伪**） | `iam_ccj.py:327` `parse_ccj_bytes`；`:193-209` `CcjFrame` 字段；模块头"strict physical frame parsing only" | 否 |
+| `CHAIN_CHECKED` | `payload_digest`/`record_digest` 自洽、`previous_record_digest` 链与 sequence 连续 | `iam_ccj.py:396` `expected_payload_digest`；`:414` `expected_record_digest`；`:331-332` docstring 明确"does not verify signatures, Trust Root, Bootstrap Anchor, or COMMIT validity" | 否 |
+| `WRITER_SIGNATURE_VERIFIED` | 用 Trust Root 的 `writer_key_id` 解析公钥，验证 `frame.frame_signature` over `signature_input` | **独立模块** `iam_ccj_writer_signature.py:242` `verify_ccj_writer_signatures`（先 `verify_trust_root_configuration`，再逐帧验签）；`src/` 无生产调用点 | 否 |
+| `DIGEST_RECOMPUTED_FOR_IDENTITY` | 以冻结 `record_digest = SHA256(DOMAIN_RECORD || record_core)` 重算 digest，**仅用于记录身份识别** | R3.2.4 §5.3；`iam_ccj.py:97,248,414`。重算由 §5.3 定义，但**绑定阶段使用重算结果的授权尚未冻结**（见 BLOCKED 项） | 否 |
 
-索引查询 API 全量（`iam_commit_index.py:193-228`）：`get_entry(sequence)`、`prefix_status_at(sequence)`、`error_sources_at(sequence)`、`is_eligible(sequence)`、`by_sequence`、`eligible_entries`、`validation_outcomes`、`prefix_facts`。**没有按 `record_digest` 查找的入口**——这是"现有索引无法支持 digest 引用绑定"的直接接口证据。
+**修订要点（R1-2）**：
+1. `FRAME_PARSED` 与 `CHAIN_CHECKED` **不等于** `WRITER_SIGNATURE_VERIFIED`。`CcjFrame` 被解析，不代表该帧已通过 §6.6 的 Writer 验签——这是两个独立模块、两个独立职责。
+2. A1 若使用原始 frame 重算 digest，必须限定：同一记录的来源、`sequence`、`previous_record_digest` 摘要链关系，以及 `WRITER_SIGNATURE_VERIFIED` 状态；**不能仅凭 `FRAME_PARSED` 就进入身份匹配**。
+3. 原始 digest 重算**不得**被描述为替代或绕过 Writer 签名验证的路径。§5.3 的 digest 计算是身份识别语义，与 §6.6 第 2 步 Writer 验签是正交要求；digest 自洽检查失败时报 `DIGEST_MISMATCH`（R3.2.4 §5.2），签名失败时报 `WRITER_FRAME_SIGNATURE_INVALID`（§6.6 第 2 步），二者错误码与阶段均不同。
+4. 原版 §1.2「Stage A 已验证帧」「已过 §6.6 第 1/2 步」的表述予以撤回，改为上述四状态分离表述。
 
 ---
 
-## 5. 对象生命周期与调用链（任务 §4.4、§5-A2）
+## 3. 原始 COMMIT digest（任务 §4.1，重新核对）
+
+### 3.1 冻结计算定义 — 已找到（VERIFIED）
+
+- 规范：R3.2.4 §5.3 域分离常量表，`DOMAIN_RECORD = 49 41 4D 32 2D 52 45 43 4F 52 44 2D 76 31 00`（`IAM2-RECORD-v1\0`），用途 `record_digest = SHA256(DOMAIN_RECORD || record_core)`（原文行 494）；§5.1 摘要链（行 461）。
+- 实现：`iam_ccj.py:97` `DOMAIN_RECORD`；`:248` `_sha256_with_domain`；`:414` `expected_record_digest = _sha256_with_domain(DOMAIN_RECORD, record_core)`。
+- **VERIFIED**：digest 在 Stage A 物理解析阶段计算，只依赖原始字节与冻结 framing；不需要先通过 Stage B 语义验证。
+- **身份识别 vs 有效性证明**：digest 只用于识别记录身份（§12.2「不可变派生」、§18.2.4 第 2 条 raw candidate 不可作锚点）。把"digest 命中"当作语义有效即为混淆两个事实，本版维持禁止。
+- **与 R1-2 的关系**：digest 可计算（`DIGEST_RECOMPUTED_FOR_IDENTITY`）与帧可信（`WRITER_SIGNATURE_VERIFIED`）是不同状态；可计算不意味着可信。
+
+---
+
+## 4. Stage B / C / D 数据可用性（任务 §4.2–4.4，重新核对）
+
+### 4.1 Stage B 三态（`iam_commit_validation.py:52-101`）
+
+| 状态 | fact | 可用数据 | digest/frame 可用性 | 错误码 |
+|---|---|---|---|---|
+| VALID | 非 None | `record_digest`、`frame`、activation 三元组、config identity、JD 验证、`joint_decision_digest` | 有（`fact.record_digest` + `fact.frame`） | 无 |
+| INVALID | **None** | 仅 `source_sequence`、`code`、`diagnostic_code` | **MISSING_INVALID_UNKNOWN_DIGEST** | 确定性 code（`:34-43`） |
+| UNKNOWN | **None** | 仅 `source_sequence`、`code`、`diagnostic_code` | **MISSING_INVALID_UNKNOWN_DIGEST** | 当前仅 `TRUST_ROOT_SNAPSHOT_MISSING`（`:147-149`） |
+
+UNKNOWN 不得静默降级为 MISSING（§18.2.4 第 6 条 `CONFIG_LAYER_UNKNOWN` fail closed），本版维持。
+
+### 4.2 Stage C（`iam_commit_prefix.py:79-100`）
+
+`CommitPrefixFact` 字段无 `record_digest`。失败候选能否与原始 digest 关联，完全继承 Stage B：Stage B VALID（含 Stage C 全局冲突条目）可经 `fact.record_digest` 关联；Stage B INVALID/UNKNOWN 不可从 Stage C 对象恢复 digest。前缀单调（`_worse_status` `:103-113`），错误来源完整保留（`:295-308`）。
+
+### 4.3 Stage D（`iam_commit_index.py:107-228`）
+
+| 问题 | 判定 | 标记 |
+|---|---|---|
+| 保存全部原始 COMMIT 位置 | 是（`entries` 保序保留全部条目，含 INVALID/UNKNOWN/冲突） | VERIFIED |
+| 保留 INVALID/UNKNOWN 候选 | 是，但 `eligible_anchor_candidate=False` | VERIFIED |
+| 保存原始记录 digest | **仅 VALID 条目**经 `outcome.fact.record_digest` 间接持有；INVALID/UNKNOWN 条目无 | MISSING_INVALID_UNKNOWN_DIGEST |
+| 保存 Stage B outcome / Stage C fact | 是 | VERIFIED |
+| 通过既有对象恢复候选与原始记录唯一关联 | 对 VALID 条目：`VERIFIED_OBJECT_ASSOCIATION`；对 INVALID/UNKNOWN：仅 sequence，无 digest | 部分 VERIFIED |
+| 能否支持后续 digest 引用绑定 | **不足**：查询 API 仅 `get_entry(sequence)` / `prefix_status_at` / `error_sources_at` / `is_eligible` / `by_sequence` / `eligible_entries` / `validation_outcomes` / `prefix_facts`，无按 digest 查询入口 | NOT VERIFIED（能力不存在） |
+
+**必须区分**："当前实现中确实存在的信息"（上表 VERIFIED 项）与"理论上可从上游重新计算的信息"（从 Stage A frame 重算 digest）。后者**不是**当前索引已具备的能力，且需 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` 授权（见文档 3）。
+
+---
+
+## 5. 对象生命周期与调用链（任务 §4.4、§5-A2，R1-1 修订）
 
 ### 5.1 生产调用链搜索（VERIFIED）
 
-对 `src/` 全树搜索四个冻结函数定义/调用：
-
 ```
-validate_commit_frame(          → 仅 iam_commit_validation.py 定义
-validate_commit_prefixes(       → 仅 iam_commit_prefix.py 定义
-build_prefix_aware_commit_index(→ 仅 iam_commit_index.py 定义
-select_validated_commit_anchor( → 仅 iam_commit_anchor.py 定义
-```
-
-`src/` 目录内**无生产装配点**（与 R-A2-R1 的 `PRODUCTION_WIRING_ABSENT` 判定同型）。调用仅出现在四个对应 `tests/test_iam_commit_*.py` 中。
-
-**结论（REPORTED，可独立复核）**：当前不存在"生产调用方已同时持有原始 frame + Stage B outcome + Stage C fact + Stage D index"的实证调用链。任何声称 A2「调用方已持有全部对象」的方案在本基线中缺乏代码证据。
-
-### 5.2 对象生命周期（PROPOSED 描述，基于上述定义推导）
-
-```
-Stage A: CcjFrame(raw_bytes, record_core, record_digest, sequence, ...)
-   │  （原始 digest 在此产生）
-   ├── VALID COMMIT ──> validate_commit_frame ──> outcome(fact=CommitValidationFact, fact.frame=CcjFrame, fact.record_digest)
-   ├── INVALID COMMIT ─> outcome(fact=None, code, source_sequence)        ← digest 丢失于对象链
-   └── UNKNOWN COMMIT ─> outcome(fact=None, code, source_sequence)        ← digest 丢失于对象链
-Stage C: validate_commit_prefixes(outcomes) ──> CommitPrefixFact(outcome=..., prefix_status, sources)  ← 不补 digest
-Stage D: build_prefix_aware_commit_index(outcomes, facts) ──> IndexEntry(outcome, fact, ...)           ← 无按 digest 查询
-Stage E: select_validated_commit_anchor(index, D.sequence) ──> AnchorSelection(status, ...)
-   selector 输入仅 index + sequence；不读 Receipt 字段 9/10（§18.3.3）
-Stage E 绑定阶段（九步第 5 步之后）: 字段 9 已验签，才可作为已验签引用事实使用
-   ── 但此刻"用字段 9 找哪条未来 COMMIT"所需的 digest 索引并不存在（失败条目无 digest，索引无 digest 查询入口）
+src/ 内全树 grep（本轮重新执行）：
+  validate_commit_frame(           → 仅定义
+  validate_commit_prefixes(        → 仅定义
+  build_prefix_aware_commit_index( → 仅定义
+  select_validated_commit_anchor(  → 仅定义
+  verify_ccj_writer_signatures(    → 仅定义（独立模块）
+调用点仅见于 tests/ 对应测试文件。
 ```
 
-### 5.3 三个事实的严格区分（任务 §2 核心要求）
+**判定：`NOT_VERIFIED_PRODUCTION_WIRING`**（非"不存在设计"，而是"生产装配无代码证据"）。原版称"与 R-A2-R1 PRODUCTION_WIRING_ABSENT 同型"仅作类比；本版明确本阶段的精确标记是 `NOT_VERIFIED_PRODUCTION_WIRING`，不作更强的"运行时一定不存在"断言。
 
-| 事实 | 当前能否确定 | 依据 |
+### 5.2 生命周期（PROPOSED 描述，标注四种状态）
+
+```
+Stage A parse_ccj_bytes:  CcjFrame(FRAME_PARSED + CHAIN_CHECKED，record_digest 可算 = DIGEST_RECOMPUTED_FOR_IDENTITY)
+   │  注意：此处尚未 WRITER_SIGNATURE_VERIFIED
+   ├─ 正确装配需独立调用 verify_ccj_writer_signatures（当前生产无此调用）
+   │
+   ├─ VALID COMMIT → validate_commit_frame → outcome(fact 含 record_digest/frame)
+   ├─ INVALID       → outcome(fact=None)        ← MISSING_INVALID_UNKNOWN_DIGEST
+   └─ UNKNOWN       → outcome(fact=None)        ← MISSING_INVALID_UNKNOWN_DIGEST
+Stage C → CommitPrefixFact（不补 digest）
+Stage D → IndexEntry（无 digest 查询入口）
+Stage E → AnchorSelection（只读 index + sequence，不读 Receipt）
+九步第 5 步后：字段 9 已验签可信，但"用其反向定位未来记录"需 BLOCKED_PENDING_PROTOCOL_AUTHORIZATION
+```
+
+### 5.3 三个事实的严格区分（任务 §2）
+
+| 事实 | 判定 | 依据 |
 |---|---|---|
-| F-a 某个未来 COMMIT 记录存在 | 能：Stage D 索引含全部条目（含 `sequence >= D.sequence`） | `iam_commit_index.py:15-16,169-182` |
-| F-b 某未来 COMMIT 的原始 digest 与 Receipt 已验签字段 9 匹配 | **对 VALID 条目能**（`fact.record_digest`）；**对 INVALID/UNKNOWN 条目不能**（对象内无 digest，需 Stage A frame 重算） | §1-§4 |
-| F-c 该未来 COMMIT 的语义验证与前缀验证结果 | 能：Stage D 条目含 `commit_validation_outcome.status` 与 `prefix_status`（前提是已通过 F-b 定位到该条目） | `iam_commit_index.py:107-116` |
+| F-a 某未来 COMMIT 记录存在 | VERIFIED（索引保留全部条目） | `iam_commit_index.py:15-16,169-182` |
+| F-b 其原始 digest 与已验签字段 9 匹配 | VALID 条目：经 `fact.record_digest` 可；INVALID/UNKNOWN：`MISSING_INVALID_UNKNOWN_DIGEST`，且反向定位需协议授权 | §1-§4；文档 3 |
+| F-c 该 COMMIT 的 Stage B/C 状态 | 可经 outcome.status / prefix_status 读取，**前提是先用 F-b 定位条目** | `iam_commit_index.py:107-116` |
 
-**未闭合点（PROPOSED 标注）**：F-b 在 INVALID/UNKNOWN 未来记录上无法仅凭 Stage B/C/D 对象完成。当前实现不允许把"未找到有效候选"直接推断为"引用了未来 COMMIT"，也不允许把"找到某条记录"当作"该记录有效"；本文不提供绕过路径。
-
----
-
-## 6. 停止条件自检（任务 §12）
-
-| # | 停止条件 | 判定 | 证据 |
-|---|---|---|---|
-| 1 | 找不到原始 digest 冻结计算定义 | 不触发 | §5.3 `DOMAIN_RECORD` 与 `record_digest = SHA256(DOMAIN_RECORD \|\| record_core)` 原文；`iam_ccj.py:97,414` |
-| 2 | 无法确认原始记录与 Stage B/C outcome 唯一关联 | 不触发 | sequence + `fact.commit_validation_outcome is outcome` 强制校验（`iam_commit_index.py:268,272`） |
-| 3 | INVALID/UNKNOWN 候选最终错误码无冻结依据 | 不触发 | §18.2.4 第 6 条 `UNVALIDATED` fail closed / `CONFIG_LAYER_UNKNOWN`；§18.3.3；C-V8/C-V29 |
-| 4 | C-V42 双分支无法在九步内区分 | 不触发 | E.1-P 方案 A + §6.6 第 5/6 步验签时序；两分支在同一 selector 输入下由已验签字段 9 区分 |
-| 5 | A1/A2 需未授权修改调用链或验证顺序 | 不触发 | 本文只做只读分析，不实施 A1/A2；Phase 0 未创建实现 worktree |
-| 6 | 需改 Stage D 索引才能获取证据但规范未授权 | 不触发 | 不改索引；方案 B 仅备选分析 |
-| 7 | 多条 digest 匹配记录处理规则无冻结依据 | 不触发 | §18.2.4 第 7 条 AMBIGUOUS 唯一条件 + §18.4.5 索引不变量分类；F9 标 `UNSPECIFIED_BY_FROZEN_SPEC` 而非补造规则 |
-| 8 | 规范版本/Register 冲突无法解决 | 不触发 | R3.2.10 与 R3.2.10-R1 九个向量语义逐字一致；Register §8.2/§9 职责边界一致 |
-| 9 | Phase 0 Git 门禁不通过 | 不触发 | 见最终报告 Phase 0 表格 |
+**未闭合点**：F-b 在 INVALID/UNKNOWN 未来记录上无法仅凭 Stage B/C/D 对象完成；且即便 VALID 条目，用字段 9 反向定位是否属于 §6.6 "不得由字段 9 反向挑选锚点"的禁令范围，标记为 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`。本版不提供绕过路径。
 
 ---
 
-## 7. 终态
+## 6. 终态
 
-本文为 `PROPOSED` 裁决材料的一部分。核心 VERIFIED 结论：原始 digest 在 Stage A 由冻结 framing 计算、不代表语义有效；Stage B/C/D 对象链通过 sequence + identity 保证记录关联，但 INVALID/UNKNOWN 条目**不携带 digest**，索引**无按 digest 查询入口**，生产调用链**不存在于 `src/`**。因此独立审查指出的问题在本基线中得到实证支持。
+本文为 `P2_5_1_STAGE_E_1_P_1_R1` 裁决材料的一部分。核心 VERIFIED 结论：原始 digest 在 Stage A 由冻结 framing 计算、只作身份识别；对象内部关联存在（`VERIFIED_OBJECT_ASSOCIATION`）但生产装配未验证（`NOT_VERIFIED_PRODUCTION_WIRING`）；INVALID/UNKNOWN 条目缺 digest（`MISSING_INVALID_UNKNOWN_DIGEST`）；Stage A 解析不等于 Writer 验签（四状态分离）。
 
-`P2_5_1_STAGE_E_1_P_1 = READY_FOR_INDEPENDENT_REVIEW`（本阶段交付物，非规范冻结）。
+`P2_5_1_STAGE_E_1_P_1_R1 = READY_FOR_INDEPENDENT_REVIEW`（PROPOSED 裁决材料，非 FROZEN）。
