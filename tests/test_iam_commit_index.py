@@ -401,7 +401,7 @@ class TestCommitIndexApplicableConflicts(_D1Base):
 
     def test_d1_007_builder_rejects_empty_string_element(self) -> None:
         outcome, fact = self.base_valid_pair()
-        forged = self.forged_fact(fact, applicable_conflicts=(""))
+        forged = self.forged_fact(fact, applicable_conflicts=("",))
         with self.assertRaises(CommitIndexInvariantError):
             build_prefix_aware_commit_index([outcome], [forged])
 
