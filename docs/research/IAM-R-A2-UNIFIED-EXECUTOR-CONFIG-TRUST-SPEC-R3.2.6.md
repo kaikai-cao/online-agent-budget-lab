@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.6 四项定向设计修订版）**
 
-- **目标状态**：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；只新增本文档一份；不修改源码、测试、既有规范或审查报告；本轮不运行任何代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.5.md`（BASE `d5703012bd64b7d6c7c6890d862ed274047b29aa` 中 Blob `3e7e552d07b6a1affe3849a1ffcce015dca7b2c9`，633 行）。R3.2.5 的整体结构保留；独立审查已通过项（H1 调用顺序、H2 双存储、H6 字节长度）原样继承，**不重开、不降低**。
@@ -810,7 +810,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 - 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3.2.5、DEC01–04 或其他文件；未运行源码测试（Receipt v2 只读回归另见交付报告）；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE` 不变。
 - 本文件不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，不提供 exactly-once。`READY_FOR_R3_2_6_INDEPENDENT_REVIEW` 仅表示修订稿已提交供独立审查，不表示 H3/H4/H5/D-P0 已通过。
-- **最终状态：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+- **最终状态：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
 
 
 ## 17. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -828,9 +828,11 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | 九步顺序 | 帧结构 → Writer 验签 → Receipt 解析（不可信） → Trust Root/key 状态并确定唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像；全部成功前不写 counter 状态 |
 | JD 长度前缀 | §7.2 表格与 §7.3 canonical 统一为 uint32 BE；字段顺序、数量、签名覆盖与 digest 公式不变 |
 | 计数口径 | 27/33/61 不变；61 另含内嵌 JD 与 WitnessReceipt 展开字段 |
-| COMMIT 单体边界 | `validate_commit_frame` 只做单帧可独立完成验证，返回 `CommitValidationFact`；不读取/比较 Witness Receipt 字段 10、SERVING_ADMITTED 或外层镜像 |
-| 索引时机 | Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录；索引不得早于 Stage C |
-| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| COMMIT 单体边界 | `validate_commit_frame` 只做单帧可独立完成验证，返回 `CommitValidationOutcome`（`VALID` 持有 `CommitValidationFact`；失败持有确定错误码与源 sequence，不抛全局异常）；不读取/比较 Witness Receipt 字段 10、SERVING_ADMITTED 或外层镜像 |
+| 索引时机 | Stage B outcome → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录；索引不得早于 Stage C |
+| 单帧失败隔离 | 后续 COMMIT 的 `INVALID`/`UNKNOWN` 不提前终止恢复、不污染更早历史前缀；完整日志最终检查仍必须拒绝含适用 INVALID COMMIT 的日志 |
+| 锚点错误分类 | selector 先检查索引内部不变量；破坏时 `INTERNAL_INDEX_INVARIANT_VIOLATION`，`COMMIT_ANCHOR_AMBIGUOUS` 仅限索引合法且规则穷尽 |
+| 状态 | `R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
 
 ### 17.1 R5.1.8.1 审查修正记录
 
@@ -871,3 +873,15 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | C-V34 | 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`，测试索引损坏或内部不变量破坏，不再描述为正常合法日志下的普通 `AMBIGUOUS` |
 | 新增向量 | C-V38–C-V45 与 R3.2.10、R3.2.10-R1 同编号、同预期；覆盖前缀隔离、selector 边界、未验签字段误用与索引不变量 |
 | 未改变 | Receipt v2 12 字段与 v2 Domain、DEC03 九步、counter 状态裁决、R5.1.8.2 撤销时间语义与 `HIST-KEY-TIME` 缺口、WITNESS_ACK 外层 `BLOCKED` |
+
+### 17.4 R5.1.8.4 单帧失败隔离与索引不变量闭合
+
+| 同步项 | 结论 |
+|---|---|
+| 单帧失败隔离 | Stage B 逐帧产出 `CommitValidationOutcome`；后续 COMMIT 的 `INVALID`/`UNKNOWN` 不抛全局异常、不丢弃早期事实；INVALID COMMIT 不作为锚点候选 |
+| Stage C 传播 | 前缀状态 `PREFIX_VALID` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 单调不改善；错误来源保留源 COMMIT sequence 与原始错误类别；后续 VALID 不清除既有错误 |
+| Stage D 索引 | entry 保存 outcome、sequence、前缀状态、错误来源与候选资格；只有 outcome=VALID 且前缀=PREFIX_VALID 且满足选择规则才可进入合格候选集合 |
+| Stage E / F | 历史前缀查询只读 D 之前状态；Stage F 独立检查完整日志，只要存在适用 INVALID COMMIT 即 REJECT；历史 ACCEPT 不等于完整日志 ACCEPT |
+| selector 错误分类 | 先检查索引内部不变量；`INVALID`/`PREFIX_INVALID` 条目误标为候选、entry 与 `CommitPrefixFact` 不一致、两个同等最新且均标合格等一律 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`COMMIT_ANCHOR_AMBIGUOUS` 仅限索引合法且规则穷尽；C-V34 与 C-V45 分类一致 |
+| 九步顺序 | 锚点预选仍在九步之前，只作为第 6 步比较输入；第 3 步仅解析、第 4 步确定唯一可信公钥、第 5 步才验签、第 6 步前序锚点绑定、第 7–9 步外层镜像，顺序不变 |
+| 未改变 | Receipt v2 12 字段与 v2 Domain、DEC03 九步、counter 状态裁决、撤销非追溯候选定义与 `HIST-KEY-TIME` 缺口、WITNESS_ACK 外层 `BLOCKED`；未进入 B6-C，未运行 runtime tests |

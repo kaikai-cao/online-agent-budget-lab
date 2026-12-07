@@ -2,7 +2,7 @@
 
 > 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**。R5.1.8 前序轮次用它形成正式规范修订前的唯一清单；本轮按已通过独立审查的登记结论，正式修订 R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 并同步本登记册。
 > 本轮不修改 `src/` 与 `tests/`，不启动 B6-C，不实现 WITNESS_ACK decoder，不发明 WITNESS_ACK 外层物理编码。
-> 本轮固定 parent：`0288eb9cf933f9cad58c71075960578bb92fc372`（parent tree `f5f66095ac7d0a282806497c3f1eccd82a727e2d`）；目标状态：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`。前序 parent `a58fa01e7cf4e2bac29b2a2a00f57ba92862efa3` / `d6556ace99a1d816a214c38cc83ada3ccc950fe5` / `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72` 及其状态仅作历史记录。
+> 本轮固定 parent：`0288eb9cf933f9cad58c71075960578bb92fc372`（parent tree `f5f66095ac7d0a282806497c3f1eccd82a727e2d`）；目标状态：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`。前序 parent `a58fa01e7cf4e2bac29b2a2a00f57ba92862efa3` / `d6556ace99a1d816a214c38cc83ada3ccc950fe5` / `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72` 及其状态仅作历史记录。
 > 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 保留给审查后的正式批准，**本登记中没有任何项使用该状态**。
 
 ---
@@ -320,8 +320,13 @@
 | R3.2.10 / R3.2.10-R1 | §3.4 / §6.1 C-V23 与 C-V27–C-V37 | C-V23 把多个前序 COMMIT 直接等同于歧义；缺少撤销时间语义向量 | R5.1.8.2 审查修正 | C-V23 改为“应用全部规则后仍无法唯一确定”；新增 C-V27–C-V37，二者编号/数量/预期一致 | R3.2.4 §18.2 | 否（测试设计） | `NORMATIVE_REVISED`（待审） |
 | R3.2.4 | §18.3 / §4.2 / §4.3.4 历史前缀隔离 | Stage C 单一全日志布尔值可能让后续冲突污染较早历史前缀 | R5.1.8.3 审查修正 | Stage C 输出逐位置 `CommitPrefixFact`；Stage D 建立 Prefix-Aware Index；Stage F 独立检查完整日志；历史 ACCEPT 不等于完整日志 ACCEPT | R3.2.6 §6.6 / R3.2.10 §4.7 | 是 | `NORMATIVE_REVISED`（待审） |
 | R3.2.6 / R3.2.10 / R3.2.10-R1 | selector 边界与 C-V34 | 锚点选择与未验签 Receipt 字段的依赖未冻结；C-V34 被描述为正常日志歧义 | R5.1.8.3 审查修正 | selector 只输入前缀索引与依赖记录 sequence；预选不等于接受；C-V34 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；新增 C-V38–C-V45 | R3.2.4 §18.3 | 否（测试设计） | `NORMATIVE_REVISED`（待审） |
+| R3.2.4 | §4.2 / §4.3.1 / §18.4 Stage B outcome 模型 | 单帧验证失败直接抛 `RR(code)`，提前终止恢复并丢弃早期前缀事实 | R5.1.8.4 审查修正 | 逐帧产出 `CommitValidationOutcome`（VALID / INVALID / UNKNOWN）；确定错误不伪装 UNKNOWN；单帧失败不抛全局异常、不丢弃已有事实 | R3.2.10 §4.7.4 / R3.2.10-R1 §4.3 | 是 | `NORMATIVE_REVISED`（待审） |
+| R3.2.4 | §4.3.4 / §18.4 Stage C 错误传播 | 前缀状态未区分单帧失败，后续 VALID 可能清除既有错误 | R5.1.8.4 审查修正 | 逐位置 `PREFIX_VALID` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 单调不改善；错误来源保留源 sequence 与原始错误类别；后续 VALID 不清除；不静默删除 INVALID COMMIT | R3.2.6 §17.4 / R3.2.10 §4.7.4 | 是 | `NORMATIVE_REVISED`（待审） |
+| R3.2.4 | §4.2 / §18.4 Stage D 索引与 Stage E/F 分离 | 索引未保存候选资格；历史 ACCEPT 可能被误用为完整日志 ACCEPT | R5.1.8.4 审查修正 | 索引 entry 保存 outcome、sequence、前缀状态、错误来源与候选资格；仅 VALID + PREFIX_VALID + 满足规则可入候选；Stage F 独立拒绝含适用 INVALID COMMIT 的完整日志 | R3.2.10-R1 §4.3 | 是 | `NORMATIVE_REVISED`（待审） |
+| R3.2.4 / R3.2.6 | selector 错误分类闭合与 C-V34/C-V45 | 多锚点被统一归类为普通 `COMMIT_ANCHOR_AMBIGUOUS`；索引损坏与合法歧义混淆 | R5.1.8.4 审查修正 | selector 先查索引内部不变量，破坏时 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`AMBIGUOUS` 仅限索引合法且规则穷尽；C-V34/C-V45/C-V49–C-V51 分类一致；WITNESS_ACK 与 SERVING_ADMITTED 路径同步 | DEC03 九步（不变） | 否（规范分类） | `NORMATIVE_REVISED`（待审） |
+| R3.2.10 / R3.2.10-R1 | §3.4 / §6 C-V46–C-V52 | 缺少单帧失败隔离与索引不变量闭合向量 | R5.1.8.4 审查修正 | 新增 C-V46–C-V52，两文件同编号、同预期；C-V1–C-V45 编号与语义保留；C-V52 如合法日志不可构造则如实标防御性测试 | R3.2.4 §18.4 | 否（测试设计） | `NORMATIVE_REVISED`（待审） |
 
-**矩阵结论（`PROPOSED` / `NORMATIVE_REVISED`）**：正式规范修订至少覆盖上表 17 行；原 15 行语义不变，新增 R5.1.8.2 时间语义与向量两行。其中 R3.2.4 §4.1.1、§4.2、§4.3.1、§4.3.2、§4.3.4、§5.3、§12.2/§12.3 与 R3.2.6 §6.3/§6.5/§6.6 是 WITNESS_ACK 与 COMMIT decoder 的前置阻塞项。矩阵行数变化不改变既有 8/27/33 与 27/33/61 字段槽位计数口径。
+**矩阵结论（`PROPOSED` / `NORMATIVE_REVISED`）**：正式规范修订至少覆盖上表 22 行；原 15 行语义不变，R5.1.8.2 新增两行（时间语义与向量），R5.1.8.3 新增两行（前缀隔离、selector 与 C-V34），R5.1.8.4 新增五行（Stage B outcome、Stage C 传播、Stage D/E/F、selector 错误分类、C-V46–C-V52）。其中 R3.2.4 §4.1.1、§4.2、§4.3.1、§4.3.2、§4.3.4、§5.3、§12.2/§12.3 与 R3.2.6 §6.3/§6.5/§6.6 是 WITNESS_ACK 与 COMMIT decoder 的前置阻塞项。矩阵行数变化不改变既有 8/27/33 与 27/33/61 字段槽位计数口径。
 
 ---
 
@@ -359,8 +364,8 @@
 
 依赖说明：
 
-- R5.1.8.2 的时间语义修正与 R5.1.8.3 的前缀隔离 / selector 契约仍属于 [3] 之前的规范收敛工作；只有其独立审查通过后，[4]–[9] 才获得稳定的 Stage B/C/E/F 边界、历史前缀/完整日志分离与锚点选择规则。本轮不推进 [4]–[9]。
-- [4] 仅依赖 [3]；B6-C 只做 Stage B COMMIT 单体语义验证，输出 `CommitValidationFact`，不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT，不输出最终配置层有效性。
+- R5.1.8.2 的时间语义修正、R5.1.8.3 的前缀隔离 / selector 契约与 R5.1.8.4 的单帧失败隔离 / 索引不变量错误分类闭合仍属于 [3] 之前的规范收敛工作；只有其独立审查通过后，[4]–[9] 才获得稳定的 Stage B/C/E/F 边界、历史前缀/完整日志分离、锚点选择规则与错误分类。本轮不推进 [4]–[9]。
+- [4] 仅依赖 [3]；B6-C 只做 Stage B COMMIT 单体语义验证，输出 `CommitValidationOutcome`（VALID 持有 `CommitValidationFact`，失败持有确定错误码与源 sequence），不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT，不输出最终配置层有效性。
 - [5] 依赖 [4] 与 [3]；负责 Stage C 逐位置前缀全局检查、Stage D Prefix-Aware Index、Stage E 依赖绑定与 Stage F 完整日志最终判定；selector 只输入前缀索引与依赖记录 sequence；最终 `VALID_COMMIT_PRESENT` 仍由 R3.2.10-R1 的八项条件给出。
 - [6] 依赖 [3] 中 WITNESS_ACK schema 的正式冻结；其物理编码当前 `BLOCKED`，不得提前实现。
 - [7] 依赖 [6]、[5] 与现有 B6-A/B3/B5/Writer verifier；不重写密码学模块。
@@ -371,7 +376,7 @@
 
 | 组件 | 职责 | 不负责 |
 |---|---|---|
-| COMMIT payload decoder / B6-C | 解析 T1、完整 JD、COMMIT 单体语义绑定，输出 `CommitValidationFact` | 不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT；不做跨 COMMIT 全局检查；不输出最终 `VALID_COMMIT_PRESENT`；不解析 WITNESS_ACK |
+| COMMIT payload decoder / B6-C | 解析 T1、完整 JD、COMMIT 单体语义绑定，输出 `CommitValidationOutcome`（VALID 持有 `CommitValidationFact`） | 不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT；不做跨 COMMIT 全局检查；不输出最终 `VALID_COMMIT_PRESENT`；不解析 WITNESS_ACK |
 | 最终 COMMIT 有效性集成 | R3.2.10-R1 候选清点 + Stage C 全局检查 + Stage D 索引 + Stage E 依赖绑定 + Stage F 最终八项条件 | 不重做 B6-C 单体语义 |
 | WITNESS_ACK 外层 decoder | 解析外层字段与 Receipt 原文字节 | 不重做 B3/B5/B6-A；不重做 Writer 验签 |
 | 三方镜像集成 | 外层 = 内层字段 9 = COMMIT `record_digest` | 不新增信任根；不替代 COMMIT 验证 |
@@ -405,6 +410,8 @@
 | R5.1.8.2 撤销时间语义 | `NORMATIVE_REVISED`（待审） | 四类判断边界已同步；最小非追溯候选定义待确认；`HIST-KEY-TIME` 仍为规范缺口 |
 | R5.1.8.2 锚点歧义与向量 | `NORMATIVE_REVISED`（待审） | C-V23 修正；C-V27–C-V37 在 R3.2.10 与 R3.2.10-R1 编号/数量/预期一致 |
 | R5.1.8.3 前缀隔离与 selector | `NORMATIVE_REVISED`（待审） | Stage C 逐位置前缀事实；Stage D Prefix-Aware Index；selector 不读 Receipt 未验签字段；C-V34 重分类；C-V38–C-V45 跨文件一致 |
+| R5.1.8.4 单帧失败隔离 | `NORMATIVE_REVISED`（待审） | `CommitValidationOutcome` 三值模型；Stage C 错误传播与来源保留；Stage D 候选资格；Stage E/F 历史与完整日志分离；C-V46–C-V48 跨文件一致 |
+| R5.1.8.4 索引不变量错误分类 | `NORMATIVE_REVISED`（待审） | selector 先查内部不变量；C-V34/C-V45/C-V49–C-V51 同为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；C-V52 仅限合法索引规则穷尽 |
 | B6-C / WITNESS_ACK 实现 | `TODO` / `BLOCKED` | 本阶段不启动 |
 | 正式规范 APPROVED | **无** | 本登记不作任何批准 |
 
@@ -427,7 +434,7 @@
 [REPORTED] WITNESS_ACK：外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，未启动 type 2 decoder。
 [REPORTED] 依赖 DAG：9 个阶段；COMMIT decoder 与 WITNESS_ACK decoder 职责分离。
 [REPORTED] R5.1.8.1 基线：parent=d6556ace...、tree=09350d11...；五份允许文件与 DEC01–04、只读源码 blob 逐一匹配；原 R5.1.8 worktree 未触碰。
-[REPORTED] 修正 A：`validate_commit_frame` 只做单帧可独立验证并返回 `CommitValidationFact`；不读取/比较 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E。
+[REPORTED] 修正 A：`validate_commit_frame` 只做单帧可独立验证，成功返回 `CommitValidationFact`（R5.1.8.4 起由 `CommitValidationOutcome` 承载）；不读取/比较 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E。
 [REPORTED] 修正 B：Stage C COMMIT 全局检查先于 Stage D `ValidatedCommitIndex`；Stage E 锚点不等同最终判定；最终 `COMMIT_PRECHECK` 在 Stage F 产出。
 [REPORTED] R5.1.8.2 基线：parent=a58fa01e...、tree=36791677...；完整 Phase 0 重新执行；新目标分支/worktree 与远端同名分支均无冲突；`-04` 分支/worktree 保留不触碰。
 [REPORTED] R5.1.8.2 修正 A：Stage B/C/E/F 四类时间语义与 `ValidatedCommitIndex` 内容边界已写入五份允许文件；撤销非追溯候选定义待确认，`HIST-KEY-TIME` 仍标缺口。
@@ -436,6 +443,10 @@
 [REPORTED] R5.1.8.3 修正 A：Stage C 逐位置 `CommitPrefixFact`、Stage D Prefix-Aware Index、Stage E 只查 D 之前前缀、Stage F 完整日志最终检查；历史 ACCEPT 不等于完整日志 ACCEPT。
 [REPORTED] R5.1.8.3 修正 B：selector 只输入前缀索引与依赖记录 sequence；Receipt 未验签字段不参与选择；预选不等于接受；DEC03 九步不变。
 [REPORTED] R5.1.8.3 修正 C：C-V34 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；C-V38–C-V45 在 R3.2.10 与 R3.2.10-R1 同编号/数量/预期；C-V1–C-V37 保留。
+[REPORTED] R5.1.8.4 基线：parent=bbe0cff4...、tree=26fa344e...；完整 Phase 0 重新执行；主仓对象库不完整，parent 在权威发布仓校验通过；目标本地/远端/worktree 路径均无冲突；历史 dirty worktree 与 `-04` 均未触碰。
+[REPORTED] R5.1.8.4 修正 A：Stage B 三值 `CommitValidationOutcome`；单帧失败不抛全局异常、不丢弃早期事实；Stage C 逐位置传播并保留错误来源；Stage D 限制候选资格；Stage E/F 历史与完整日志分离；`C1 -> W1 -> C2(invalid)` 为 W1 ACCEPT / 完整日志 REJECT。
+[REPORTED] R5.1.8.4 修正 B：selector 先查索引内部不变量；C-V34/C-V45/C-V49–C-V51 同为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；C-V52 仅限合法索引规则穷尽；WITNESS_ACK 与 SERVING_ADMITTED 路径同步。
+[REPORTED] R5.1.8.4 向量：C-V46–C-V52 在 R3.2.10 与 R3.2.10-R1 同编号/数量/预期；C-V1–C-V45 编号与语义保留；C-V52 不可构造时如实标为防御性 selector 测试。
 [REPORTED] 标注：PROPOSED/BLOCKED/TODO/VERIFIED 全程区分；无任何项标为 APPROVED。
 ```
 
@@ -444,10 +455,10 @@
 ## 11. 最终状态
 
 ```text
-R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW
+R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW
 ```
 
-该状态仅表示 R5.1.8.3 的历史前缀隔离、selector 输入边界、C-V34 重分类与 C-V38–C-V45 新增向量、以及登记同步已完成，可供独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。前序状态 `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`、`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`、`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。COMMIT decoder / B6-C、WITNESS_ACK decoder、Prefix-Aware Index、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`；WITNESS_ACK 外层物理格式继续 `UNSPECIFIED/BLOCKED`。完成后立即停止，等待独立审查。
+该状态仅表示 R5.1.8.4 的单帧失败隔离、索引不变量错误分类闭合、C-V46–C-V52 新增向量以及登记同步已完成，可供独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。前序状态 `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`、`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`、`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`、`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。COMMIT decoder / B6-C、WITNESS_ACK decoder、Prefix-Aware Index、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`；WITNESS_ACK 外层物理格式继续 `UNSPECIFIED/BLOCKED`。完成后立即停止，等待独立审查。
 
 
 ## 12. R5.1.8 正式规范修订同步记录
@@ -463,7 +474,7 @@ R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW
 | Counter | Witness 发行端 counter 与验证端 `M(witness_id)` 分离；阶段一全量完成前不写状态；事务内重读与同提交 |
 | Domain | Receipt v2 只用 `DOMAIN_WITNESS_RECEIPT_V2`；V1 仅历史、不 fallback；JD 长度前缀 u32 BE |
 | 未冻结 | WITNESS_ACK 外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED` |
-| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。
+| 状态 | `R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。
 
 ### 12.1 R5.1.8.1 审查修正同步记录
 
@@ -471,14 +482,14 @@ R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW
 |---|---|
 | 固定 parent | `d6556ace99a1d816a214c38cc83ada3ccc950fe5`；parent tree `09350d11cb956bc64397bf9f0e4c671369d97fad`；原 R5.1.8 分支/worktree 保留为历史状态，未触碰 |
 | 允许文件 | R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 / 本登记册；无其他文件修改 |
-| 修正 A：单体验证边界 | `validate_commit_frame(fr, trust_root, deployment_ctx)` 只做单帧可独立验证，返回 `CommitValidationFact`；不读取/比较 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT |
+| 修正 A：单体验证边界 | `validate_commit_frame(fr, trust_root, deployment_ctx)` 只做单帧可独立验证，成功返回 `CommitValidationFact`（R5.1.8.4 起由 `CommitValidationOutcome` 承载）；不读取/比较 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT |
 | 修正 B：索引时机 | Stage A 公共帧 → Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录 → Stage F 最终判定 |
 | 跨帧绑定 | 字段 9 / 字段 10 / activation 三元组 / SERVING_ADMITTED 引用 / 外层镜像全部在 Stage E 用 `ValidatedCommitAnchor` 执行 |
 | 最终判定时机 | `COMMIT_PRECHECK` 仅在阶段一全部适用检查完成后（Stage F）产出；`ValidatedCommitIndex` / `ValidatedCommitAnchor` 不得冒充 |
 | 真值向量 | C-V1–C-V16 语义不变；新增 C-V17–C-V26，覆盖单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与判定时机 |
 | Counter | 发行端 counter 与验证端 `M(witness_id)` 分离；阶段一全量完成前不写任何 counter 状态 |
 | 未冻结 | WITNESS_ACK 外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED` |
-| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED |
+| 状态 | `R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED |
 
 ### 12.2 R5.1.8.2 撤销时间与锚点歧义修正同步记录
 
@@ -507,3 +518,17 @@ R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW
 | C-V34 / 新向量 | C-V34 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；C-V38–C-V45 在 R3.2.10 与 R3.2.10-R1 同编号、同数量、同预期；C-V1–C-V37 编号与语义保留 |
 | 计数口径 | 矩阵行数与向量数变化不改变 8/27/33 与 27/33/61 字段槽位计数口径 |
 | 边界保持 | R5.1.8.2 撤销时间语义、`HIST-KEY-TIME` 缺口、COMMIT 13 TLV、完整 JD 双签、Receipt v2、DEC03 九步、WITNESS_ACK 外层 `BLOCKED` 均不变；未运行 runtime tests；未进入 B6-C |
+
+### 12.4 R5.1.8.4 单帧失败隔离与索引不变量闭合同步记录
+
+| 同步项 | 结论 |
+|---|---|
+| 固定 parent | `bbe0cff4ad5971768b9928e4601f41625584fa14`；parent tree `26fa344ed0636227158c6730d8910b39de33b3c8`；目标本地/远端分支与 worktree 路径均无冲突 |
+| 允许文件 | R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 / 本登记册；无源码、测试、fixture、DEC01–04 或其他文件修改 |
+| Stage B outcome | `CommitValidationOutcome` 区分 VALID / INVALID / UNKNOWN；确定错误不伪装 UNKNOWN；单帧失败不抛全局异常、不丢弃早期事实 |
+| Stage C 传播 | `PREFIX_VALID` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 单调不改善；错误来源保留源 COMMIT sequence 与原始错误类别；后续 VALID 不清除；不静默删除 INVALID COMMIT |
+| Stage D 索引 | entry 保存 outcome、sequence、前缀状态、错误来源与候选资格；仅 VALID + PREFIX_VALID + 满足规则可入合格候选集合 |
+| Stage E / F | 历史查询只读 D 之前前缀；Stage F 独立拒绝含适用 INVALID COMMIT 的完整日志；`C1 -> W1 -> C2(invalid)` 为 W1 ACCEPT / 完整日志 REJECT；`C1 -> C2(invalid) -> W1` 为 W1 REJECT / 完整日志 REJECT |
+| selector 错误分类 | 先查索引内部不变量；`INTERNAL_INDEX_INVARIANT_VIOLATION` 与 `COMMIT_ANCHOR_AMBIGUOUS` 严格分离；C-V34/C-V45/C-V49–C-V51 一致；WITNESS_ACK 与 SERVING_ADMITTED 路径同步 |
+| 向量 | C-V46–C-V52 与 R3.2.10 同编号、同数量、同预期；C-V1–C-V45 编号与语义保留；C-V52 不可构造时如实标为防御性 selector 测试 |
+| 边界保持 | 九步顺序、Receipt v2、COMMIT 13 TLV、JD 双签、counter 裁决、撤销时间语义候选定义、`HIST-KEY-TIME` 缺口与 WITNESS_ACK 外层 `BLOCKED` 不变；未运行 runtime tests；未进入 B6-C |

@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.4 定向阻断修复版）**
 
-- **目标状态**：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；仅新增本文档一份，不修改源码、测试、R3/R3.1/R3.2/R3.2.1/R3.2.2/R3.2.3 规范或任何独立审查报告；本轮不运行代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.3.md`（Blob `5b7e1554d6aec8ea7b244d825a3bf1cb41bba740`，849 行）。R3.2.3 独立审查的 `REJECTED` 结论与本任务包给出的五项阻断问题为唯一修订对象；R3.2.3 整体设计保留。
@@ -231,24 +231,30 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
     candidate_commits = scan_commit_candidates(valid)       # COMMIT_CANDIDATE_SCAN；仅做候选清点
 
     # ---- Stage B：COMMIT 单体验证（逐帧、无跨帧依赖）----
-    # 只产生暂存事实 CommitValidationFact；不得在此暴露锚点或建立索引。
-    commit_facts = []
+    # 每帧产生一个 CommitValidationOutcome 并按源帧 sequence 附着：
+    #   VALID   -> 持有不可变 CommitValidationFact；
+    #   INVALID -> 持有确定错误码与源帧 sequence；
+    #   UNKNOWN -> 仅用于证据不足、外部验证状态无法确定。
+    # 单帧 INVALID / UNKNOWN 只终结该帧的验证，不抛出全局异常，也不丢弃此前事实。
+    commit_outcomes = []
     for fr in valid:
         if fr.record_type == 1:
-            commit_facts.append(validate_commit_frame(fr, trust_root, deployment_ctx))  # §4.3.1
+            commit_outcomes.append(validate_commit_frame(fr, trust_root, deployment_ctx))  # §4.3.1
         elif fr.record_type not in (2, 3):
-            return RR("UNKNOWN_TYPE")
+            return RR("UNKNOWN_TYPE")   # 未知帧类型属公共结构错误，不是 COMMIT 单帧错误
+    commit_facts = [o.fact for o in commit_outcomes if o.status == "VALID"]
     commit_frames = [f.frame for f in commit_facts]
 
     # ---- Stage C：Ordered COMMIT Prefix Validation（必须先于任何索引建立）----
     # 按 COMMIT 在日志中的顺序逐位置计算前缀全局状态，而不是只输出一个全日志布尔值。
     # 仅检查 COMMIT 之间的单调性、同版本内容冲突、activation_id 唯一性等全局不变量；
     # 当前 activation revocation / 当前配置有效性不在本阶段裁决，留给 Stage F。
-    prefix_facts = validate_commit_prefixes(commit_facts, trust_root)  # §4.3.4 / §18.3
+    prefix_facts = validate_commit_prefixes(commit_outcomes, trust_root)  # §4.3.4 / §18.4
 
     # ---- Stage D：构建 Prefix-Aware ValidatedCommitIndex ----
-    # 索引保存每个 COMMIT 的单帧事实及其对应前缀状态；不得用 current_valid 单布尔值覆盖历史。
-    validated_index = build_prefix_aware_commit_index(prefix_facts)
+    # 索引同时保存每个 COMMIT 的单帧 outcome、sequence、前缀状态、前缀错误来源与候选资格；
+    # INVALID / UNKNOWN 条目必须保留为事实，但不得进入合格锚点候选集合。
+    validated_index = build_prefix_aware_commit_index(prefix_facts, commit_outcomes)
 
     # ---- Stage E：依赖记录验证，使用前序唯一锚点 ----
     for fr in valid:
@@ -256,9 +262,14 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
             continue
         # selector 只输入索引与依赖记录 sequence；不得读取 Receipt 字段 9/10、
         # 未验签 activation 三元组或 witness identity，也不得按字段匹配反向挑选 COMMIT。
-        anchor = select_validated_commit_anchor(validated_index, fr.sequence)
+        selection = select_validated_commit_anchor(validated_index, fr.sequence)
+        # selector 先检查索引内部不变量；索引损坏不得误报为普通 AMBIGUOUS。
+        if selection.invariant_violation:                return RR("INTERNAL_INDEX_INVARIANT_VIOLATION")
+        if selection.unknown:                            return RR(selection.unknown_code)  # fail closed
+        if selection.status == "MISSING":                return RR("COMMIT_ANCHOR_MISSING")
+        if selection.status == "AMBIGUOUS":              return RR("COMMIT_ANCHOR_AMBIGUOUS")
+        anchor = selection.anchor
         if anchor is None:                               return RR("COMMIT_ANCHOR_MISSING")
-        if anchor.ambiguous:                             return RR("COMMIT_ANCHOR_AMBIGUOUS")
         if anchor.sequence >= fr.sequence:               return RR("COMMIT_ANCHOR_FUTURE")
         if fr.record_type == 2:
             validate_witness_ack_frame(fr, trust_root, anchor)      # §4.3.2
@@ -272,13 +283,16 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
         return RR("TAIL_PARTIAL_PRESENT")                 # §4.5 理由
 
     # ---- 当前候选 COMMIT（仅供 Stage F 使用，不是最终 COMMIT_PRECHECK）----
-    # 选择规则见 §18.2/§18.3：按完整已验证前缀内的 activation_sequence/config_version 语义确定，
+    # 选择规则见 §18.2/§18.4：按完整已验证前缀内的 activation_sequence/config_version 语义确定，
     # 不读取 D 之后的撤销/新 activation 去改写历史锚点。当前撤销判定留给 Stage F。
     current = select_current_commit_candidate(validated_index, full_prefix=valid)  # §18.2
 
     # ---- Stage F：完整日志 / 当前状态最终判定（不在本函数提前输出枚举）----
     # 历史前缀 ACCEPT 不等于完整日志 ACCEPT；后续冲突 COMMIT 只影响冲突位置及之后的前缀。
-    complete_log = validate_complete_log_commit_globals(prefix_facts, trust_root)  # §18.3
+    # 完整日志中只要存在适用的 INVALID COMMIT 单帧结果，就必须 REJECT；
+    # 不得因为某个 WITNESS_ACK 在其历史前缀上成功而接受包含后续无效 COMMIT 的日志。
+    complete_log = validate_complete_log_commit_globals(
+        prefix_facts, commit_outcomes, trust_root)  # §18.4
     if complete_log.failed:
         return RR(complete_log.code)
 
@@ -294,10 +308,10 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 
 **关键修正点**：
 - Stage A 只用公共帧头字段（sequence/previous_record_digest/record_digest）做结构、链与 Writer 签名验证，不读取 `activation_id`/`config_version` 等类型专属字段。
-- Stage B 的 `validate_commit_frame` 只做单帧可独立完成的验证，输出不可变 `CommitValidationFact`；它不得读取、比较任何 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT 帧，也不得做跨帧单调性或冲突检查。
-- Stage C 在任何索引建立之前按 COMMIT 日志顺序逐位置完成 COMMIT 专属全局结构检查，输出可查询的 `CommitPrefixFact` 与前缀全局状态；它不输出单一全日志布尔值。当前 activation revocation 与当前配置有效性不属于本阶段，留在 Stage F；单帧事实不可被后续事件覆盖，冲突只影响其发生位置及之后的前缀。
-- Stage D 在 Stage A–C 全部适用检查完成后构建 `Prefix-Aware ValidatedCommitIndex`；索引同时保存单帧事实与对应前缀状态，被拒绝、歧义、缺失、状态未知或冲突的 COMMIT 不得进入合格候选集合；不得只保存“最终全日志通过”的 COMMIT 列表。
-- Stage E 对每条依赖记录，取该帧 sequence **之前**前缀中按 §18.2/§18.3 规则唯一确定的 `ValidatedCommitAnchor`；不得使用 raw candidate、未通过前缀检查的 COMMIT、未来 COMMIT 或歧义 COMMIT。`select_validated_commit_anchor` 只输入前缀索引与依赖记录 sequence，不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity；多个前序 COMMIT 本身不是歧义，只有在应用全部规则后仍无法唯一确定时才 fail closed。
+- Stage B 的 `validate_commit_frame` 只做单帧可独立完成的验证，输出 `CommitValidationOutcome`：`VALID` 持有不可变 `CommitValidationFact`，`INVALID` 持有确定错误码及源帧 sequence，`UNKNOWN` 仅限证据不足 / 外部验证状态无法确定；确定签名错误不得伪装为 `UNKNOWN`。它不得读取、比较任何 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT 帧，也不得做跨帧单调性或冲突检查；单帧失败不终止恢复流程。
+- Stage C 消费按 sequence 排序的全部 `CommitValidationOutcome`，在任何索引建立之前按 COMMIT 日志顺序逐位置输出可查询的 `CommitPrefixFact` 与 `PREFIX_VALID` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 前缀状态及错误来源；它不输出单一全日志布尔值。INVALID COMMIT 从其所在位置起使前缀不可用，后续 VALID COMMIT 不得清除该错误；当前 activation revocation 与当前配置有效性不属于本阶段，留在 Stage F。
+- Stage D 在 Stage A–C 全部适用检查完成后构建 `Prefix-Aware ValidatedCommitIndex`；索引同时保存单帧 outcome、sequence、前缀状态、前缀错误来源与候选资格。只有单帧 `VALID`、所在位置 `PREFIX_VALID` 且满足 activation/config 选择规则的 COMMIT 才可进入合格候选集合；`INVALID` / `UNKNOWN` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 条目必须保留为事实但不得进入候选集合；不得静默删除无效 COMMIT 后把剩余序列当作连续有效历史。
+- Stage E 对每条依赖记录，取该帧 sequence **之前**前缀中按 §18.2/§18.4 规则唯一确定的 `ValidatedCommitAnchor`；不得使用 raw candidate、未通过前缀检查的 COMMIT、未来 COMMIT 或歧义 COMMIT。`select_validated_commit_anchor` 只输入前缀索引与依赖记录 sequence，不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity；它先检查索引内部不变量，破坏时返回 `INTERNAL_INDEX_INVARIANT_VIOLATION`，只有索引合法且应用全部规则后仍无法唯一确定时才允许 `COMMIT_ANCHOR_AMBIGUOUS`。多个前序 COMMIT 本身不是歧义。
 - `ValidatedCommitAnchor` 是逐帧验证的内部中间事实，**不是** R3.2.10 的最终 `COMMIT_PRECHECK`，也不得对外冒充 `VALID_COMMIT_PRESENT`。
 - Stage C 的内容等价仅在 `commit_frames` 上做，type 2/3 不参与。
 - 阶段 6 返回值明确为 `CONFIG_COMMITTED`，**不是** `EXECUTION_READY`（阻断 3）。
@@ -305,11 +319,11 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 
 ### 4.3 逐类验证函数定义
 
-#### 4.3.1 `validate_commit_frame(fr, trust_root, deployment_ctx)` → `CommitValidationFact`
+#### 4.3.1 `validate_commit_frame(fr, trust_root, deployment_ctx)` → `CommitValidationOutcome`
 
 输入：单帧 COMMIT `fr`（已通过 Stage A 公共结构/链/Writer 签名验证）、`trust_root`、当前验证时刻与该单帧验证所需的部署上下文 `deployment_ctx`。
 
-输出：不可变 `CommitValidationFact`，至少包含 `record_digest`、`activation_id`、`activation_sequence`、`config_version`、`config_content_identity`、完整 JD 解析结果（不可变规范表示）、重算得到的 `joint_decision_digest`、源帧引用 `frame`，以及单体验证通过状态 `valid=True`。任一检查失败抛 `RR(code)`，不返回事实。
+输出：`CommitValidationOutcome`，至少含 `status`、`source_sequence`、`fact` / `code`。`VALID` 持有不可变 `CommitValidationFact`（至少包含 `record_digest`、`activation_id`、`activation_sequence`、`config_version`、`config_content_identity`、完整 JD 解析结果（不可变规范表示）、重算得到的 `joint_decision_digest`、源帧引用 `frame`）；`INVALID` 持有确定错误码 `code` 与源帧 sequence；`UNKNOWN` 仅用于证据不足、外部验证状态无法确定且无法确定单帧真伪的场合。任一确定性检查失败返回 `INVALID`，**不抛全局异常**；确定签名错误不得伪装为 `UNKNOWN`。Stage B 保留全部 outcome 供 Stage C/D/F 使用。
 
 本函数只做**单帧可独立完成**的验证，不读取、比较任何其他日志帧（WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT）。检查顺序：
 
@@ -322,7 +336,7 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 7. 检查 COMMIT `key_id == JD.actor_key_id`、`decided_by == JD.decider_id`；不等 → `DECISION_ACTOR_BINDING_MISMATCH` / `DECIDER_BINDING_MISMATCH`。`key_id` 只作守卫，不用于取公钥。
 8. 重算 `joint_decision_digest = SHA256(DOMAIN_JOINT_DECISION || jd_unsigned_bytes)`，作为本帧派生事实写入 `CommitValidationFact`。本步**不与** Witness Receipt 字段 10、SERVING_ADMITTED 或任何其他帧比较；digest 不传给验签函数。
 9. 单帧约束：`config_version ≥ trust_root.min_base`、`not_before < expiry`、`durability_level ∈ {0,1,2,3,4}`，以及单帧适用的 deployment / Trust Root / 密钥用途 / 有效期 / 撤销检查；任一失败即对应 fail closed。
-10. 返回 `CommitValidationFact`。本函数**不**检查 `activation_sequence`/`config_version` 跨帧单调性、不检查同版本内容冲突、不检查 `activation_id` 跨帧唯一性——这些属 Stage C 的 COMMIT 专属全局检查（§4.3.4）。本函数不得输出最终 `VALID_COMMIT_PRESENT`。
+10. 返回 `CommitValidationOutcome(status=VALID, fact=CommitValidationFact(...))`；失败按确定错误码返回 `INVALID` 或（仅限证据不足）`UNKNOWN`，均携带 `source_sequence`，不向上抛全局异常。本函数**不**检查 `activation_sequence`/`config_version` 跨帧单调性、不检查同版本内容冲突、不检查 `activation_id` 跨帧唯一性——这些属 Stage C 的 COMMIT 专属全局检查（§4.3.4）。本函数不得输出最终 `VALID_COMMIT_PRESENT`。
 
 > **跨帧绑定边界**：Receipt 字段 10、SERVING_ADMITTED 的 `joint_decision_digest`、WITNESS_ACK 外层镜像等比较，一律不在本函数执行，统一由 Stage E 的 `validate_witness_ack_frame` / `validate_serving_admitted_frame` 使用 `ValidatedCommitAnchor` 完成。
 
@@ -333,7 +347,7 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 1. 必需逻辑字段存在；外层物理编码仍 `BLOCKED`，本函数不猜测 TLV tag/顺序/长度前缀。
 2. 禁止字段（`activation_id`/`activation_sequence`/`config_version`/配置摘要）出现 → `FORBIDDEN_CONFIG_FIELD_IN_WITNESS`。
 3. 按 R3.2.6 §6.6 的九步无状态顺序执行：帧结构 → Writer 验签 → Receipt 解析 → Trust Root/key 状态与唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像比较。
-4. `anchor` 只能是当前 ACK 前序前缀内最新且唯一、已完成 COMMIT 专属验证的 `ValidatedCommitAnchor`；缺失/未验证/歧义/未来引用分别 fail closed。
+4. `anchor` 只能是当前 ACK 前序前缀内最新且唯一、已完成 COMMIT 专属验证的 `ValidatedCommitAnchor`；索引不变量破坏 → `INTERNAL_INDEX_INVARIANT_VIOLATION`，缺失/未验证/歧义/未来引用分别 fail closed（歧义仅限索引合法且规则穷尽）。
 5. 内层字段 9 必须与 `anchor.record_digest` raw32 精确相等；字段 10 `joint_decision_digest` 与 activation 三元组按既有绑定检查。
 6. 外层 `confirmed_record_digest` 必须与内层字段 9 精确相等；外层 `external_witness_id`/`witness_counter` 必须分别与内层字段 3/8 精确相等。
 7. 内层 `witness_counter` 用于状态裁决；外层 counter 只作镜像，不推进单调状态。状态写入只在阶段一全部适用检查完成后进行。
@@ -346,28 +360,33 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 
 1. 必需字段存在；缺失 → `MISSING_ADMISSION_FIELD`。
 2. 禁止字段（双端配置摘要、`served_state`/`first_side_effect_guard`）出现 → `FORBIDDEN_ADMISSION_FIELD`。
-3. `commit_record_digest` 必须等于 `anchor.record_digest`；零锚点 → `COMMIT_ANCHOR_MISSING`；多锚点 → `COMMIT_ANCHOR_AMBIGUOUS`；不相等 → `ADMISSION_DANGLING_COMMIT`。
+3. `commit_record_digest` 必须等于 `anchor.record_digest`；零锚点 → `COMMIT_ANCHOR_MISSING`；selector 检出索引内部不变量破坏（含两个同等最新且均标合格、INVALID/PREFIX_INVALID 条目被标为可选锚点、entry 与 `CommitPrefixFact` 不一致、声称通过 Stage C 但缺前缀事实）→ `INTERNAL_INDEX_INVARIANT_VIOLATION`；索引合法且应用全部选择规则后仍无法唯一确定 → `COMMIT_ANCHOR_AMBIGUOUS`；不相等 → `ADMISSION_DANGLING_COMMIT`。**多锚点本身不得直接判为普通 `AMBIGUOUS`。**
 4. 帧 `sequence > anchor.sequence`；否则 `ADMISSION_BEFORE_COMMIT`（禁止事件先于 COMMIT）。
 5. `activation_id`/`activation_sequence`/`config_version`/`joint_decision_digest` 逐项 `==` `anchor` 对应字段；任一不等 → `ADMISSION_BINDING_MISMATCH`（分具体 code：`ACTIVATION_MISMATCH`/`ACTIVATION_SEQ_MISMATCH`/`VERSION_MISMATCH`/`JOINT_DECISION_MISMATCH`）。
 6. 事件签名主体 = 该 COMMIT 的激活主体（同 `actor_key`/`key_id`）；否则 `ADMISSION_SIGNER_MISMATCH`；验签失败 → `ADMISSION_SIGNATURE_INVALID`。
 7. `event_reason` 若出现 ∈ 允许枚举；否则 `BAD_EVENT_REASON`。
 8. SERVING_ADMITTED 不推进配置版本、不构成 Commit Point。
 
-#### 4.3.4 `validate_commit_prefixes(facts, trust_root)`（Stage C）
+#### 4.3.4 `validate_commit_prefixes(outcomes, trust_root)`（Stage C）
 
-输入：Stage B 产生的全部 `CommitValidationFact`（按日志 sequence 有序）、`trust_root`。输出：有序 `CommitPrefixFact` 序列；每个位置对应截至该 COMMIT 的前缀全局状态。本函数**必须**在 Stage D 建立 `Prefix-Aware ValidatedCommitIndex` 之前完成；单帧验证事实不可被后续事件覆盖，后续冲突只影响冲突发生位置及之后的前缀状态。本函数只处理 COMMIT 事实之间的约束，不读取 WITNESS_ACK / SERVING_ADMITTED，也不得提前输出最终 `COMMIT_PRECHECK`。
+输入：Stage B 产生的全部 `CommitValidationOutcome`（按 COMMIT 源帧 sequence 有序，含 `VALID` / `INVALID` / `UNKNOWN`）、`trust_root`。输出：有序 `CommitPrefixFact` 序列；每个位置对应截至该 COMMIT 的前缀全局状态。本函数**必须**在 Stage D 建立 `Prefix-Aware ValidatedCommitIndex` 之前完成；单帧验证事实不可被后续事件覆盖，后续失败或冲突只影响其发生位置及之后的前缀状态。本函数只处理 COMMIT outcome 之间的约束，不读取 WITNESS_ACK / SERVING_ADMITTED，也不得提前输出最终 `COMMIT_PRECHECK`。
 
-`CommitPrefixFact` 至少包含：`commit_sequence`、`commit_validation_fact`、`prefix_global_status`、`activation_sequence_state`、`config_version_state`、`activation_id_state`、`applicable_conflicts`。字段名可调整，但必须可按 COMMIT 所在位置独立查询前缀状态。
+`CommitPrefixFact` 至少包含：`commit_sequence`、`commit_validation_outcome`（原 `commit_validation_fact` 作为其 `VALID` 成员保留）、`prefix_global_status`、`prefix_error_source`、`activation_sequence_state`、`config_version_state`、`activation_id_state`、`applicable_conflicts`。字段名可调整，但必须可按 COMMIT 所在位置独立查询前缀状态。
 
-1. `activation_sequence` 严格递增（>`前序最大值`）；回退或重复 → 该位置及之后的前缀状态记录 `ACTIVATION_SEQ_NOT_MONOTONIC`。
-2. `config_version` 单调不减（`≥ 前序最大值`）；回退 → 该位置及之后记录 `VERSION_REGRESSION`。
-3. 相同 `config_version` 的 `config_content_identity` 必须一致；不一致 → 该位置及之后记录 `FORK_SAME_VERSION`。
-4. 同一 `activation_id` 不得绑定两个不同 `record_digest` 的 COMMIT；冲突 → 该位置及之后记录 `ACTIVATION_ID_CONFLICT`。
-5. 已发生冲突的前缀中，后续 COMMIT 不得被当作正常有效锚点；冲突发生之前已经成立的历史前缀事实保持不变。
-6. COMMIT 之间的其他全局结构不变量按原规范适用口径检查；单帧有效期、deployment、Trust Root 与密钥授权已在 Stage B 的适用验证时刻完成，不在本阶段重复裁决。当前 activation revocation / 当前配置失效属于 Stage F，不在此阶段输出 `CURRENT_REVOKED`。
-7. 完整日志最终检查由 Stage F 执行（`validate_complete_log_commit_globals`）；不得为了保留早期前缀而忽略完整日志最终检查。
+`prefix_global_status ∈ {PREFIX_VALID, PREFIX_INVALID, PREFIX_UNKNOWN}`；前缀状态**单调不改善**：`PREFIX_VALID → PREFIX_UNKNOWN → PREFIX_INVALID`，一旦进入 `PREFIX_INVALID` 或 `PREFIX_UNKNOWN`，后续 `VALID` COMMIT 不得自动清除。`prefix_error_source` 是 `{commit_sequence, error_code, error_class}` 的有序集合，保留原始错误类别与源 sequence。
 
-> Stage C 的输入是 Stage B 的暂存事实，不是 raw candidate；`COMMIT_CANDIDATE_SCAN` 永不进入本函数，也不构成任何锚点来源。
+1. 单帧 `INVALID`：该位置及之后的前缀状态置 `PREFIX_INVALID`，错误来源记入该 COMMIT 的 `sequence` 与原始错误码。不得把确定错误（例如 `JOINT_DECISION_SIGNATURE_INVALID`）改记为 `UNKNOWN`。
+2. 单帧 `UNKNOWN`：该位置及之后的前缀状态置 `PREFIX_UNKNOWN`（若已 `PREFIX_INVALID` 则保持 `PREFIX_INVALID`），错误来源记入源 sequence 与 `UNKNOWN` 原因；按既有 fail-closed 规则拒绝确定性接受。
+3. 前缀状态只依赖该位置及之前的 COMMIT outcome；后续 INVALID COMMIT 不得反向污染更早前缀；不得以跳过 INVALID COMMIT 的方式重新拼接出连续有效历史，也不得把无效 COMMIT 从日志中静默删除。
+4. `activation_sequence` 严格递增（>`前序最大值`）；回退或重复 → 该位置及之后的前缀状态置 `PREFIX_INVALID`，记录 `ACTIVATION_SEQ_NOT_MONOTONIC`。
+5. `config_version` 单调不减（`≥ 前序最大值`）；回退 → 该位置及之后 `PREFIX_INVALID`，记录 `VERSION_REGRESSION`。
+6. 相同 `config_version` 的 `config_content_identity` 必须一致；不一致 → 该位置及之后 `PREFIX_INVALID`，记录 `FORK_SAME_VERSION`。
+7. 同一 `activation_id` 不得绑定两个不同 `record_digest` 的 COMMIT；冲突 → 该位置及之后 `PREFIX_INVALID`，记录 `ACTIVATION_ID_CONFLICT`。
+8. 已失效前缀中的后续 COMMIT 不得被当作正常有效锚点；失败发生之前已经成立的历史前缀事实保持不变。
+9. COMMIT 之间的其他全局结构不变量按原规范适用口径检查；单帧有效期、deployment、Trust Root 与密钥授权已在 Stage B 的适用验证时刻完成，不在本阶段重复裁决。当前 activation revocation / 当前配置失效属于 Stage F，不在此阶段输出 `CURRENT_REVOKED`。
+10. 完整日志最终检查由 Stage F 执行（`validate_complete_log_commit_globals`），它必须消费全部 outcome；不得为了保留早期前缀而忽略完整日志最终检查。
+
+> Stage C 的输入是 Stage B 的全部 outcome（含失败事实），不是 raw candidate；`COMMIT_CANDIDATE_SCAN` 永不进入本函数，也不构成任何锚点来源。
 
 ### 4.4 类型验证故障矩阵
 
@@ -397,9 +416,16 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 | 22 | 外层 `confirmed_record_digest` ≠ 内层字段 9 | `RECOVERY_REQUIRED` | `WITNESS_CONFIRMED_DIGEST_MISMATCH` |
 | 23 | 外层 `external_witness_id` ≠ 内层字段 3 | `RECOVERY_REQUIRED` | `WITNESS_IDENTITY_MISMATCH` |
 | 24 | 外层 `witness_counter` ≠ 内层字段 8 | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_MISMATCH` |
-| 25 | COMMIT 锚点缺失 / 未验证 / 歧义 / 未来引用 | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_UNVALIDATED` / `COMMIT_ANCHOR_AMBIGUOUS` / `COMMIT_ANCHOR_FUTURE` |
+| 25 | COMMIT 锚点缺失 / 未验证 / 歧义 / 未来引用 | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_UNVALIDATED` / `COMMIT_ANCHOR_AMBIGUOUS`（仅限索引合法且规则穷尽）/ `COMMIT_ANCHOR_FUTURE` |
 | 26 | counter conflict / replay / regression | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_CONFLICT` / `WITNESS_COUNTER_REPLAY` / `WITNESS_COUNTER_REGRESSION` |
 | 27 | COMMIT 全局单调性 / 同版本内容冲突 / `activation_id` 冲突（Stage C） | `RECOVERY_REQUIRED` | `ACTIVATION_SEQ_NOT_MONOTONIC` / `VERSION_REGRESSION` / `FORK_SAME_VERSION` / `ACTIVATION_ID_CONFLICT` |
+| 28 | COMMIT 单帧 `INVALID`（后续 COMMIT 失败不影响更早前缀） | 该 COMMIT 及之后前缀 `PREFIX_INVALID`，更早历史前缀保持；完整日志 `RECOVERY_REQUIRED` | 源 COMMIT 原始错误码，如 `JOINT_DECISION_SIGNATURE_INVALID` |
+| 29 | COMMIT 单帧 `UNKNOWN`（证据不足 / 外部状态无法确定） | 该 COMMIT 及之后前缀 `PREFIX_UNKNOWN`；完整日志 `RECOVERY_REQUIRED` | 对应 `CONFIG_LAYER_UNKNOWN` / 状态未知原因 |
+| 30 | `INVALID` COMMIT 被错误写入合格锚点集合 | `RECOVERY_REQUIRED` | `INTERNAL_INDEX_INVARIANT_VIOLATION` |
+| 31 | `PREFIX_INVALID` COMMIT 被错误标记为可选锚点 | `RECOVERY_REQUIRED` | `INTERNAL_INDEX_INVARIANT_VIOLATION` |
+| 32 | 索引 entry 与 `CommitPrefixFact` 不一致 / 声称通过 Stage C 但缺前缀事实 / 一个 prefix 内两个同等最新且均标合格 | `RECOVERY_REQUIRED` | `INTERNAL_INDEX_INVARIANT_VIOLATION` |
+| 33 | 合法索引下应用全部规则后仍无法唯一确定锚点 | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_AMBIGUOUS`（仅限索引不变量全部通过后） |
+| 34 | 完整日志含适用 INVALID COMMIT，但某 WITNESS_ACK 历史前缀 ACCEPT | 历史结果保留 ACCEPT；完整日志 `RECOVERY_REQUIRED` | 源 COMMIT 单帧错误码（Stage F 完整日志拒绝） |
 
 ### 4.5 尾部残缺仍一律 `RECOVERY_REQUIRED`（保留 R3.2.3 §4.4）
 
@@ -1068,7 +1094,7 @@ E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` �
 - R3.2.3 的独立审查 `REJECTED` 结论不变；本文件不是对 R3.2.3 的覆盖或翻案；R3.1 的 `REJECTED` 不变。
 - 本文件是**设计协议阻断修复**，不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，**不提供 exactly-once**。
 - 保持：`P6-C = NOT_ESTABLISHED`、`P6-B2 = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE`、H1′/H2 `DESIGN_HOLD` 未解除。
-- **最终状态：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 B6-C / WITNESS_ACK decoder，不启动 R-B/R-C 或 R3.2.5，不宣称 APPROVED 或生产级安全。完成后停止，等待独立审查。
+- **最终状态：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 B6-C / WITNESS_ACK decoder，不启动 R-B/R-C 或 R3.2.5，不宣称 APPROVED 或生产级安全。完成后停止，等待独立审查。
 
 
 ## 18. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -1082,19 +1108,19 @@ E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` �
 | `revocation_epoch` | 业务可选、缺省 0；canonical 物理上 tag 12 恒显式 uint64 BE 0；物理缺失 fail closed |
 | 顶层字符串 | `decided_by == JD.decider_id`、`key_id == JD.actor_key_id`；严格 UTF-8、非空、禁 NUL；无独立 128B 上限、无 normalization |
 | 验签 | 严格解析 JD → `decider_key_id → decider_keys` 验 `decision_signature` → `actor_key_id → actor_keys` 验 `activation_confirmation_signature` → 守卫比较 → 重算 digest 比较；不得把 digest 传给验签函数 |
-| 恢复顺序 | Stage A 公共帧验证 → Stage B `validate_commit_frame` 逐帧产生 `CommitValidationFact` → Stage C `validate_commit_globals` 完成 COMMIT 专属全局检查 → Stage D 建立 `ValidatedCommitIndex` → Stage E 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录 → Stage F 阶段一最终判定；最终 `COMMIT_PRECHECK` 仅在阶段一全部适用检查之后产生 |
-| Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是 Stage D 索引中的逐帧内部事实；`COMMIT_PRECHECK` 是 Stage F 最终全局判定；三者不得混用，索引不得早于 Stage C 建立 |
+| 恢复顺序 | Stage A 公共帧验证 → Stage B `validate_commit_frame` 逐帧产生 `CommitValidationOutcome`（VALID 持有 `CommitValidationFact`，失败持有确定错误码与源 sequence，不抛全局异常）→ Stage C 消费全部 outcome 逐位置完成 COMMIT 专属全局检查 → Stage D 建立 `Prefix-Aware ValidatedCommitIndex` → Stage E 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录（先检查索引不变量）→ Stage F 阶段一最终判定并独立检查完整日志；最终 `COMMIT_PRECHECK` 仅在阶段一全部适用检查之后产生 |
+| Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是 Stage D 索引中的逐帧内部事实；`COMMIT_PRECHECK` 是 Stage F 最终全局判定；三者不得混用，索引不得早于 Stage C 建立。selector 先查索引内部不变量，破坏时 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`COMMIT_ANCHOR_AMBIGUOUS` 仅限索引合法且规则穷尽 |
 | 单体验证边界 | `validate_commit_frame` 只做单帧可独立完成的验证；不读取/比较任何 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E 用锚点执行 |
 | WITNESS_ACK | 四个逻辑外层字段与签名边界已固定；外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，type 2 decoder 不得启动 |
 | 版本映射 | `(0x0002, type 1) → COMMIT payload v1 / T1 / IAM2-PAYLOAD-v1\0`；未知组合 fail closed；不得按 payload 猜测版本 |
 | 计数 | E3 槽位 8、顶层 27、含 E4* 33 不变；R3.2.6 的 61 为含内嵌对象的另一口径 |
-| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| 状态 | `R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
 
 ### 18.1 R5.1.8.1 审查修正记录
 
 | 修正项 | 结论 |
 |---|---|
-| 修正 A：COMMIT 单体验证边界 | `validate_commit_frame(fr, trust_root, deployment_ctx)` 只做单帧可独立完成验证，返回 `CommitValidationFact`；移除对 Witness Receipt 字段 10、SERVING_ADMITTED digest、外层镜像等跨帧比较 |
+| 修正 A：COMMIT 单体验证边界 | `validate_commit_frame(fr, trust_root, deployment_ctx)` 只做单帧可独立完成验证，成功返回 `CommitValidationFact`（R5.1.8.4 起由 `CommitValidationOutcome` 承载，失败不抛全局异常）；移除对 Witness Receipt 字段 10、SERVING_ADMITTED digest、外层镜像等跨帧比较 |
 | 修正 B：索引建立时机 | Stage A 公共帧 → Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录 → Stage F 最终判定；索引不得早于 Stage C |
 | 跨帧绑定 | 全部下移到 Stage E：字段 9 对锚点 `record_digest`、字段 10 对锚点 `joint_decision_digest`、activation 三元组、SERVING_ADMITTED 引用与外层镜像 |
 | 未改变 | COMMIT 13 TLV、tag 7 完整 JD、tag 12 恒显式、JD 16 字段双签、Receipt v2、DEC03 九步顺序、8/27/33 计数、WITNESS_ACK 外层物理编码 `BLOCKED` |
@@ -1171,8 +1197,9 @@ Stage C 必须按 COMMIT 日志顺序逐位置输出 `CommitPrefixFact`，至少
 ```text
 CommitPrefixFact {
     commit_sequence,
-    commit_validation_fact,
-    prefix_global_status,
+    commit_validation_outcome,      // VALID 时内含 CommitValidationFact
+    prefix_global_status,           // PREFIX_VALID / PREFIX_INVALID / PREFIX_UNKNOWN
+    prefix_error_source,            // {commit_sequence, error_code, error_class} 有序集合
     activation_sequence_state,
     config_version_state,
     activation_id_state,
@@ -1205,6 +1232,15 @@ candidate_anchor = select_validated_commit_anchor(
 
 该函数只接受前缀索引与依赖记录 sequence；不读取 Receipt 字段 9（`commit_record_digest`）、字段 10（`joint_decision_digest`）、未验签 activation 三元组、witness identity，也不得根据未验签 Receipt 字段挑选“最匹配”的 COMMIT。若任何现有函数签名含 Receipt 对象，必须证明其未验签字段不参与选择，或移除该数据依赖。
 
+返回 `AnchorSelection`，至少含 `invariant_violation`、`unknown` / `unknown_code`、`status`、`anchor`；**先检查索引内部不变量，再执行选择规则**：
+
+| 情况 | 判据（举例） | 结果 |
+|---|---|---|
+| A 索引不变量破坏 | 一个 dependency prefix 内两个同等最新且均标记为合格的锚点；`INVALID` COMMIT 被错误写入合格候选；`PREFIX_INVALID` COMMIT 被错误标记为可选锚点；index entry 与其 `CommitPrefixFact` 不一致；索引声称某 COMMIT 已通过 Stage C 但缺少相应前缀事实 | `INTERNAL_INDEX_INVARIANT_VIOLATION`，fail closed；不得误报为普通 `AMBIGUOUS` |
+| B 合法索引下的选择失败 | 无可用前序锚点；引用未来 COMMIT；前缀状态 `PREFIX_UNKNOWN`；应用全部合法规则后仍无法唯一确定 | 分别 `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_FUTURE` / 对应 UNKNOWN fail-closed 错误 / `COMMIT_ANCHOR_AMBIGUOUS` |
+
+`COMMIT_ANCHOR_AMBIGUOUS` 只在情况 B 且索引本身全部不变量通过后使用。在现有 Stage C 全局不变量下，两个同等最新且均合格的锚点不可由合法日志产生；若协议约束分析表明情况 B 的歧义不可构造，应如实记为防御性 selector 测试，不得放宽协议不变量以制造歧义。
+
 锚点候选预选只依赖日志位置和已验证的 COMMIT 前缀索引；它是后续绑定的输入，不是字段绑定、接受判定或最终有效 COMMIT。Trust Root 验证、Witness 内层验签与三个外层镜像比较仍按 R3.2.6 §6.6 的 DEC03 九步顺序执行；若最终 `COMMIT_PRECHECK` 未通过，不得把候选锚点提升为最终有效 COMMIT。
 
 #### 18.3.4 重点反例
@@ -1215,7 +1251,52 @@ candidate_anchor = select_validated_commit_anchor(
 | B | `C1 -> C2(conflicting) -> W1` | `W1` 不得使用冲突位置之后的无效锚点；按既有失败分类拒绝 |
 | C | `C1 -> W1 -> C2(future)` | `W1` 的锚点选择排除 `C2`；未来 COMMIT 不倒灌 |
 | D | Receipt 字段 9 指向 `C2` 但内层签名无效 | Trust Root / 内层验签阶段失败；不得通过未验签字段 9 反向挑选 `C2` |
+| E | `C1(valid) -> W1(valid) -> C2(invalid single-frame)`；D = `W1` | `W1` 历史前缀 ACCEPT，`C2` 及其后前缀 `PREFIX_INVALID`，完整日志 REJECT；`C2` 原始错误码与 sequence 保留 |
+| F | `C1(valid) -> C2(invalid single-frame) -> W1`；D = `W1` | `W1` 不得使用 `C2`，不得跳过 `C2` 重构造有效前缀；历史绑定 REJECT，完整日志 REJECT |
 
 #### 18.3.5 不变项
 
 本节不改变 COMMIT 13 TLV、tag 7 完整 JD、JD 双签、`joint_decision_digest` 重算、Receipt v2、DEC03 九步、counter 状态裁决、R5.1.8.2 撤销时间语义候选定义或 `HIST-KEY-TIME` 缺口；WITNESS_ACK 外层物理编码继续 `UNSPECIFIED/BLOCKED`。`Prefix-Aware ValidatedCommitIndex` 与 COMMIT decoder 均未在代码实现，继续 `TODO`/`BLOCKED`。
+
+### 18.4 R5.1.8.4 单帧失败隔离与索引不变量错误分类闭合
+
+> 本节只修正两个独立审查发现：① COMMIT 单帧失败不得提前终止恢复流程并破坏更早历史前缀；② 索引内部不变量破坏不得归类为普通锚点歧义。R5.1.8.2 / R5.1.8.3 的其余结论、Stage A–F 职责、DEC03 九步顺序与全部冻结项均不改变。
+
+#### 18.4.1 `CommitValidationOutcome` 结果模型
+
+```text
+CommitValidationOutcome {
+    status,              // VALID | INVALID | UNKNOWN
+    source_sequence,     // 源 COMMIT 帧 sequence
+    fact,                // 仅 VALID：不可变 CommitValidationFact
+    code                 // 仅 INVALID/UNKNOWN：确定错误码 / 未知原因
+}
+```
+
+- `VALID`：单帧验证成功，持有不可变 `CommitValidationFact`。
+- `INVALID`：单帧验证失败，持有确定错误码及源帧 sequence；不得伪装成 `UNKNOWN`。
+- `UNKNOWN`：仅在规范已有证据不足、外部验证状态无法确定时使用。
+- Stage B 按日志顺序逐条处理 COMMIT，把 outcome 附着到对应 sequence；单帧失败只终结该帧的验证，**不抛全局异常、不丢弃此前事实、不把 INVALID COMMIT 当作有效候选**。完整错误信息保留供 Stage C 与 Stage F 使用。这不是忽略错误，也不是允许无效 COMMIT 被使用。
+
+#### 18.4.2 Stage C 前缀错误传播
+
+Stage C 消费按 sequence 排序的全部 outcome，为每个位置生成 `CommitPrefixFact`：
+
+1. 前缀状态只依赖该位置及之前的 COMMIT outcome；后续 INVALID COMMIT 不得反向污染更早前缀。
+2. `INVALID` 从其所在位置起使该位置及之后的前缀进入 `PREFIX_INVALID`；`UNKNOWN` 进入 `PREFIX_UNKNOWN`（已 `PREFIX_INVALID` 时保持）；状态单调不改善。
+3. 之后的 `VALID` COMMIT 不得自动清除已发生的前缀错误；错误来源 `prefix_error_source` 必须包含发生错误的 COMMIT sequence 与原始错误类别。
+4. 不得静默删除无效 COMMIT 后把剩余序列当作连续有效历史；全部 outcome 原样传给 Stage D/F。
+
+#### 18.4.3 Stage D 合格锚点资格
+
+索引 entry 至少保存：单帧 outcome、`commit_sequence`、前缀状态、前缀错误来源、`eligible_anchor_candidate`。只有同时满足：① outcome 为 `VALID`；② 所在位置前缀状态为 `PREFIX_VALID`；③ 满足 §18.2/§18.4 的 activation/config 选择规则，才可进入合格锚点候选集合。`INVALID` / `UNKNOWN` / `PREFIX_INVALID` / `PREFIX_UNKNOWN` 的 COMMIT 一律不得进入候选集合，但其事实必须保留在索引中。若 D 的前缀内已出现 `INVALID` / `UNKNOWN` 位置的 COMMIT，selector 不得忽略该位置并回退到更早的 `VALID` COMMIT 拼接“看似有效”的前缀；必须按 `PREFIX_INVALID` / `PREFIX_UNKNOWN` 返回对应 fail-closed 分类。
+
+#### 18.4.4 Stage E / Stage F 分离
+
+- Stage E：对依赖记录 D，`P(D) = { frame | frame.sequence < D.sequence }`，只读取 D 之前的前缀状态。D 之前前缀有效时，后续 COMMIT 单帧失败不改变该历史判断；D 之前已有无效 COMMIT 时，D 不得使用该前缀中的后续锚点；存在 `UNKNOWN` 时按既有 fail-closed 规则拒绝确定性接受；禁止跳过 INVALID COMMIT 重拼有效前缀。
+- Stage F：独立检查完整日志。完整日志中只要存在适用的 `INVALID` COMMIT 单帧结果，即不得接受；不得因某个 WITNESS_ACK 在其历史前缀上成功而接受含后续无效 COMMIT 的日志。明确区分 `Historical Prefix Accepted != Complete Log Accepted`。
+- 典型场景 `C1(valid) -> W1(valid) -> C2(invalid single-frame)`：W1 历史前缀 ACCEPT；C2 所在位置及之后前缀 `PREFIX_INVALID`；完整日志 REJECT。历史 ACCEPT 仅表示 W1 的历史绑定与前缀事实成立，不表示整份日志通过最终恢复。
+
+#### 18.4.5 selector 错误分类闭合
+
+selector 输入边界仍冻结为 `select_validated_commit_anchor(prefix_aware_index, dependency_sequence)`，不增加 Receipt 字段、未验签 activation 三元组或 witness identity 输入。它先检查索引内部不变量（详见 §18.3.3）：索引 entry 与 `CommitPrefixFact` 不一致、INVALID/PREFIX_INVALID 条目被标为可选锚点、一个 prefix 内两个同等最新且均标合格、声称通过 Stage C 却缺前缀事实等，一律 `INTERNAL_INDEX_INVARIANT_VIOLATION` 并 fail closed。只有索引自身全部不变量通过且应用全部合法规则后仍无法唯一确定，才使用 `COMMIT_ANCHOR_AMBIGUOUS`；缺失 / 未来 / UNKNOWN 分别按 `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_FUTURE` / 对应 fail-closed 错误分类。C-V34 与 C-V45 的错误分类一致，均为 `INTERNAL_INDEX_INVARIANT_VIOLATION`，不是正常合法日志下的普通歧义。该闭合同时适用于 WITNESS_ACK 绑定路径与 SERVING_ADMITTED 绑定路径。
