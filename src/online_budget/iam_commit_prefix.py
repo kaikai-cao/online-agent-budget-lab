@@ -185,7 +185,7 @@ def validate_commit_prefixes(
     max_activation_sequence: int | None = None
     max_config_version: int | None = None
     content_by_version: dict[int, tuple[bytes, bytes, bytes]] = {}
-    digest_by_activation: dict[str, bytes] = {}
+    activation_id_first_seen: dict[str, tuple[int, bytes]] = {}
 
     for outcome in iterator:
         sequence = _validate_outcome(outcome, previous_sequence)
@@ -274,8 +274,10 @@ def validate_commit_prefixes(
 
             activation_id = fact.activation_id
             record_digest = fact.record_digest
-            prior_digest = digest_by_activation.get(activation_id)
-            if prior_digest is not None and prior_digest != record_digest:
+            if activation_id in activation_id_first_seen:
+                # R3.2.4 §18.2.4 item 5: reuse of an activation_id is itself a
+                # Stage C global conflict, regardless of record_digest equality.
+                # The first-seen sequence and digest are deliberately retained.
                 conflicts.append(CONFLICT_ACTIVATION_ID)
                 activation_id_state = InvariantState.VIOLATION
                 local_status = PrefixStatus.PREFIX_INVALID
@@ -288,8 +290,7 @@ def validate_commit_prefixes(
                 )
             else:
                 activation_id_state = InvariantState.OK
-                if prior_digest is None:
-                    digest_by_activation[activation_id] = record_digest
+                activation_id_first_seen[activation_id] = (sequence, record_digest)
 
         running_status = _worse_status(running_status, local_status)
         sources = sources + tuple(local_sources)

@@ -279,7 +279,25 @@ class TestCommitPrefixGlobalInvariants(_PrefixBase):
         self.assertIs(facts[1].config_version_state, InvariantState.VIOLATION)
         self.assertEqual(facts[1].applicable_conflicts, (CONFLICT_FORK_SAME_VERSION,))
 
-    def test_004_activation_id_must_bind_one_record_digest(self) -> None:
+    def test_004_duplicate_activation_id_same_digest_is_conflict(self) -> None:
+        digest = b"\x01" * 32
+        outcomes = [
+            self.valid_outcome(
+                1, activation_sequence=10, config_version=1,
+                activation_id="same", record_digest=digest,
+            ),
+            self.valid_outcome(
+                3, activation_sequence=11, config_version=2,
+                activation_id="same", record_digest=digest,
+            ),
+        ]
+        facts = validate_commit_prefixes(outcomes)
+        self.assertIs(facts[0].prefix_global_status, PrefixStatus.PREFIX_VALID)
+        self.assertIs(facts[1].prefix_global_status, PrefixStatus.PREFIX_INVALID)
+        self.assertIs(facts[1].activation_id_state, InvariantState.VIOLATION)
+        self.assertEqual(facts[1].applicable_conflicts, (CONFLICT_ACTIVATION_ID,))
+
+    def test_005_duplicate_activation_id_different_digest_is_conflict(self) -> None:
         outcomes = [
             self.valid_outcome(
                 1, activation_sequence=10, config_version=1,
@@ -295,7 +313,123 @@ class TestCommitPrefixGlobalInvariants(_PrefixBase):
         self.assertIs(facts[1].activation_id_state, InvariantState.VIOLATION)
         self.assertEqual(facts[1].applicable_conflicts, (CONFLICT_ACTIVATION_ID,))
 
-    def test_005_unsorted_outcomes_fail_closed(self) -> None:
+    def test_006_duplicate_conflict_then_valid_stays_invalid(self) -> None:
+        digest = b"\x01" * 32
+        outcomes = [
+            self.valid_outcome(
+                1, activation_sequence=10, config_version=1,
+                activation_id="same", record_digest=digest,
+            ),
+            self.valid_outcome(
+                3, activation_sequence=11, config_version=2,
+                activation_id="same", record_digest=digest,
+            ),
+            self.valid_outcome(
+                5, activation_sequence=12, config_version=3,
+                activation_id="other", record_digest=b"\x03" * 32,
+            ),
+        ]
+        facts = validate_commit_prefixes(outcomes)
+        self.assertEqual(
+            [fact.prefix_global_status for fact in facts],
+            [
+                PrefixStatus.PREFIX_VALID,
+                PrefixStatus.PREFIX_INVALID,
+                PrefixStatus.PREFIX_INVALID,
+            ],
+        )
+        self.assertEqual(facts[2].applicable_conflicts, ())
+
+    def test_007_duplicate_conflict_then_unknown_stays_invalid(self) -> None:
+        digest = b"\x01" * 32
+        outcomes = [
+            self.valid_outcome(
+                1, activation_sequence=10, config_version=1,
+                activation_id="same", record_digest=digest,
+            ),
+            self.valid_outcome(
+                3, activation_sequence=11, config_version=2,
+                activation_id="same", record_digest=digest,
+            ),
+            self.unknown_outcome(5, "NEED_EVIDENCE"),
+        ]
+        facts = validate_commit_prefixes(outcomes)
+        self.assertIs(facts[1].prefix_global_status, PrefixStatus.PREFIX_INVALID)
+        self.assertIs(facts[2].prefix_global_status, PrefixStatus.PREFIX_INVALID)
+        self.assertEqual(
+            [source.error_code for source in facts[2].prefix_error_sources],
+            [CONFLICT_ACTIVATION_ID, "NEED_EVIDENCE"],
+        )
+
+    def test_008_duplicate_does_not_pollute_earlier_prefix(self) -> None:
+        digest = b"\x01" * 32
+        first = self.valid_outcome(
+            1, activation_sequence=10, config_version=1,
+            activation_id="same", record_digest=digest,
+        )
+        second = self.valid_outcome(
+            3, activation_sequence=11, config_version=2,
+            activation_id="same", record_digest=digest,
+        )
+        facts = validate_commit_prefixes([first, second])
+        self.assertIs(facts[0].prefix_global_status, PrefixStatus.PREFIX_VALID)
+        self.assertEqual(facts[0].prefix_error_sources, ())
+        self.assertEqual(facts[0].applicable_conflicts, ())
+        self.assertIs(facts[0].commit_validation_outcome, first)
+        assert facts[0].commit_validation_outcome.fact is not None
+        self.assertEqual(facts[0].commit_validation_outcome.fact.record_digest, digest)
+
+    def test_009_first_activation_record_survives_duplicate(self) -> None:
+        outcomes = [
+            self.valid_outcome(
+                1, activation_sequence=10, config_version=1,
+                activation_id="same", record_digest=b"\x01" * 32,
+            ),
+            self.valid_outcome(
+                3, activation_sequence=11, config_version=2,
+                activation_id="same", record_digest=b"\x02" * 32,
+            ),
+            self.valid_outcome(
+                5, activation_sequence=12, config_version=3,
+                activation_id="other", record_digest=b"\x03" * 32,
+            ),
+            self.valid_outcome(
+                7, activation_sequence=13, config_version=4,
+                activation_id="same", record_digest=b"\x01" * 32,
+            ),
+        ]
+        facts = validate_commit_prefixes(outcomes)
+        self.assertIs(facts[2].prefix_global_status, PrefixStatus.PREFIX_INVALID)
+        self.assertIs(facts[3].prefix_global_status, PrefixStatus.PREFIX_INVALID)
+        self.assertEqual(facts[3].applicable_conflicts, (CONFLICT_ACTIVATION_ID,))
+        self.assertEqual(
+            [source.commit_sequence for source in facts[3].prefix_error_sources],
+            [3, 7],
+        )
+
+    def test_010_duplicate_error_source_preserved(self) -> None:
+        digest = b"\x01" * 32
+        outcomes = [
+            self.valid_outcome(
+                1, activation_sequence=10, config_version=1,
+                activation_id="same", record_digest=digest,
+            ),
+            self.valid_outcome(
+                3, activation_sequence=11, config_version=2,
+                activation_id="same", record_digest=digest,
+            ),
+        ]
+        facts = validate_commit_prefixes(outcomes)
+        self.assertEqual(
+            facts[1].prefix_error_sources,
+            (
+                PrefixErrorSource(
+                    3, CONFLICT_ACTIVATION_ID, ERROR_CLASS_STAGE_C_GLOBAL
+                ),
+            ),
+        )
+
+    def test_011_unsorted_outcomes_fail_closed(self) -> None:
         outcomes = [
             self.valid_outcome(5, activation_sequence=10, config_version=1, activation_id="c1"),
             self.valid_outcome(3, activation_sequence=11, config_version=2, activation_id="c2"),
