@@ -133,7 +133,7 @@
 | 11 | commit outcome unknown 核实 | 局部 | `e1_runtime.py` 头部 L18-30 描述 idempotent `get_operation` 恢复；与 witness counter 无关 |
 | 12 | 跨 activation 状态绑定 | 无 | 未找到 activation 概念 |
 | 13 | `BEGIN IMMEDIATE` 在目标路径使用 | 否（目标路径不存在） | 仅 `execution_store.py` / `journal_idempotency.py` |
-| 14 | 持久化层与协议验证层边界 | 有先例 | `execution_store` 明确"仅适用于确定性本地函数，不覆盖外部 witness/CCJ 状态"（L17-23） | 
+| 14 | 持久化层与协议验证层边界 | 有先例 | `execution_store` 明确"仅适用于确定性本地函数，不覆盖外部 witness/CCJ 状态"（L17-23） |
 
 ### 6.2 持久化安全矩阵
 
@@ -156,7 +156,7 @@
 |---|---|
 | 1. COMMIT v1 状态 | **`PROPOSED`**（D2-AUTH-001 未覆盖；见 I1.0 §19.2 与 R3.2.4） |
 | 2. COMMIT decoder 是否存在 | **存在**：`iam_commit_payload.decode_commit_payload` L282-305，严格 TLV、13 字段、canonical tag 顺序 |
-| 3. 能否处理真实 CCJ frame | `iam_commit_validation.validate_commit_frame` 接收 Stage A 已解析帧；`iam_ccj.parse_ccj_bytes` 支持 type 1–4 | 
+| 3. 能否处理真实 CCJ frame | `iam_commit_validation.validate_commit_frame` 接收 Stage A 已解析帧；`iam_ccj.parse_ccj_bytes` 支持 type 1–4 |
 | 4. Prefix 能否处理真实历史 | `iam_commit_prefix.validate_commit_prefixes` 消费 Stage B 三态结果，按日志顺序传播 |
 | 5. Anchor 已知限制 | `iam_commit_anchor` 只输出 candidate；`FUTURE` / `AMBIGUOUS` / 索引不变量违反 → BLOCKED；`MISSING` → UNKNOWN（见 `iam_pipeline.py` L45-47） |
 | 6. I0.2 最终 VALID 可达？ | **不可达且为设计意图**：`iam_pipeline.py:22-25` 明示 WITNESS_ACK 提取阶段恒 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` |
