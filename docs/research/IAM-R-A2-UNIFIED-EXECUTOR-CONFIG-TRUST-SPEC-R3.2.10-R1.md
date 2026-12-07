@@ -2,7 +2,7 @@
 
 **COMMIT_PRECHECK 顺序一致性修复：候选清点先于阶段一全量验证，最终 COMMIT 判定后于阶段一全量验证**
 
-- **目标状态**：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_5_READY_FOR_INDEPENDENT_REVIEW`
 - **文档性质**：R3.2.10 的**简短定向补充**。R3.2.10 原文件继续保留；本文仅对本轮涉及的 H5-C 阶段一顺序、最终 COMMIT 判定和真值向量具有补充及优先解释效力；其他章节继续遵循 R3.2.10 与 R3.2.9。
 - **唯一修订问题**：R3.2.10 把 `COMMIT_PRECHECK` 放在阶段一原步骤 1–4 之后、步骤 5–7 之前，使候选清点结果可能被提前当作最终 COMMIT 有效性结论。本轮把 COMMIT 检查拆为“候选清点”和“最终判定”两个阶段。
 - **仓库与分支**：`kaikai-cao/online-agent-budget-lab` / `p2-5-1-c-2-b2-3-1-b1-4-6-c2-c1-r1-r2-virgin-digest-binding`。
@@ -148,6 +148,21 @@ H5-C 阶段一最终输出仍为：
 | selector 错误分类 | 先检查索引内部不变量，破坏时 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`COMMIT_ANCHOR_AMBIGUOUS` 仅限索引合法且规则穷尽；C-V34/C-V45/C-V49–C-V51 分类一致 |
 | 向量继承 | C-V46–C-V52 与 R3.2.10 同编号、同预期；C-V1–C-V45 编号与语义保留 |
 
+### 4.4 R5.1.8.5 `PREFIX_INVALID` selector → Stage E 传播闭合
+
+| 同步项 | 结论 |
+|---|---|
+| 固定 parent | `92b69b9b58d8fc28e3b396b5b944ffb2a5b8c163`；parent tree `8cca62b52a1bc097c18e157221a3c984652d2799` |
+| 传播链 | `CommitValidationOutcome` → `CommitPrefixFact` → `Prefix-Aware ValidatedCommitIndex` → `AnchorSelection` → Stage E fail-closed 决策；前缀失效事实不得在任一环丢失 |
+| AnchorSelection | 返回 `invariant_violation`、`prefix_status`（`PREFIX_VALID` / `PREFIX_INVALID` / `PREFIX_UNKNOWN`）、`prefix_error_sources`、`unknown` / `unknown_code`、`status`（`SELECTED` / `MISSING` / `FUTURE` / `AMBIGUOUS`）、`anchor`；`prefix_status` 来自 D 的历史前缀事实，不由候选集合反推 |
+| selector 冻结优先级 | ①索引内部不变量 → `INTERNAL_INDEX_INVARIANT_VIOLATION`；②确定性 INVALID → `PREFIX_INVALID`；③UNKNOWN；④MISSING；⑤FUTURE；⑥合法歧义 → `AMBIGUOUS`；⑦唯一 SELECTED；INVALID 与 UNKNOWN 并存时 `确定性 INVALID > UNKNOWN > VALID` |
+| 新错误码 | `COMMIT_PREFIX_INVALID`：`prefix_status = PREFIX_INVALID` 且索引合法时 Stage E fail closed，携带 `prefix_error_sources`（源 COMMIT sequence + 原始错误码 / 类别）；不混为 MISSING / AMBIGUOUS / 普通签名错误；`PREFIX_UNKNOWN` 仍用 `unknown_code` |
+| Stage E 伪代码 | 显式分支顺序：invariant_violation → PREFIX_INVALID → PREFIX_UNKNOWN → MISSING → FUTURE → AMBIGUOUS → 唯一 anchor；只有全部通过后才使用锚点 |
+| 不回退 | `PREFIX_INVALID must never fall back to an earlier VALID COMMIT`；C-V47 精确断言 W1 的 `prefix_status = PREFIX_INVALID`、Stage E `COMMIT_PREFIX_INVALID`、源 `C2` 错误保留、不回退 `C1`、完整日志 REJECT |
+| 两条路径 | WITNESS_ACK 与 SERVING_ADMITTED 共用同一 selector 与错误优先级：`same prefix facts => same selector result => same prefix failure classification` |
+| 不得误用 | 历史前缀 ACCEPT 不得用作最终恢复 ACCEPT；`COMMIT_PRECHECK` 仍只在阶段一全部适用检查完成后产生；Stage E 的 `PREFIX_INVALID` 结果是历史 fail-closed 决策，不是最终 `VALID_COMMIT_PRESENT` |
+| 向量继承 | 只细化 C-V47；C-V46、C-V48–C-V52 与 R3.2.10 同编号、同预期；C-V1–C-V46 编号与语义不变；本轮为规范定义，不运行或伪称运行时测试 |
+
 ---
 
 ## 5. 最终恢复分类规则（`ARCH`）
@@ -254,12 +269,12 @@ H5-C 阶段一最终输出仍为：
 | C-V44 | selector 发现索引包含未通过前缀检查的 COMMIT | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 内部索引不变量破坏，fail closed |
 | C-V45 | C-V34 的双重同等最新锚点来自索引损坏 | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 不作为正常合法日志下的 `AMBIGUOUS` |
 
-**C-V46–C-V52（R5.1.8.4 新增）**：`Ck(invalid single-frame)` 表示 COMMIT 单帧验证返回 `INVALID` outcome（`VALID` / `INVALID` / `UNKNOWN` 三值模型）；窗口前缀只含 `sequence < D.sequence` 的 COMMIT。C-V34/C-V45 与本段索引不变量向量同分类 `INTERNAL_INDEX_INVARIANT_VIOLATION`。C-V1–C-V45 的编号和原语义保留；其中 C-V11 等旧向量中宽泛的 `AMBIGUOUS` 表述按 R5.1.8.2/R5.1.8.4 收严解释为“索引合法且全部规则穷尽后仍无法唯一确定”，不覆盖本段的索引不变量分类。
+**C-V46–C-V52（R5.1.8.4 新增）**：`Ck(invalid single-frame)` 表示 COMMIT 单帧验证返回 `INVALID` outcome（`VALID` / `INVALID` / `UNKNOWN` 三值模型）；窗口前缀只含 `sequence < D.sequence` 的 COMMIT。C-V34/C-V45 与本段索引不变量向量同分类 `INTERNAL_INDEX_INVARIANT_VIOLATION`。C-V1–C-V45 的编号和原语义保留；其中 C-V11 等旧向量中宽泛的 `AMBIGUOUS` 表述按 R5.1.8.2/R5.1.8.4 收严解释为“索引合法且全部规则穷尽后仍无法唯一确定”，不覆盖本段的索引不变量分类。**R5.1.8.5 只细化 C-V47**：精确断言 selector 返回 `prefix_status = PREFIX_INVALID` + `prefix_error_sources`、Stage E 返回 `COMMIT_PREFIX_INVALID`、不得回退 `C1`、完整日志 REJECT；C-V46、C-V48–C-V52 的编号与原语义不变，C-V1–C-V46 语义不变。`COMMIT_PREFIX_INVALID` 是 R5.1.8.5 新增的最小明确错误码，仅用于前缀确定性失效且不回退的场景。
 
 | 向量 | 最小日志序列 | 预期锚点 | 历史绑定结果 | 完整日志 / 最终结果 | 理由 |
 |---|---|---|---|---|---|
 | C-V46 | `C1(valid) -> W1(valid) -> C2(invalid single-frame validation)`；D = `W1` | `C1` | ACCEPT（历史前缀 `C1, W1`） | REJECT：`C2` 所在位置及之后 `PREFIX_INVALID`，完整日志 REJECT | 后续 COMMIT 单帧失败不反向污染 W1 历史前缀；历史 ACCEPT 不等于完整日志 ACCEPT |
-| C-V47 | `C1(valid) -> C2(invalid single-frame validation) -> W1`；D = `W1` | 无 | REJECT：`PREFIX_INVALID`；不得跳过 `C2` 后重构造有效前缀 | REJECT | 前序 COMMIT 单帧失败阻止 W1 历史绑定；无效 COMMIT 不得静默删除 |
+| C-V47 | `C1(valid) -> C2(invalid single-frame validation) -> W1`；D = `W1` | 无（`C1` 历史事实保留但不得被选为回退锚点） | REJECT：selector 返回 `prefix_status = PREFIX_INVALID` 与 `prefix_error_sources`（源 `C2` sequence + 原始错误码 / 类别）；Stage E 返回 `COMMIT_PREFIX_INVALID`；不得跳过 `C2` 回退到 `C1` 重构造有效前缀 | REJECT | `PREFIX_INVALID must never fall back to an earlier VALID COMMIT`：C1 事实保留、C2 原始 INVALID outcome 保留、W1 依赖前缀为 PREFIX_INVALID、selector 与 Stage E 显式传播且不回退、完整日志拒绝；无效 COMMIT 不得静默删除 |
 | C-V48 | `C1(valid) -> W1(valid) -> C2(invalid JD signature)`；D = `W1` | `C1` | ACCEPT，且 `C2` 错误保留 | REJECT；`C2` 错误类别 `JOINT_DECISION_SIGNATURE_INVALID` 与 sequence 保留 | 确定签名错误不得伪装为 UNKNOWN，也不得静默丢弃；完整日志仍拒绝 |
 | C-V49 | selector 发现 `INVALID` COMMIT 被错误写入合格锚点集合 | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 索引不变量破坏，fail closed；不得误报为普通 `AMBIGUOUS` |
 | C-V50 | selector 发现 `PREFIX_INVALID` COMMIT 被错误标记为可选锚点 | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 与 C-V34/C-V45 同分类，索引损坏不得混入合格候选 |
@@ -319,9 +334,10 @@ H5-C 阶段一最终输出仍为：
 - `CONFIG_LAYER_UNKNOWN` 不进入 S2/S8；仅在 H5-C 步 0 映射为 `CONFIG_INVALID` → S7。
 - `FULLY_RESOLVED` 仍要求有效 COMMIT；#21–#24 仍以 `VALID_COMMIT_PRESENT` 为必要前置。
 - R3.2.9 历史文件未修改；本轮按 R5.1.8 同步修订本文档及 R3.2.4/R3.2.6/R3.2.10/Integration Register 四个允许文件。
+- R5.1.8.5 修正：`AnchorSelection` 显式携带 `prefix_status` / `prefix_error_sources`，selector 冻结七级优先级，Stage E 加入显式 `PREFIX_INVALID` / `PREFIX_UNKNOWN` 分支，新增 `COMMIT_PREFIX_INVALID`，C-V47 精确断言不回退 `C1`；其余向量语义不变；最终 `COMMIT_PRECHECK` 仍在阶段一全部适用检查完成后产生。
 - `TEST-RUN: NOT RUN`。本轮未运行代码测试。
 
-**最终状态：`R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入源码实现、B6-C、WITNESS_ACK decoder 或后续设计轮次；不表示 APPROVED。
+**最终状态：`R5_1_8_5_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入源码实现、B6-C、WITNESS_ACK decoder 或后续设计轮次；不表示 APPROVED。
 
 
 ## 10. R5.1.8 同步修订记录
@@ -334,7 +350,7 @@ H5-C 阶段一最终输出仍为：
 | 索引时机 | Prefix-Aware `ValidatedCommitIndex` 不早于 Stage C；候选、未过前缀检查、冲突或状态未知的 COMMIT 不得入合格候选集合，且不保留单一 `current_valid` 布尔值 |
 | 最终判定 | 阶段一所有适用检查完成后才计算；阶段一 INVALID/UNKNOWN 优先级与 fail-closed 规则不变 |
 | 不得跳过 | Bootstrap、Trust Root、deployment_id、密钥用途、有效期、撤销与引用检查保留；内部锚点不能替代这些检查 |
-| 状态 | `R5_1_8_4_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。 |
+| 状态 | `R5_1_8_5_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。 |
 
 ### 10.1 R5.1.8.2 同步修订记录
 
@@ -353,7 +369,7 @@ H5-C 阶段一最终输出仍为：
 | 固定 parent | `0288eb9cf933f9cad58c71075960578bb92fc372`；parent tree `f5f66095ac7d0a282806497c3f1eccd82a727e2d` |
 | 历史前缀 vs 完整日志 | Stage C 逐位置前缀事实与 Stage F 完整日志最终检查分离；后续冲突不反向污染早前历史前缀 |
 | Stage D 索引 | Prefix-Aware Index 保存单帧事实与逐位置前缀状态；不支持单一 `current_valid` 布尔值 |
-| selector | 只输入前缀索引与依赖记录 sequence；不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity |
+| selector | 只输入前缀索引与依赖记录 sequence；不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity；`AnchorSelection` 含 `prefix_status` / `prefix_error_sources`，冻结七级优先级，`PREFIX_INVALID` → `COMMIT_PREFIX_INVALID` 且不回退更早 VALID COMMIT |
 | 预选边界 | 预选不是字段绑定或接受判定；DEC03 九步与 counter 裁决顺序不变 |
 | C-V34 | `INTERNAL_INDEX_INVARIANT_VIOLATION`；`AMBIGUOUS` 保留但合法日志下可达性受 Stage C 不变量限制 |
 | 新增向量 | C-V38–C-V45 与 R3.2.10 同编号、同数量、同预期结果；C-V1–C-V37 编号与语义保留 |
@@ -370,3 +386,17 @@ H5-C 阶段一最终输出仍为：
 | selector 错误分类 | `INTERNAL_INDEX_INVARIANT_VIOLATION` 与 `COMMIT_ANCHOR_AMBIGUOUS` 严格分离；C-V34/C-V45/C-V49–C-V51 一致；C-V52 仅限合法索引规则穷尽 |
 | 向量 | C-V46–C-V52 与 R3.2.10 同编号、同预期；C-V1–C-V45 保留；C-V52 不可构造时如实标为防御性 selector 测试 |
 | 边界保持 | 九步顺序、Receipt v2、COMMIT 13 TLV、JD 双签、counter 裁决、撤销时间语义候选定义、`HIST-KEY-TIME` 缺口与 WITNESS_ACK 外层 `BLOCKED` 不变；未运行 runtime tests |
+
+### 10.4 R5.1.8.5 同步修订记录
+
+| 项目 | 结论 |
+|---|---|
+| 固定 parent | `92b69b9b58d8fc28e3b396b5b944ffb2a5b8c163`；parent tree `8cca62b52a1bc097c18e157221a3c984652d2799` |
+| 修正范围 | 只闭合 `PREFIX_INVALID` 从 Stage C → selector → Stage E 的显式传播；不重写 Stage A–F；DEC03 九步顺序不变 |
+| AnchorSelection | `invariant_violation` / `prefix_status` / `prefix_error_sources` / `unknown` / `unknown_code` / `status` / `anchor`；`prefix_status` 来自 D 的历史前缀事实 |
+| selector 冻结优先级 | ①内部不变量 → `INTERNAL_INDEX_INVARIANT_VIOLATION`；②确定性 INVALID → `PREFIX_INVALID`；③UNKNOWN；④MISSING；⑤FUTURE；⑥合法歧义 → `AMBIGUOUS`；⑦唯一 SELECTED；INVALID > UNKNOWN > VALID |
+| 新错误码 | `COMMIT_PREFIX_INVALID`：Stage E 对 `prefix_status = PREFIX_INVALID` fail closed，携带 `prefix_error_sources`；不混为 MISSING / AMBIGUOUS / 普通签名错误 |
+| Stage E 伪代码 | 显式分支顺序 invariant_violation → PREFIX_INVALID → PREFIX_UNKNOWN → MISSING → FUTURE → AMBIGUOUS → 唯一 anchor；不回退更早 VALID COMMIT |
+| 两条路径 | WITNESS_ACK 与 SERVING_ADMITTED 共用同一 selector：`same prefix facts => same selector result => same prefix failure classification` |
+| 向量 | 只细化 C-V47；C-V46、C-V48–C-V52 与 R3.2.10 同编号同预期；C-V1–C-V46 语义不变 |
+| 边界保持 | 全部 R5.1.8.4 冻结项不变；最终 `COMMIT_PRECHECK` 仍在阶段一全部适用检查后产生；历史前缀 ACCEPT 不得误用为最终恢复 ACCEPT；未进入 B6-C，未运行 runtime tests |
