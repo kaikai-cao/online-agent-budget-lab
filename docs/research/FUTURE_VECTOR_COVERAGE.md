@@ -3,6 +3,7 @@
 
 > 本文件为 R1 修订稿。相对 `0b9791a` 基线，本版按 R1-5 将 C-V42 双分支标为"信息上可区分、当前冻结流程授权未闭合"，按 R1-4 修正 F5/F6 的前缀语义（不外推历史前序优先级），并明确未来多重 digest 匹配不套用前序 AMBIGUOUS。
 > 向量原文逐字核对自 R3.2.10 与 R3.2.10-R1（两版语义一致，见文档 5）。标 `UNSPECIFIED_BY_FROZEN_SPEC` 表示冻结向量未覆盖该具体组合。
+> **R1-final 收紧修订（本轮）**：C-V42 分支 A 的 `MISSING` 仅为该向量给定"不匹配已确认"条件下的预期终值，不代表当前 selector 已能通用识别所有未来候选；F7 覆盖行同步加此前提。未改实现、测试或冻结规范。
 
 ---
 
@@ -26,7 +27,7 @@
 
 | 分支 | selector 输入 | selector 输出（当前实现） | 第 5 步后字段 9 | 匹配未来 `C2` digest | 最终协议结果 | 标记 |
 |---|---|---|---|---|---|---|
-| A（未显式引用） | `index(W1,C2)` + D.sequence | FUTURE 信号（`iam_commit_anchor.py:348`） | 可信，引用 digest ≠ C2 | 否 | `COMMIT_ANCHOR_MISSING` | 终值 VERIFIED（冻结）；区分路径 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` |
+| A（未显式引用） | `index(W1,C2)` + D.sequence | FUTURE 信号（`iam_commit_anchor.py:348`） | 可信，引用 digest ≠ C2 | 否 | `COMMIT_ANCHOR_MISSING` | `COMMIT_ANCHOR_MISSING` 仅是**该向量给定"不匹配已确认"条件下**的预期终值（Verified，冻结）；**不代表当前 selector 已能识别所有未来候选或通用判定"未显式引用"**——当前实现无 digest 反查、不读 Receipt，通用判定能力 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`。若 C2 为 INVALID/UNKNOWN 则按 F3/F4，不得推断为 MISSING |
 | B（显式引用 C2 digest） | 与 A **完全相同** | FUTURE 信号（同 A） | 可信，字段 9 = C2.record_digest | 是（若可定位 C2） | `COMMIT_ANCHOR_FUTURE` | 终值 VERIFIED（冻结）；区分路径 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` |
 
 **双分支可区分性（R1-5 修订判定）**：两分支 selector 输入完全相同，必须在九步第 5 步后用**已验签**字段 9 区分。本版明确标记为：
@@ -49,7 +50,7 @@
 | F4 未来 UNKNOWN 匹配 | 无 | `NO_FROZEN_VECTOR` | 终局码未定义；UNKNOWN 不得降级为 MISSING |
 | F5 未来 VALID+**PREFIX_INVALID** 匹配 | 无（C-V47 属前序 PREFIX_INVALID） | `NO_FROZEN_VECTOR` | **历史前序前缀优先级不得外推到未来候选**（R1-4）；C-V47 覆盖 D 的历史前缀，不是未来条目自身前缀 |
 | F6 未来 VALID+**PREFIX_UNKNOWN** 匹配 | 无 | `NO_FROZEN_VECTOR` | 同 F5；不外推；UNKNOWN 不得降级 |
-| F7 存在未来但 digest 不匹配 | C-V8（部分） | 部分覆盖 | C-V8 是"对象不存在"，F7 是"存在未匹配"；MISSING 可由 §18.2.4 第 6 条推出 |
+| F7 存在未来但 digest 不匹配 | C-V8（部分） | 部分覆盖 | C-V8 是"对象不存在"（F1，无需匹配），F7 是"存在未匹配"；F7 的 MISSING **仅在 digest 已被授权流程可靠识别且确认不相等时**由 §18.2.4 第 6 条推出；INVALID/UNKNOWN 无 digest 时不得推断为 MISSING，通用判定能力 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` |
 | F8 多条未来仅一条匹配 | 无 | `NO_FROZEN_VECTOR` | **不得套用前序 AMBIGUOUS**（R1-5）；冻结向量均单未来记录 |
 | F9 多条未来相同 digest | 无 | `NO_FROZEN_VECTOR` | 不套用前序 AMBIGUOUS；索引不保证 digest 唯一；不补造错误码 |
 | F10 同 digest 前序+未来 | 无 | `NO_FROZEN_VECTOR` | 前序规则隐含处理；无专门向量 |

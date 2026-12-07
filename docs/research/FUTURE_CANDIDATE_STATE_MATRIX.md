@@ -3,6 +3,7 @@
 
 > 本文件为 R1 修订稿。相对 `0b9791a` 基线，本版按审查意见 R1-3 修正停止条件 2/3/4 的判定，按 R1-4 修正 F5/F6 的前缀语义（历史前序前缀 ≠ 未来候选自身前缀）。
 > 状态标记：`VERIFIED` / `REPORTED` / `PROPOSED` / `UNSPECIFIED_BY_FROZEN_SPEC` / `NOT_VERIFIED` / `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`。冻结规范未覆盖的组合一律标 `UNSPECIFIED_BY_FROZEN_SPEC`，不自行补造错误码或优先级。
+> **R1-final 收紧紧急修订（本轮）**：F7 的 `COMMIT_ANCHOR_MISSING` 仅在"未来候选 digest 已经授权流程可靠识别且与已验签字段 9 确认不相等"时成立；INVALID/UNKNOWN（无 digest）不得推断为 MISSING。七级优先级第 4/5 项同步加此身份匹配前提，避免把"未显式引用"写成无需身份匹配即可判定的事实。未改实现、测试或冻结规范。
 
 ---
 
@@ -48,7 +49,7 @@ Final Protocol Result
 | **F4** | UNKNOWN | 是 | **可确定**：UNKNOWN 不得静默降级为 MISSING（§18.2.4 第 6 条）。**终局码 `UNSPECIFIED_BY_FROZEN_SPEC`**：通用 `CONFIG_LAYER_UNKNOWN` ≠ 具体组合已冻结（R1-3） | UNKNOWN outcome `fact=None`；不得推断为 MISSING |
 | **F5** | VALID + PREFIX_INVALID（未来候选自身） | 是 | `UNSPECIFIED_BY_FROZEN_SPEC`：未来候选自身 PREFIX_INVALID 是否阻止 FUTURE 定案，冻结规范未规定。**历史前序 PREFIX_INVALID 的优先级不得外推到未来候选**（R1-4） | 可确定部分：selector 的 `prefix_status` 取 `window[-1]`（前序），未来条目状态不进入该字段（VERIFIED） |
 | **F6** | VALID + PREFIX_UNKNOWN（未来候选自身） | 是 | `UNSPECIFIED_BY_FROZEN_SPEC`：未来候选自身 PREFIX_UNKNOWN 是否阻止 FUTURE 定案，冻结规范未规定。**历史前序优先级不得外推**（R1-4）；UNKNOWN 不得降级为 MISSING | 同 F5；selector 不读未来条目 prefix |
-| **F7** | 存在但 digest 不匹配 | 否 | `COMMIT_ANCHOR_MISSING` | VERIFIED（冻结）：§18.2.4 第 6 条 + C-V42 未显式引用分支；C-V12 是"有前序 anchor 且字段 9 不等"，不同场景 |
+| **F7** | 存在但 digest 不匹配 | 否 | `COMMIT_ANCHOR_MISSING`，**仅在适用前提成立时**：未来候选 digest 已由授权流程合法、可靠识别，且已验签字段 9 与该 digest 确实不相等 | 部分 VERIFIED：§18.2.4 第 6 条 + C-V42 分支 A，**仅在该向量给定的"不匹配已确认"条件下**（终值冻结）；C-V12 是"有前序 anchor 且字段 9 不等"，不同场景。**不适用**：若未来记录为 INVALID/UNKNOWN（`fact=None` → `MISSING_INVALID_UNKNOWN_DIGEST`）或 digest 不可用，当前流程无法证明"不匹配"，不得归 MISSING（R1-5：UNKNOWN 不得降级），按 F3/F4/F11/F12 处理；digest 反查能力 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION` |
 | **F8** | 多条未来记录中仅一条 digest 匹配 | 是 | **可确定**：唯一匹配不构成歧义；匹配条目按 F2–F6 各自规则。**若 VALID+PREFIX_VALID 且显式引用 → FUTURE（PROPOSED，需授权）** | **未来记录的多重匹配不得套用前序 AMBIGUOUS 规则**（R1-5）；§18.2.4 第 7 条仅适用前序 |
 | **F9** | 多条未来记录相同 digest | 是 | `UNSPECIFIED_BY_FROZEN_SPEC`：身份唯一性规则与错误码无冻结依据；**不得套用前序 AMBIGUOUS**（R1-5） | 索引只保证 sequence 严格递增，不保证 digest 唯一；无冻结向量；不补造 `DUPLICATE_COMMIT` 类错误码 |
 | **F10** | 同 digest 同时出现在前序与未来 | 是 | 前序按正常规则选 anchor；字段 9 与前序 anchor.digest 相等 → 非 FUTURE 场景。结果取决于前序选择 | VERIFIED（冻结）：§18.2.4 第 1/3 条、§6.6 第 6 步。同一 digest 在未来重复不改变前序唯一性 |
@@ -65,13 +66,15 @@ Final Protocol Result
 1. INTERNAL_INDEX_INVARIANT_VIOLATION      （索引不变量破坏）
 2. COMMIT_PREFIX_INVALID                    （历史前序前缀 INVALID）
 3. CONFIG_LAYER_UNKNOWN / unknown_code      （历史前序前缀 UNKNOWN）
-4. COMMIT_ANCHOR_MISSING                    （前序无合格锚点，且无未来 COMMIT/未显式引用）
-5. COMMIT_ANCHOR_FUTURE                     （前序无合格锚点，且显式引用未来 digest —— 定位需协议授权）
+4. COMMIT_ANCHOR_MISSING                    （前序无合格锚点，且无未来 COMMIT；或未来候选 digest 已由授权流程可靠识别并与字段 9 确认不相等）
+5. COMMIT_ANCHOR_FUTURE                     （前序无合格锚点，且已验签字段 9 显式引用某未来 digest —— 定位需协议授权）
 6. COMMIT_ANCHOR_AMBIGUOUS                  （仅前序：索引合法、前缀 VALID、规则穷尽后仍不唯一）
 7. SELECTED → 九步第 6 步绑定比较
 ```
 
 **重要限制（R1-4）**：层级 2/3 是**历史前序前缀**状态（§18.3.3 明确 `prefix_status` 来自 D 的历史前缀），**不得**作为通用优先级外推到未来候选自身的 PREFIX_INVALID/PREFIX_UNKNOWN（F5/F6）。
+
+**MISSING/FUTURE 身份匹配前提（本轮 R1-final 收紧）**：层级 4 的 `COMMIT_ANCHOR_MISSING` 含两种**判定条件不同**的子情形——(a) 未来记录根本不存在（F1，无需身份匹配即可判定）；(b) 未来记录存在但字段 9 与其 digest 确认不相等（F7，**必须先经授权流程可靠识别 digest**，不能仅凭"存在未来记录却未选中"就判为未显式引用）。层级 5 的 `COMMIT_ANCHOR_FUTURE` 同样以"字段 9 显式引用某未来 digest"为前提，而非"存在任意未来 COMMIT"即成立。当前 selector 无 digest 反查接口、不读 Receipt，(b) 与层级 5 的定位能力均为 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`；INVALID/UNKNOWN 未来记录（无 digest）既不能证明"不匹配"也不能证明"显式引用"，不得落入层级 4/5，按 F3/F4/F11/F12 处理。
 
 **绑定阶段独立错误码**（不得与 FUTURE/MISSING 合并）：`WITNESS_COMMIT_BINDING_MISMATCH`（C-V12）、`WITNESS_SIGNATURE_INVALID`（C-V41）、`ADMISSION_DANGLING_COMMIT`（§4.3.3）、`ADMISSION_BINDING_MISMATCH`/`ADMISSION_SIGNATURE_INVALID`、`UNVALIDATED` fail closed（§18.2.4 第 6 条）。
 
