@@ -59,6 +59,51 @@ class CommitIndexInvariantError(ValueError):
         self.code = COMMIT_INDEX_INVARIANT_VIOLATION
 
 
+_VALID_INVARIANT_STATES = (
+    InvariantState.OK,
+    InvariantState.VIOLATION,
+    InvariantState.NOT_APPLICABLE,
+)
+
+_STATE_FIELD_NAMES = (
+    "activation_sequence_state",
+    "config_version_state",
+    "activation_id_state",
+)
+
+
+def _validate_fact_field_types(fact: CommitPrefixFact, location: str) -> None:
+    """Strictly validate the Stage C fact fields consumed by index invariants.
+
+    ``InvariantState`` is a ``str``-backed enum, so a forged ``"OK"`` string
+    would otherwise compare equal to the real member and slip past the
+    identity check in :func:`_expected_eligibility`.  Every state field must be
+    the exact ``InvariantState`` member type and a known member; every conflict
+    must be a non-empty string inside a tuple.  Failures are internal-fact
+    inconsistencies and are classified as ``CommitIndexInvariantError`` at both
+    construction entry points.
+    """
+    for field_name in _STATE_FIELD_NAMES:
+        value = getattr(fact, field_name)
+        if type(value) is not InvariantState or value not in _VALID_INVARIANT_STATES:
+            raise CommitIndexInvariantError(
+                f"{location}.{field_name} must be a valid InvariantState member; "
+                f"got {type(value).__name__}: {value!r}"
+            )
+    conflicts = fact.applicable_conflicts
+    if type(conflicts) is not tuple:
+        raise CommitIndexInvariantError(
+            f"{location}.applicable_conflicts must be a tuple; "
+            f"got {type(conflicts).__name__}"
+        )
+    for conflict in conflicts:
+        if type(conflict) is not str or not conflict:
+            raise CommitIndexInvariantError(
+                f"{location}.applicable_conflicts must contain only non-empty strings; "
+                f"got {type(conflict).__name__}: {conflict!r}"
+            )
+
+
 @dataclass(frozen=True)
 class PrefixAwareCommitIndexEntry:
     """One immutable index row pairing a Stage B outcome with a Stage C fact."""
@@ -240,6 +285,7 @@ def _validate_entries(entries: tuple[PrefixAwareCommitIndexEntry, ...]) -> None:
             raise CommitIndexInvariantError(
                 f"entry[{position}] prefix_error_sources contradict the Stage C fact"
             )
+        _validate_fact_field_types(fact, f"entry[{position}].commit_prefix_fact")
         expected = _expected_eligibility(outcome, fact)
         if type(entry.eligible_anchor_candidate) is not bool:
             raise CommitIndexInvariantError(
@@ -306,6 +352,7 @@ def build_prefix_aware_commit_index(
             raise CommitIndexInputError(
                 f"prefix_facts[{position}] is not linked to outcomes[{position}]"
             )
+        _validate_fact_field_types(fact, f"prefix_facts[{position}]")
         entries.append(
             PrefixAwareCommitIndexEntry(
                 commit_sequence=sequence,

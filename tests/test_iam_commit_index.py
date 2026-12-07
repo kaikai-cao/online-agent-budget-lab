@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from enum import Enum
 
 from online_budget.iam_commit_index import (
     CommitIndexInputError,
@@ -20,6 +21,7 @@ from online_budget.iam_commit_index import (
 from online_budget.iam_commit_prefix import (
     ERROR_CLASS_STAGE_B_INVALID,
     CommitPrefixFact,
+    InvariantState,
     PrefixErrorSource,
     PrefixStatus,
     validate_commit_prefixes,
@@ -311,6 +313,187 @@ class TestCommitIndexInputAndInvariants(_IndexBase):
         self.assertEqual([e.commit_sequence for e in index.entries], [1, 3])
         with self.assertRaises(TypeError):
             index.by_sequence[1] = index.entries[0]  # type: ignore[index]
+
+
+class _ForeignEnum(str, Enum):
+    OK = "OK"
+    VIOLATION = "VIOLATION"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+class _D1Base(_IndexBase):
+    def base_valid_pair(self):
+        outcome = self.valid_outcome(
+            1, activation_sequence=10, config_version=1, activation_id="c1"
+        )
+        fact = validate_commit_prefixes([outcome])[0]
+        return outcome, fact
+
+    def forged_fact(self, fact: CommitPrefixFact, **changes) -> CommitPrefixFact:
+        return replace(fact, **changes)
+
+
+class TestCommitIndexStateFieldTypes(_D1Base):
+    STATE_FIELDS = (
+        "activation_sequence_state",
+        "config_version_state",
+        "activation_id_state",
+    )
+
+    ILLEGAL_STATES = (
+        "VIOLATION",
+        "OK",
+        "NOT_APPLICABLE",
+        None,
+        1,
+        True,
+        _ForeignEnum.VIOLATION,
+    )
+
+    def test_d1_001_builder_rejects_each_illegal_state_type(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        for field_name in self.STATE_FIELDS:
+            for illegal in self.ILLEGAL_STATES:
+                with self.subTest(field=field_name, illegal=repr(illegal)):
+                    forged = self.forged_fact(fact, **{field_name: illegal})
+                    with self.assertRaises(CommitIndexInvariantError):
+                        build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_002_direct_construction_rejects_each_illegal_state_type(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        good_index = build_prefix_aware_commit_index([outcome], [fact])
+        good_entry = good_index.entries[0]
+        for field_name in self.STATE_FIELDS:
+            for illegal in self.ILLEGAL_STATES:
+                with self.subTest(field=field_name, illegal=repr(illegal)):
+                    forged_fact = self.forged_fact(fact, **{field_name: illegal})
+                    forged_entry = replace(good_entry, commit_prefix_fact=forged_fact)
+                    with self.assertRaises(CommitIndexInvariantError):
+                        PrefixAwareValidatedCommitIndex((forged_entry,))
+
+    def test_d1_003_foreign_enum_str_value_still_rejected(self) -> None:
+        # A str-backed foreign enum compares equal to the real string value but
+        # must never be accepted as an InvariantState member.
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, activation_id_state=_ForeignEnum.OK)
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+
+class TestCommitIndexApplicableConflicts(_D1Base):
+    def test_d1_004_builder_rejects_list_conflicts(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, applicable_conflicts=["ACTIVATION_ID_CONFLICT"])
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_005_builder_rejects_set_conflicts(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, applicable_conflicts={"ACTIVATION_ID_CONFLICT"})
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_006_builder_rejects_none_conflicts(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, applicable_conflicts=None)
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_007_builder_rejects_empty_string_element(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, applicable_conflicts=(""))
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_008_builder_rejects_non_string_element(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(fact, applicable_conflicts=(1,))
+        with self.assertRaises(CommitIndexInvariantError):
+            build_prefix_aware_commit_index([outcome], [forged])
+
+    def test_d1_009_builder_accepts_legal_tuple_conflicts(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        forged = self.forged_fact(
+            fact, applicable_conflicts=("CONFLICT_A", "CONFLICT_B")
+        )
+        index = build_prefix_aware_commit_index([outcome], [forged])
+        self.assertEqual(index.entries[0].prefix_error_sources, ())
+        self.assertEqual(
+            index.entries[0].commit_prefix_fact.applicable_conflicts,
+            ("CONFLICT_A", "CONFLICT_B"),
+        )
+
+    def test_d1_010_direct_construction_rejects_illegal_conflicts(self) -> None:
+        outcome, fact = self.base_valid_pair()
+        good_entry = build_prefix_aware_commit_index([outcome], [fact]).entries[0]
+        for illegal in (
+            ["ACTIVATION_ID_CONFLICT"],
+            {"ACTIVATION_ID_CONFLICT"},
+            None,
+            ("",),
+            (1,),
+        ):
+            with self.subTest(illegal=repr(illegal)):
+                forged_fact = self.forged_fact(fact, applicable_conflicts=illegal)
+                forged_entry = replace(good_entry, commit_prefix_fact=forged_fact)
+                with self.assertRaises(CommitIndexInvariantError):
+                    PrefixAwareValidatedCommitIndex((forged_entry,))
+
+
+class TestCommitIndexD1Regression(_D1Base):
+    def test_d1_011_normal_stage_c_index_still_builds(self) -> None:
+        outcomes = [
+            self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="c1"),
+            self.valid_outcome(3, activation_sequence=11, config_version=2, activation_id="c2"),
+        ]
+        index, _, _ = self.build_index(outcomes)
+        self.assertEqual([e.commit_sequence for e in index.entries], [1, 3])
+        self.assertTrue(all(e.eligible_anchor_candidate for e in index.entries))
+
+    def test_d1_012_legal_violation_state_not_eligible(self) -> None:
+        outcomes = [
+            self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="same"),
+            self.valid_outcome(3, activation_sequence=11, config_version=2, activation_id="same"),
+        ]
+        index, _, _ = self.build_index(outcomes)
+        entry = index.entries[1]
+        self.assertIs(entry.commit_prefix_fact.activation_id_state, InvariantState.VIOLATION)
+        self.assertFalse(entry.eligible_anchor_candidate)
+
+    def test_d1_013_legal_ok_state_still_eligible(self) -> None:
+        outcomes = [self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="c1")]
+        index, _, _ = self.build_index(outcomes)
+        entry = index.entries[0]
+        self.assertIs(entry.commit_prefix_fact.activation_sequence_state, InvariantState.OK)
+        self.assertIs(entry.commit_prefix_fact.config_version_state, InvariantState.OK)
+        self.assertIs(entry.commit_prefix_fact.activation_id_state, InvariantState.OK)
+        self.assertTrue(entry.eligible_anchor_candidate)
+
+    def test_d1_014_history_isolation_unchanged(self) -> None:
+        outcomes = [
+            self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="c1"),
+            self.invalid_outcome(3, "SIG_BAD"),
+            self.valid_outcome(5, activation_sequence=12, config_version=3, activation_id="c2"),
+        ]
+        index, _, _ = self.build_index(outcomes)
+        self.assertIs(index.prefix_status_at(1), PrefixStatus.PREFIX_VALID)
+        self.assertTrue(index.is_eligible(1))
+        self.assertIs(index.prefix_status_at(3), PrefixStatus.PREFIX_INVALID)
+        self.assertFalse(index.is_eligible(3))
+        self.assertIs(index.prefix_status_at(5), PrefixStatus.PREFIX_INVALID)
+        self.assertFalse(index.is_eligible(5))
+
+    def test_d1_015_immutability_unchanged(self) -> None:
+        outcomes = [self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="c1")]
+        index, _, _ = self.build_index(outcomes)
+        with self.assertRaises(TypeError):
+            index.by_sequence[1] = index.entries[0]  # type: ignore[index]
+        self.assertIsInstance(index.entries, tuple)
+
+    def test_d1_016_existing_error_classification_unchanged(self) -> None:
+        outcome = self.valid_outcome(1, activation_sequence=10, config_version=1, activation_id="c1")
+        with self.assertRaises(CommitIndexInputError):
+            build_prefix_aware_commit_index([outcome], [])
 
 
 if __name__ == "__main__":
