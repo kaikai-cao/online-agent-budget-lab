@@ -1,0 +1,42 @@
+{
+  "manifest_version": 1,
+  "protocol_name": "CommitPayload",
+  "payload_schema": "COMMIT-v1",
+  "frame_version": 2,
+  "frame_type": 1,
+  "domain": "IAM2-PAYLOAD-v1\\x00",
+  "domain_bytes_hex": "49414d322d5041594c4f41442d763100",
+  "domain_length": 16,
+  "authoritative_source": "DEC02-COMMIT-PAYLOAD-WIRE-FORMAT-DOSSIER-REV2.md §11.1-§11.5 (609B vector)",
+  "construction": {
+    "method": "independent struct/hashlib construction; tlv(tag,value)=pack('B',tag)+pack('>I',len(value))+value",
+    "production_encoder_called": false,
+    "production_decoder_called": false,
+    "jd_source": "B6-B.1 independent golden JD in tests/test_iam_joint_decision.py:315-445 (378B full bytes)",
+    "digest_formula": "SHA256(DOMAIN_PAYLOAD || payload)"
+  },
+  "expected": {
+    "payload_length": 609,
+    "payload_sha256_of_file": "93271bd7dafdba46fcff7b7c42a8e175012ec0df064d0f14fb50a2d792e1c5ce",
+    "payload_digest_with_domain": "e7fc0f8513dc9f4b1e642c9bc11c08110fbed7db15003302cd67a4469e6afe9a",
+    "jd_full_bytes_length": 378,
+    "jd_unsigned_bytes_length": 240,
+    "joint_decision_digest": "0777c1ba3b1176fb1dee7877cafb5451cb4c2590f8e55bc420b10760c1bfb980",
+    "tag_count": 13,
+    "revocation_epoch": 0,
+    "revocation_epoch_physically_encoded": true,
+    "durability_level": 2,
+    "decode": "PAYLOAD_CANONICAL order tag 1..13; success"
+  },
+  "fixtures": [
+    {
+      "id": "valid_payload",
+      "file": "valid_payload.bin",
+      "kind": "valid",
+      "length": 609,
+      "sha256": "93271bd7dafdba46fcff7b7c42a8e175012ec0df064d0f14fb50a2d792e1c5ce",
+      "expected": "decode_commit_payload -> CommitPayloadV1; all 13 tags present"
+    }
+  ],
+  "boundary_note": "This fixture validates only physical TLV encoding and digest chain; it does NOT assert COMMIT semantic validity, signature validity, VALID_COMMIT_PRESENT or complete-log recovery."
+}

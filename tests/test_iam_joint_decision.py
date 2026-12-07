@@ -1325,5 +1325,93 @@ class TestJointDecisionIndependentGoldenVector(_ExactRaisesMixin, unittest.TestC
         )
 
 
+class TestB6CVerificationStageMarker(
+    _ExactRaisesMixin, unittest.TestCase
+):
+    """B6-C backward-compatible regression: stage marker on signature errors.
+
+    The exception class, message and verification order are unchanged; the
+    marker is read from the exception attribute, never from its message.
+    """
+
+    def setUp(self) -> None:
+        self.snapshot, self.good = _case()
+
+    def test_001_base_class_has_default_none(self) -> None:
+        self.assertIsNone(JointDecisionError.verification_stage)
+
+    def test_002_decider_signature_flip_marked_decider(self) -> None:
+        chunks = _chunks(self.good)
+        # tag 16 = decision_signature (Decider side)
+        tag, length, value, _ = chunks[15]
+        flipped = value[:-1] + bytes([value[-1] ^ 1])
+        chunks[15] = (
+            tag,
+            length,
+            flipped,
+            bytes([tag]) + length.to_bytes(4, "big") + flipped,
+        )
+        exc = self.assertExactRaises(
+            JointDecisionSignatureError,
+            verify_joint_decision_v1,
+            b"".join(chunk[3] for chunk in chunks),
+            self.snapshot,
+        )
+        self.assertEqual(exc.verification_stage, "DECIDER")
+
+    def test_003_actor_signature_flip_marked_actor(self) -> None:
+        chunks = _chunks(self.good)
+        # tag 15 = activation_confirmation_signature (Actor side)
+        tag, length, value, _ = chunks[14]
+        flipped = value[:-1] + bytes([value[-1] ^ 1])
+        chunks[14] = (
+            tag,
+            length,
+            flipped,
+            bytes([tag]) + length.to_bytes(4, "big") + flipped,
+        )
+        exc = self.assertExactRaises(
+            JointDecisionSignatureError,
+            verify_joint_decision_v1,
+            b"".join(chunk[3] for chunk in chunks),
+            self.snapshot,
+        )
+        self.assertEqual(exc.verification_stage, "ACTOR")
+
+    def test_004_decider_key_resolution_marked_decider(self) -> None:
+        broken = _artificial_snapshot(
+            self.snapshot, lambda tr: tr["decider_keys"].pop("dec-1")
+        )
+        exc = self.assertExactRaises(
+            JointDecisionKeyResolutionError,
+            verify_joint_decision_v1,
+            self.good,
+            broken,
+        )
+        self.assertEqual(exc.verification_stage, "DECIDER")
+
+    def test_005_actor_key_resolution_marked_actor(self) -> None:
+        broken = _artificial_snapshot(
+            self.snapshot, lambda tr: tr["actor_keys"].pop("act-1")
+        )
+        exc = self.assertExactRaises(
+            JointDecisionKeyResolutionError,
+            verify_joint_decision_v1,
+            self.good,
+            broken,
+        )
+        self.assertEqual(exc.verification_stage, "ACTOR")
+
+    def test_006_schema_error_has_no_stage(self) -> None:
+        exc = self.assertExactRaises(
+            JointDecisionEncodingError, verify_joint_decision_v1, b"bad", self.snapshot
+        )
+        self.assertIsNone(exc.verification_stage)
+
+    def test_007_success_sets_no_marker_on_result(self) -> None:
+        result = verify_joint_decision_v1(self.good, self.snapshot)
+        self.assertFalse(hasattr(result, "verification_stage"))
+
+
 if __name__ == "__main__":
     unittest.main()

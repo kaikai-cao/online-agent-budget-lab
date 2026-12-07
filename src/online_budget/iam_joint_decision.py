@@ -106,7 +106,16 @@ _LEN64_TLV: bytes = bytes([16]) + (SIGNATURE_LEN).to_bytes(TLV_LENGTH_LEN, "big"
 
 
 class JointDecisionError(ValueError):
-    """Base class for every deterministic JointDecision v1 failure."""
+    """Base class for every deterministic JointDecision v1 failure.
+
+    ``verification_stage`` is an optional, backward-compatible marker added for
+    B6-C Stage B error classification.  Its class-level default is ``None`` so
+    every legacy caller and ``assertRaises`` continues to see the same exception
+    class, message, constructor signature and behaviour.  Only
+    :func:`verify_joint_decision_v1` populates it on the raised instance.
+    """
+
+    verification_stage: str | None = None
 
 
 class JointDecisionFieldError(JointDecisionError):
@@ -582,30 +591,45 @@ def verify_joint_decision_v1(
     decision = decode_joint_decision_v1(data)
     unsigned = build_joint_decision_unsigned_bytes(decision)
 
-    decider_pk = _resolve_decider_public_key(decision, trust_root)
-    decider_key = _ed25519_public_key(decider_pk, label="decider public_key")
+    # B6-C stage marker: every deterministic failure of the Decider key
+    # resolution / verification step carries ``verification_stage="DECIDER"``.
+    # The exception class, message and verification order are unchanged.
     try:
-        decider_key.verify(
-            decision.decision_signature, DOMAIN_JOINT_DECISION + unsigned
-        )
-    except InvalidSignature as exc:
-        raise JointDecisionSignatureError(
-            "decision_signature does not verify under DOMAIN_JOINT_DECISION"
-        ) from exc
+        decider_pk = _resolve_decider_public_key(decision, trust_root)
+        decider_key = _ed25519_public_key(decider_pk, label="decider public_key")
+        try:
+            decider_key.verify(
+                decision.decision_signature, DOMAIN_JOINT_DECISION + unsigned
+            )
+        except InvalidSignature as exc:
+            raise JointDecisionSignatureError(
+                "decision_signature does not verify under DOMAIN_JOINT_DECISION"
+            ) from exc
+    except JointDecisionError as exc:
+        exc.verification_stage = "DECIDER"
+        raise
 
-    actor_pk = _resolve_actor_public_key(decision, trust_root)
-    actor_key = _ed25519_public_key(actor_pk, label="actor public_key")
-    actor_message = _actor_confirmation_message(unsigned, decision.decision_signature)
+    # B6-C stage marker: every deterministic failure of the Actor key
+    # resolution / verification step carries ``verification_stage="ACTOR"``.
     try:
-        actor_key.verify(
-            decision.activation_confirmation_signature,
-            DOMAIN_SIGNATURE + actor_message,
+        actor_pk = _resolve_actor_public_key(decision, trust_root)
+        actor_key = _ed25519_public_key(actor_pk, label="actor public_key")
+        actor_message = _actor_confirmation_message(
+            unsigned, decision.decision_signature
         )
-    except InvalidSignature as exc:
-        raise JointDecisionSignatureError(
-            "activation_confirmation_signature does not verify over "
-            "unsigned bytes plus field 16 TLV"
-        ) from exc
+        try:
+            actor_key.verify(
+                decision.activation_confirmation_signature,
+                DOMAIN_SIGNATURE + actor_message,
+            )
+        except InvalidSignature as exc:
+            raise JointDecisionSignatureError(
+                "activation_confirmation_signature does not verify over "
+                "unsigned bytes plus field 16 TLV"
+            ) from exc
+    except JointDecisionError as exc:
+        exc.verification_stage = "ACTOR"
+        raise
 
     return JointDecisionVerificationResult(
         joint_decision=decision,
