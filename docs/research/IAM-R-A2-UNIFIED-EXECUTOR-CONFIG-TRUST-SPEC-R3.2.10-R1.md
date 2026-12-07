@@ -2,7 +2,7 @@
 
 **COMMIT_PRECHECK 顺序一致性修复：候选清点先于阶段一全量验证，最终 COMMIT 判定后于阶段一全量验证**
 
-- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`
 - **文档性质**：R3.2.10 的**简短定向补充**。R3.2.10 原文件继续保留；本文仅对本轮涉及的 H5-C 阶段一顺序、最终 COMMIT 判定和真值向量具有补充及优先解释效力；其他章节继续遵循 R3.2.10 与 R3.2.9。
 - **唯一修订问题**：R3.2.10 把 `COMMIT_PRECHECK` 放在阶段一原步骤 1–4 之后、步骤 5–7 之前，使候选清点结果可能被提前当作最终 COMMIT 有效性结论。本轮把 COMMIT 检查拆为“候选清点”和“最终判定”两个阶段。
 - **仓库与分支**：`kaikai-cao/online-agent-budget-lab` / `p2-5-1-c-2-b2-3-1-b1-4-6-c2-c1-r1-r2-virgin-digest-binding`。
@@ -21,11 +21,11 @@ R3.2.10 §3.1 把 `COMMIT_PRECHECK` 放在阶段一原步骤 1–4 之后、步�
 
 **R1 裁决**：
 
-1. `COMMIT_CANDIDATE_SCAN` 只做候选清点，永远不能输出最终 `VALID_COMMIT_PRESENT`。
-2. COMMIT 专属验证在 Pass A 完成，形成只含完整验证通过 COMMIT 的内部 `ValidatedCommitIndex`。
-3. 对每条 WITNESS_ACK / SERVING_ADMITTED，按 sequence 前序前缀选择最新且唯一、已完成 COMMIT 专属验证的 `ValidatedCommitAnchor`；该对象是逐帧内部事实，不是最终全局 `COMMIT_PRECHECK`。
+1. `COMMIT_CANDIDATE_SCAN` 只做候选清点，永远不能输出最终 `VALID_COMMIT_PRESENT`，也永不作为锚点来源。
+2. COMMIT 专属验证分两段：Stage B 逐帧单体验证产生 `CommitValidationFact`（只做单帧可独立完成检查，不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT）；Stage C 完成 COMMIT 专属全局检查。`ValidatedCommitIndex` 只在 Stage C 全部适用检查通过后由 Stage D 建立。
+3. 对每条 WITNESS_ACK / SERVING_ADMITTED，按 sequence 前序前缀选择最新且唯一、已完成 Stage A–C 的 `ValidatedCommitAnchor`；该对象是逐帧内部事实，不是最终全局 `COMMIT_PRECHECK`。
 4. 阶段一原步骤 1–7 的全部**适用**检查必须继续完成；不得因为内部锚点已可用而跳过 Trust Root、Bootstrap Anchor、deployment_id、密钥授权、有效期、撤销或引用检查。
-5. 最终 `COMMIT_PRECHECK` 必须在阶段一全部适用检查完成之后执行；只有最终 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`，且阶段一输出 `CONFIG_LAYER_VALID`，才允许进入后续恢复分类。
+5. 最终 `COMMIT_PRECHECK` 必须在阶段一全部适用检查完成之后（Stage F）执行；只有最终 `COMMIT_PRECHECK = VALID_COMMIT_PRESENT`，且阶段一输出 `CONFIG_LAYER_VALID`，才允许进入后续恢复分类。
 
 ---
 
@@ -46,7 +46,7 @@ R5.1.8 追加第二层内部对象 `ValidatedCommitAnchor`：
 | 对象 | 来源 | 效力 |
 |---|---|---|
 | `COMMIT_CANDIDATE_SCAN` | 公共帧解析后的候选清点 | 只证明存在可识别候选；不是最终有效性 |
-| `ValidatedCommitAnchor` | Pass A 的 `ValidatedCommitIndex` 中，对某条依赖记录按 sequence 前序选取最新且唯一、已完整验证的 COMMIT | 逐帧内部锚点，供 WITNESS_ACK / SERVING_ADMITTED 绑定；不是最终全局 `COMMIT_PRECHECK` |
+| `ValidatedCommitAnchor` | Stage D 的 `ValidatedCommitIndex`（仅在 Stage A–C 全过后建立）中，对某条依赖记录按 sequence 前序选取最新且唯一、已完整验证的 COMMIT | 逐帧内部锚点，供 WITNESS_ACK / SERVING_ADMITTED 绑定；不是最终全局 `COMMIT_PRECHECK` |
 | `COMMIT_PRECHECK` | 阶段一全部适用检查完成后的最终判定 | 唯一可进入恢复分类前置守卫的全局结论 |
 
 无有效锚点、锚点不唯一或引用未来 COMMIT 均 fail closed；不得用 raw candidate、结构可识别但未验证的 COMMIT 或未来 COMMIT 替代锚点。
@@ -84,7 +84,7 @@ H5-C 阶段一最终输出仍为：
 
 ## 4. 最终 COMMIT_PRECHECK（`ARCH`）
 
-最终 `COMMIT_PRECHECK` 在阶段一原步骤 1–7 全部适用检查完成后执行。逐帧 `ValidatedCommitAnchor` 仅供依赖记录绑定，不提前产生最终枚举。其输出为：
+最终 `COMMIT_PRECHECK` 在阶段一原步骤 1–7 全部适用检查完成后（Stage F）执行。`ValidatedCommitIndex` 只在 Stage C COMMIT 全局检查完成后由 Stage D 建立；Stage E 的逐帧 `ValidatedCommitAnchor` 仅供依赖记录绑定，不提前产生最终枚举。其输出为：
 
 `VALID_COMMIT_PRESENT / NO_COMMIT / INVALID / UNKNOWN`
 
@@ -110,6 +110,8 @@ H5-C 阶段一最终输出仍为：
 8. 不存在分叉、冲突、悬空引用或其他完整性异常。
 
 候选清点结果不得提前替代上述八项条件。
+
+**Stage 边界**：上述条件中的 COMMIT 单帧可独立检查部分由 Stage B 的 `validate_commit_frame` 完成（不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT）；跨 COMMIT 的单调、内容冲突与唯一性由 Stage C 完成；`ValidatedCommitIndex` 只在 Stage C 之后建立；依赖记录的跨帧绑定由 Stage E 用 `ValidatedCommitAnchor` 完成；最终 `COMMIT_PRECHECK` 在 Stage F 才产出。
 
 ---
 
@@ -148,6 +150,23 @@ H5-C 阶段一最终输出仍为：
 
 > 八个向量逐项唯一。第二、第六向量明确 `UNKNOWN` 不提升为 `VALID`；第一、第三向量明确只有“候选清点 + 阶段一全过”才得到 `NO_COMMIT → S1`；第七向量只授权进入阶段二，仍需满足 #21–#24 各自守卫。
 
+### 6.1 R5.1.8.1 追加边界向量（C-V17–C-V26）
+
+下列向量与 R3.2.10 §3.4 的 C-V17–C-V26 一一对应，用于固定“单体验证 / 全局检查 / 锚点 / 最终判定”边界。全部唯一 fail-closed，任何一向量都不得提前输出 `VALID_COMMIT_PRESENT`。
+
+| 向量 | 场景 | 关键输入 | 阶段一结果 | 最终 COMMIT 结果 | 最终处置 |
+|---|---|---|---|---|---|
+| C-V17 | COMMIT 单体验证失败（payload/JD 双签/绑定） | `fact=INVALID` | `INVALID` | `INVALID` | S7，#25 |
+| C-V18 | COMMIT 全局单调性失败 | `Stage C=INVALID` | `INVALID` | `INVALID` | S7，#25；不建立索引 |
+| C-V19 | `activation_id` 冲突 | `Stage C=INVALID` | `INVALID` | `INVALID` | S7，#25；不建立索引 |
+| C-V20 | 相同 `config_version` 内容冲突 | `Stage C=INVALID` | `INVALID` | `INVALID` | S7，#25；不建立索引 |
+| C-V21 | 依赖记录仅命中 raw candidate | `anchor=UNVALIDATED` | `INVALID` | `INVALID` | S7，#25；candidate 不构成锚点 |
+| C-V22 | COMMIT 位于依赖记录之后（未来引用） | `anchor=FUTURE` | `INVALID` | `INVALID` | S7，#25 |
+| C-V23 | 前序范围存在多个候选 COMMIT | `anchor=AMBIGUOUS` | `INVALID` | `INVALID` | S7，#25；不得择一 |
+| C-V24 | 唯一 COMMIT 通过 Stage B 但未通过 Stage C | `Stage C=INVALID` | `INVALID` | `INVALID` | S7，#25；不得入索引 |
+| C-V25 | COMMIT 全局通过但 WITNESS_ACK 绑定失败 | `anchor=VALID`，绑定失配 | `INVALID` | `INVALID` | S7，#25 |
+| C-V26 | 所有阶段一检查完成后才产出最终 `COMMIT_PRECHECK` | `CP` 仅 Stage F 出现 | 正常流程 | 不提前输出 | 证明判定时机正确 |
+
 ---
 
 ## 7. 交叉一致性核查
@@ -156,6 +175,8 @@ H5-C 阶段一最终输出仍为：
 |---|---|
 | R3.2.10 `COMMIT_PRECHECK` 定义 | 以本文 §2/§4 为准：候选清点与最终判定分离；候选不得输出 `VALID_COMMIT_PRESENT` |
 | R5.1.8 三层边界 | `COMMIT_CANDIDATE_SCAN` / `ValidatedCommitAnchor` / `COMMIT_PRECHECK` 三类对象不得混用；锚点只是逐帧内部事实 |
+| 单体验证边界 | `validate_commit_frame` 返回 `CommitValidationFact`，不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT；跨帧绑定只在 Stage E 用锚点执行 |
+| 索引时机 | `ValidatedCommitIndex` 仅在 Stage C COMMIT 全局检查完成后建立；候选、未过全局检查、冲突或状态未知的 COMMIT 不得入索引 |
 | WITNESS_ACK 依赖 | 使用当前 ACK 前序已验证前缀中的唯一 `ValidatedCommitAnchor`；不读取尚未产生的最终全局 `COMMIT_PRECHECK` |
 | 阶段一适用检查 | 不得因内部锚点已可用而跳过其他帧类型、引用、密钥、Trust Root、Bootstrap、deployment 检查 |
 | H5-C 阶段一原步骤 1–7 | 全部适用检查必须在最终 COMMIT 判定前完成；空日志不跳过 Trust Root/Bootstrap/deployment 检查 |
@@ -180,7 +201,8 @@ H5-C 阶段一最终输出仍为：
 
 ## 9. 自检与最终状态
 
-- 8 个真值向量全部存在，候选清点、阶段一结果、最终 COMMIT 结果和最终状态逐项一致。
+- §6 的 8 个既有向量与 10 个追加向量（C-V17–C-V26）全部存在，候选清点、阶段一结果、最终 COMMIT 结果和最终状态逐项一致。
+- COMMIT 单体验证（Stage B）不读取跨帧对象；`ValidatedCommitIndex` 不早于 Stage C；最终 `COMMIT_PRECHECK` 不早于阶段一全部适用检查。
 - 候选清点与最终 COMMIT 判定严格分离；没有任何文字暗示候选清点等于 COMMIT 验证成功。
 - 空 CCJ 不会绕过 Bootstrap Anchor、Trust Root 或 deployment_id 验证。
 - `CONFIG_LAYER_UNKNOWN` 不进入 S2/S8；仅在 H5-C 步 0 映射为 `CONFIG_INVALID` → S7。
@@ -188,7 +210,7 @@ H5-C 阶段一最终输出仍为：
 - R3.2.9 历史文件未修改；本轮按 R5.1.8 同步修订本文档及 R3.2.4/R3.2.6/R3.2.10/Integration Register 四个允许文件。
 - `TEST-RUN: NOT RUN`。本轮未运行代码测试。
 
-**最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入源码实现、B6-C、WITNESS_ACK decoder 或后续设计轮次；不表示 APPROVED。
+**最终状态：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入源码实现、B6-C、WITNESS_ACK decoder 或后续设计轮次；不表示 APPROVED。
 
 
 ## 10. R5.1.8 同步修订记录
@@ -196,7 +218,9 @@ H5-C 阶段一最终输出仍为：
 | 项目 | R5.1.8 裁决 |
 |---|---|
 | 候选清点 | 永远不输出最终 `VALID_COMMIT_PRESENT` |
-| 内部锚点 | `ValidatedCommitAnchor` 是 Pass A `ValidatedCommitIndex` 中按当前依赖记录 sequence 前序选取的最新且唯一、已完整验证 COMMIT；不是最终全局 `COMMIT_PRECHECK` |
+| 内部锚点 | `ValidatedCommitAnchor` 是 Stage D `ValidatedCommitIndex`（仅 Stage A–C 全过后建立）中按当前依赖记录 sequence 前序选取的最新且唯一、已完整验证 COMMIT；不是最终全局 `COMMIT_PRECHECK` |
+| 单体验证边界 | `validate_commit_frame` 返回 `CommitValidationFact`，不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT；跨帧绑定只在 Stage E |
+| 索引时机 | `ValidatedCommitIndex` 不早于 Stage C；候选、未过全局检查、冲突或状态未知的 COMMIT 不得入索引 |
 | 最终判定 | 阶段一所有适用检查完成后才计算；阶段一 INVALID/UNKNOWN 优先级与 fail-closed 规则不变 |
 | 不得跳过 | Bootstrap、Trust Root、deployment_id、密钥用途、有效期、撤销与引用检查保留；内部锚点不能替代这些检查 |
-| 状态 | 待独立审查，不表示 APPROVED。
+| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。 |

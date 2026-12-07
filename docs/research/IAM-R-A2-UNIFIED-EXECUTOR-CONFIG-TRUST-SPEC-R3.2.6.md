@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.6 四项定向设计修订版）**
 
-- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；只新增本文档一份；不修改源码、测试、既有规范或审查报告；本轮不运行任何代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.5.md`（BASE `d5703012bd64b7d6c7c6890d862ed274047b29aa` 中 Blob `3e7e552d07b6a1affe3849a1ffcce015dca7b2c9`，633 行）。R3.2.5 的整体结构保留；独立审查已通过项（H1 调用顺序、H2 双存储、H6 字节长度）原样继承，**不重开、不降低**。
@@ -335,7 +335,7 @@
 3. 严格解析 Witness Receipt v2：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；本步只解析与提取，**不宣称内层签名验证成功**。
 4. 校验三标识绑定与 Trust Root：`external_witness_id → witness_id` 唯一命中、`witness_key_id ∈ witness_keys[witness_id]`、`key_purpose=witness_receipt`、未撤销且在有效期内；状态未知/查询不唯一均 fail closed；本步确定唯一可信验签公钥。
 5. 使用第 4 步确定的唯一可信公钥验证 `witness_signature`（仅 `DOMAIN_WITNESS_RECEIPT_V2`）；失败 → `WITNESS_SIGNATURE_INVALID`。
-6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受完整验证通过、前序前缀内唯一有效的 COMMIT 锚点；不得使用 candidate。
+6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受已完成 Stage A–C 完整验证、前序前缀内唯一有效的 COMMIT 锚点；不得使用 candidate。
 7. 外层 `confirmed_record_digest` 与内层字段 9 raw32 精确比较。
 8. 外层 `external_witness_id` 与内层字段 3 精确比较。
 9. 外层 `witness_counter` 与内层字段 8 精确比较。
@@ -439,7 +439,7 @@ actor_keys: map<actor_key_id, {
 1. 解析 JointDecision 全部 16 字段；缺失/超长/空值/未知字段 → `JOINT_DECISION_FIELD_INVALID`；
 2. 由 `decider_key_id` 查 `decider_keys`（未撤销/有效）验 `decision_signature` 对 `DOMAIN_JOINT_DECISION || jd_unsigned_bytes`；失败 → `DECISION_SIGNATURE_INVALID`。主体身份来自验签成功的信任根映射，**不是** `decider_id` 声明（S35）；
 3. 按 §7.4 解析 `actor_key_id` 并验 `activation_confirmation_signature`；同时执行 COMMIT `key_id`/`decided_by` 一致性守卫；
-4. 重算 `joint_decision_digest` 并与 COMMIT payload、Witness Receipt 字段 10、SERVING_ADMITTED 引用逐字节比较；不等 → `DECISION_DIGEST_MISMATCH`；**不得**把 digest 交给任何验签函数；
+4. 重算 `joint_decision_digest` 并与本 COMMIT payload 派生值逐字节比较；与 Witness Receipt 字段 10、SERVING_ADMITTED 引用的比较**不在 COMMIT 单体验证内执行**，统一由 Stage E 依赖记录验证通过 `ValidatedCommitAnchor` 完成；不等 → `DECISION_DIGEST_MISMATCH`；**不得**把 digest 交给任何验签函数；
 5. 一致性：`decision == ACTIVATE`；`activation_sequence`/`config_version` 与 COMMIT 相等；`(service_config_digest, executor_config_digest, manifest_digest)` 与 COMMIT `config_content_identity` 逐项相等；否则 `DECISION_CONFIG_DIGEST_MISMATCH` → S7；
 6. 单调性与重放检查沿用 R3.2.4 §4.2 阶段 6；整机快照回滚仍 `UNKNOWN`（D-P3）；
 7. **绑定闭合证明**：`joint_decision_digest`、`decision_signature`、`activation_confirmation_signature` 均由同一 `jd_unsigned_bytes` 派生（后者另含 `decision_signature`）；COMMIT 携带完整 `jd_full_bytes`；Witness Receipt 字段 10 与 SERVING_ADMITTED 引用同一派生值。任一对象被替换都会导致摘要或两签名之一失配 → fail closed，自动择一被禁止。
@@ -808,7 +808,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 - 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3.2.5、DEC01–04 或其他文件；未运行源码测试（Receipt v2 只读回归另见交付报告）；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE` 不变。
 - 本文件不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，不提供 exactly-once。`READY_FOR_R3_2_6_INDEPENDENT_REVIEW` 仅表示修订稿已提交供独立审查，不表示 H3/H4/H5/D-P0 已通过。
-- **最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+- **最终状态：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
 
 
 ## 17. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -826,4 +826,14 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | 九步顺序 | 帧结构 → Writer 验签 → Receipt 解析（不可信） → Trust Root/key 状态并确定唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像；全部成功前不写 counter 状态 |
 | JD 长度前缀 | §7.2 表格与 §7.3 canonical 统一为 uint32 BE；字段顺序、数量、签名覆盖与 digest 公式不变 |
 | 计数口径 | 27/33/61 不变；61 另含内嵌 JD 与 WitnessReceipt 展开字段 |
-| 状态 | `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| COMMIT 单体边界 | `validate_commit_frame` 只做单帧可独立完成验证，返回 `CommitValidationFact`；不读取/比较 Witness Receipt 字段 10、SERVING_ADMITTED 或外层镜像 |
+| 索引时机 | Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录；索引不得早于 Stage C |
+| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+
+### 17.1 R5.1.8.1 审查修正记录
+
+| 修正项 | 结论 |
+|---|---|
+| 修正 A | COMMIT 单体验证与跨帧验证解耦；跨帧绑定全部在 Stage E 用 `ValidatedCommitAnchor` 执行 |
+| 修正 B | `ValidatedCommitIndex` 仅在 Stage C COMMIT 全局检查完成后建立；最终 `COMMIT_PRECHECK` 仍在阶段一全部适用检查之后 |
+| 未改变 | Receipt v2 12 字段 / v2 Domain / DEC03 九步顺序 / JD u32 长度前缀 / 27/33/61 计数 |

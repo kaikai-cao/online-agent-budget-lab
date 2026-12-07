@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.4 定向阻断修复版）**
 
-- **目标状态**：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；仅新增本文档一份，不修改源码、测试、R3/R3.1/R3.2/R3.2.1/R3.2.2/R3.2.3 规范或任何独立审查报告；本轮不运行代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.3.md`（Blob `5b7e1554d6aec8ea7b244d825a3bf1cb41bba740`，849 行）。R3.2.3 独立审查的 `REJECTED` 结论与本任务包给出的五项阻断问题为唯一修订对象；R3.2.3 整体设计保留。
@@ -225,75 +225,81 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
         valid.append(fr)
         expected_seq += 1; prev = fr.record_digest
 
-    # ---- Pass A：公共帧验证 + COMMIT 专属验证 ----
+    # ---- Stage A：公共帧验证（与帧类型无关）----
     if not writer_frame_signatures_valid(valid, trust_root):
         return RR("WRITER_FRAME_SIGNATURE_INVALID")
-    candidate_commits = scan_commit_candidates(valid)       # COMMIT_CANDIDATE_SCAN；不输出最终有效性
-    commits, witnesses, admissions = [], [], []
-    for fr in valid:
-        match fr.record_type:
-            case 1:
-                validate_commit_frame(fr, trust_root)        # §4.3.1：schema/JD双签/TrustRoot/绑定/单调/冲突
-                commits.append(fr)
-            case 2:
-                pass                                         # 延后到 Pass B
-            case 3:
-                pass                                         # 延后到 Pass B
-            case _:
-                return RR("UNKNOWN_TYPE")
-    validated_index = build_validated_commit_index(commits)  # 仅含完整验证通过的 COMMIT
+    candidate_commits = scan_commit_candidates(valid)       # COMMIT_CANDIDATE_SCAN；仅做候选清点
 
-    # ---- Pass B：依赖已验证 COMMIT 前缀的记录 ----
+    # ---- Stage B：COMMIT 单体验证（逐帧、无跨帧依赖）----
+    # 只产生暂存事实 CommitValidationFact；不得在此暴露锚点或建立索引。
+    commit_facts = []
+    for fr in valid:
+        if fr.record_type == 1:
+            commit_facts.append(validate_commit_frame(fr, trust_root, deployment_ctx))  # §4.3.1
+        elif fr.record_type not in (2, 3):
+            return RR("UNKNOWN_TYPE")
+    commit_frames = [f.frame for f in commit_facts]
+
+    # ---- Stage C：COMMIT 专属全局检查（必须先于任何索引建立）----
+    # 单调性、同版本内容冲突、activation_id 唯一性、当前撤销/有效期/deployment 等。
+    validate_commit_globals(commit_facts, trust_root)        # §4.3.4
+
+    # ---- Stage D：构建 ValidatedCommitIndex（仅 Stage A–C 全过后）----
+    validated_index = build_validated_commit_index(commit_facts)  # 只含完整通过 A–C 的 COMMIT
+
+    # ---- Stage E：依赖记录验证，使用前序唯一锚点 ----
     for fr in valid:
         if fr.record_type not in (2, 3):
             continue
         anchor = select_validated_commit_anchor(validated_index, fr.sequence)
         if anchor is None:                               return RR("COMMIT_ANCHOR_MISSING")
         if anchor.ambiguous:                             return RR("COMMIT_ANCHOR_AMBIGUOUS")
-        if anchor.sequence > fr.sequence:                return RR("COMMIT_ANCHOR_FUTURE")
+        if anchor.sequence >= fr.sequence:               return RR("COMMIT_ANCHOR_FUTURE")
         if fr.record_type == 2:
-            validate_witness_ack_frame(fr, trust_root, anchor)  # §4.3.2
+            validate_witness_ack_frame(fr, trust_root, anchor)      # §4.3.2
             witnesses.append(fr)
         else:
-            validate_serving_admitted_frame(fr, trust_root, anchor)  # §4.3.3
+            validate_serving_admitted_frame(fr, trust_root, anchor) # §4.3.3
             admissions.append(fr)
 
     # ---- 阶段 5：尾部残缺一律保守 ----
     if tail_partial:
         return RR("TAIL_PARTIAL_PRESENT")                 # §4.5 理由
 
-    # ---- 阶段 6：COMMIT 单调/内容等价 + 当前授权 ----
-    last_aseq, last_cfgver, ci_by_version = 0, trust_root.min_base - 1, {}
-    for c in commits:
-        if c.activation_sequence <= last_aseq:           return RR("ACTIVATION_SEQ_NOT_MONOTONIC")
-        if c.config_version < trust_root.min_base:       return RR("VERSION_BELOW_BASE")
-        if c.config_version < last_cfgver:               return RR("VERSION_REGRESSION")
-        ci = config_content_identity(c.payload)
-        if c.config_version in ci_by_version and ci_by_version[c.config_version] != ci:
-            return RR("FORK_SAME_VERSION")                # 仅 COMMIT 比较内容，不再误伤 type 2/3
-        ci_by_version[c.config_version] = ci
-        last_aseq = c.activation_sequence; last_cfgver = c.config_version
-    current = commits[-1] if commits else None
+    # ---- 阶段 6：当前有效 COMMIT 授权（撤销/有效期）----
+    current = commit_facts[-1].frame if commit_facts else None
     if current is None or is_revoked(current, trust_root):
         return RR("NO_VALID_COMMIT" if current is None else "CURRENT_REVOKED")
 
-    # ---- 阶段 7：服务准入派生（完整绑定，§7）----
-    serving = derive_serving_state(valid, commits, current.activation_id)  # §7.2
+    # ---- Stage F：阶段一最终全局判定（不在本函数提前输出枚举）----
+    # 最终 COMMIT_PRECHECK 由 R3.2.10-R1 在阶段一全部适用检查完成后产生；
+    # ValidatedCommitIndex / ValidatedCommitAnchor 不得冒充该最终枚举。
+    serving = derive_serving_state(valid, commit_frames, current.activation_id)  # §7.2
     return RecoveryResult(READY=True, current=current, valid_prefix=valid,
-                          serving_state=serving, state="CONFIG_COMMITTED")  # 注意：非 EXECUTION_READY
+                          serving_state=serving, state="CONFIG_COMMITTED",
+                          commit_index=validated_index)  # 内部结果，非最终 COMMIT_PRECHECK
 ```
 
 **关键修正点**：
-- 阶段 4 之前（阶段 2/3）**只用公共帧头字段**（sequence/previous_record_digest/record_digest），不读取 `activation_id`/`config_version` 等类型专属字段——消除 R3.2.3 对 WITNESS_ACK 误读配置字段的问题。
-- 阶段 4 按 `record_type` 分派，每类调用专属验证函数；缺字段/禁止字段/未知类型一律拒绝。
-- 阶段 6 的内容等价仅在 `commits` 列表上做，type 2/3 不参与。
-- 阶段 7 返回值明确为 `CONFIG_COMMITTED`，**不是** `EXECUTION_READY`（阻断 3）。
+- Stage A 只用公共帧头字段（sequence/previous_record_digest/record_digest）做结构、链与 Writer 签名验证，不读取 `activation_id`/`config_version` 等类型专属字段。
+- Stage B 的 `validate_commit_frame` 只做单帧可独立完成的验证，输出不可变 `CommitValidationFact`；它不得读取、比较任何 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT 帧，也不得做跨帧单调性或冲突检查。
+- Stage C 在任何索引建立之前完成全部 COMMIT 专属全局检查（`activation_sequence`/`config_version` 单调、同版本内容冲突、`activation_id` 唯一性、当前撤销/有效期/deployment 等）；任一失败 fail closed，不建立索引。
+- Stage D 只有在 Stage A–C 全部适用检查通过后才构建 `ValidatedCommitIndex`；被拒绝、歧义、缺失、状态未知或冲突的 COMMIT 不得进入索引。
+- Stage E 对每条依赖记录，取该帧 sequence **之前**前缀中最新且唯一的 `ValidatedCommitAnchor`；不得使用 raw candidate、未通过 Stage C 的 COMMIT、未来 COMMIT 或歧义 COMMIT。零锚点/多锚点均 fail closed。
+- `ValidatedCommitAnchor` 是逐帧验证的内部中间事实，**不是** R3.2.10 的最终 `COMMIT_PRECHECK`，也不得对外冒充 `VALID_COMMIT_PRESENT`。
+- Stage C 的内容等价仅在 `commit_frames` 上做，type 2/3 不参与。
+- 阶段 6 返回值明确为 `CONFIG_COMMITTED`，**不是** `EXECUTION_READY`（阻断 3）。
+- 最终全局 `COMMIT_PRECHECK` 由 R3.2.10-R1 在阶段一全部适用检查完成后产生；本函数不提前输出最终枚举。
 
 ### 4.3 逐类验证函数定义
 
-#### 4.3.1 `validate_commit_frame(fr, trust_root)`
+#### 4.3.1 `validate_commit_frame(fr, trust_root, deployment_ctx)` → `CommitValidationFact`
 
-输入：`fr`（已通过公共结构/链/签名验证的 COMMIT 帧）、`trust_root`。输出：无异常则通过；否则抛 `RR(code)`。检查顺序：
+输入：单帧 COMMIT `fr`（已通过 Stage A 公共结构/链/Writer 签名验证）、`trust_root`、当前验证时刻与该单帧验证所需的部署上下文 `deployment_ctx`。
+
+输出：不可变 `CommitValidationFact`，至少包含 `record_digest`、`activation_id`、`activation_sequence`、`config_version`、`config_content_identity`、完整 JD 解析结果（不可变规范表示）、重算得到的 `joint_decision_digest`、源帧引用 `frame`，以及单体验证通过状态 `valid=True`。任一检查失败抛 `RR(code)`，不返回事实。
+
+本函数只做**单帧可独立完成**的验证，不读取、比较任何其他日志帧（WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT）。检查顺序：
 
 1. 严格解析 tag 1–13 的 TLV 结构：顺序递增、各一次、无未知/重复/缺失 tag、无尾随字节；tag 12 必须物理存在；payload ≤ 1,048,383B，tag 7 value ≤ 1,218B。
 2. 禁止字段（`served_state`/`first_side_effect_guard`/`serving_state`/见证字段）任一出现 → `FORBIDDEN_COMMIT_FIELD`。
@@ -302,11 +308,15 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 5. 通过 `decider_key_id → decider_keys` 确定决定者公钥（用途 `decision`、未撤销、有效期内），验证 `decision_signature`；失败 → `JOINT_DECISION_SIGNATURE_INVALID`。
 6. 通过 `actor_key_id → actor_keys` 确定激活主体公钥（用途 `activation_confirmation`、未撤销、有效期内），验证 `activation_confirmation_signature`；失败 → `ACTIVATION_CONFIRMATION_INVALID`。
 7. 检查 COMMIT `key_id == JD.actor_key_id`、`decided_by == JD.decider_id`；不等 → `DECISION_ACTOR_BINDING_MISMATCH` / `DECIDER_BINDING_MISMATCH`。`key_id` 只作守卫，不用于取公钥。
-8. 重算 `joint_decision_digest = SHA256(DOMAIN_JOINT_DECISION || jd_unsigned_bytes)`；将重算值与 Witness Receipt 字段 10、SERVING_ADMITTED 对应摘要进行 raw32 精确比较；digest 不传给验签函数。
-9. 保留 `config_version ≥ trust_root.min_base`、`activation_sequence` 单调递增、`not_before < expiry`、撤销与 durability（0–4）约束；任一失败即对应 fail closed。
-10. 完成本函数仅形成 COMMIT 专属验证事实；B6-C/单体验证不得输出最终 `VALID_COMMIT_PRESENT`。
+8. 重算 `joint_decision_digest = SHA256(DOMAIN_JOINT_DECISION || jd_unsigned_bytes)`，作为本帧派生事实写入 `CommitValidationFact`。本步**不与** Witness Receipt 字段 10、SERVING_ADMITTED 或任何其他帧比较；digest 不传给验签函数。
+9. 单帧约束：`config_version ≥ trust_root.min_base`、`not_before < expiry`、`durability_level ∈ {0,1,2,3,4}`，以及单帧适用的 deployment / Trust Root / 密钥用途 / 有效期 / 撤销检查；任一失败即对应 fail closed。
+10. 返回 `CommitValidationFact`。本函数**不**检查 `activation_sequence`/`config_version` 跨帧单调性、不检查同版本内容冲突、不检查 `activation_id` 跨帧唯一性——这些属 Stage C 的 COMMIT 专属全局检查（§4.3.4）。本函数不得输出最终 `VALID_COMMIT_PRESENT`。
 
-#### 4.3.2 `validate_witness_ack_frame(fr, trust_root, commits)`
+> **跨帧绑定边界**：Receipt 字段 10、SERVING_ADMITTED 的 `joint_decision_digest`、WITNESS_ACK 外层镜像等比较，一律不在本函数执行，统一由 Stage E 的 `validate_witness_ack_frame` / `validate_serving_admitted_frame` 使用 `ValidatedCommitAnchor` 完成。
+
+#### 4.3.2 `validate_witness_ack_frame(fr, trust_root, anchor)`
+
+`anchor` 必须是 Stage D `ValidatedCommitIndex` 中、位于该 WITNESS_ACK sequence **之前**的最新且唯一 `ValidatedCommitAnchor`（由 Stage E 选择），不是 raw candidate，也不是最终全局 `COMMIT_PRECHECK`。
 
 1. 必需逻辑字段存在；外层物理编码仍 `BLOCKED`，本函数不猜测 TLV tag/顺序/长度前缀。
 2. 禁止字段（`activation_id`/`activation_sequence`/`config_version`/配置摘要）出现 → `FORBIDDEN_CONFIG_FIELD_IN_WITNESS`。
@@ -318,27 +328,42 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 8. WITNESS_ACK 不推进配置版本、不参与 `config_content_identity`、不构成 Commit Point（§6.1）。
 9. 见证缺失不使 COMMIT 失效，仅降低 D-P3 检测能力（D-P4 `DEPLOY-UNKNOWN`）。
 
-#### 4.3.3 `validate_serving_admitted_frame(fr, trust_root, commits)`
+#### 4.3.3 `validate_serving_admitted_frame(fr, trust_root, anchor)`
+
+`anchor` 必须是 Stage D `ValidatedCommitIndex` 中、位于该 SERVING_ADMITTED sequence **之前**的最新且唯一 `ValidatedCommitAnchor`。
 
 1. 必需字段存在；缺失 → `MISSING_ADMISSION_FIELD`。
 2. 禁止字段（双端配置摘要、`served_state`/`first_side_effect_guard`）出现 → `FORBIDDEN_ADMISSION_FIELD`。
-3. `commit_record_digest` 必须命中唯一一个已验证 COMMIT（按 `record_digest` 索引）；零命中 → `ADMISSION_DANGLING_COMMIT`；多命中 → `ADMISSION_COMMIT_AMBIGUOUS`。
-4. 帧 `sequence > 被引用 COMMIT.sequence`；否则 `ADMISSION_BEFORE_COMMIT`（禁止事件先于 COMMIT）。
-5. `activation_id`/`activation_sequence`/`config_version`/`joint_decision_digest` 逐项 `==` 被引用 COMMIT 同名字段；任一不等 → `ADMISSION_BINDING_MISMATCH`（分具体 code：`ACTIVATION_MISMATCH`/`ACTIVATION_SEQ_MISMATCH`/`VERSION_MISMATCH`/`JOINT_DECISION_MISMATCH`）。
+3. `commit_record_digest` 必须等于 `anchor.record_digest`；零锚点 → `COMMIT_ANCHOR_MISSING`；多锚点 → `COMMIT_ANCHOR_AMBIGUOUS`；不相等 → `ADMISSION_DANGLING_COMMIT`。
+4. 帧 `sequence > anchor.sequence`；否则 `ADMISSION_BEFORE_COMMIT`（禁止事件先于 COMMIT）。
+5. `activation_id`/`activation_sequence`/`config_version`/`joint_decision_digest` 逐项 `==` `anchor` 对应字段；任一不等 → `ADMISSION_BINDING_MISMATCH`（分具体 code：`ACTIVATION_MISMATCH`/`ACTIVATION_SEQ_MISMATCH`/`VERSION_MISMATCH`/`JOINT_DECISION_MISMATCH`）。
 6. 事件签名主体 = 该 COMMIT 的激活主体（同 `actor_key`/`key_id`）；否则 `ADMISSION_SIGNER_MISMATCH`；验签失败 → `ADMISSION_SIGNATURE_INVALID`。
 7. `event_reason` 若出现 ∈ 允许枚举；否则 `BAD_EVENT_REASON`。
 8. SERVING_ADMITTED 不推进配置版本、不构成 Commit Point。
+
+#### 4.3.4 `validate_commit_globals(facts, trust_root)`（Stage C）
+
+输入：Stage B 产生的全部 `CommitValidationFact`（按日志 sequence 有序）、`trust_root`。输出：无异常则通过；否则抛 `RR(code)`。本函数**必须**在 Stage D 建立 `ValidatedCommitIndex` 之前完成；任一失败即 fail closed，不得把任何事实放入索引。本函数只处理 COMMIT 事实之间的约束，不读取 WITNESS_ACK / SERVING_ADMITTED，也不得提前输出最终 `COMMIT_PRECHECK`。
+
+1. `activation_sequence` 严格递增（>`前序最大值`）；回退或重复 → `ACTIVATION_SEQ_NOT_MONOTONIC`。
+2. `config_version` 单调不减（`≥ 前序最大值`）；回退 → `VERSION_REGRESSION`。
+3. 相同 `config_version` 的 `config_content_identity` 必须一致；不一致 → `FORK_SAME_VERSION`。
+4. 同一 `activation_id` 不得绑定两个不同 `record_digest` 的 COMMIT；冲突 → `ACTIVATION_ID_CONFLICT`。
+5. 当前 COMMIT 的撤销 / 有效期 / deployment / Trust Root 约束按原规范适用口径检查；失败 → 对应既有错误码（如 `CURRENT_REVOKED`）。
+6. 其他原规范中 COMMIT 专属的全局检查以原规范为准；不得因流程重排而遗漏任何已有检查。
+
+> Stage C 的输入是 Stage B 的暂存事实，不是 raw candidate；`COMMIT_CANDIDATE_SCAN` 永不进入本函数，也不构成任何锚点来源。
 
 ### 4.4 类型验证故障矩阵
 
 | # | 场景 | 预期结果 | 失败原因（code） |
 |---|---|---|---|
-| 1 | 正常 COMMIT（全字段合法、签名有效、链连续） | 通过；进入 commits | — |
+| 1 | 正常 COMMIT（全字段合法、签名有效、链连续） | 通过；进入 `commit_facts` | — |
 | 2 | COMMIT 缺 `activation_id` | `RECOVERY_REQUIRED` | `MISSING_COMMIT_FIELD` |
 | 3 | COMMIT `activation_sequence` 为 string 而非 uint64 | `RECOVERY_REQUIRED` | `BAD_FIELD_TYPE`（类型检查在 §4.3.1 步 3） |
 | 4 | WITNESS_ACK 携带 `config_version` | `RECOVERY_REQUIRED` | `FORBIDDEN_CONFIG_FIELD_IN_WITNESS` |
 | 5 | WITNESS_ACK 缺 `witness_counter` | `RECOVERY_REQUIRED` | `MISSING_WITNESS_FIELD` |
-| 6 | WITNESS_ACK 引用不存在的 COMMIT digest | `RECOVERY_REQUIRED` | `WITNESS_DANGLING_REFERENCE` |
+| 6 | WITNESS_ACK 引用不存在的 COMMIT digest | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_MISSING` |
 | 7 | SERVING_ADMITTED 引用不存在的 COMMIT | `RECOVERY_REQUIRED` | `ADMISSION_DANGLING_COMMIT` |
 | 8 | SERVING_ADMITTED 的 `activation_id`/`activation_sequence` 与 COMMIT 不符 | `RECOVERY_REQUIRED` | `ACTIVATION_MISMATCH`/`ACTIVATION_SEQ_MISMATCH` |
 | 9 | SERVING_ADMITTED 的 `config_version` 与 COMMIT 不符 | `RECOVERY_REQUIRED` | `VERSION_MISMATCH` |
@@ -359,6 +384,7 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 | 24 | 外层 `witness_counter` ≠ 内层字段 8 | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_MISMATCH` |
 | 25 | COMMIT 锚点缺失 / 未验证 / 歧义 / 未来引用 | `RECOVERY_REQUIRED` | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_UNVALIDATED` / `COMMIT_ANCHOR_AMBIGUOUS` / `COMMIT_ANCHOR_FUTURE` |
 | 26 | counter conflict / replay / regression | `RECOVERY_REQUIRED` | `WITNESS_COUNTER_CONFLICT` / `WITNESS_COUNTER_REPLAY` / `WITNESS_COUNTER_REGRESSION` |
+| 27 | COMMIT 全局单调性 / 同版本内容冲突 / `activation_id` 冲突（Stage C） | `RECOVERY_REQUIRED` | `ACTIVATION_SEQ_NOT_MONOTONIC` / `VERSION_REGRESSION` / `FORK_SAME_VERSION` / `ACTIVATION_ID_CONFLICT` |
 
 ### 4.5 尾部残缺仍一律 `RECOVERY_REQUIRED`（保留 R3.2.3 §4.4）
 
@@ -1027,7 +1053,7 @@ E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` �
 - R3.2.3 的独立审查 `REJECTED` 结论不变；本文件不是对 R3.2.3 的覆盖或翻案；R3.1 的 `REJECTED` 不变。
 - 本文件是**设计协议阻断修复**，不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，**不提供 exactly-once**。
 - 保持：`P6-C = NOT_ESTABLISHED`、`P6-B2 = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE`、H1′/H2 `DESIGN_HOLD` 未解除。
-- **最终状态：`R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 B6-C / WITNESS_ACK decoder，不启动 R-B/R-C 或 R3.2.5，不宣称 APPROVED 或生产级安全。完成后停止，等待独立审查。
+- **最终状态：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`**。不进入生产装配，不进入 B6-C / WITNESS_ACK decoder，不启动 R-B/R-C 或 R3.2.5，不宣称 APPROVED 或生产级安全。完成后停止，等待独立审查。
 
 
 ## 18. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -1041,9 +1067,19 @@ E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` �
 | `revocation_epoch` | 业务可选、缺省 0；canonical 物理上 tag 12 恒显式 uint64 BE 0；物理缺失 fail closed |
 | 顶层字符串 | `decided_by == JD.decider_id`、`key_id == JD.actor_key_id`；严格 UTF-8、非空、禁 NUL；无独立 128B 上限、无 normalization |
 | 验签 | 严格解析 JD → `decider_key_id → decider_keys` 验 `decision_signature` → `actor_key_id → actor_keys` 验 `activation_confirmation_signature` → 守卫比较 → 重算 digest 比较；不得把 digest 传给验签函数 |
-| 恢复顺序 | Pass A 做公共帧验证与 COMMIT 专属验证，形成 `ValidatedCommitIndex`；Pass B 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录；最终 `COMMIT_PRECHECK` 在所有阶段一适用检查之后产生 |
-| Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是逐帧内部事实；`COMMIT_PRECHECK` 是最终全局判定；三者不得混用 |
+| 恢复顺序 | Stage A 公共帧验证 → Stage B `validate_commit_frame` 逐帧产生 `CommitValidationFact` → Stage C `validate_commit_globals` 完成 COMMIT 专属全局检查 → Stage D 建立 `ValidatedCommitIndex` → Stage E 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录 → Stage F 阶段一最终判定；最终 `COMMIT_PRECHECK` 仅在阶段一全部适用检查之后产生 |
+| Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是 Stage D 索引中的逐帧内部事实；`COMMIT_PRECHECK` 是 Stage F 最终全局判定；三者不得混用，索引不得早于 Stage C 建立 |
+| 单体验证边界 | `validate_commit_frame` 只做单帧可独立完成的验证；不读取/比较任何 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E 用锚点执行 |
 | WITNESS_ACK | 四个逻辑外层字段与签名边界已固定；外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，type 2 decoder 不得启动 |
 | 版本映射 | `(0x0002, type 1) → COMMIT payload v1 / T1 / IAM2-PAYLOAD-v1\0`；未知组合 fail closed；不得按 payload 猜测版本 |
 | 计数 | E3 槽位 8、顶层 27、含 E4* 33 不变；R3.2.6 的 61 为含内嵌对象的另一口径 |
-| 状态 | `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+
+### 18.1 R5.1.8.1 审查修正记录
+
+| 修正项 | 结论 |
+|---|---|
+| 修正 A：COMMIT 单体验证边界 | `validate_commit_frame(fr, trust_root, deployment_ctx)` 只做单帧可独立完成验证，返回 `CommitValidationFact`；移除对 Witness Receipt 字段 10、SERVING_ADMITTED digest、外层镜像等跨帧比较 |
+| 修正 B：索引建立时机 | Stage A 公共帧 → Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录 → Stage F 最终判定；索引不得早于 Stage C |
+| 跨帧绑定 | 全部下移到 Stage E：字段 9 对锚点 `record_digest`、字段 10 对锚点 `joint_decision_digest`、activation 三元组、SERVING_ADMITTED 引用与外层镜像 |
+| 未改变 | COMMIT 13 TLV、tag 7 完整 JD、tag 12 恒显式、JD 16 字段双签、Receipt v2、DEC03 九步顺序、8/27/33 计数、WITNESS_ACK 外层物理编码 `BLOCKED` |
