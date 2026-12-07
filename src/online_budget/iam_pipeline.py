@@ -37,8 +37,9 @@ Hard boundaries (I0.2)
 5. Exceptions are recorded with their original class/code.  They are never
    collapsed to ``False`` and never fall through to a default ``VALID``.
    Receipt verification preserves the frozen resolver/verifier exception
-   semantics: missing evidence -> UNKNOWN; concrete mismatch or signature
-   failure -> INVALID.  "Cannot prove" is never reported as "proven invalid".
+   semantics: missing evidence -> UNKNOWN; concrete mismatch, structural key
+   binding error, malformed verifier key, field violation or signature failure
+   -> INVALID.  "Cannot prove" is never reported as "proven invalid".
 
 Aggregation priority (deterministic)
 ------------------------------------
@@ -223,7 +224,10 @@ _RECEIPT_VERIFICATION_INVALID_ERRORS: tuple[type[BaseException], ...] = (
     iam_witness_key_resolution.WitnessIdentityMismatchError,
     iam_witness_key_resolution.WitnessKeyPurposeError,
     iam_witness_key_resolution.WitnessKeyEncodingError,
+    iam_witness_key_resolution.WitnessKeyBindingError,
     iam_witness_receipt_verifier.WitnessReceiptSignatureError,
+    iam_witness_receipt_verifier.WitnessReceiptPublicKeyError,
+    iam_witness_receipt.WitnessReceiptFieldError,
 )
 
 
@@ -231,12 +235,17 @@ def _receipt_verification_status(exc: BaseException) -> PipelineStatus:
     """Classify a receipt verification exception by the frozen interface.
 
     Absent identity/key/snapshot evidence means the claim CANNOT BE PROVEN
-    (UNKNOWN), while an explicit identity/key-purpose/encoding mismatch or a
-    failed Ed25519 signature is concrete INVALID evidence.  Unclassified
-    exceptions stay UNKNOWN so no unmapped failure is over-reported as proof
-    of invalidity; UNKNOWN never aggregates to VALID.  The original exception
-    class name and code are preserved by the caller in ``diagnostic_code``
-    and ``code``.
+    (UNKNOWN), while an explicit identity/key-binding/purpose/encoding
+    mismatch, a malformed verifier public key, a frozen field-constraint
+    violation, or a failed Ed25519 signature is concrete INVALID evidence.
+    ``WitnessReceiptPublicKeyError`` / ``WitnessReceiptFieldError`` are
+    defensive B3 classifications: they are not reachable through the normal
+    ``verify_receipt_v2_with_trust_root`` path (the resolver already returns
+    a validated 32-byte key and the receipt was decoded by the frozen codec).
+    Unclassified exceptions stay UNKNOWN so no unmapped failure is
+    over-reported as proof of invalidity; UNKNOWN never aggregates to VALID.
+    The original exception class name and code are preserved by the caller in
+    ``diagnostic_code`` and ``code``.
     """
     if isinstance(exc, _RECEIPT_VERIFICATION_UNKNOWN_ERRORS):
         return PipelineStatus.UNKNOWN

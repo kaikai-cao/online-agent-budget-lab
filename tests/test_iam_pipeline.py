@@ -44,6 +44,7 @@ from online_budget.iam_joint_decision import verify_joint_decision_v1
 from online_budget.iam_trust_root import ALGORITHM_SUITE, BOOTSTRAP_VERSION, DOMAIN_TRUST_ROOT, SCHEMA
 from online_budget.iam_commit_anchor import AnchorSelection, AnchorSelectionStatus
 from online_budget.iam_witness_receipt import (
+    WitnessReceiptFieldError,
     WitnessReceiptV2,
     build_unsigned_bytes,
     encode_receipt_v2,
@@ -52,11 +53,15 @@ from online_budget.iam_witness_key_resolution import (
     VerifiedTrustRootRequiredError,
     WitnessIdentityMismatchError,
     WitnessIdentityNotFoundError,
+    WitnessKeyBindingError,
     WitnessKeyEncodingError,
     WitnessKeyNotFoundError,
     WitnessKeyPurposeError,
 )
-from online_budget.iam_witness_receipt_verifier import WitnessReceiptSignatureError
+from online_budget.iam_witness_receipt_verifier import (
+    WitnessReceiptPublicKeyError,
+    WitnessReceiptSignatureError,
+)
 from online_budget.iam_pipeline import (
     BLOCK_REASON_WITNESS_ACK_ENCODING_UNFROZEN,
     PipelineStatus,
@@ -140,6 +145,7 @@ def _make_trust_root(
     external_witness_id: str = "ext-1",
     witness_key_id: str = "wit-1",
     witness_keys_key_id: str | None = None,
+    broken_external_entry: bool = False,
 ):
     """Build (anchor, trust_root) with real root signature and all tables."""
     root_sk = Ed25519PrivateKey.generate()
@@ -174,7 +180,13 @@ def _make_trust_root(
                 )
             }
         },
-        "external_witness_map": {external_witness_id: {"witness_id": witness_id}},
+        "external_witness_map": {
+            external_witness_id: (
+                {"display_name": "structurally broken"}
+                if broken_external_entry
+                else {"witness_id": witness_id}
+            )
+        },
         "trust_root_version": 3,
     }
     assert len(unsigned) == 14
@@ -627,6 +639,64 @@ class TestReceiptVerificationExceptionMapping(_PipelineBase):
         self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
         self.assert_never_final_valid(result)
 
+    def test_key_binding_error_real_path_is_blocked_before_resolver(self) -> None:
+        """REAL STRUCTURAL PATH (unreachability evidence).
+
+        A validly signed Trust Root whose external witness entry lacks
+        "witness_id" is rejected by verify_trust_root_configuration ->
+        validate_trust_root_key_records (iam_trust_root_keys.py:392-402)
+        BEFORE the resolver runs.  The same holds for the other two
+        WitnessKeyBindingError sites (iam_witness_key_resolution.py:386,393):
+        WITNESS_KEY_RECORD_FIELDS requires "key_purpose" and "public_key".
+        Therefore WitnessKeyBindingError is a defensive resolver class that
+        cannot be raised from a verified snapshot; its INVALID classification
+        is locked taxonomy-only in test_full_frozen_exception_taxonomy.
+        """
+        anchor, trust_root, writer_sk, _ = _make_trust_root(
+            broken_external_entry=True
+        )
+        result = self._run_with(anchor, trust_root, writer_sk, self._receipt_bytes())
+        snapshot_stage = self.stage(result, STAGE_TRUST_ROOT_SNAPSHOT)
+        self.assertIs(snapshot_stage.status, PipelineStatus.INVALID)
+        self.assertEqual(snapshot_stage.diagnostic_code, "KeyRecordStructureError")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_VERIFICATION).status)
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
+    def test_taxonomy_only_receipt_public_key_error_is_invalid(self) -> None:
+        """TAXONOMY-ONLY: B3 public-key error is defensive, not reachable via
+        verify_receipt_v2_with_trust_root (the resolver already returns a
+        validated raw32 key).  A patch locks the mapping only; it does not
+        claim a real production path.
+        """
+        with patch(
+            "online_budget.iam_witness_key_resolution.verify_receipt_v2_with_trust_root",
+            side_effect=WitnessReceiptPublicKeyError("defensive"),
+        ):
+            result = self.run_pipeline(receipt_bytes=self._receipt_bytes())
+        outcome = self.stage(result, STAGE_RECEIPT_VERIFICATION)
+        self.assertIs(outcome.status, PipelineStatus.INVALID)
+        self.assertEqual(outcome.diagnostic_code, "WitnessReceiptPublicKeyError")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
+    def test_taxonomy_only_receipt_field_error_is_invalid(self) -> None:
+        """TAXONOMY-ONLY: B3 field revalidation error is defensive, not
+        reachable via verify_receipt_v2_with_trust_root (the receipt is already
+        decoded and validated by the frozen codec).  A patch locks the mapping
+        only; it does not claim a real production path.
+        """
+        with patch(
+            "online_budget.iam_witness_key_resolution.verify_receipt_v2_with_trust_root",
+            side_effect=WitnessReceiptFieldError("defensive"),
+        ):
+            result = self.run_pipeline(receipt_bytes=self._receipt_bytes())
+        outcome = self.stage(result, STAGE_RECEIPT_VERIFICATION)
+        self.assertIs(outcome.status, PipelineStatus.INVALID)
+        self.assertEqual(outcome.diagnostic_code, "WitnessReceiptFieldError")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
     def test_full_frozen_exception_taxonomy(self) -> None:
         classify = iam_pipeline._receipt_verification_status
         cases = [
@@ -636,7 +706,12 @@ class TestReceiptVerificationExceptionMapping(_PipelineBase):
             (WitnessIdentityMismatchError("mismatch"), PipelineStatus.INVALID),
             (WitnessKeyPurposeError("bad purpose"), PipelineStatus.INVALID),
             (WitnessKeyEncodingError("bad encoding"), PipelineStatus.INVALID),
+            # TAXONOMY-ONLY: defensive resolver class, unreachable from a
+            # verified snapshot (see real-path unreachability test above).
+            (WitnessKeyBindingError("broken binding"), PipelineStatus.INVALID),
             (WitnessReceiptSignatureError("bad signature"), PipelineStatus.INVALID),
+            (WitnessReceiptPublicKeyError("defensive key"), PipelineStatus.INVALID),
+            (WitnessReceiptFieldError("defensive field"), PipelineStatus.INVALID),
             (RuntimeError("unmapped"), PipelineStatus.UNKNOWN),
         ]
         for exc, expected in cases:
