@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.9 定向修订补充：COMMIT 恢复收口、单 activation 撤销 MVP、固定 Bootstrap Root MVP）**
 
-- **目标状态**：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`
 - **文档性质**：R3.2.9 的**定向修订补充**。R3.2.9 与 R3.2.10 共同构成当前设计材料；若二者在本轮三个问题上冲突，以 R3.2.10 的明确修订为准，其余未涉及章节仍以 R3.2.9 为准。
 - **本轮范围**：只处理三项阻塞问题：① 恢复分类的 COMMIT 缺失矛盾；② Activation Revocation 收窄为单 activation；③ Trust Root 收窄为固定初始根。
 - **明确不做**：不重写 R3.2.9；不修改源码、测试、依赖、既有文档；不运行代码测试；不扩展协议能力；不解除 H1′/H2 `DESIGN_HOLD`；不上调任何安全性质等级。
@@ -82,11 +82,11 @@ R5.1.8 明确三层边界，R5.1.8.1 进一步固定其产生时机，三者不�
 - Stage A：公共帧结构、长度、类型、摘要链、prev 链、sequence 连续性与 Writer 外层签名。
 - Stage B：`validate_commit_frame` 对每个 COMMIT 做单帧可独立完成的验证，产生暂存 `CommitValidationFact`；此时不得暴露锚点，也不得让依赖记录使用这些事实。
 - Stage C：`validate_commit_globals` 完成 COMMIT 专属全局检查（`activation_sequence`/`config_version` 单调、同版本内容冲突、`activation_id` 唯一性等）。
-- Stage D：只有 Stage A–C 全部适用检查通过后，才构建仅含完整通过 COMMIT 的 `ValidatedCommitIndex`。
-- Stage E：依赖记录（WITNESS_ACK / SERVING_ADMITTED）按自身 sequence 之前的前缀选择唯一 `ValidatedCommitAnchor` 并完成跨帧绑定。
-- Stage F：阶段一全部适用检查完成后输出最终 `COMMIT_PRECHECK`。
+- Stage D：只有 Stage A–C 全部适用检查通过后，才构建 `Prefix-Aware ValidatedCommitIndex`，同时保存单帧事实与逐位置前缀状态。
+- Stage E：依赖记录（WITNESS_ACK / SERVING_ADMITTED）按自身 sequence 之前的前缀选择唯一 `ValidatedCommitAnchor` 并完成跨帧绑定；selector 不读取 Receipt 未验签字段。
+- Stage F：执行完整日志全局检查与当前状态检查，阶段一全部适用检查完成后输出最终 `COMMIT_PRECHECK`。
 
-WITNESS_ACK 只能引用第 2 层 `ValidatedCommitAnchor`，不需要提前读取第 3 层尚未产生的最终 `COMMIT_PRECHECK`；第 3 层仍必须在阶段一所有适用帧类型、引用、密钥、Trust Root、Bootstrap 与 deployment 检查完成后产生。`ValidatedCommitIndex` / `ValidatedCommitAnchor` 不得对外冒充最终 `VALID_COMMIT_PRESENT`；索引不得早于 Stage C 建立。
+WITNESS_ACK 只能引用第 2 层 `ValidatedCommitAnchor`，不需要提前读取第 3 层尚未产生的最终 `COMMIT_PRECHECK`；第 3 层仍必须在阶段一所有适用帧类型、引用、密钥、Trust Root、Bootstrap 与 deployment 检查完成后产生。`ValidatedCommitIndex` / `ValidatedCommitAnchor` 不得对外冒充最终 `VALID_COMMIT_PRESENT`；索引不得早于 Stage C 建立，且不得退化为单一“当前有效”布尔值。
 
 **R5.1.8.2 时间边界补充**：Stage B 只看 COMMIT 单帧与其适用验证时刻；Stage C 只做 COMMIT 全局结构不变量；Stage E 只看依赖记录 D 之前的前缀；Stage F 才纳入当前 activation revocation、当前 Trust Root 与当前有效期。完整四类定义与 `ValidatedCommitIndex` 内容见 §4.6。
 
@@ -186,12 +186,25 @@ COMMIT_PRECHECK ∈ {
 | C-V31 | `C1a, C1b, D`；`C1a.activation_sequence == C1b.activation_sequence` 且摘要不同 | 无 | REJECT：`ACTIVATION_SEQ_NOT_MONOTONIC` | `INVALID_OR_CONFLICT` → S7 | Stage C 全局单调性冲突；不得择一，也不降级为普通歧义 |
 | C-V32 | `C1a, C1b, D`；同 `activation_id` 不同 `record_digest` | 无 | REJECT：`ACTIVATION_ID_CONFLICT` | `INVALID_OR_CONFLICT` → S7 | 同一 activation 多摘要是全局冲突，不建立索引 |
 | C-V33 | `C1a, C1b, D`；同 `config_version` 但 `config_content_identity` 不同 | 无 | REJECT：`FORK_SAME_VERSION` | `INVALID_OR_CONFLICT` → S7 | 同版本内容冲突是 Stage C 确定性冲突 |
-| C-V34 | `C1a, C1b, D`；两者均被错误写入索引且同等合格、同等最新，无规范可区分规则 | 无 | REJECT：`AMBIGUOUS` | `INVALID_OR_CONFLICT` → S7 | 只有应用全部规则后仍无法唯一确定时才是歧义 |
+| C-V34 | `C1a, C1b, D`；两者均被错误写入索引且同等合格、同等最新，无规范可区分规则 | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 正常 Stage C 不变量下合法索引不应出现双重同等最新；本向量测试索引损坏 / 内部不变量破坏，不作为正常合法日志的 `AMBIGUOUS` |
 | C-V35 | `C1, W1, RV1`；D = `W1` | `C1` | ACCEPT（历史锚点按 `W1` 前缀判断） | 当前 `REVOKED` → S8 | 撤销只影响当前生命周期，不追溯否定 `W1` 的历史绑定 |
 | C-V36 | `C1, W1, RV1`；重放 D = `W1` 时使用前缀 `C1, W1`，排除 `RV1` | `C1` | ACCEPT，且不得因 `RV1` 改写为失败 | 当前 `REVOKED` → S8 | 证明后续撤销记录不得倒灌到更早日志前缀 |
 | C-V37 | `C1_unknown, W1`；`C1_unknown` 的候选状态 UNKNOWN | 无 | REJECT：`CONFIG_LAYER_UNKNOWN` 对应锚点不可确定 | `UNKNOWN` → #25 fail closed → S7 | 状态未知不得提升为合格锚点，也不得归入 `AMBIGUOUS` |
 
-> C-V1 明确满足“`EMPTY_CCJ + NO_COMMIT` 不得分类为 `FULLY_RESOLVED`”。C-V4/C-V5/C-V6 均不是 `BUSINESS_INVALID`，而是配置层 fail closed。C-V7 说明有效 COMMIT 不能掩盖业务损坏。C-V17–C-V26 覆盖 COMMIT 单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与最终判定时机；C-V27–C-V37 覆盖正常多 COMMIT、旧锚点替代、缺失/未来/冲突/未知锚点及撤销时间语义，均不得提前输出 `VALID_COMMIT_PRESENT`。
+**C-V38–C-V45（R5.1.8.3 新增）**：沿用 C-V27–C-V37 记号；`C2(conflicting)` 表示在自身位置违反 Stage C 前缀全局不变量的 COMMIT；selector 输入仅记为 `(index, D.sequence)`。
+
+| 向量 | 最小日志序列 | 预期锚点 | 历史绑定结果 | 当前/最终结果 | 理由 |
+|---|---|---|---|---|---|
+| C-V38 | `C1, W1, C2(conflicting)`；D = `W1` | `C1` | ACCEPT（历史前缀 `C1, W1`） | 完整日志 REJECT | 后续冲突 COMMIT 不反向污染 `W1` 历史前缀；最终状态仍拒绝 |
+| C-V39 | `C1, C2(conflicting), W1`；D = `W1` | 无 | REJECT：按冲突类型对应 `ACTIVATION_SEQ_NOT_MONOTONIC` / `FORK_SAME_VERSION` / `ACTIVATION_ID_CONFLICT` | `INVALID_OR_CONFLICT` → S7 | `W1` 不得使用冲突前缀之后的无效锚点 |
+| C-V40 | `C1, W1`；selector 输入仅 `(index, W1.sequence)` | `C1` | ACCEPT | 无撤销时允许 `VALID_COMMIT_PRESENT` | 证明 selector 不依赖 Receipt 未验签字段 |
+| C-V41 | `C1, W1, C2`；Receipt field 9 指向 `C2` 但内层签名无效 | `C1` | REJECT：`WITNESS_SIGNATURE_INVALID` | `INVALID_OR_CONFLICT` → S7 | Trust Root / 内层验签阶段失败；不得通过未验签 field 9 改选 `C2` |
+| C-V42 | `W1, C2(future)`；D = `W1`，selector 输入含未来 COMMIT | 无（`C2` 被排除） | REJECT：`COMMIT_ANCHOR_MISSING`；显式引用未来 digest 时为 `COMMIT_ANCHOR_FUTURE` | `INVALID_OR_CONFLICT` → S7 | 未来 COMMIT 不参与历史锚点选择 |
+| C-V43 | `C1, W1, C2(conflicting)`；D = `W1` 与完整日志分别检查 | `C1` | 历史事实保留 ACCEPT | 完整日志 REJECT | 历史事实不等于最终恢复成功 |
+| C-V44 | selector 发现索引包含未通过前缀检查的 COMMIT | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 内部索引不变量破坏，fail closed |
+| C-V45 | C-V34 的双重同等最新锚点来自索引损坏 | 无 | REJECT：`INTERNAL_INDEX_INVARIANT_VIOLATION` | `INVALID_OR_CONFLICT` → S7 | 不作为正常合法日志下的 `AMBIGUOUS` |
+
+> C-V1 明确满足“`EMPTY_CCJ + NO_COMMIT` 不得分类为 `FULLY_RESOLVED`”。C-V4/C-V5/C-V6 均不是 `BUSINESS_INVALID`，而是配置层 fail closed。C-V7 说明有效 COMMIT 不能掩盖业务损坏。C-V17–C-V26 覆盖 COMMIT 单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与最终判定时机；C-V27–C-V37 覆盖正常多 COMMIT、旧锚点替代、缺失/未来/冲突/未知锚点及撤销时间语义；C-V38–C-V45 覆盖前缀隔离、selector 输入边界、未验签字段误用与内部索引不变量；均不得提前输出 `VALID_COMMIT_PRESENT`。
 
 ---
 
@@ -259,7 +272,7 @@ Writer 签名不替代 Decider 签名；Decider 签名不替代 CCJ 帧链、摘
 | 判断 | 阶段 | 输入 | 输出 | 禁止 |
 |---|---|---|---|---|
 | COMMIT 单帧密码学与身份有效性 | Stage B | 单帧 COMMIT、`trust_root`、适用验证时刻、部署上下文 | `CommitValidationFact` 或 fail closed | 不读取其他 COMMIT、WITNESS_ACK、SERVING_ADMITTED、activation revocation 或未来日志事件 |
-| COMMIT 全局结构约束 | Stage C | 全部 `CommitValidationFact` | 全局通过或 fail closed | 只处理单调性、同版本内容冲突、`activation_id` 唯一性等不变量；不裁决当前撤销 |
+| COMMIT 前缀全局结构约束 | Stage C | 按 COMMIT 顺序排列的全部 `CommitValidationFact` | 有序 `CommitPrefixFact` 与逐位置前缀状态 | 只处理单调性、同版本内容冲突、`activation_id` 唯一性等不变量；不裁决当前撤销；不输出单一全日志布尔值 |
 | 历史锚点选择与依赖绑定 | Stage E | D 的 sequence、D 已验签引用字段、前序 `ValidatedCommitIndex` | 唯一 `ValidatedCommitAnchor` 或 fail-closed 原因 | 不读取 D 之后事件；未来 COMMIT、raw candidate、未过 Stage C 的 COMMIT 均不得作为锚点 |
 | 当前最终恢复判定 | Stage F / `COMMIT_PRECHECK` | 完整已验证前缀、当前 Trust Root、当前 activation revocation、当前有效期 | 最终 `COMMIT_PRECHECK` 与恢复分类前置结论 | 不把历史锚点有效等同当前有效；不因当前撤销改写历史事实；`VALID_COMMIT_PRESENT` 只能在全部适用检查后产生 |
 
@@ -270,6 +283,29 @@ Writer 签名不替代 Decider 签名；Decider 签名不替代 CCJ 帧链、摘
 Stage E 历史查询只用 `sequence < D.sequence` 的合格 COMMIT；Stage F 当前查询用完整前缀和当前状态。前序锚点选择算法以 R3.2.4 §18.2 为准：前序边界 → 合格候选 → activation/configuration 语义排序 → 旧 COMMIT 替代处理 → 冲突码优先 → `AMBIGUOUS` 仅用于应用全部规则后仍无法唯一确定。多个正常前序 COMMIT 不是歧义。
 
 恢复分类中，当前可信撤销仍按 §3.2 步 1 进入 `REVOKED` → #24 → S8；该结论只关闭当前生命周期，不改变历史 Witness 绑定或 COMMIT 单帧签名事实。`VALID_COMMIT_PRESENT` 仍只能在 Stage F、且阶段一全部适用检查完成后产生。
+
+### 4.7 R5.1.8.3 历史前缀隔离、selector 边界与 C-V34
+
+> 本节与 R3.2.4 §18.3、R3.2.6 §17.3、R3.2.10-R1 §4.2 共同定义最终验证契约。R5.1.8.2 的撤销时间语义、C-V23 与 `HIST-KEY-TIME` 缺口不变。
+
+#### 4.7.1 历史前缀有效性与完整日志有效性
+
+| 判断 | 范围 | 输入 | 输出 | 禁止 |
+|---|---|---|---|---|
+| Historical Prefix Validity | `P(D) = { frame \| frame.sequence < D.sequence }` | 截至 D 之前位置的 `CommitValidationFact` 与逐位置前缀状态 | 该前缀是否成立、是否存在唯一合格锚点 | 不读取 D 及之后的 COMMIT / 撤销 / 新 activation |
+| Complete Log Validity | 完整恢复日志 | 全部 `CommitPrefixFact`、当前 Trust Root、当前状态 | 完整日志最终状态与最终 `COMMIT_PRECHECK` 前置结论 | 不得用早期前缀 ACCEPT 跳过最终检查 |
+
+`C1 -> W1 -> C2(conflicting)` 可以是 `W1 historical prefix = ACCEPT` 且 `complete log = REJECT`；`C1 -> C2(conflicting) -> W1` 则不得为 W1 选择冲突发生之后的无效锚点。
+
+#### 4.7.2 `COMMIT_PRECHECK` 与 Prefix-Aware Index 边界
+
+`ValidatedCommitIndex` 升级为 Prefix-Aware Index：保存 Stage B 单帧事实、Stage C 逐位置前缀状态与用于历史选择的 sequence/activation/configuration 事实；不保存单一 `current_valid: bool`。`select_validated_commit_anchor(index, dependency_sequence)` 只读取 `sequence < dependency_sequence` 且该位置前缀状态合格的 COMMIT。
+
+Selector 不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity；不得因为字段 9 指向某个 COMMIT 就反向挑选该 COMMIT。候选预选不是绑定、不是接受判定；Trust Root 与 Witness 内层验签仍按 DEC03 九步执行，最终 `COMMIT_PRECHECK` 未通过时不得提升候选锚点。
+
+#### 4.7.3 C-V34 重分类
+
+C-V34 从“正常合法日志下的普通 `AMBIGUOUS`”重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`。它测试索引构建错误、内部状态损坏，或不满足 Stage C 前置条件的记录被错误写入索引后 selector 的 fail-closed 行为。`AMBIGUOUS` 分类保留：只有所有适用候选规则执行后仍无法唯一确定锚点才允许使用；在现有 Stage C 全局不变量下，合法日志输入下该情形的可达性受严格限制，不得为制造测试案例放宽 activation/config 规则。
 
 ---
 
@@ -404,7 +440,7 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 
 | 类别 | 数量 | 位置 | 结果 |
 |---|---:|---|---|
-| COMMIT 真值向量 | 37 | §3.4 | C-V1–C-V7 保留；C-V8–C-V16 覆盖 WITNESS_ACK 锚点缺失/未来/未验证/歧义、镜像不一致与 Trust Root/key UNKNOWN；C-V17–C-V26 覆盖 COMMIT 单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与最终判定时机；C-V27–C-V37 覆盖正常多 COMMIT、旧锚点替代、缺失/未来/冲突/未知锚点及撤销时间语义；除 ACCEPT 正例外均唯一 fail-closed |
+| COMMIT 真值向量 | 45 | §3.4 | C-V1–C-V7 保留；C-V8–C-V16 覆盖 WITNESS_ACK 锚点缺失/未来/未验证/歧义、镜像不一致与 Trust Root/key UNKNOWN；C-V17–C-V26 覆盖 COMMIT 单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与最终判定时机；C-V27–C-V37 覆盖正常多 COMMIT、旧锚点替代、缺失/未来/冲突/未知锚点及撤销时间语义；C-V38–C-V45 覆盖前缀隔离、selector 输入边界、未验签字段误用与内部索引不变量；除 ACCEPT 正例外均唯一 fail-closed |
 | 撤销反例 | 6 | §4.4 | `ALL_FUTURE`、未知 scope、activation_id 不匹配、deployment_id 不匹配、COMMIT 不存在、重复提交 |
 | Bootstrap Root 反例 | 6 | §5.4 | 无公钥、公钥格式、摘要不匹配、验签失败、摘要冲突、运行期替换/更新链 |
 | 状态守卫 | — | §3.3 | #1/#2/#3/#7/#10/#13/#17/#20/#21–#25/#26 已逐项检查 |
@@ -422,7 +458,7 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2`、`P6-C`、`P3`、`D-P3`、`TR-ROLL` 不上调；不声称 exactly-once 或整机回滚已解决。
 - R5.1.8 同步：§3.1 三层边界、§3.4 C-V8–C-V16、§6 交叉一致性均已补齐；WITNESS_ACK 外层物理编码仍 `UNSPECIFIED/BLOCKED`，不启动 type 2 decoder。
 - R5.1.8.1 修正：§3.1 固定 Stage A–F；§3.4 追加 C-V17–C-V26；`ValidatedCommitIndex` 仅在 Stage C 后建立；最终 `COMMIT_PRECHECK` 仅在阶段一全部适用检查后产出。
-- **最终状态：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.11，不进入 B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+- **最终状态：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.11，不进入 B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
 
 
 ## 11. R5.1.8 正式规范修订记录
@@ -434,7 +470,7 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 | 真值向量 | C-V1–C-V7 含义不变；C-V8–C-V16 覆盖引用不存在/未来/未验证 candidate、锚点歧义、字段 9/外层镜像不一致、Trust Root/key UNKNOWN；C-V17–C-V26 覆盖 COMMIT 单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与最终判定时机；均不输出 `VALID_COMMIT_PRESENT` |
 | Stage A–F | A 公共帧 → B 单体验证（`CommitValidationFact`）→ C COMMIT 全局检查 → D `ValidatedCommitIndex` → E 依赖记录（`ValidatedCommitAnchor`）→ F 最终 `COMMIT_PRECHECK`；索引不得早于 C，最终判定不得早于阶段一全部适用检查 |
 | 边界 | 不修改 R3.2.9；不启动 B6-C 或 WITNESS_ACK decoder；不把设计性要求写成已实现或已部署 |
-| 状态 | `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。 |
+| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。 |
 
 ### 11.1 R5.1.8.2 修正记录
 
@@ -446,3 +482,16 @@ trust_root_signature = Ed25519(root_sk, DOMAIN_TRUST_ROOT 直接拼接 trust_roo
 | 修正 B：C-V23 | 删除“多个前序 COMMIT 即 `AMBIGUOUS`”的宽泛判定；`AMBIGUOUS` 仅用于应用全部规则后仍无法唯一确定锚点 |
 | 新增向量 | C-V27–C-V37 与 R3.2.10-R1 同编号、同数量、同预期结果；覆盖正常多 COMMIT、旧锚点替代、缺失/未来/冲突/未知锚点及撤销时间语义 |
 | 边界保持 | COMMIT 13 TLV、完整 JD 双签、Receipt v2、DEC03 九步、counter裁决与 WITNESS_ACK 外层 `BLOCKED` 均不变；未进入 B6-C，未运行 runtime tests |
+
+### 11.2 R5.1.8.3 修正记录
+
+| 项目 | 结论 |
+|---|---|
+| 历史前缀隔离 | Stage C 按 COMMIT 顺序输出逐位置 `CommitPrefixFact`；后续冲突只影响冲突位置及之后的前缀，不反向污染更早历史前缀 |
+| 完整日志最终检查 | Stage F 仍执行完整日志全局检查；`Historical Prefix Accepted != Complete Log Accepted` |
+| Stage D 索引 | `Prefix-Aware ValidatedCommitIndex` 保存单帧事实与对应前缀状态，不支持单一 `current_valid` 布尔值覆盖历史 |
+| Stage E selector | 只输入前缀索引与依赖记录 sequence；不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity |
+| 候选预选边界 | 预选不是字段绑定或接受判定；DEC03 九步顺序不变，最终 `COMMIT_PRECHECK` 未通过不得提升候选锚点 |
+| C-V34 | 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`AMBIGUOUS` 保留但合法日志下可达性受 Stage C 不变量严格限制 |
+| 新增向量 | C-V38–C-V45 与 R3.2.10-R1 同编号、同数量、同预期结果；C-V1–C-V37 编号与语义保留 |
+| 边界保持 | R5.1.8.2 撤销时间语义、`HIST-KEY-TIME` 缺口、Receipt v2、COMMIT TLV、JD 双签、counter 状态裁决与 WITNESS_ACK 外层 `BLOCKED` 均不变；未运行 runtime tests |

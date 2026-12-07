@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.6 四项定向设计修订版）**
 
-- **目标状态**：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；只新增本文档一份；不修改源码、测试、既有规范或审查报告；本轮不运行任何代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.5.md`（BASE `d5703012bd64b7d6c7c6890d862ed274047b29aa` 中 Blob `3e7e552d07b6a1affe3849a1ffcce015dca7b2c9`，633 行）。R3.2.5 的整体结构保留；独立审查已通过项（H1 调用顺序、H2 双存储、H6 字节长度）原样继承，**不重开、不降低**。
@@ -330,12 +330,14 @@
 
 ### 6.6 恢复验签顺序（`ARCH`，更新）
 
+**锚点预选与九步顺序的边界**：在下列九步之前，Stage E 可调用 `select_validated_commit_anchor(prefix_aware_index, dependency_sequence=fr.sequence)` 预选候选锚点；该函数只输入前缀索引与依赖记录 sequence，不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity，也不按未验签字段挑选“最匹配”的 COMMIT。预选不是字段绑定、不是接受判定；其结果只在第 6 步参与比较，且最终 `COMMIT_PRECHECK` 未通过时不得提升为最终有效 COMMIT。
+
 1. CCJ 帧结构、长度、摘要链、prev 链、sequence 连续性。
 2. 用 `trust_root.writer_key_id` 公钥验 Writer 外层 `frame_signature`；失败 → `WRITER_FRAME_SIGNATURE_INVALID`。
 3. 严格解析 Witness Receipt v2：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；本步只解析与提取，**不宣称内层签名验证成功**。
 4. 校验三标识绑定与 Trust Root：`external_witness_id → witness_id` 唯一命中、`witness_key_id ∈ witness_keys[witness_id]`、`key_purpose=witness_receipt`、未撤销且在有效期内；状态未知/查询不唯一均 fail closed；本步确定唯一可信验签公钥。
 5. 使用第 4 步确定的唯一可信公钥验证 `witness_signature`（仅 `DOMAIN_WITNESS_RECEIPT_V2`）；失败 → `WITNESS_SIGNATURE_INVALID`。
-6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受已完成 Stage A–C 完整验证、按 R3.2.4 §18.2 规则在前序前缀内唯一确定的 COMMIT 锚点；不得使用 candidate。多个正常前序 COMMIT 不构成歧义；D 之后的 activation revocation 不用于改写该历史锚点判断。
+6. 将内层字段 9 与上一段预选得到的、该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受 Prefix-Aware Index 中按 R3.2.4 §18.2/§18.3 规则唯一确定的 COMMIT 锚点；不得使用 candidate，不得由字段 9 反向挑选锚点。多个正常前序 COMMIT 不构成歧义；D 之后的 activation revocation 不用于改写该历史锚点判断。
 7. 外层 `confirmed_record_digest` 与内层字段 9 raw32 精确比较。
 8. 外层 `external_witness_id` 与内层字段 3 精确比较。
 9. 外层 `witness_counter` 与内层字段 8 精确比较。
@@ -808,7 +810,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 - 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3.2.5、DEC01–04 或其他文件；未运行源码测试（Receipt v2 只读回归另见交付报告）；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE` 不变。
 - 本文件不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，不提供 exactly-once。`READY_FOR_R3_2_6_INDEPENDENT_REVIEW` 仅表示修订稿已提交供独立审查，不表示 H3/H4/H5/D-P0 已通过。
-- **最终状态：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+- **最终状态：`R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
 
 
 ## 17. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -828,7 +830,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | 计数口径 | 27/33/61 不变；61 另含内嵌 JD 与 WitnessReceipt 展开字段 |
 | COMMIT 单体边界 | `validate_commit_frame` 只做单帧可独立完成验证，返回 `CommitValidationFact`；不读取/比较 Witness Receipt 字段 10、SERVING_ADMITTED 或外层镜像 |
 | 索引时机 | Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录；索引不得早于 Stage C |
-| 状态 | `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| 状态 | `R5_1_8_3_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
 
 ### 17.1 R5.1.8.1 审查修正记录
 
@@ -844,8 +846,8 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | 判断 | 对应步骤 | 时间边界 | 错误优先级 |
 |---|---|---|---|
 | COMMIT 单帧密码学与身份有效性 | Stage B；R3.2.4 §4.3.1 | 使用本次验证上下文固定的适用验证时刻；不读取 activation revocation、其他 COMMIT、WITNESS_ACK 或 SERVING_ADMITTED | 结构 / 字段编码错误优先于签名错误；签名错误优先于语义绑定错误；均不得输出最终 `VALID_COMMIT_PRESENT` |
-| COMMIT 全局结构约束 | Stage C；R3.2.4 §4.3.4 | 只比较已通过 Stage B 的 COMMIT 事实；不裁决当前撤销 | 确定性结构冲突优先于未知状态；冲突时不得建立索引 |
-| 历史锚点选择与依赖绑定 | 九步顺序第 6 步；Stage E | 只读 D 之前的前序合格 `ValidatedCommitIndex`；D 之后的撤销或新 activation 不参与历史判断 | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_FUTURE` / 对应 Stage C 冲突码优先；`AMBIGUOUS` 仅用于应用全部规则后仍无法唯一确定 |
+| COMMIT 前缀全局结构约束 | Stage C；R3.2.4 §4.3.4 / §18.3 | 按 COMMIT 顺序逐位置计算已通过 Stage B 的事实；不裁决当前撤销 | 确定性结构冲突优先于未知状态；冲突只影响发生位置及之后的前缀；不得用单一全日志布尔值覆盖历史 |
+| 历史锚点选择与依赖绑定 | 九步顺序第 6 步；Stage E | 只读 D 之前的前序合格 Prefix-Aware Index；selector 不读取 Receipt 未验签字段；D 之后的撤销或新 activation 不参与历史判断 | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_FUTURE` / 对应 Stage C 冲突码优先；`AMBIGUOUS` 仅用于应用全部规则后仍无法唯一确定 |
 | 当前最终恢复判定 | Stage F / `COMMIT_PRECHECK` | 阶段一全部适用检查完成后，纳入当前 activation revocation、当前 Trust Root 与当前有效期 | 确定性 `INVALID` > `UNKNOWN` > `VALID`；可信当前撤销进入 S8，但不改写历史事实 |
 
 **历史查询 vs 当前查询**：
@@ -855,3 +857,17 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 - `HIST-KEY-TIME`（任意历史前缀的密钥状态重建）仍是规范缺口；本轮不把它伪装成已定义，也不改变 Receipt 验签时按键用途、有效期、撤销状态 fail closed 的要求。
 - 多个正常前序 COMMIT 不构成歧义；只有按 R3.2.4 §18.2 规则仍无法唯一确定时才使用 `COMMIT_ANCHOR_AMBIGUOUS` / `AMBIGUOUS`。
 | 未改变 | Receipt v2 12 字段 / v2 Domain / DEC03 九步顺序 / JD u32 长度前缀 / 27/33/61 计数 |
+
+### 17.3 R5.1.8.3 前缀隔离与 selector 数据依赖
+
+| 同步项 | 结论 |
+|---|---|
+| 历史前缀 vs 完整日志 | `P(D) = { frame \| frame.sequence < D.sequence }` 的历史前缀判断不读取未来事件；完整日志最终检查仍在 Stage F，历史 ACCEPT 不等于完整日志 ACCEPT |
+| Stage C / D | Stage C 按 COMMIT 顺序输出 `CommitPrefixFact` 与逐位置前缀状态；Stage D 建立 `Prefix-Aware ValidatedCommitIndex`，不保留单一 `current_valid` 布尔值 |
+| Stage E 查询 | 只用 D 之前的前缀状态选择锚点；冲突发生之前已成立的历史事实不被后续冲突改写 |
+| selector 输入 | 只接受 `prefix_aware_index` 与 `dependency_sequence`；不读取 Receipt 字段 9/10、未验签 activation 三元组或 witness identity |
+| 九步顺序 | 锚点预选在九步之前完成，只作为第 6 步比较输入；第 3 步仍只解析、第 4 步确定唯一可信公钥、第 5 步才验签，顺序不变 |
+| 预选边界 | 预选不是字段绑定、不是接受判定；最终 `COMMIT_PRECHECK` 未通过时不得提升为最终有效 COMMIT |
+| C-V34 | 重分类为 `INTERNAL_INDEX_INVARIANT_VIOLATION`，测试索引损坏或内部不变量破坏，不再描述为正常合法日志下的普通 `AMBIGUOUS` |
+| 新增向量 | C-V38–C-V45 与 R3.2.10、R3.2.10-R1 同编号、同预期；覆盖前缀隔离、selector 边界、未验签字段误用与索引不变量 |
+| 未改变 | Receipt v2 12 字段与 v2 Domain、DEC03 九步、counter 状态裁决、R5.1.8.2 撤销时间语义与 `HIST-KEY-TIME` 缺口、WITNESS_ACK 外层 `BLOCKED` |
