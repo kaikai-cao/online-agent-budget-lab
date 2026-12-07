@@ -36,6 +36,9 @@ Hard boundaries (I0.2)
    original selector status is preserved.
 5. Exceptions are recorded with their original class/code.  They are never
    collapsed to ``False`` and never fall through to a default ``VALID``.
+   Receipt verification preserves the frozen resolver/verifier exception
+   semantics: missing evidence -> UNKNOWN; concrete mismatch or signature
+   failure -> INVALID.  "Cannot prove" is never reported as "proven invalid".
 
 Aggregation priority (deterministic)
 ------------------------------------
@@ -62,6 +65,7 @@ from online_budget import (
     iam_witness_key_resolution,
     iam_witness_receipt,
     iam_witness_receipt_semantics,
+    iam_witness_receipt_verifier,
 )
 
 __all__ = [
@@ -205,6 +209,40 @@ def _not_run(stage: str, *, reason: str) -> StageOutcome:
 def _exception_code(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     return code if isinstance(code, str) and code else type(exc).__name__
+
+
+# Receipt verification exception taxonomy, already defined by the frozen
+# resolver (iam_witness_key_resolution) and B3 verifier
+# (iam_witness_receipt_verifier).  This is a mapping, not a new protocol rule.
+_RECEIPT_VERIFICATION_UNKNOWN_ERRORS: tuple[type[BaseException], ...] = (
+    iam_witness_key_resolution.VerifiedTrustRootRequiredError,
+    iam_witness_key_resolution.WitnessIdentityNotFoundError,
+    iam_witness_key_resolution.WitnessKeyNotFoundError,
+)
+_RECEIPT_VERIFICATION_INVALID_ERRORS: tuple[type[BaseException], ...] = (
+    iam_witness_key_resolution.WitnessIdentityMismatchError,
+    iam_witness_key_resolution.WitnessKeyPurposeError,
+    iam_witness_key_resolution.WitnessKeyEncodingError,
+    iam_witness_receipt_verifier.WitnessReceiptSignatureError,
+)
+
+
+def _receipt_verification_status(exc: BaseException) -> PipelineStatus:
+    """Classify a receipt verification exception by the frozen interface.
+
+    Absent identity/key/snapshot evidence means the claim CANNOT BE PROVEN
+    (UNKNOWN), while an explicit identity/key-purpose/encoding mismatch or a
+    failed Ed25519 signature is concrete INVALID evidence.  Unclassified
+    exceptions stay UNKNOWN so no unmapped failure is over-reported as proof
+    of invalidity; UNKNOWN never aggregates to VALID.  The original exception
+    class name and code are preserved by the caller in ``diagnostic_code``
+    and ``code``.
+    """
+    if isinstance(exc, _RECEIPT_VERIFICATION_UNKNOWN_ERRORS):
+        return PipelineStatus.UNKNOWN
+    if isinstance(exc, _RECEIPT_VERIFICATION_INVALID_ERRORS):
+        return PipelineStatus.INVALID
+    return PipelineStatus.UNKNOWN
 
 
 def _aggregate(stages: tuple[StageOutcome, ...]) -> PipelineStatus:
@@ -693,7 +731,7 @@ def verify_iam_pipeline(
                 stages.append(
                     _outcome(
                         STAGE_RECEIPT_VERIFICATION,
-                        PipelineStatus.INVALID,
+                        _receipt_verification_status(exc),
                         raw_status="EXCEPTION",
                         code=_exception_code(exc),
                         diagnostic_code=type(exc).__name__,

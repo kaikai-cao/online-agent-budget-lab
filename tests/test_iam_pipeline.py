@@ -48,6 +48,15 @@ from online_budget.iam_witness_receipt import (
     build_unsigned_bytes,
     encode_receipt_v2,
 )
+from online_budget.iam_witness_key_resolution import (
+    VerifiedTrustRootRequiredError,
+    WitnessIdentityMismatchError,
+    WitnessIdentityNotFoundError,
+    WitnessKeyEncodingError,
+    WitnessKeyNotFoundError,
+    WitnessKeyPurposeError,
+)
+from online_budget.iam_witness_receipt_verifier import WitnessReceiptSignatureError
 from online_budget.iam_pipeline import (
     BLOCK_REASON_WITNESS_ACK_ENCODING_UNFROZEN,
     PipelineStatus,
@@ -130,6 +139,7 @@ def _make_trust_root(
     witness_id: str = "wid-1",
     external_witness_id: str = "ext-1",
     witness_key_id: str = "wit-1",
+    witness_keys_key_id: str | None = None,
 ):
     """Build (anchor, trust_root) with real root signature and all tables."""
     root_sk = Ed25519PrivateKey.generate()
@@ -158,7 +168,11 @@ def _make_trust_root(
             "wrt-1": _key_record("writer_frame", _pk_b64(writer_sk), "writer_id")
         },
         "witness_keys": {
-            witness_id: {witness_key_id: _key_record("witness_receipt", b64encode(w_pk))}
+            witness_id: {
+                (witness_keys_key_id or witness_key_id): _key_record(
+                    "witness_receipt", b64encode(w_pk)
+                )
+            }
         },
         "external_witness_map": {external_witness_id: {"witness_id": witness_id}},
         "trust_root_version": 3,
@@ -542,6 +556,92 @@ class TestReceiptSeparation(_PipelineBase):
         for result in cases:
             self.assert_never_final_valid(result)
             self.assertIs(self.stage(result, STAGE_WITNESS_ACK_EXTRACTION).status, BLOCKED)
+
+
+class TestReceiptVerificationExceptionMapping(_PipelineBase):
+    """Frozen resolver/verifier exception meaning is preserved in the pipeline."""
+
+    def _receipt_bytes(self) -> bytes:
+        return _make_receipt(
+            self.witness_sk,
+            record_digest=self.commit_record_digest,
+            jd_digest=self.jd_digest,
+            activation_id=self.activation_id,
+            activation_sequence=self.activation_sequence,
+            config_version=self.config_version,
+        )
+
+    def _run_with(self, anchor, trust_root, writer_sk, receipt_bytes: bytes):
+        ccj, _ = _make_ccj(writer_sk)
+        return verify_iam_pipeline(
+            ccj,
+            anchor=anchor,
+            trust_root=trust_root,
+            current_time=NOW,
+            current_epoch=EPOCH,
+            dependency_sequence=2,
+            receipt_bytes=receipt_bytes,
+        )
+
+    def test_identity_not_found_maps_to_unknown(self) -> None:
+        # Signed Trust Root whose external map has a different key: the real
+        # resolver raises WitnessIdentityNotFoundError before signature check.
+        anchor, trust_root, writer_sk, _ = _make_trust_root(
+            external_witness_id="other-ext"
+        )
+        result = self._run_with(anchor, trust_root, writer_sk, self._receipt_bytes())
+        outcome = self.stage(result, STAGE_RECEIPT_VERIFICATION)
+        self.assertIs(outcome.status, PipelineStatus.UNKNOWN)
+        self.assertEqual(outcome.diagnostic_code, "WitnessIdentityNotFoundError")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
+    def test_key_not_found_maps_to_unknown(self) -> None:
+        # Signed Trust Root with a different witness_key_id: identity resolves,
+        # key lookup fails with the real WitnessKeyNotFoundError.
+        anchor, trust_root, writer_sk, _ = _make_trust_root(
+            witness_keys_key_id="other-key"
+        )
+        result = self._run_with(anchor, trust_root, writer_sk, self._receipt_bytes())
+        outcome = self.stage(result, STAGE_RECEIPT_VERIFICATION)
+        self.assertIs(outcome.status, PipelineStatus.UNKNOWN)
+        self.assertEqual(outcome.diagnostic_code, "WitnessKeyNotFoundError")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
+    def test_signature_error_maps_to_invalid(self) -> None:
+        other_sk = Ed25519PrivateKey.generate()
+        receipt = _make_receipt(
+            other_sk,
+            record_digest=self.commit_record_digest,
+            jd_digest=self.jd_digest,
+            activation_id=self.activation_id,
+            activation_sequence=self.activation_sequence,
+            config_version=self.config_version,
+        )
+        result = self.run_pipeline(receipt_bytes=receipt)
+        outcome = self.stage(result, STAGE_RECEIPT_VERIFICATION)
+        self.assertIs(outcome.status, PipelineStatus.INVALID)
+        self.assertEqual(outcome.diagnostic_code, "WitnessReceiptSignatureError")
+        self.assertEqual(outcome.raw_status, "EXCEPTION")
+        self.assertIsNone(self.stage(result, STAGE_RECEIPT_BINDING).status)
+        self.assert_never_final_valid(result)
+
+    def test_full_frozen_exception_taxonomy(self) -> None:
+        classify = iam_pipeline._receipt_verification_status
+        cases = [
+            (VerifiedTrustRootRequiredError("no snapshot"), PipelineStatus.UNKNOWN),
+            (WitnessIdentityNotFoundError("no identity"), PipelineStatus.UNKNOWN),
+            (WitnessKeyNotFoundError("no key"), PipelineStatus.UNKNOWN),
+            (WitnessIdentityMismatchError("mismatch"), PipelineStatus.INVALID),
+            (WitnessKeyPurposeError("bad purpose"), PipelineStatus.INVALID),
+            (WitnessKeyEncodingError("bad encoding"), PipelineStatus.INVALID),
+            (WitnessReceiptSignatureError("bad signature"), PipelineStatus.INVALID),
+            (RuntimeError("unmapped"), PipelineStatus.UNKNOWN),
+        ]
+        for exc, expected in cases:
+            with self.subTest(exception=type(exc).__name__):
+                self.assertIs(classify(exc), expected)
 
 
 if __name__ == "__main__":
