@@ -3,7 +3,7 @@
 > 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**。R5.1.8 前序轮次用它形成正式规范修订前的唯一清单；本轮按已通过独立审查的登记结论，正式修订 R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 并同步本登记册。
 > 本轮不修改 `src/` 与 `tests/`，不启动 B6-C，不实现 WITNESS_ACK decoder，不发明 WITNESS_ACK 外层物理编码。
 > 本轮固定 parent：`92b69b9b58d8fc28e3b396b5b944ffb2a5b8c163`（parent tree `8cca62b52a1bc097c18e157221a3c984652d2799`）；目标状态：`R5_1_8_5_READY_FOR_INDEPENDENT_REVIEW`。前序 parent `bbe0cff4ad5971768b9928e4601f41625584fa14` / `0288eb9cf933f9cad58c71075960578bb92fc372` / `a58fa01e7cf4e2bac29b2a2a00f57ba92862efa3` / `d6556ace99a1d816a214c38cc83ada3ccc950fe5` / `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72` 及其状态仅作历史记录。
-> 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 保留给审查后的正式批准，**本登记中没有任何项使用该状态**。
+> 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 审查后的正式批准，**本登记中仅 `D2-AUTH-001`（WITNESS_ACK 四项）使用该状态**。
 
 ---
 
@@ -45,7 +45,7 @@
 
 - Git commit / parent / tree / blob、固定文件原文：`VERIFIED`。
 - 本地门禁、自检、交叉核对、worktree 状态：`REPORTED`。
-- 本登记提出的 D-1/D-2 建议、验证顺序、事务方案、规范修改语句：`PROPOSED`。
+- 本登记提出的 D-1/D-2 建议、验证顺序、事务方案、规范修改语句：`PROPOSED`（例外：D-2 的 `(0x0002,2)` 四项已由 `D2-AUTH-001` 升级为 `APPROVED`，见 §5.2 / §5.4）。
 - 正式规范修订、WITNESS_ACK 端到端实现、B6-C、counter 持久化：`BLOCKED` / `TODO`。
 
 ---
@@ -182,16 +182,17 @@
 | 域常量版本规则 | 随 payload 编码版本；升级定义新常量；旧常量仍验证旧帧，双版本并存 | R3.2.4 §5.3:380 | `VERIFIED` |
 | 线上可见版本信息 | 仅 frame version + frame type；payload 无版本字段 | DEC02 REV2 §10.1；R3.2.4 §5.5 | `VERIFIED` |
 
-### 5.2 最小 v1 分派表（`PROPOSED`）
+### 5.2 最小 v1 分派表（`(0x0002,2)` 已 `APPROVED`，其余不变）
 
 | Frame version | Frame type | Payload schema | Decoder | DOMAIN_PAYLOAD | 状态 |
 |---|---|---|---|---|---|
 | `0x0002` | `1` COMMIT | COMMIT payload v1（T1，tag 1–13） | DEC02 REV2 T1 decoder | `IAM2-PAYLOAD-v1\0`（16B） | `PROPOSED`（v1 COMMIT 冻结候选） |
-| `0x0002` | `2` WITNESS_ACK | WITNESS_ACK outer payload v1（schema 未冻结） | `UNSPECIFIED` | `UNSPECIFIED` | `BLOCKED` |
+| `0x0002` | `2` WITNESS_ACK | WITNESS_ACK outer payload v1（Envelope v1；允许集合 `{1}`） | 未实现 | `IAM2-WITNESS-ACK-PAYLOAD-v1\0`（28B） | `APPROVED`（`D2-AUTH-001`，`2026-12-07`）；decoder `NOT IMPLEMENTED` |
 | `0x0002` | `3` SERVING_ADMITTED | SERVING_ADMITTED payload v1（schema 未在本登记冻结） | `UNSPECIFIED` | `UNSPECIFIED` | `BLOCKED` |
+| `0x0002` | `4` ACTIVATION_REVOCATION | 未定义 | `UNSPECIFIED` | `UNSPECIFIED` | `OUT_OF_SCOPE` |
 | 其他 | 其他 | — | 拒绝 | — | `BLOCKED`（fail closed） |
 
-**重要边界（`BLOCKED`）**：WITNESS_ACK / SERVING_ADMITTED 的 payload 物理编码未被任何已冻结规范定义；其 `DOMAIN_PAYLOAD` 是否与 COMMIT v1 共用 `IAM2-PAYLOAD-v1\0` 仍需正式决议。R3.2.4 §5.3 的域常量规则是"随 payload 编码版本"，并未明确"按 frame type 分域"；本登记不得替该问题猜测。
+**重要边界**：`(0x0002,2)` 的域常量、映射、Envelope v1 与允许版本集合 `{1}` 已由 `D2-AUTH-001` 正式批准（见 `I1.0-D2-FORMAL-PROTOCOL-AUTHORIZATION.md` §7）；该批准**不**覆盖 COMMIT v1 映射、SERVING_ADMITTED、ACTIVATION_REVOCATION。SERVING_ADMITTED 的 payload 物理编码仍未被任何已冻结规范定义，其 `DOMAIN_PAYLOAD` 仍需正式决议，不得替该问题猜测。
 
 ### 5.3 扩展规则（`PROPOSED`）
 
@@ -200,13 +201,25 @@
 3. 旧版本 decoder 与旧域常量验证路径必须保留；新版本不得覆盖旧版本的字节语义。
 4. 映射缺失或未知键 → fail closed；不得从 payload 内容、长度或字段形态猜测版本。
 5. `DOMAIN_PAYLOAD` 不是线上第三个版本标识，不得写入 payload 或帧头。
-6. 逐版本映射表由正式规范维护；本登记只固定 COMMIT v1 候选，不冻结其他行。
+6. 逐版本映射表由正式规范维护；本登记固定 COMMIT v1 候选与 `(0x0002,2)` 的 `D2-AUTH-001` 批准结果，不冻结其他行。
 
-### 5.4 D-2 关闭结论（`PROPOSED`）
+### 5.4 D-2 关闭结论（`(0x0002,2)` 部分已关闭）
 
-- COMMIT v1 可冻结为：`(0x0002, 1) → T1 decoder + IAM2-PAYLOAD-v1\0`。
-- WITNESS_ACK / SERVING_ADMITTED 仍为 `BLOCKED`，不得在正式决议前实现 decoder。
+- COMMIT v1 可冻结为：`(0x0002, 1) → T1 decoder + IAM2-PAYLOAD-v1\0`（仍 `PROPOSED`，未连带批准）。
+- **`D2-AUTH-001`（`v1`，`2026-12-07`）已正式批准**：`(0x0002, 2) → WITNESS_ACK Envelope v1 + IAM2-WITNESS-ACK-PAYLOAD-v1\0`（28B），允许 envelope 版本集合 `{1}`，未知版本 fail closed。
+- SERVING_ADMITTED 仍为 `BLOCKED`；ACTIVATION_REVOCATION 为 `OUT_OF_SCOPE`。
 - 不兼容升级必须新 frame version + 新域常量 + 保留旧路径。
+
+**`D2-AUTH-001` 状态边界（不得混淆）**：
+
+| 对象 | 状态 |
+|---|---|
+| WITNESS_ACK 协议授权（四项） | `APPROVED` |
+| WITNESS_ACK decoder | `NOT IMPLEMENTED` |
+| Counter persistence / recovery | `NOT IMPLEMENTED` |
+| End-to-end golden verification | `NOT IMPLEMENTED` |
+| Pipeline final VALID | `NOT ESTABLISHED` |
+| Web / Backend / Agent / IAM / ZKP production integration | `NOT INTEGRATED` |
 
 ---
 
@@ -305,7 +318,7 @@
 | R3.2.4 | §4.1.2 WITNESS_ACK 外层字段/签名主体 | `confirmed_record_digest` 镜像未显式；"签名主体=见证服务"与 Writer 外层签名歧义 | DEC03 A3-1/A3-3 | 明确外层字段由 Writer 帧签名覆盖；新增 `confirmed_record_digest == 内层字段 9`；保留内层 Witness 签名独立 | DEC03；WITNESS_ACK schema | 是 | `PROPOSED` |
 | R3.2.4 | §4.3.1 COMMIT 验证 | step 7 让 digest 用决定者公钥验签，与 digest 非签名对象冲突 | DEC01/DEC04 | 删除"对 digest 验签"；改为完整 JD 双验签 + 重算 digest 比较；保留其余步骤 | DEC01/DEC04；B6-B | 是 | `PROPOSED` |
 | R3.2.4 | §4.3.2 WITNESS_ACK 验证 | 只要求外层命中某 COMMIT；未要求与内层字段 9 相等；未强调唯一最终有效 COMMIT | DEC03 A3-1/A3-5；R3.2.10-R1 | 增加第 7 步镜像比较；明确仅引用最终 `VALID_COMMIT_PRESENT` 且唯一的 COMMIT；保留悬空/乱序错误 | DEC03；R3.2.10-R1 | 是 | `PROPOSED` |
-| R3.2.4 | §5.3 域常量/版本规则 | 只有域常量规则，无逐版本映射表 | DEC02-G；D-2 | 增加 v1 映射行；映射键单射；新不兼容版本须新 frame version + 新域常量；旧路径保留；缺失 fail closed | D-2 审查；DEC02 | 是 | `PROPOSED`（非 COMMIT 行 `BLOCKED`） |
+| R3.2.4 | §5.3 域常量/版本规则 | 只有域常量规则，无逐版本映射表 | DEC02-G；D-2 | 增加 v1 映射行；映射键单射；新不兼容版本须新 frame version + 新域常量；旧路径保留；缺失 fail closed | D-2 审查；DEC02 | 是 | `APPROVED`（仅 `(0x0002,2)`，`D2-AUTH-001`）；COMMIT 行 `PROPOSED`，其余 `BLOCKED` |
 | R3.2.4 | §12.2 / §12.3 槽位与计数 | E3 仍列 `joint_decision_digest`；与 R3.2.6 §11.2 的 `joint_decision` 槽位不一致 | DEC01 D2；DEC04 | E3 槽位改为 `joint_decision`；保留 `confirmed_record_digest` 镜像槽；保持 8/27/33 计数口径并同步说明 | DEC01/DEC04；规范计数勘误 | 是（计数口径） | `PROPOSED` / `BLOCKED` |
 | R3.2.6 | §6.3 counter 单调性与持久化 | 持久化为 `TODO`/`DEPLOY-UNKNOWN`；未定义事务边界 | DEC03 D2/D3 | 增加"无状态通过后才裁决"；增加事务/唯一约束/幂等重复/持久化失败 fail closed 要求 | DEC03；持久化实现 | 是 | `PROPOSED` + `TODO` |
 | R3.2.6 | §6.5 Writer 外层帧签名/payload | 原则要求镜像相等，但未显式列出 `confirmed_record_digest` | DEC03 | 外层镜像清单加入 `confirmed_record_digest`；明确 Writer 签名覆盖、Witness 签名不覆盖外层字段 | DEC03 | 是 | `PROPOSED` |
@@ -386,7 +399,7 @@
 
 ### 8.3 明确禁止的推进方式
 
-- 不得因为 D-1/D-2 已形成建议，就宣称正式规范已冻结。
+- 不得因为 D-1/D-2 已形成建议，就宣称正式规范已冻结（D-2 的 `(0x0002,2)` 四项已正式批准，但 decoder 实现与其余行仍未冻结）。
 - 不得在本阶段启动 B6-C 或 WITNESS_ACK decoder。
 - 不得把 COMMIT decoder 与 WITNESS_ACK decoder 合并为同一职责。
 - 不得用候选清点结果替代最终 COMMIT 有效性。
@@ -403,7 +416,8 @@
 | A1/A2/A3 冻结表 | `PROPOSED`（不重开） | 作为本登记固定输入 |
 | D-1 方案 B | `PROPOSED` | 推荐；待整合审查批准 |
 | D-2 COMMIT v1 行 | `PROPOSED` | 冻结候选 |
-| D-2 WITNESS_ACK / SERVING_ADMITTED 行 | `BLOCKED` | schema/domain 未定义 |
+| D-2 WITNESS_ACK 行 | `APPROVED`（`D2-AUTH-001`） | 四项：28B 域常量、`(0x0002,2)` 映射、Envelope v1、版本集合 `{1}`；decoder 未实现 |
+| D-2 SERVING_ADMITTED 行 | `BLOCKED` | schema/domain 未定义 |
 | DEC03 无状态顺序 | `PROPOSED` | 9 步；第 4 步确定唯一可信公钥，第 5 步才验签 |
 | DEC03 counter 事务方案 | `PROPOSED` + `TODO` | 实现与故障测试未开始 |
 | 规范章节修改矩阵 | `NORMATIVE_REVISED`（待审）/ `BLOCKED` | 15 行建议已写入五份允许文件；WITNESS_ACK 外层物理编码仍 BLOCKED |
