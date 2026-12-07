@@ -32,6 +32,12 @@ from online_budget.iam_commit_validation import (
     CommitValidationStatus,
     validate_commit_frame,
 )
+from online_budget.iam_joint_decision import (
+    DECISION_REJECT,
+    DOMAIN_JOINT_DECISION,
+    DOMAIN_SIGNATURE,
+    verify_joint_decision_v1,
+)
 from online_budget.iam_witness_key_resolution import VerifiedTrustRootSnapshot
 
 from test_iam_joint_decision import _make_vector, _snapshot
@@ -104,6 +110,32 @@ class _StageBBase(unittest.TestCase):
         self.assertIs(outcome.status, CommitValidationStatus.INVALID)
         self.assertEqual(outcome.code, code)
         self.assertIsNone(outcome.fact)
+
+    def assertSemanticInvalid(
+        self, outcome: CommitValidationOutcome, diagnostic: str, frame: CcjFrame
+    ) -> None:
+        self.assertIs(outcome.status, CommitValidationStatus.INVALID)
+        self.assertEqual(outcome.code, PAYLOAD_SEMANTIC)
+        self.assertEqual(outcome.diagnostic_code, diagnostic)
+        self.assertIsNone(outcome.fact)
+        self.assertEqual(outcome.source_sequence, frame.sequence)
+
+    def build_signed_reject_jd(self) -> bytes:
+        """Re-sign the golden JD with decision=REJECT using test-owned keys."""
+        jd_chunks = _chunks(_chunks(_FIXTURE)[6][1])
+        unsigned = [(t, v) for t, v in jd_chunks if t <= 14]
+        for i, (t, _) in enumerate(unsigned):
+            if t == 14:
+                unsigned[i] = (14, bytes([DECISION_REJECT]))
+                break
+        else:
+            raise AssertionError("JD tag 14 not found")
+        unsigned_bytes = _build(unsigned)
+        decider_sig = _GOLDEN_DECIDER_SK.sign(DOMAIN_JOINT_DECISION + unsigned_bytes)
+        actor_sig = _GOLDEN_ACTOR_SK.sign(
+            DOMAIN_SIGNATURE + unsigned_bytes + _tlv(16, decider_sig)
+        )
+        return unsigned_bytes + _tlv(15, actor_sig) + _tlv(16, decider_sig)
 
 
 class TestCommitValidationPositive(_StageBBase):
@@ -302,6 +334,34 @@ class TestCommitValidationBindings(_StageBBase):
                 chunks[i] = (7, signed_jd)
         bad = replace(self.make_frame(), payload=_build(chunks))
         self.assertInvalid(validate_commit_frame(bad, self.snapshot), PAYLOAD_SEMANTIC)
+
+    def test_011_executor_config_digest_mismatch(self) -> None:
+        # COMMIT tag 5 is changed only; the embedded JD and its signatures stay
+        # byte-identical to the golden vector.
+        jd_executor_digest = dict(_chunks(_chunks(_FIXTURE)[6][1]))[7]
+        bad_digest = b"\xff" * 32
+        self.assertNotEqual(bad_digest, jd_executor_digest)
+        frame = replace(self.make_frame(), payload=_patch_payload(5, bad_digest))
+        outcome = validate_commit_frame(frame, self.snapshot)
+        self.assertSemanticInvalid(outcome, "EXECUTOR_CONFIG_DIGEST_MISMATCH", frame)
+
+    def test_012_manifest_digest_mismatch(self) -> None:
+        # COMMIT tag 6 is changed only; the embedded JD and its signatures stay
+        # byte-identical to the golden vector.
+        jd_manifest_digest = dict(_chunks(_chunks(_FIXTURE)[6][1]))[8]
+        bad_digest = b"\xff" * 32
+        self.assertNotEqual(bad_digest, jd_manifest_digest)
+        frame = replace(self.make_frame(), payload=_patch_payload(6, bad_digest))
+        outcome = validate_commit_frame(frame, self.snapshot)
+        self.assertSemanticInvalid(outcome, "MANIFEST_DIGEST_MISMATCH", frame)
+
+    def test_013_validly_signed_reject_decision(self) -> None:
+        signed_reject_jd = self.build_signed_reject_jd()
+        verified = verify_joint_decision_v1(signed_reject_jd, self.snapshot)
+        self.assertEqual(verified.joint_decision.decision, DECISION_REJECT)
+        frame = replace(self.make_frame(), payload=_patch_payload(7, signed_reject_jd))
+        outcome = validate_commit_frame(frame, self.snapshot)
+        self.assertSemanticInvalid(outcome, "DECISION_NOT_ACTIVATE", frame)
 
 
 class TestCommitValidationJDSignatureStages(_StageBBase):
