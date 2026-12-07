@@ -2,7 +2,7 @@
 
 > 本文件是 **DEC01 / DEC02 / DEC03 / DEC04 设计结论的整合关闭登记册**。R5.1.8 前序轮次用它形成正式规范修订前的唯一清单；本轮按已通过独立审查的登记结论，正式修订 R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 并同步本登记册。
 > 本轮不修改 `src/` 与 `tests/`，不启动 B6-C，不实现 WITNESS_ACK decoder，不发明 WITNESS_ACK 外层物理编码。
-> 本轮固定 parent：`d6556ace99a1d816a214c38cc83ada3ccc950fe5`（parent tree `09350d11cb956bc64397bf9f0e4c671369d97fad`）；目标状态：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`。前序 R5.1.8 parent `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72` 与状态 `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`、`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。
+> 本轮固定 parent：`a58fa01e7cf4e2bac29b2a2a00f57ba92862efa3`（parent tree `36791677be8bd72c0778067706ca28a589ae2290`）；目标状态：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`。前序 parent `d6556ace99a1d816a214c38cc83ada3ccc950fe5` / `eb6238a5ad78541421b5ba42cd34fe7ce2ef1a72` 及其状态仅作历史记录。
 > 状态纪律：`VERIFIED` = 固定 parent 实读或 Git 可核验事实；`REPORTED` = 本地门禁/自检；`PROPOSED` = 本登记建议，待整合审查；`BLOCKED` = 需正式决议或实现才能推进；`TODO` = 尚未实现；`APPROVED` = 保留给审查后的正式批准，**本登记中没有任何项使用该状态**。
 
 ---
@@ -316,8 +316,10 @@
 | R3.2.10-R1 | §2 / §4 候选与最终有效性 | 候选扫描不得提前输出最终有效性；需与 WITNESS_ACK 依赖显式挂钩 | R3.2.10-R1；DEC01 A1-8；DEC03 | 明确 B6-C/候选扫描输出不是 `VALID_COMMIT_PRESENT`；WITNESS_ACK 依赖最终八项条件 | B6-C；DEC03 | 是 | `PROPOSED` |
 | R3.2.4 | §4.2 / §4.3.1 COMMIT 单体验证边界 | 单次循环把 COMMIT 与依赖记录混验，`validate_commit_frame` 内做跨帧 digest 比较 | R5.1.8.1 审查修正 | Stage B 单体验证只产生 `CommitValidationFact`，不读取 WITNESS_ACK/SERVING_ADMITTED/其他 COMMIT；跨帧绑定下移 Stage E | DEC03；R3.2.10-R1 | 是 | `NORMATIVE_REVISED`（待审） |
 | R3.2.4 | §4.2 / §4.3.4 索引建立时机与 COMMIT 全局检查 | `ValidatedCommitIndex` 早于 COMMIT 全局单调/冲突检查建立 | R5.1.8.1 审查修正 | 新增 Stage C `validate_commit_globals`；索引只在 Stage A–C 全过后由 Stage D 建立；最终 precheck 在 Stage F | R3.2.10 / R3.2.10-R1 | 是 | `NORMATIVE_REVISED`（待审） |
+| R3.2.4 / R3.2.6 | §18.2 / §17.2 撤销时间语义 | COMMIT 单帧、全局结构、历史锚点、当前最终状态的时间边界未显式分开 | R5.1.8.2 审查修正 | 四类判断输入/输出/禁止事项分离；当前撤销不追溯改写历史前缀；`HIST-KEY-TIME` 标为规范缺口 | R3.2.10 §4.6 / R3.2.10-R1 §4.1 | 是 | `NORMATIVE_REVISED`（待审） |
+| R3.2.10 / R3.2.10-R1 | §3.4 / §6.1 C-V23 与 C-V27–C-V37 | C-V23 把多个前序 COMMIT 直接等同于歧义；缺少撤销时间语义向量 | R5.1.8.2 审查修正 | C-V23 改为“应用全部规则后仍无法唯一确定”；新增 C-V27–C-V37，二者编号/数量/预期一致 | R3.2.4 §18.2 | 否（测试设计） | `NORMATIVE_REVISED`（待审） |
 
-**矩阵结论（`PROPOSED` / `NORMATIVE_REVISED`）**：正式规范修订至少覆盖上表 15 行；其中 R3.2.4 §4.1.1、§4.2、§4.3.1、§4.3.2、§4.3.4、§5.3、§12.2/§12.3 与 R3.2.6 §6.3/§6.5/§6.6 是 WITNESS_ACK 与 COMMIT decoder 的前置阻塞项。
+**矩阵结论（`PROPOSED` / `NORMATIVE_REVISED`）**：正式规范修订至少覆盖上表 17 行；原 15 行语义不变，新增 R5.1.8.2 时间语义与向量两行。其中 R3.2.4 §4.1.1、§4.2、§4.3.1、§4.3.2、§4.3.4、§5.3、§12.2/§12.3 与 R3.2.6 §6.3/§6.5/§6.6 是 WITNESS_ACK 与 COMMIT decoder 的前置阻塞项。矩阵行数变化不改变既有 8/27/33 与 27/33/61 字段槽位计数口径。
 
 ---
 
@@ -355,6 +357,7 @@
 
 依赖说明：
 
+- R5.1.8.2 的时间语义修正仍属于 [3] 之前的规范收敛工作；只有其独立审查通过后，[4]–[9] 才获得稳定的 Stage B/C/E/F 边界与锚点歧义规则。本轮不推进 [4]–[9]。
 - [4] 仅依赖 [3]；B6-C 只做 Stage B COMMIT 单体语义验证，输出 `CommitValidationFact`，不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT，不输出最终配置层有效性。
 - [5] 依赖 [4] 与 [3]；负责 Stage C COMMIT 全局检查、Stage D 索引、Stage E 依赖绑定与 Stage F 最终判定；最终 `VALID_COMMIT_PRESENT` 仍由 R3.2.10-R1 的八项条件给出。
 - [6] 依赖 [3] 中 WITNESS_ACK schema 的正式冻结；其物理编码当前 `BLOCKED`，不得提前实现。
@@ -397,6 +400,8 @@
 | 规范章节修改矩阵 | `NORMATIVE_REVISED`（待审）/ `BLOCKED` | 15 行建议已写入五份允许文件；WITNESS_ACK 外层物理编码仍 BLOCKED |
 | COMMIT 单体验证边界 | `NORMATIVE_REVISED`（待审） | Stage B 只产生 `CommitValidationFact`，不读取跨帧对象；跨帧绑定下移 Stage E |
 | 索引与最终判定时机 | `NORMATIVE_REVISED`（待审） | Stage C 全局检查 → Stage D `ValidatedCommitIndex` → Stage F 最终 `COMMIT_PRECHECK`；不提前输出 |
+| R5.1.8.2 撤销时间语义 | `NORMATIVE_REVISED`（待审） | 四类判断边界已同步；最小非追溯候选定义待确认；`HIST-KEY-TIME` 仍为规范缺口 |
+| R5.1.8.2 锚点歧义与向量 | `NORMATIVE_REVISED`（待审） | C-V23 修正；C-V27–C-V37 在 R3.2.10 与 R3.2.10-R1 编号/数量/预期一致 |
 | B6-C / WITNESS_ACK 实现 | `TODO` / `BLOCKED` | 本阶段不启动 |
 | 正式规范 APPROVED | **无** | 本登记不作任何批准 |
 
@@ -421,6 +426,9 @@
 [REPORTED] R5.1.8.1 基线：parent=d6556ace...、tree=09350d11...；五份允许文件与 DEC01–04、只读源码 blob 逐一匹配；原 R5.1.8 worktree 未触碰。
 [REPORTED] 修正 A：`validate_commit_frame` 只做单帧可独立验证并返回 `CommitValidationFact`；不读取/比较 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E。
 [REPORTED] 修正 B：Stage C COMMIT 全局检查先于 Stage D `ValidatedCommitIndex`；Stage E 锚点不等同最终判定；最终 `COMMIT_PRECHECK` 在 Stage F 产出。
+[REPORTED] R5.1.8.2 基线：parent=a58fa01e...、tree=36791677...；完整 Phase 0 重新执行；新目标分支/worktree 与远端同名分支均无冲突；`-04` 分支/worktree 保留不触碰。
+[REPORTED] R5.1.8.2 修正 A：Stage B/C/E/F 四类时间语义与 `ValidatedCommitIndex` 内容边界已写入五份允许文件；撤销非追溯候选定义待确认，`HIST-KEY-TIME` 仍标缺口。
+[REPORTED] R5.1.8.2 修正 B：C-V23 不再把多个前序 COMMIT 直接等同歧义；C-V27–C-V37 已在 R3.2.10 与 R3.2.10-R1 同步。
 [REPORTED] 标注：PROPOSED/BLOCKED/TODO/VERIFIED 全程区分；无任何项标为 APPROVED。
 ```
 
@@ -429,7 +437,7 @@
 ## 11. 最终状态
 
 ```text
-R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW
+R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW
 ```
 
 该状态仅表示 R5.1.8.1 的 COMMIT 单体验证边界与索引建立时机修正、以及登记同步已完成，可供独立审查；**不代表任何 D-1/D-2 建议、9 步顺序、规范修订或实现已获批准或冻结**。前序状态 `R5_1_8_FORMAL_NORMATIVE_SPEC_REVISION_READY_FOR_INDEPENDENT_REVIEW`、`DEC01_03_INTEGRATION_REGISTER_REVISED_READY_FOR_INDEPENDENT_REVIEW` 仅作历史记录。COMMIT decoder / B6-C、WITNESS_ACK decoder、counter 持久化与真实 E2E 继续 `BLOCKED` / `TODO`；WITNESS_ACK 外层物理格式继续 `UNSPECIFIED/BLOCKED`。完成后立即停止，等待独立审查。
@@ -448,7 +456,7 @@ R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW
 | Counter | Witness 发行端 counter 与验证端 `M(witness_id)` 分离；阶段一全量完成前不写状态；事务内重读与同提交 |
 | Domain | Receipt v2 只用 `DOMAIN_WITNESS_RECEIPT_V2`；V1 仅历史、不 fallback；JD 长度前缀 u32 BE |
 | 未冻结 | WITNESS_ACK 外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED` |
-| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。
+| 状态 | `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED。
 
 ### 12.1 R5.1.8.1 审查修正同步记录
 
@@ -463,4 +471,18 @@ R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW
 | 真值向量 | C-V1–C-V16 语义不变；新增 C-V17–C-V26，覆盖单体/全局检查失败、candidate 误用、未来/歧义锚点、绑定失败与判定时机 |
 | Counter | 发行端 counter 与验证端 `M(witness_id)` 分离；阶段一全量完成前不写任何 counter 状态 |
 | 未冻结 | WITNESS_ACK 外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED` |
-| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED |
+| 状态 | `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED |
+
+### 12.2 R5.1.8.2 撤销时间与锚点歧义修正同步记录
+
+| 同步项 | 结论 |
+|---|---|
+| 固定 parent | `a58fa01e7cf4e2bac29b2a2a00f57ba92862efa3`；parent tree `36791677be8bd72c0778067706ca28a589ae2290`；`-04` 分支/worktree 保留不触碰 |
+| 允许文件 | R3.2.4 / R3.2.6 / R3.2.10 / R3.2.10-R1 / 本登记册；无源码、测试、fixture、DEC01–04 或其他文件修改 |
+| 修正 A：时间语义 | Stage B 单帧密码学/身份有效性、Stage C COMMIT 全局结构、Stage E 前序锚点、Stage F 当前最终判定四类边界已同步 |
+| 撤销语义 | 原规范未显式定义生效 sequence 与追溯效力；最小候选定义（待确认）为非追溯、从撤销记录所在 sequence 起影响当前状态；`HIST-KEY-TIME` 仍为规范缺口 |
+| `ValidatedCommitIndex` | 保存单帧事实、全局检查结果与前缀选择所需 sequence/activation/configuration 事实；不得简化为“当前有效”布尔值 |
+| 修正 B：C-V23 | 不再把多个前序 COMMIT 直接判为 `AMBIGUOUS`；只有应用全部选择规则后仍无法唯一确定时才拒绝 |
+| 新增向量 | C-V27–C-V37 在 R3.2.10 与 R3.2.10-R1 编号、数量与预期结果一致；C-V1–C-V26 编号保留，C-V23 仅修正错误宽泛判定 |
+| 计数口径 | 矩阵行数变化不改变 8/27/33 与 27/33/61 字段槽位计数口径 |
+| 边界保持 | COMMIT 13 TLV、完整 JD 双签、Receipt v2、DEC03 九步、counter 状态裁决与 WITNESS_ACK 外层 `BLOCKED` 不变；未运行 runtime tests；未进入 B6-C |

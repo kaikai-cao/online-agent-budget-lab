@@ -2,7 +2,7 @@
 
 **统一 Executor 配置信任协议规范（R3.2.6 四项定向设计修订版）**
 
-- **目标状态**：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`
+- **目标状态**：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`
 - **固定项目定位**：Privacy-Preserving and Verifiable Authorization for Multi-Agent IAM Systems。
 - **性质**：纯协议设计修订；只新增本文档一份；不修改源码、测试、既有规范或审查报告；本轮不运行任何代码测试。
 - **上游对象**：`docs/research/IAM-R-A2-UNIFIED-EXECUTOR-CONFIG-TRUST-SPEC-R3.2.5.md`（BASE `d5703012bd64b7d6c7c6890d862ed274047b29aa` 中 Blob `3e7e552d07b6a1affe3849a1ffcce015dca7b2c9`，633 行）。R3.2.5 的整体结构保留；独立审查已通过项（H1 调用顺序、H2 双存储、H6 字节长度）原样继承，**不重开、不降低**。
@@ -335,7 +335,7 @@
 3. 严格解析 Witness Receipt v2：提取 12 字段、Witness 身份、`witness_key_id`、counter、签名原文与字段 9；本步只解析与提取，**不宣称内层签名验证成功**。
 4. 校验三标识绑定与 Trust Root：`external_witness_id → witness_id` 唯一命中、`witness_key_id ∈ witness_keys[witness_id]`、`key_purpose=witness_receipt`、未撤销且在有效期内；状态未知/查询不唯一均 fail closed；本步确定唯一可信验签公钥。
 5. 使用第 4 步确定的唯一可信公钥验证 `witness_signature`（仅 `DOMAIN_WITNESS_RECEIPT_V2`）；失败 → `WITNESS_SIGNATURE_INVALID`。
-6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受已完成 Stage A–C 完整验证、前序前缀内唯一有效的 COMMIT 锚点；不得使用 candidate。
+6. 将内层字段 9 与该 WITNESS_ACK 前序已验证前缀中的 `ValidatedCommitAnchor.record_digest` 比较；同时保留字段 10 `joint_decision_digest` 和 activation 三元组与该 COMMIT 的绑定检查。只接受已完成 Stage A–C 完整验证、按 R3.2.4 §18.2 规则在前序前缀内唯一确定的 COMMIT 锚点；不得使用 candidate。多个正常前序 COMMIT 不构成歧义；D 之后的 activation revocation 不用于改写该历史锚点判断。
 7. 外层 `confirmed_record_digest` 与内层字段 9 raw32 精确比较。
 8. 外层 `external_witness_id` 与内层字段 3 精确比较。
 9. 外层 `witness_counter` 与内层字段 8 精确比较。
@@ -414,7 +414,7 @@ jd_full_bytes         = jd_unsigned_bytes
 4. 检查字段 10 `actor_id == actor_keys[actor_key_id].actor_id`；不等 → `ACTOR_IDENTITY_MISMATCH` → S7；
 5. 用该表项的公钥按 §7.3 的 `actor_confirm_msg` 验 `activation_confirmation_signature`；失败 → `ACTIVATION_CONFIRMATION_INVALID`；
 6. **与 COMMIT `key_id` 的关系**（唯一、无歧义）：E2 Activation State 的 `key_id` **必须**等于 JointDecision 字段 11 `actor_key_id`，`decided_by` **必须**等于字段 12 `decider_id`；不等 → `DECISION_ACTOR_BINDING_MISMATCH` → S7。两者是**同一标识**，不是两个可互换的密钥；验签始终以 `actor_key_id` 查表为准，COMMIT `key_id` 仅作一致性守卫，不独立指向另一把公钥。
-7. 撤销优先：若 Trust Root 还记录该 `activation_id` 或该 `actor_id` 已撤销 → `CURRENT_REVOKED`（S8），优先于任何 `OUTCOME_UNKNOWN`/恢复状态（§8.6）。
+7. 当前撤销优先（Stage F 语义）：若 Trust Root 还记录该 `activation_id` 或该 `actor_id` 已撤销 → `CURRENT_REVOKED`（S8），优先于任何 `OUTCOME_UNKNOWN`/恢复状态（§8.6）。该判断用于当前最终恢复判定，不用于 Stage B 单帧验签，也不追溯改写更早日志前缀中已成立的历史锚点或 Witness 绑定事实（R3.2.4 §18.2）。
 
 ### 7.5 Trust Root 激活主体密钥表结构（全部 `ARCH`，实现 `TODO`/`DEPLOY-UNKNOWN`）
 
@@ -468,7 +468,7 @@ actor_keys: map<actor_key_id, {
 | S7 | `RECOVERY_REQUIRED` | 扫描/完整性/绑定/快照/业务存储任一异常；普通请求路径不可绕过 | non-terminal（受控） |
 | S8 | `CURRENT_REVOKED` | 当前 activation 被撤销或被新 activation 替代 | 当前生命周期内 terminal |
 
-**优先级（高→低）**：`S8 CURRENT_REVOKED` > `S7 RECOVERY_REQUIRED` > `S6 EXECUTION_OUTCOME_UNKNOWN` > `S5 EXECUTION_READY` > `S4 SERVING_ADMITTED` > `S3 SERVING_NOT_ADMITTED` > `S2 CONFIG_COMMITTED` > `S1 CONFIG_NOT_COMMITTED`。撤销优先于不确定执行状态与恢复状态：撤销一旦成立，不得因重启、旧快照或 `OUTCOME_UNKNOWN`/恢复成功恢复为可执行。
+**优先级（高→低）**：`S8 CURRENT_REVOKED` > `S7 RECOVERY_REQUIRED` > `S6 EXECUTION_OUTCOME_UNKNOWN` > `S5 EXECUTION_READY` > `S4 SERVING_ADMITTED` > `S3 SERVING_NOT_ADMITTED` > `S2 CONFIG_COMMITTED` > `S1 CONFIG_NOT_COMMITTED`。撤销优先于不确定执行状态与恢复状态：撤销一旦成立，不得因重启、旧快照或 `OUTCOME_UNKNOWN`/恢复成功恢复为可执行。该优先级是**当前最终判定**规则；按 R3.2.4 §18.2 的最小候选定义（待确认），当前撤销不追溯改写更早日志前缀内的签名有效性、历史锚点选择或 Witness 绑定事实。
 
 ### 8.2 状态定义收紧（H5 核心之一）
 
@@ -808,7 +808,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 - 本轮按 R5.1.8 正式修订本文件与另外四份允许文件；未修改源码、测试、R3.2.5、DEC01–04 或其他文件；未运行源码测试（Receipt v2 只读回归另见交付报告）；未切分支、未 reset/clean/rebase/gc/prune、未 force push、未 fetch/update-ref、未改 Git 配置或 `AUTO_MERGE.lock`。
 - H1′/H2 `DESIGN_HOLD` 未解除；`P6-B2 = NOT_ESTABLISHED`、`P6-C = NOT_ESTABLISHED`、`P3 = NOT_ESTABLISHED`、`P3′ = DESIGN_CANDIDATE` 不变。
 - 本文件不是实现、不是形式化证明、不是审查通过、不是生产部署就绪，不提供 exactly-once。`READY_FOR_R3_2_6_INDEPENDENT_REVIEW` 仅表示修订稿已提交供独立审查，不表示 H3/H4/H5/D-P0 已通过。
-- **最终状态：`R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
+- **最终状态：`R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`**。停止，等待独立审查；不进入 R3.2.7、源码实现、B6-C 或 WITNESS_ACK decoder；不表示 APPROVED。
 
 
 ## 17. R5.1.8 正式规范修订记录（本轮覆盖层）
@@ -828,7 +828,7 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 | 计数口径 | 27/33/61 不变；61 另含内嵌 JD 与 WitnessReceipt 展开字段 |
 | COMMIT 单体边界 | `validate_commit_frame` 只做单帧可独立完成验证，返回 `CommitValidationFact`；不读取/比较 Witness Receipt 字段 10、SERVING_ADMITTED 或外层镜像 |
 | 索引时机 | Stage B 单体事实 → Stage C COMMIT 全局检查 → Stage D `ValidatedCommitIndex` → Stage E 依赖记录；索引不得早于 Stage C |
-| 状态 | `R5_1_8_1_COMMIT_VALIDATION_BOUNDARY_CORRECTION_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
+| 状态 | `R5_1_8_2_READY_FOR_INDEPENDENT_REVIEW`；待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
 
 ### 17.1 R5.1.8.1 审查修正记录
 
@@ -836,4 +836,22 @@ R5.1.8 同步：WitnessReceipt 固定为 v2（12 字段，11 unsigned + 1 signat
 |---|---|
 | 修正 A | COMMIT 单体验证与跨帧验证解耦；跨帧绑定全部在 Stage E 用 `ValidatedCommitAnchor` 执行 |
 | 修正 B | `ValidatedCommitIndex` 仅在 Stage C COMMIT 全局检查完成后建立；最终 `COMMIT_PRECHECK` 仍在阶段一全部适用检查之后 |
+
+### 17.2 R5.1.8.2 撤销时间语义与锚点边界
+
+> 本节与 R3.2.4 §18.2、R3.2.10 §4.6、R3.2.10-R1 §4.1 共同定义时间语义；冲突时以这些新覆盖层为准。既有 Receipt v2、Domain、九步顺序、counter 裁决与事务约束均不变。
+
+| 判断 | 对应步骤 | 时间边界 | 错误优先级 |
+|---|---|---|---|
+| COMMIT 单帧密码学与身份有效性 | Stage B；R3.2.4 §4.3.1 | 使用本次验证上下文固定的适用验证时刻；不读取 activation revocation、其他 COMMIT、WITNESS_ACK 或 SERVING_ADMITTED | 结构 / 字段编码错误优先于签名错误；签名错误优先于语义绑定错误；均不得输出最终 `VALID_COMMIT_PRESENT` |
+| COMMIT 全局结构约束 | Stage C；R3.2.4 §4.3.4 | 只比较已通过 Stage B 的 COMMIT 事实；不裁决当前撤销 | 确定性结构冲突优先于未知状态；冲突时不得建立索引 |
+| 历史锚点选择与依赖绑定 | 九步顺序第 6 步；Stage E | 只读 D 之前的前序合格 `ValidatedCommitIndex`；D 之后的撤销或新 activation 不参与历史判断 | `COMMIT_ANCHOR_MISSING` / `COMMIT_ANCHOR_FUTURE` / 对应 Stage C 冲突码优先；`AMBIGUOUS` 仅用于应用全部规则后仍无法唯一确定 |
+| 当前最终恢复判定 | Stage F / `COMMIT_PRECHECK` | 阶段一全部适用检查完成后，纳入当前 activation revocation、当前 Trust Root 与当前有效期 | 确定性 `INVALID` > `UNKNOWN` > `VALID`；可信当前撤销进入 S8，但不改写历史事实 |
+
+**历史查询 vs 当前查询**：
+
+- 历史查询输入为 D 的 `sequence`、D 的已验签引用字段和 `sequence < D.sequence` 的合格 `ValidatedCommitIndex`；输出唯一 `ValidatedCommitAnchor` 或 fail-closed 原因。
+- 当前查询输入为完整已验证前缀、当前 Trust Root、当前 activation revocation 与当前有效期；输出最终 `COMMIT_PRECHECK`。历史 Witness 绑定可以仍然成立，而当前生命周期同时进入 `S8 CURRENT_REVOKED`。
+- `HIST-KEY-TIME`（任意历史前缀的密钥状态重建）仍是规范缺口；本轮不把它伪装成已定义，也不改变 Receipt 验签时按键用途、有效期、撤销状态 fail closed 的要求。
+- 多个正常前序 COMMIT 不构成歧义；只有按 R3.2.4 §18.2 规则仍无法唯一确定时才使用 `COMMIT_ANCHOR_AMBIGUOUS` / `AMBIGUOUS`。
 | 未改变 | Receipt v2 12 字段 / v2 Domain / DEC03 九步顺序 / JD u32 长度前缀 / 27/33/61 计数 |
