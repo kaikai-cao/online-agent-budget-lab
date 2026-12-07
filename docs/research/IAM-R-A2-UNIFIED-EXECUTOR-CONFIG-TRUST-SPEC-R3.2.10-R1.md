@@ -113,6 +113,8 @@ H5-C 阶段一最终输出仍为：
 
 **Stage 边界**：上述条件中的 COMMIT 单帧可独立检查部分由 Stage B 的 `validate_commit_frame` 完成（不读取 WITNESS_ACK / SERVING_ADMITTED / 其他 COMMIT）；跨 COMMIT 的单调、内容冲突与唯一性由 Stage C 完成；`ValidatedCommitIndex` 只在 Stage C 之后建立；依赖记录的跨帧绑定由 Stage E 用 `ValidatedCommitAnchor` 完成；最终 `COMMIT_PRECHECK` 在 Stage F 才产出。
 
+**三层对象边界（I1.0 D-2 同步）**：① **已验证前序 COMMIT anchor**（Stage E 逐帧事实）；② **当前 WITNESS_ACK 的无状态验证候选**（九步进行中）；③ **完成全部适用检查后的最终 COMMIT 有效性**（Stage F `COMMIT_PRECHECK`）。①成立**不等于**③完成；候选扫描或 anchor 预选结果**不得**升级为最终有效性结论；WITNESS_ACK 第 6 步依赖①，但**不得**绕过其他适用的最终有效性条件；某项检查未完成时保留 `UNKNOWN` / `BLOCKED`，**不得**默认 `VALID`。上述八项条件实质含义不变。
+
 ### 4.1 R5.1.8.2 时间边界
 
 | 判断 | 输入 | 输出 | 禁止事项 |

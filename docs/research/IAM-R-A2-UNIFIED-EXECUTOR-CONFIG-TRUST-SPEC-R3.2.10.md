@@ -88,6 +88,8 @@ R5.1.8 明确三层边界，R5.1.8.1 进一步固定其产生时机，三者不�
 
 WITNESS_ACK 只能引用第 2 层 `ValidatedCommitAnchor`，不需要提前读取第 3 层尚未产生的最终 `COMMIT_PRECHECK`；第 3 层仍必须在阶段一所有适用帧类型、引用、密钥、Trust Root、Bootstrap 与 deployment 检查完成后产生。`ValidatedCommitIndex` / `ValidatedCommitAnchor` 不得对外冒充最终 `VALID_COMMIT_PRESENT`；索引不得早于 Stage C 建立，且不得退化为单一“当前有效”布尔值。
 
+**锚点资格清单（I1.0 D-2 同步）**：`ValidatedCommitAnchor` 只能来自 Stage A–C 全部适用检查通过的 `ValidatedCommitIndex`。下列一律**不得**作为锚点：raw `COMMIT_CANDIDATE_SCAN` 结果、仅结构解析成功的 COMMIT、尚未完成验证的 COMMIT、未来 COMMIT、歧义 anchor、`PREFIX_INVALID` 的 COMMIT。逐帧 anchor 是 WITNESS_ACK 第 6 步的绑定事实，最终 `COMMIT_PRECHECK` 是另一项独立最终判定；**不得**为满足 WITNESS_ACK 验证而构造循环依赖（anchor 选择不得依赖被验证依赖记录自身的未验签字段）。
+
 **R5.1.8.2 时间边界补充**：Stage B 只看 COMMIT 单帧与其适用验证时刻；Stage C 只做 COMMIT 全局结构不变量；Stage E 只看依赖记录 D 之前的前缀；Stage F 才纳入当前 activation revocation、当前 Trust Root 与当前有效期。完整四类定义与 `ValidatedCommitIndex` 内容见 §4.6。
 
 ```

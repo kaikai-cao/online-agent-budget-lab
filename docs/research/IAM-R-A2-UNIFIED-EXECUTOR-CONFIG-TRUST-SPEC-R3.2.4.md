@@ -165,7 +165,7 @@ R3.2.3 中经本轮复核仍成立的设计，原样保留或仅作交叉引用�
 
 **签名边界**：外层 WITNESS_ACK payload 字段由 Writer 外层帧签名覆盖；内层 `witness_receipt` 由 Witness 私钥签名。Writer 签名不替代 Witness 内层签名，反之亦然。`confirmed_record_digest` 是外层镜像，不进入 Witness Receipt 的签名消息。
 
-**BLOCKED**：WITNESS_ACK 外层 TLV tag、字段顺序、长度前缀与 `DOMAIN_PAYLOAD` 映射均未冻结。本轮禁止猜测或实现 type 2 外层物理编码；type 2 decoder 不得因此提前启动。
+**分级状态（D-2 同步）**：外层布局（`u16BE envelope_version` / `u32BE receipt_v2_length` / Receipt v2 / tag 20–22 mirror）为 I1.0 **设计已审查**的 `PROPOSED` 候选，尚未冻结为正式规范；其独立 `DOMAIN_PAYLOAD`（`IAM2-WITNESS-ACK-PAYLOAD-v1\0`，28B）同为设计已审查候选，正式授权为 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`。本轮禁止猜测或实现 type 2 外层物理编码；decoder 为 `NOT IMPLEMENTED`。
 
 #### 4.1.3 type 3 = SERVING_ADMITTED（服务准入事件）
 
@@ -358,7 +358,7 @@ def recover_config(trust_root, journal_bytes, *, end_offset, generation_check):
 
 `anchor` 必须是 Stage D `ValidatedCommitIndex` 中、位于该 WITNESS_ACK sequence **之前**的最新且唯一 `ValidatedCommitAnchor`（由 Stage E 选择），不是 raw candidate，也不是最终全局 `COMMIT_PRECHECK`。
 
-1. 必需逻辑字段存在；外层物理编码仍 `BLOCKED`，本函数不猜测 TLV tag/顺序/长度前缀。
+1. 必需逻辑字段存在；外层物理编码为设计已审查的 `PROPOSED` 候选（非正式冻结）；本函数不猜测未定义的 TLV tag/顺序/长度前缀；WITNESS_ACK 域正式授权未建立时，payload_digest 层保持 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`，不得宣称完整验证链闭合。
 2. 禁止字段（`activation_id`/`activation_sequence`/`config_version`/配置摘要）出现 → `FORBIDDEN_CONFIG_FIELD_IN_WITNESS`。
 3. 按 R3.2.6 §6.6 的九步无状态顺序执行：帧结构 → Writer 验签 → Receipt 解析 → Trust Root/key 状态与唯一公钥 → Witness 内层验签 → 前序 `ValidatedCommitAnchor` 绑定 → 三个外层镜像比较。
 4. `anchor` 只能是当前 ACK 前序前缀内最新且唯一、已完成 COMMIT 专属验证的 `ValidatedCommitAnchor`；selector 按 §18.3.3 冻结优先级返回结果：索引不变量破坏 → `INTERNAL_INDEX_INVARIANT_VIOLATION`；`prefix_status = PREFIX_INVALID` → `COMMIT_PREFIX_INVALID`（携带源错误，不得回退更早 VALID COMMIT）；`PREFIX_UNKNOWN` → `unknown_code`；缺失/未验证/歧义/未来引用分别 fail closed（歧义仅限索引合法、前缀 PREFIX_VALID 且规则穷尽）。
@@ -504,12 +504,33 @@ canonical payload bytes
 
 | frame version | frame type | payload schema | decoder | `DOMAIN_PAYLOAD` | 状态 |
 |---|---|---|---|---|---|
-| `0x0002` | `1` COMMIT | COMMIT payload v1 / T1 / tags 1–13 | v1 T1 payload decoder | `IAM2-PAYLOAD-v1\0`（16B） | `ARCH` 冻结 |
-| `0x0002` | `2` WITNESS_ACK | 外层 schema 未冻结 | `UNSPECIFIED` | `UNSPECIFIED` | `UNSPECIFIED/BLOCKED` |
+| `0x0002` | `1` COMMIT | COMMIT payload v1 / T1 / tags 1–13 | v1 T1 payload decoder | `IAM2-PAYLOAD-v1\0`（16B） | 常量/规则 `ARCH` 冻结；**映射决议 `PROPOSED`** |
+| `0x0002` | `2` WITNESS_ACK | WITNESS_ACK envelope v1（I1.0 方案 B：`u16BE envelope_version=1`；允许集合 `{1}`） | **未实现**（`NOT IMPLEMENTED`） | `IAM2-WITNESS-ACK-PAYLOAD-v1\0`（28B，设计已审查） | 设计 `PROPOSED`；**正式授权 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`** |
 | `0x0002` | `3` SERVING_ADMITTED | 外层 schema 未冻结 | `UNSPECIFIED` | `UNSPECIFIED` | `UNSPECIFIED/BLOCKED` |
+| `0x0002` | `4` ACTIVATION_REVOCATION | 未定义 | `UNSPECIFIED` | `UNSPECIFIED` | `OUT_OF_SCOPE`（类型号由 R3.2.9 固定） |
 | 其他 | 其他 | — | 拒绝 | — | fail closed |
 
-映射键为 `(frame version, frame type)`；`DOMAIN_PAYLOAD` 是验证器内部摘要域，不是线上第三个版本字段，不进入 payload。映射缺失或未知组合必须 fail closed，不得按 payload 内容猜测版本。旧版本验证路径不得被新版本覆盖。WITNESS_ACK / SERVING_ADMITTED / ACTIVATION_REVOCATION 的物理 payload schema/domain mapping 仍为 `UNSPECIFIED/BLOCKED`，不得假定与 COMMIT 共用同一物理 schema。
+映射键为 `(frame version, frame type)`；`DOMAIN_PAYLOAD` 是验证器内部摘要域，不是线上第三个版本字段，不进入 payload，也**不得**用 payload 内 `envelope_version` 选择域。映射缺失或未知组合必须 fail closed，不得按 payload 长度、字段形态或内容猜测版本。旧版本验证路径不得被新版本覆盖。
+
+**授权边界（D-2 同步）**：type 2 / 3 / 4 的物理 payload schema 与 domain mapping 均**未获正式授权**。`(0x0002,2)` 的独立域方案与 28B 常量仅通过 **D-2 设计审查**（`APPROVED`），不构成正式协议授权；当前实现对全部 frame type 共用 `IAM2-PAYLOAD-v1\0` 属**实现现状**，不能描述为 type 2 已获协议授权。COMMIT v1 的 `ARCH` 仅冻结常量与规则，其具体映射决议仍为 `PROPOSED`（协议决议材料未冻结映射表）。
+
+### 5.3.2 D-2 设计审查状态与授权边界（I1.0 同步）
+
+| 对象 | 状态 |
+|---|---|
+| D-2 设计审查 | `APPROVED`（D2-R1.1 `812f73b`） |
+| 域分派键 `(frame_version, frame_type)` | 设计已批准 |
+| WITNESS_ACK 独立域常量（28B） | 设计已审查 `PROPOSED` |
+| `(0x0002,2)` 映射正式授权 | `BLOCKED` |
+| WITNESS_ACK envelope v1 | `PROPOSED` |
+| COMMIT v1 具体映射决议 | `PROPOSED`（无更高权威正式决议） |
+| WITNESS_ACK decoder | `NOT IMPLEMENTED` |
+| Counter 持久化 / 崩溃恢复 | `NOT IMPLEMENTED` / `DEPLOY-UNKNOWN` |
+| E2E golden vector | `NOT IMPLEMENTED` |
+| Pipeline 最终 VALID | `NOT ESTABLISHED` |
+| Web / Backend / Agent / IAM / ZKP 生产链路 | `NOT INTEGRATED` |
+
+**规则**：设计审查批准 **≠** 正式协议授权；本表任何状态不得因文档同步自动升级，升级须有独立决议依据。
 
 ### 5.4 `MAX_RECORD_LEN` 归属（协议固定常量）
 
@@ -1128,7 +1149,7 @@ E3 的 `joint_decision` 槽位承载完整 JD 对象；`joint_decision_digest` �
 | 恢复顺序 | Stage A 公共帧验证 → Stage B `validate_commit_frame` 逐帧产生 `CommitValidationOutcome`（VALID 持有 `CommitValidationFact`，失败持有确定错误码与源 sequence，不抛全局异常）→ Stage C 消费全部 outcome 逐位置完成 COMMIT 专属全局检查 → Stage D 建立 `Prefix-Aware ValidatedCommitIndex` → Stage E 用前序唯一 `ValidatedCommitAnchor` 验证依赖记录（先检查索引不变量，再按 §18.3.3 冻结优先级传播 `PREFIX_INVALID` / `PREFIX_UNKNOWN`）→ Stage F 阶段一最终判定并独立检查完整日志；最终 `COMMIT_PRECHECK` 仅在阶段一全部适用检查之后产生 |
 | Anchors | `COMMIT_CANDIDATE_SCAN` 只清点；`ValidatedCommitAnchor` 是 Stage D 索引中的逐帧内部事实；`COMMIT_PRECHECK` 是 Stage F 最终全局判定；三者不得混用，索引不得早于 Stage C 建立。selector 先查索引内部不变量，破坏时 `INTERNAL_INDEX_INVARIANT_VIOLATION`；`COMMIT_ANCHOR_AMBIGUOUS` 仅限索引合法且规则穷尽 |
 | 单体验证边界 | `validate_commit_frame` 只做单帧可独立完成的验证；不读取/比较任何 WITNESS_ACK、SERVING_ADMITTED 或其他 COMMIT；跨帧绑定全部在 Stage E 用锚点执行 |
-| WITNESS_ACK | 四个逻辑外层字段与签名边界已固定；外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，type 2 decoder 不得启动 |
+| WITNESS_ACK | 四个逻辑外层字段与签名边界已固定；**截至本节**外层 TLV tag/顺序/长度前缀/schema/domain 仍 `UNSPECIFIED/BLOCKED`，type 2 decoder 不得启动；D-2 设计审查后的当前状态见 §5.3.1 / §5.3.2（设计 `PROPOSED`，正式授权 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`，decoder `NOT IMPLEMENTED`） |
 | 版本映射 | `(0x0002, type 1) → COMMIT payload v1 / T1 / IAM2-PAYLOAD-v1\0`；未知组合 fail closed；不得按 payload 猜测版本 |
 | 计数 | E3 槽位 8、顶层 27、含 E4* 33 不变；R3.2.6 的 61 为含内嵌对象的另一口径 |
 | 状态 | `R5_1_8_5_READY_FOR_INDEPENDENT_REVIEW`；仅待独立审查，不表示 APPROVED，不启动 B6-C 或 WITNESS_ACK decoder。
@@ -1303,7 +1324,7 @@ INVALID 与 UNKNOWN 同时存在时按 `确定性 INVALID > UNKNOWN > VALID` 裁
 
 #### 18.3.5 不变项
 
-本节不改变 COMMIT 13 TLV、tag 7 完整 JD、JD 双签、`joint_decision_digest` 重算、Receipt v2、DEC03 九步、counter 状态裁决、R5.1.8.2 撤销时间语义候选定义或 `HIST-KEY-TIME` 缺口；WITNESS_ACK 外层物理编码继续 `UNSPECIFIED/BLOCKED`。`Prefix-Aware ValidatedCommitIndex` 与 COMMIT decoder 均未在代码实现，继续 `TODO`/`BLOCKED`。
+本节不改变 COMMIT 13 TLV、tag 7 完整 JD、JD 双签、`joint_decision_digest` 重算、Receipt v2、DEC03 九步、counter 状态裁决、R5.1.8.2 撤销时间语义候选定义或 `HIST-KEY-TIME` 缺口；WITNESS_ACK 外层物理编码**截至本节**仍 `UNSPECIFIED/BLOCKED`，D-2 后的当前状态见 §5.3.1 / §5.3.2。`Prefix-Aware ValidatedCommitIndex` 与 COMMIT decoder 均未在代码实现，继续 `TODO`/`BLOCKED`。
 
 ### 18.4 R5.1.8.4 单帧失败隔离与索引不变量错误分类闭合
 

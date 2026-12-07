@@ -344,6 +344,8 @@
 
 第 1–9 步全部成功前不得进入 counter 状态裁决，不得更新 `M(witness_id)`、不得写 SQLite 或任何持久化状态。最终全局 `COMMIT_PRECHECK` 仍由 R3.2.10-R1 在阶段一所有适用检查完成后输出；逐帧 `ValidatedCommitAnchor` 不等同于该最终枚举。
 
+**认证状态边界（I1.0 D-2 同步）**：`Structurally Parsed Header`（第 1 步前，可确定性分派）→ `Unauthenticated Header`（第 1 步后、第 2 步前）→ `Writer-Authenticated Record`（第 2 步成功）→ `VerifiedWitnessAckCandidate`（第 1–9 步全成功）。`Writer signature success != Witness signature success != COMMIT semantic binding success != complete WITNESS_ACK validation success`。第 3 步解析成功、第 4 步 Trust Root 查询成功或公钥解析成功均**不等于**第 5 步签名验证成功；第 5 步成功也**不等于**第 6 步 anchor 绑定成功。counter 裁决只在 `VerifiedWitnessAckCandidate` 之后。
+
 **防伪造论证**：Writer 若重写任何 Witness Receipt 字段，步骤 3 内层签名立即失败；Writer 只改外层镜像，步骤 6 立即失败；Writer 无 Witness 私钥，无法生成含期望 `witness_counter` 的有效 Receipt。两套公钥信任来源（`writer_key_id` 与 `witness_key_id`）分离，任一失陷不自动授予另一方权限。
 
 ### 6.7 Writer 生命周期与 fail closed（继承）
@@ -668,6 +670,7 @@ S7 → 任何非 S7 状态，必须**分别**判定三层，不得用 CCJ 扫描
 4. 版本升级必须定义新字节值（v2 常量），旧常量继续用于验证旧对象；不得“原地改字节”；
 5. 任何验签输入不得把摘要本身当 payload（§7.1/S35）；签名验证一律重建原始 canonical bytes；
 6. `activation_confirmation_signature` 用 `DOMAIN_SIGNATURE`；当前 Witness Receipt v2 的 `witness_signature` **只**用 `DOMAIN_WITNESS_RECEIPT_V2`。`DOMAIN_WITNESS_RECEIPT_V1` 仅作历史定义保留，v2 验签失败后不得自动尝试 v1 或其他 Domain。
+7. **WITNESS_ACK 帧级摘要域（D-2 同步）**：type 2 的候选独立域常量为 `IAM2-WITNESS-ACK-PAYLOAD-v1\0`（28B），其正式授权为 `BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`；域分派键与状态见 R3.2.4 §5.3.1 / §5.3.2。本表 1–6 项常量不受影响。
 
 ---
 
