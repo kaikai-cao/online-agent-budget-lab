@@ -14,7 +14,10 @@ encoding is invented.
 from __future__ import annotations
 
 import hashlib
+import shutil
+import sqlite3
 import struct
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +31,11 @@ from online_budget import iam_commit_validation
 from online_budget import iam_commit_anchor
 from online_budget import iam_pipeline
 from online_budget import iam_witness_receipt_semantics
+from online_budget.iam_witness_ack_acceptance import (
+    WitnessAckAcceptanceStatus,
+    WitnessAckAcceptanceStore,
+)
+from online_budget.iam_witness_ack_service import verify_and_accept_witness_ack
 from online_budget.iam_ccj import (
     COMMIT_MARKER,
     DOMAIN_PAYLOAD,
@@ -1766,6 +1774,153 @@ class TestReceiptVerificationExceptionMapping(_PipelineBase):
         for exc, expected in cases:
             with self.subTest(exception=type(exc).__name__):
                 self.assertIs(classify(exc), expected)
+
+
+class TestWitnessAckServiceE2E(_WitnessAckBase):
+    """I1.1-D: real CCJ -> stateless validation -> stateful acceptance."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._tmpdir = Path(tempfile.mkdtemp(prefix="iam-ack-service-"))
+        self.db_path = self._tmpdir / "acceptance.sqlite3"
+        self.store = WitnessAckAcceptanceStore(self.db_path)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
+
+    def process(self, **overrides):
+        params = {
+            "ccj_bytes": self.ccj_bytes,
+            "target_ack_sequence": FIRST_SEQUENCE + 1,
+            "anchor": self.anchor,
+            "trust_root": self.trust_root,
+            "current_time": NOW,
+            "current_epoch": EPOCH,
+            "acceptance_store": self.store,
+        }
+        params.update(overrides)
+        return verify_and_accept_witness_ack(**params)
+
+    def count(self, table: str) -> int:
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            return int(
+                conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            )
+        finally:
+            conn.close()
+
+    def counter_row(self):
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            return conn.execute(
+                "SELECT witness_id, last_counter, last_ack_digest, state "
+                "FROM witness_counters"
+            ).fetchall()
+        finally:
+            conn.close()
+
+    def _assert_no_state(self, result) -> None:
+        self.assertIsNot(
+            result.validation_result.status,
+            iam_pipeline.WitnessAckValidationStatus.VALID,
+        )
+        self.assertIsNot(
+            result.acceptance_result.status, WitnessAckAcceptanceStatus.ACCEPTED
+        )
+        self.assertIsNone(result.acceptance_result.acceptance)
+        self.assertEqual(self.count("witness_ack_acceptances"), 0)
+        self.assertEqual(self.count("witness_counters"), 0)
+        self.assertEqual(self.counter_row(), [])
+
+    def test_real_ccj_is_validated_and_accepted(self) -> None:
+        result = self.process()
+        validation = result.validation_result
+        self.assertIs(
+            validation.status, iam_pipeline.WitnessAckValidationStatus.VALID
+        )
+        candidate = validation.candidate
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate.envelope.receipt_bytes, self.receipt_bytes)
+
+        acceptance = result.acceptance_result
+        self.assertIs(acceptance.status, WitnessAckAcceptanceStatus.ACCEPTED)
+        record = acceptance.acceptance
+        self.assertIsNotNone(record)
+
+        receipt = candidate.envelope.receipt
+        witness_id = candidate.receipt_evidence.resolution.witness_id
+        self.assertEqual(record.witness_id, witness_id)
+        self.assertEqual(record.witness_counter, receipt.witness_counter)
+        self.assertEqual(record.target_ack_sequence, FIRST_SEQUENCE + 1)
+        self.assertEqual(record.receipt_bytes, self.receipt_bytes)
+        self.assertEqual(
+            record.receipt_digest, hashlib.sha256(self.receipt_bytes).digest()
+        )
+        self.assertEqual(record.commit_record_digest, self.commit_record_digest)
+        self.assertEqual(
+            record.anchor_commit_sequence,
+            candidate.anchor_selection.anchor.commit_sequence,
+        )
+        snapshot = validation.trust_root_snapshot
+        self.assertEqual(
+            record.trust_root_snapshot_digest,
+            snapshot.verification.trust_root.trust_root_digest,
+        )
+        self.assertEqual(record.counter_gap, 0)
+
+        state = self.store.get_counter(witness_id)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.last_counter, receipt.witness_counter)
+        self.assertEqual(state.state, "ACTIVE")
+        self.assertEqual(
+            self.store.get_acceptance(record.ack_record_digest), record
+        )
+
+    def test_retry_is_exact_duplicate_without_new_writes(self) -> None:
+        first = self.process()
+        rows_after_first = self.count("witness_ack_acceptances")
+        counter_after_first = self.counter_row()
+        second = self.process()
+
+        self.assertIs(
+            first.acceptance_result.status, WitnessAckAcceptanceStatus.ACCEPTED
+        )
+        self.assertIs(
+            second.acceptance_result.status,
+            WitnessAckAcceptanceStatus.EXACT_DUPLICATE,
+        )
+        self.assertIs(
+            second.validation_result.status,
+            iam_pipeline.WitnessAckValidationStatus.VALID,
+        )
+        self.assertEqual(self.count("witness_ack_acceptances"), rows_after_first)
+        self.assertEqual(self.counter_row(), counter_after_first)
+        self.assertEqual(
+            second.acceptance_result.acceptance,
+            first.acceptance_result.acceptance,
+        )
+
+    def test_tampered_writer_signature_writes_nothing(self) -> None:
+        tampered = bytearray(self.ccj_bytes)
+        tampered[-1] ^= 0x01
+        self._assert_no_state(self.process(ccj_bytes=bytes(tampered)))
+
+    def test_nonexistent_target_sequence_writes_nothing(self) -> None:
+        self._assert_no_state(self.process(target_ack_sequence=99))
+
+    def test_target_frame_that_is_not_witness_ack_writes_nothing(self) -> None:
+        self._assert_no_state(self.process(target_ack_sequence=FIRST_SEQUENCE))
+
+    def test_envelope_decode_failure_writes_nothing(self) -> None:
+        ccj = self.rebuild_ccj(b"\x00\x01")
+        self._assert_no_state(self.process(ccj_bytes=ccj))
+
+    def test_caller_cannot_inject_receipt_or_candidate(self) -> None:
+        with self.assertRaises(TypeError):
+            self.process(receipt_bytes=self.receipt_bytes)
+        with self.assertRaises(TypeError):
+            self.process(candidate=None)
 
 
 if __name__ == "__main__":
