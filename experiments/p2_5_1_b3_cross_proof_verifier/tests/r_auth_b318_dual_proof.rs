@@ -422,12 +422,12 @@ fn three_verifier() -> O2RAuthB318ThreeProofVerifier {
 
 #[test]
 fn public_input_counts_and_shared_anchor_order_are_frozen() {
-    assert_eq!(R_AUTH_PUBLIC_INPUT_COUNT, 13);
+    assert_eq!(R_AUTH_PUBLIC_INPUT_COUNT, 17);
     assert!(B318PublicInputs::from_slice(&fixture().b318.inputs.as_vec()).is_ok());
 
     let f = fixture();
     let r_auth_vec = f.r_auth_inputs.as_vec();
-    assert_eq!(r_auth_vec.len(), 13);
+    assert_eq!(r_auth_vec.len(), 17);
     assert_eq!(r_auth_vec[7], f.r_auth_inputs.o2_request_commit);
     assert_eq!(r_auth_vec[10], f.r_auth_inputs.allocation_state_commit);
     assert_eq!(r_auth_vec[11], f.r_auth_inputs.o2_edge_binding_commit);
@@ -596,7 +596,7 @@ fn wrong_b318_public_input_is_rejected() {
 fn three_valid_proofs_with_all_shared_anchors_are_accepted() {
     let f = fixture();
     assert_eq!(O2_PUBLIC_INPUT_COUNT, 5);
-    assert_eq!(R_AUTH_PUBLIC_INPUT_COUNT, 13);
+    assert_eq!(R_AUTH_PUBLIC_INPUT_COUNT, 17);
     assert_eq!(
         f.o2.inputs.request_commit,
         f.r_auth_inputs.o2_request_commit

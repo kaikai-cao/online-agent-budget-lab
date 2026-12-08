@@ -36,6 +36,13 @@ from web.server import GatewayConfig, WebGateway, WebGatewayServer  # noqa: E402
 TOKEN = "proof-verify-" + uuid.uuid4().hex
 SIGNER = "a" * 64
 
+_APPENDED_RAUTH_FIELDS = (
+    "terminal_arguments_commit",
+    "terminal_requested_cost",
+    "terminal_exec_agent_commit",
+    "terminal_resource_commit",
+)
+
 
 class FakeRunner:
     def __init__(self, result=None, error=None):
@@ -80,6 +87,10 @@ def valid_request() -> dict:
         "allocation_state_commit": _fr("allocation_state_commit"),
         "o2_edge_binding_commit": _fr("o2_edge_binding_commit"),
         "resource_edge_root_commit": _fr("resource_edge_root_commit"),
+        "terminal_arguments_commit": _fr("terminal_arguments_commit"),
+        "terminal_requested_cost": _fr("terminal_requested_cost"),
+        "terminal_exec_agent_commit": _fr("terminal_exec_agent_commit"),
+        "terminal_resource_commit": _fr("terminal_resource_commit"),
     }
     b318 = {
         "expected_allocation_state_commit": _fr("expected_allocation_state_commit"),
@@ -295,6 +306,62 @@ class ProofVerifyApiTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "PROOF_RUNTIME_FAILURE")
         for secret in (marker.encode(), SIGNER.encode(), b"STDERR_SECRET", b"Traceback"):
             self.assertNotIn(secret, raw)
+
+    def test_seventeen_r_auth_public_inputs_pass_structure_check(self):
+        request = valid_request()
+        self.assertEqual(len(request["r_auth_public_inputs"]), 17)
+        self.runner.result = semantic_result(
+            "VALID", request["authorization_request_id"]
+        )
+        status, body, _ = self.request("POST", "/proofs/verify", body=request)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["outcome"], "VALID")
+        self.assertEqual(len(self.runner.calls), 1)
+
+    def test_missing_appended_r_auth_field_is_400(self):
+        for field in _APPENDED_RAUTH_FIELDS:
+            with self.subTest(field=field):
+                request = valid_request()
+                request["r_auth_public_inputs"].pop(field)
+                status, body, _ = self.request("POST", "/proofs/verify", body=request)
+                self.assertEqual(status, 400)
+                self.assertEqual(body["error"]["code"], "MALFORMED_REQUEST")
+        self.assertEqual(self.runner.calls, [])
+
+    def test_legacy_thirteen_field_r_auth_request_is_400(self):
+        request = valid_request()
+        for field in _APPENDED_RAUTH_FIELDS:
+            request["r_auth_public_inputs"].pop(field)
+        self.assertEqual(len(request["r_auth_public_inputs"]), 13)
+        status, body, _ = self.request("POST", "/proofs/verify", body=request)
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "MALFORMED_REQUEST")
+        self.assertEqual(self.runner.calls, [])
+
+    def test_noncanonical_appended_r_auth_fr_is_400(self):
+        for field, value in (
+            ("terminal_arguments_commit", "A" * 64),
+            ("terminal_requested_cost", "0" * 63),
+            ("terminal_exec_agent_commit", "0x" + "0" * 64),
+            ("terminal_resource_commit", "0" * 63),
+        ):
+            with self.subTest(field=field):
+                request = valid_request()
+                request["r_auth_public_inputs"][field] = value
+                status, body, _ = self.request("POST", "/proofs/verify", body=request)
+                self.assertEqual(status, 400)
+                self.assertEqual(body["error"]["code"], "MALFORMED_REQUEST")
+        self.assertEqual(self.runner.calls, [])
+
+    def test_unknown_appended_r_auth_field_is_400(self):
+        request = valid_request()
+        request["r_auth_public_inputs"]["terminal_unknown_commit"] = _fr(
+            "terminal_unknown_commit"
+        )
+        status, body, _ = self.request("POST", "/proofs/verify", body=request)
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "MALFORMED_REQUEST")
+        self.assertEqual(self.runner.calls, [])
 
 
 if __name__ == "__main__":

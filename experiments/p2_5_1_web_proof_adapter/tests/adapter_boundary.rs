@@ -2,9 +2,13 @@ mod common;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ark_bls12_381::Fr;
+use ark_bls12_381::{Bls12_381, Fr};
+use ark_crypto_primitives::snark::SNARK;
+use ark_groth16::Groth16;
 use ed25519_dalek::SigningKey;
-use p2_5_1_b3_cross_proof_verifier::ThreeProofVerificationError;
+use p2_5_1_b3_cross_proof_verifier::{
+    O2RAuthB318ThreeProofVerifier, ThreeProofBundle, ThreeProofVerificationError,
+};
 use p2_5_1_c1_resource_edge_root_trust::publisher_registry::{
     PublisherKeyRegistry, PublisherKeyStatus,
 };
@@ -298,4 +302,94 @@ fn trust_failures_and_proof_failures_remain_distinct() {
         .failure_code()
         .expect("proof failure code")
         .starts_with("ProofVerification("));
+}
+
+#[test]
+fn new_r_auth_vk_and_proof_match_seventeen_public_inputs() {
+    let fixture = fixture();
+    assert_eq!(fixture.r_auth_vk.gamma_abc_g1.len(), 18);
+    assert_eq!(fixture.r_auth_inputs.as_vec().len(), 17);
+    assert!(
+        Groth16::<Bls12_381>::verify(
+            &fixture.r_auth_vk,
+            &fixture.r_auth_inputs.as_vec(),
+            &fixture.r_auth_proof,
+        )
+        .expect("Groth16 verifier must not error on the new layout"),
+        "the fixture R_auth proof must verify under the new 17-input VK"
+    );
+
+    let runtime = TestRuntime::new(fixture);
+    let result = runtime
+        .verify(&wire_request(fixture))
+        .expect("valid request");
+    assert_eq!(result.proof, ProofVerification::Valid);
+}
+
+#[test]
+fn legacy_vk_set_id_is_not_registered_in_new_registry() {
+    let fixture = fixture();
+    let runtime = TestRuntime::new(fixture);
+    let request = wire_request_from_parts(
+        fixture,
+        &fixture.o2,
+        &fixture.r_auth_proof,
+        &fixture.b318,
+        ROOT_ID,
+        "vk-main",
+    );
+    let error = runtime
+        .verify(&request)
+        .expect_err("legacy VK set ID must not resolve");
+    assert_eq!(error, AdapterError::UnknownVkSet("vk-main".to_string()));
+    assert!(!error.is_root_trust_failure());
+}
+
+#[test]
+fn legacy_thirteen_field_r_auth_wire_is_rejected() {
+    let fixture = fixture();
+    let mut value = serde_json::to_value(wire_request(fixture)).expect("json");
+    for field in [
+        "terminal_arguments_commit",
+        "terminal_requested_cost",
+        "terminal_exec_agent_commit",
+        "terminal_resource_commit",
+    ] {
+        value["r_auth_public_inputs"]
+            .as_object_mut()
+            .expect("object")
+            .remove(field);
+    }
+    assert!(
+        serde_json::from_value::<ProofVerifyWireRequest>(value).is_err(),
+        "the legacy 13-field R_auth layout must be rejected"
+    );
+}
+
+#[test]
+fn legacy_shape_r_auth_vk_is_rejected_for_seventeen_inputs() {
+    // This is a synthetic old-layout-shape VK (gamma_abc_g1 truncated to 14
+    // entries = 13 logical inputs + the constant term). It is not a historical
+    // production VK binary and makes no claim about production key material.
+    let fixture = fixture();
+    let mut legacy_shape_vk = fixture.r_auth_vk.clone();
+    legacy_shape_vk.gamma_abc_g1.truncate(14);
+    assert_eq!(legacy_shape_vk.gamma_abc_g1.len(), 14);
+
+    let verifier =
+        O2RAuthB318ThreeProofVerifier::new(&fixture.o2_vk, &legacy_shape_vk, &fixture.b318_vk);
+    let bundle = ThreeProofBundle {
+        o2_proof: &fixture.o2.proof,
+        o2_inputs: &fixture.o2.inputs,
+        r_auth_proof: &fixture.r_auth_proof,
+        r_auth_inputs: &fixture.r_auth_inputs,
+        b318_proof: &fixture.b318.proof,
+        b318_inputs: &fixture.b318.inputs,
+        trusted_resource_edge_root_commit: fixture.r_auth_inputs.resource_edge_root_commit,
+    };
+    assert_eq!(
+        verifier.verify_three_proof(&bundle),
+        Err(ThreeProofVerificationError::InvalidRAuthProof),
+        "a 14-entry gamma_abc_g1 must not verify 17 logical public inputs"
+    );
 }

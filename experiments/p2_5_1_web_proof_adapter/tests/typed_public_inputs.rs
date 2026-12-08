@@ -247,3 +247,128 @@ fn valid_canonical_fr_roundtrips() {
     let encoded = p2_5_1_web_proof_adapter::encoding::encode_canonical_fr_hex(&value);
     assert_eq!(decode_canonical_fr_hex(&encoded), Ok(value));
 }
+
+#[test]
+fn r_auth_public_inputs_are_seventeen_in_wire_order() {
+    let fixture = fixture();
+    let request = wire_request(fixture);
+    let parsed = request.parse().expect("wire parses");
+    let parsed_vec = parsed.proof_bundle.r_auth_inputs.as_vec();
+    let fixture_vec = fixture.r_auth_inputs.as_vec();
+
+    assert_eq!(parsed_vec.len(), 17);
+    assert_eq!(fixture_vec.len(), 17);
+    assert_eq!(parsed_vec, fixture_vec);
+
+    assert_eq!(
+        parsed_vec[13],
+        fixture.r_auth_inputs.terminal_arguments_commit
+    );
+    assert_eq!(
+        parsed_vec[14],
+        fixture.r_auth_inputs.terminal_requested_cost
+    );
+    assert_eq!(
+        parsed_vec[15],
+        fixture.r_auth_inputs.terminal_exec_agent_commit
+    );
+    assert_eq!(
+        parsed_vec[16],
+        fixture.r_auth_inputs.terminal_resource_commit
+    );
+    assert_eq!(
+        parse_r_auth_public_inputs(&request.r_auth_public_inputs).unwrap(),
+        fixture.r_auth_inputs
+    );
+}
+
+#[test]
+fn legacy_r_auth_field_indexes_and_meanings_are_unchanged() {
+    let fixture = fixture();
+    let parsed = wire_request(fixture).parse().expect("wire parses");
+    let parsed_vec = parsed.proof_bundle.r_auth_inputs.as_vec();
+    let expected = fixture.r_auth_inputs.as_vec();
+
+    assert_eq!(parsed_vec[0], expected[0]);
+    assert_eq!(parsed_vec[7], fixture.r_auth_inputs.o2_request_commit);
+    assert_eq!(parsed_vec[8], fixture.r_auth_inputs.o2_policy_version);
+    assert_eq!(parsed_vec[9], fixture.r_auth_inputs.o2_op_digest);
+    assert_eq!(
+        parsed_vec[10],
+        fixture.r_auth_inputs.allocation_state_commit
+    );
+    assert_eq!(parsed_vec[11], fixture.r_auth_inputs.o2_edge_binding_commit);
+    assert_eq!(
+        parsed_vec[12],
+        fixture.r_auth_inputs.resource_edge_root_commit
+    );
+    for index in 0..13 {
+        assert_eq!(parsed_vec[index], expected[index], "legacy index {index}");
+    }
+}
+
+#[test]
+fn r_auth_wire_requires_the_four_appended_fields() {
+    let fixture = fixture();
+    let base = serde_json::to_value(wire_request(fixture)).expect("json");
+    assert_eq!(
+        base["r_auth_public_inputs"]
+            .as_object()
+            .expect("object")
+            .len(),
+        17
+    );
+
+    for field in [
+        "terminal_arguments_commit",
+        "terminal_requested_cost",
+        "terminal_exec_agent_commit",
+        "terminal_resource_commit",
+    ] {
+        let mut value = base.clone();
+        value["r_auth_public_inputs"]
+            .as_object_mut()
+            .expect("object")
+            .remove(field);
+        assert!(
+            serde_json::from_value::<ProofVerifyWireRequest>(value).is_err(),
+            "missing {field} must be rejected"
+        );
+    }
+
+    let mut unknown = base.clone();
+    unknown["r_auth_public_inputs"]
+        .as_object_mut()
+        .expect("object")
+        .insert("terminal_unknown_commit".to_string(), json!("00"));
+    assert!(
+        serde_json::from_value::<ProofVerifyWireRequest>(unknown).is_err(),
+        "unknown appended field must be rejected"
+    );
+}
+
+#[test]
+fn appended_r_auth_fields_require_canonical_fr_encoding() {
+    let fixture = fixture();
+    let modulus_hex: String = Fr::MODULUS
+        .to_bytes_le()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    let mut request = wire_request(fixture);
+    request.r_auth_public_inputs.terminal_arguments_commit = "A".repeat(64);
+    assert_eq!(request.parse().unwrap_err(), WireError::InvalidFrHex);
+
+    let mut request = wire_request(fixture);
+    request.r_auth_public_inputs.terminal_requested_cost = modulus_hex;
+    assert_eq!(request.parse().unwrap_err(), WireError::NonCanonicalFr);
+
+    let mut request = wire_request(fixture);
+    request.r_auth_public_inputs.terminal_exec_agent_commit = "0".repeat(63);
+    assert_eq!(request.parse().unwrap_err(), WireError::InvalidFrHex);
+
+    let mut request = wire_request(fixture);
+    request.r_auth_public_inputs.terminal_resource_commit = format!("0x{}", "0".repeat(64));
+    assert_eq!(request.parse().unwrap_err(), WireError::InvalidFrHex);
+}

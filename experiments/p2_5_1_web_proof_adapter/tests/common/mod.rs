@@ -53,7 +53,7 @@ const B318_NONCE: u64 = 20_261_202;
 pub const REQUEST_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub const ROOT_ID: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 pub const OTHER_ROOT_ID: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-pub const VK_SET_ID: &str = "vk-main";
+pub const VK_SET_ID: &str = "vk-main-rauth17-v1";
 pub const SCOPE_ID: &str = "scope-web-1b1";
 pub const PUBLISHER_KEY_ID: &str = "publisher-key-1";
 
@@ -598,6 +598,10 @@ fn r_auth_wire(fixture: &Fixture) -> RAuthPublicInputsWire {
         allocation_state_commit: encode_canonical_fr_hex(&inputs.allocation_state_commit),
         o2_edge_binding_commit: encode_canonical_fr_hex(&inputs.o2_edge_binding_commit),
         resource_edge_root_commit: encode_canonical_fr_hex(&inputs.resource_edge_root_commit),
+        terminal_arguments_commit: encode_canonical_fr_hex(&inputs.terminal_arguments_commit),
+        terminal_requested_cost: encode_canonical_fr_hex(&inputs.terminal_requested_cost),
+        terminal_exec_agent_commit: encode_canonical_fr_hex(&inputs.terminal_exec_agent_commit),
+        terminal_resource_commit: encode_canonical_fr_hex(&inputs.terminal_resource_commit),
     }
 }
 

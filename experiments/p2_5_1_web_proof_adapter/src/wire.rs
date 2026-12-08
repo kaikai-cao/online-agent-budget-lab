@@ -36,6 +36,10 @@ pub struct RAuthPublicInputsWire {
     pub allocation_state_commit: String,
     pub o2_edge_binding_commit: String,
     pub resource_edge_root_commit: String,
+    pub terminal_arguments_commit: String,
+    pub terminal_requested_cost: String,
+    pub terminal_exec_agent_commit: String,
+    pub terminal_resource_commit: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -165,6 +169,10 @@ pub fn parse_r_auth_public_inputs(
         allocation_state_commit: decode_canonical_fr_hex(&wire.allocation_state_commit)?,
         o2_edge_binding_commit: decode_canonical_fr_hex(&wire.o2_edge_binding_commit)?,
         resource_edge_root_commit: decode_canonical_fr_hex(&wire.resource_edge_root_commit)?,
+        terminal_arguments_commit: decode_canonical_fr_hex(&wire.terminal_arguments_commit)?,
+        terminal_requested_cost: decode_canonical_fr_hex(&wire.terminal_requested_cost)?,
+        terminal_exec_agent_commit: decode_canonical_fr_hex(&wire.terminal_exec_agent_commit)?,
+        terminal_resource_commit: decode_canonical_fr_hex(&wire.terminal_resource_commit)?,
     })
 }
 

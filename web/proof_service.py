@@ -80,6 +80,10 @@ _RAUTH_FIELDS = frozenset(
         "allocation_state_commit",
         "o2_edge_binding_commit",
         "resource_edge_root_commit",
+        "terminal_arguments_commit",
+        "terminal_requested_cost",
+        "terminal_exec_agent_commit",
+        "terminal_resource_commit",
     }
 )
 _B318_FIELDS = frozenset(

@@ -21,7 +21,7 @@ pub const O2_PUBLIC_INPUT_COUNT: usize = 5;
 /// Logical B.3.1.8 public input count, excluding Arkworks' implicit constant term.
 pub const B318_PUBLIC_INPUT_COUNT: usize = 3;
 /// Logical R_auth public input count, excluding Arkworks' implicit constant term.
-pub const R_AUTH_PUBLIC_INPUT_COUNT: usize = 13;
+pub const R_AUTH_PUBLIC_INPUT_COUNT: usize = 17;
 
 /// O2 public inputs in the frozen order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
