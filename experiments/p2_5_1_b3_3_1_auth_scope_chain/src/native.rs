@@ -11,7 +11,7 @@ pub use p2_5_1_b3_groth16_spike::circuit::{
     O2_REQUEST_EDGE_BINDING_SCHEMA,
 };
 pub use p2_5_1_b3_groth16_spike::native::Scalar;
-use p2_5_1_b3_groth16_spike::native::{domain_fr, hash_to_fr, poseidon_hash_native};
+use p2_5_1_b3_groth16_spike::native::{domain_fr, hash_to_fr, poseidon_hash_native, DOMAIN_ID};
 
 pub const SCHEMA: u64 = 1;
 pub const MAX_DEPTH: usize = 4;
@@ -55,9 +55,6 @@ const DOMAIN_AGENT_COMMIT: &str = "P2_5_1_AGENT_COMMIT_V1";
 const DOMAIN_ISSUER_COMMIT: &str = "P2_5_1_ISSUER_COMMIT_V1";
 const DOMAIN_NONCE: &str = "P2_5_1_NONCE_V1";
 
-/// Runtime Resource Commitment domain (I1.3-C-004-001).
-pub const DOMAIN_RESOURCE_COMMIT: &str = "OA-RT-RESOURCE-v1";
-
 pub fn agent_commit(label: &str) -> Scalar {
     hash_to_fr(DOMAIN_AGENT_COMMIT, label)
 }
@@ -70,9 +67,10 @@ pub fn nonce(label: &str) -> Scalar {
     hash_to_fr(DOMAIN_NONCE, label)
 }
 
-/// Runtime Resource Commitment: B.1 ``SHA256(domain || 0x00 || label_utf8)``.
+/// Runtime Resource Commitment: reuses the R_auth identifier mapping
+/// ``hash_to_fr(DOMAIN_ID, label)`` (no independent resource domain).
 pub fn resource_commit(label: &str) -> Scalar {
-    hash_to_fr(DOMAIN_RESOURCE_COMMIT, label)
+    hash_to_fr(DOMAIN_ID, label)
 }
 
 #[derive(Clone, Debug)]

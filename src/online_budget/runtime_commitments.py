@@ -43,7 +43,9 @@ FR_MODULUS: Final[int] = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFF
 FR_LENGTH: Final[int] = 32
 
 AGENT_COMMIT_DOMAIN: Final[str] = "P2_5_1_AGENT_COMMIT_V1"
-RESOURCE_COMMIT_DOMAIN: Final[str] = "OA-RT-RESOURCE-v1"
+# Resource commitments reuse the R_auth identifier mapping DOMAIN_ID
+# ("P2_5_1_ID_V1"); there is no independent resource hash domain.
+RESOURCE_COMMIT_DOMAIN: Final[str] = "P2_5_1_ID_V1"
 
 
 class RuntimeCommitmentError(ValueError):
@@ -94,6 +96,10 @@ def terminal_exec_agent_commit(subject_id: str) -> bytes:
 
 def terminal_resource_commit(resource_id: str) -> bytes:
     """Map a trusted resource identifier to Resource commitment bytes.
+
+    This reuses the R_auth identifier domain ``P2_5_1_ID_V1``
+    (``hash_to_fr(DOMAIN_ID, resource_id)``); no independent resource hash
+    domain is introduced.
 
     ``resource_id`` must come from the deployment operator or a trusted
     Resource Registry. It is not ``resource_root_id``, ``resource_scope_id``,

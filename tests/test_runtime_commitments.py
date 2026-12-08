@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import unittest
 from pathlib import Path
@@ -36,11 +37,15 @@ AGENT_VECTORS = (
 RESOURCE_VECTORS = (
     (
         "resource://vault/customer-records",
-        "1b7b61c96ce95488ec39025d8b24179ef4cdb90bc6b5300d097fcc609927fbb1",
+        "484d06795e0b13823d6ef9da1effa5e59eda7780b9ced216e6915b2f8297c5cf",
     ),
     (
         "resource-001",
-        "2ed85d66fc10d48536a039409a959a974ac1713ebfdc6861c66abb8814c6a857",
+        "4231d7c1097353491ad2de3945a2a7e6031f2a9415e86175f9ba0f0d93411c47",
+    ),
+    (
+        "resource-r1",
+        "07ba6cba457dd8f1db34cbe03caf076b5764cb022fe4c69ed24cbc1c39041389",
     ),
 )
 
@@ -60,11 +65,21 @@ class RuntimeCommitmentTests(unittest.TestCase):
 
     def test_domains_are_frozen_and_distinct(self) -> None:
         self.assertEqual(AGENT_COMMIT_DOMAIN, "P2_5_1_AGENT_COMMIT_V1")
-        self.assertEqual(RESOURCE_COMMIT_DOMAIN, "OA-RT-RESOURCE-v1")
+        self.assertEqual(RESOURCE_COMMIT_DOMAIN, "P2_5_1_ID_V1")
         self.assertNotEqual(AGENT_COMMIT_DOMAIN, RESOURCE_COMMIT_DOMAIN)
         self.assertNotEqual(
             terminal_exec_agent_commit("shared-id"),
             terminal_resource_commit("shared-id"),
+        )
+
+    def test_resource_commit_reuses_r_auth_identifier_domain(self) -> None:
+        expected = int.from_bytes(
+            hashlib.sha256(b"P2_5_1_ID_V1" + b"\x00" + b"resource-r1").digest(),
+            "little",
+        ) % FR_MODULUS
+        self.assertEqual(
+            terminal_resource_commit("resource-r1"),
+            expected.to_bytes(FR_LENGTH, "big"),
         )
 
     def test_repeated_calls_are_stable(self) -> None:
