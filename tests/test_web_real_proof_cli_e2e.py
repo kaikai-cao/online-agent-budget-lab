@@ -39,6 +39,7 @@ for entry in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(entry))
 
 from online_budget.agent_runtime import (  # noqa: E402
+    RuntimeProofGate,
     terminal_arguments_commit,
     terminal_exec_agent_commit,
     terminal_resource_commit,
@@ -120,6 +121,21 @@ def _snapshot(root: Path) -> list[tuple[str, bytes | None]]:
         relative = path.relative_to(root).as_posix()
         entries.append((relative, path.read_bytes() if path.is_file() else None))
     return entries
+
+
+class _RecordingProofCli:
+    """Verifier adapter that records what the Gate hands to the real CLI."""
+
+    def __init__(self, runner: ProofCliRunner) -> None:
+        self._runner = runner
+        self.payloads: list[dict] = []
+        self.results: list[object] = []
+
+    def verify(self, payload, request_id):
+        self.payloads.append(payload)
+        result = self._runner.verify(payload, request_id)
+        self.results.append(result)
+        return result
 
 
 @unittest.skipUnless(
@@ -210,7 +226,7 @@ class RuntimeAlignedRealProofFixtureTests(unittest.TestCase):
         self.assertEqual(payload["vk_sets"][0]["id"], TRUSTED_VK_SET_ID)
         self.assertEqual(payload["root_records"][0]["id"], TRUSTED_ROOT_ID)
 
-    def test_official_rust_cli_returns_valid(self) -> None:
+    def _cli_runner(self) -> ProofCliRunner:
         _run_cargo(
             "cli-build",
             ["build", "--manifest-path", str(MANIFEST), "--bin", BIN_NAME],
@@ -220,7 +236,7 @@ class RuntimeAlignedRealProofFixtureTests(unittest.TestCase):
         self.assertTrue(executable.is_file(), f"CLI binary not found: {executable}")
         state_dir = self.temp_root / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
-        runner = ProofCliRunner(
+        return ProofCliRunner(
             ProofCliConfig(
                 executable=executable,
                 config_dir=self.config_dir,
@@ -228,8 +244,39 @@ class RuntimeAlignedRealProofFixtureTests(unittest.TestCase):
                 signer_public_key_hex=self.signer_hex,
             )
         )
-        result = runner.verify(self.request, str(uuid.uuid4()))
+
+    def test_official_rust_cli_returns_valid(self) -> None:
+        result = self._cli_runner().verify(self.request, str(uuid.uuid4()))
         self.assertEqual(result.outcome, "VALID")
+
+    def test_gate_accepts_real_wire_bundle_and_cli_returns_valid(self) -> None:
+        """PAPER-M1.2-A: Gate normalizes only for comparison.
+
+        The same real bundle is accepted by the Gate and by the official CLI,
+        and the CLI receives the original canonical little-endian payload.
+        """
+
+        recorder = _RecordingProofCli(self._cli_runner())
+        gate = RuntimeProofGate(
+            verifier=recorder,
+            resource_id=RESOURCE_ID,
+            requested_cost=REQUESTED_COST,
+            vk_set_id=TRUSTED_VK_SET_ID,
+            trusted_root_id=TRUSTED_ROOT_ID,
+        )
+        gate.enforce(
+            payload=self.request,
+            request_id=str(uuid.uuid4()),
+            subject_id=SUBJECT_ID,
+            arguments_digest=arguments_digest(ARGUMENTS),
+        )
+        self.assertEqual(len(recorder.payloads), 1)
+        self.assertEqual(recorder.payloads[0], self.request)
+        self.assertEqual(
+            recorder.payloads[0]["r_auth_public_inputs"],
+            self.request["r_auth_public_inputs"],
+        )
+        self.assertEqual(recorder.results[0].outcome, "VALID")
 
     # --- PAPER-M1.2-F1-R1: overwrite protection -------------------------------
 

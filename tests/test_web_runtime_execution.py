@@ -16,11 +16,18 @@ if str(ROOT / "src") not in sys.path:
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from online_budget.agent_runtime import terminal_arguments_commit, terminal_exec_agent_commit, terminal_resource_commit
+from online_budget.agent_runtime import (
+    RuntimeProofGate,
+    _decode_cli_wire_fr_hex,
+    terminal_arguments_commit,
+    terminal_exec_agent_commit,
+    terminal_resource_commit,
+)
 from online_budget.coordinator import OnlineBudgetCoordinator
 from online_budget.executor import LocalToolRegistry, ToolExecutionDenied
 from online_budget.grants import GrantError, ToolPermission, issue_online_lease_grant
 from online_budget.http_api import CoordinatorHTTPServer
+from online_budget.runtime_commitments import FR_MODULUS
 from online_budget.tool_binding import arguments_digest
 from web.runtime_execution import (
     ENV_RUNTIME_PROFILES,
@@ -60,6 +67,11 @@ def _hex_public(key) -> str:
     return raw.hex()
 
 
+def _wire_fr(commitment: bytes) -> str:
+    """Encode a Runtime big-endian commitment as CLI canonical little-endian hex."""
+    return commitment[::-1].hex()
+
+
 def _proof_bundle(*, root_id: str, subject: str, resource_id: str, cost: int,
                   arguments: dict, vk_set_id: str) -> dict:
     return {
@@ -72,12 +84,12 @@ def _proof_bundle(*, root_id: str, subject: str, resource_id: str, cost: int,
         "o2_public_inputs": {"approval_tag": "0" * 64},
         "b318_public_inputs": {"expected_allocation_state_commit": "0" * 64},
         "r_auth_public_inputs": {
-            "terminal_arguments_commit": terminal_arguments_commit(
-                arguments_digest(arguments)
-            ).hex(),
-            "terminal_requested_cost": cost.to_bytes(32, "big").hex(),
-            "terminal_exec_agent_commit": terminal_exec_agent_commit(subject).hex(),
-            "terminal_resource_commit": terminal_resource_commit(resource_id).hex(),
+            "terminal_arguments_commit": _wire_fr(
+                terminal_arguments_commit(arguments_digest(arguments))
+            ),
+            "terminal_requested_cost": _wire_fr(cost.to_bytes(32, "big")),
+            "terminal_exec_agent_commit": _wire_fr(terminal_exec_agent_commit(subject)),
+            "terminal_resource_commit": _wire_fr(terminal_resource_commit(resource_id)),
         },
     }
 
@@ -572,6 +584,139 @@ class ProfileFailClosedTests(unittest.TestCase):
         validated = validate_execution_grant_v2(grant, self.issuer.public_key())
         self.assertEqual(validated["lease_id"], profile.lease.lease_id)
         self.assertEqual(validated["operation_id"], grant["operation_id"])
+
+
+class FrWireNormalizationTests(unittest.TestCase):
+    """PAPER-M1.2-A: CLI canonical little-endian wire -> Runtime big-endian."""
+
+    def test_all_four_terminal_fields_round_trip(self) -> None:
+        wire_values = _proof_bundle(
+            root_id="resource-edge-root-1",
+            subject="agent-a",
+            resource_id="resource-001",
+            cost=5,
+            arguments={"invoice_id": "INV-1"},
+            vk_set_id="vk-main-rauth17-v1",
+        )["r_auth_public_inputs"]
+        expected = {
+            "terminal_arguments_commit": terminal_arguments_commit(
+                arguments_digest({"invoice_id": "INV-1"})
+            ),
+            "terminal_requested_cost": (5).to_bytes(32, "big"),
+            "terminal_exec_agent_commit": terminal_exec_agent_commit("agent-a"),
+            "terminal_resource_commit": terminal_resource_commit("resource-001"),
+        }
+        for field, commitment in expected.items():
+            with self.subTest(field=field):
+                self.assertEqual(
+                    _decode_cli_wire_fr_hex(wire_values[field], field), commitment
+                )
+
+    def test_invalid_wire_forms_are_rejected(self) -> None:
+        invalid = ("0" * 62, "0" * 66, "g" * 64, "0" * 63 + "A")
+        for value in invalid:
+            with self.subTest(value=value):
+                with self.assertRaises(ToolExecutionDenied):
+                    _decode_cli_wire_fr_hex(value, "terminal_exec_agent_commit")
+
+    def test_out_of_range_wire_value_is_rejected(self) -> None:
+        modulus_as_wire = FR_MODULUS.to_bytes(32, "big")[::-1].hex()
+        with self.assertRaises(ToolExecutionDenied):
+            _decode_cli_wire_fr_hex(modulus_as_wire, "terminal_resource_commit")
+
+
+class _RecordingVerifier:
+    def __init__(self) -> None:
+        self.payloads = []
+
+    def verify(self, payload, request_id):
+        self.payloads.append(payload)
+        return type("Result", (), {"outcome": "VALID"})()
+
+
+class GateWireBoundaryTests(unittest.TestCase):
+    """PAPER-M1.2-A: the Gate normalizes for comparison only."""
+
+    ROOT_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    VK_SET_ID = "vk-main-rauth17-v1"
+    SUBJECT_ID = "agent-a"
+    RESOURCE_ID = "resource-001"
+    COST = 5
+    ARGUMENTS = {"invoice_id": "INV-1"}
+
+    def _payload(self, **overrides):
+        values = dict(
+            root_id=self.ROOT_ID,
+            subject=self.SUBJECT_ID,
+            resource_id=self.RESOURCE_ID,
+            cost=self.COST,
+            arguments=self.ARGUMENTS,
+            vk_set_id=self.VK_SET_ID,
+        )
+        values.update(overrides)
+        return _proof_bundle(**values)
+
+    def _enforce(self, payload, verifier):
+        gate = RuntimeProofGate(
+            verifier=verifier,
+            resource_id=self.RESOURCE_ID,
+            requested_cost=self.COST,
+            vk_set_id=self.VK_SET_ID,
+            trusted_root_id=self.ROOT_ID,
+        )
+        return gate.enforce(
+            payload=payload,
+            request_id=str(uuid.uuid4()),
+            subject_id=self.SUBJECT_ID,
+            arguments_digest=arguments_digest(self.ARGUMENTS),
+        )
+
+    def test_valid_wire_bundle_reaches_verifier_unchanged(self) -> None:
+        payload = self._payload()
+        verifier = _RecordingVerifier()
+        self._enforce(payload, verifier)
+        self.assertEqual(len(verifier.payloads), 1)
+        self.assertEqual(verifier.payloads[0], payload)
+        self.assertEqual(
+            verifier.payloads[0]["r_auth_public_inputs"],
+            payload["r_auth_public_inputs"],
+        )
+
+    def test_each_wrong_terminal_field_is_rejected_before_verifier(self) -> None:
+        cases = {
+            "terminal_arguments_commit": _wire_fr(
+                terminal_arguments_commit(arguments_digest({"invoice_id": "INV-2"}))
+            ),
+            "terminal_requested_cost": _wire_fr((self.COST + 1).to_bytes(32, "big")),
+            "terminal_exec_agent_commit": _wire_fr(
+                terminal_exec_agent_commit("agent-attacker")
+            ),
+            "terminal_resource_commit": _wire_fr(
+                terminal_resource_commit("resource-002")
+            ),
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                payload = self._payload()
+                payload["r_auth_public_inputs"][field] = value
+                verifier = _RecordingVerifier()
+                with self.assertRaises(ToolExecutionDenied):
+                    self._enforce(payload, verifier)
+                self.assertEqual(verifier.payloads, [])
+
+    def test_root_mismatch_is_rejected_before_verifier(self) -> None:
+        payload = self._payload(root_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+        verifier = _RecordingVerifier()
+        with self.assertRaises(ToolExecutionDenied):
+            self._enforce(payload, verifier)
+        self.assertEqual(verifier.payloads, [])
+
+    def test_vk_set_mismatch_is_rejected_before_verifier(self) -> None:
+        payload = self._payload(vk_set_id="vk-other")
+        verifier = _RecordingVerifier()
+        with self.assertRaises(ToolExecutionDenied):
+            self._enforce(payload, verifier)
+        self.assertEqual(verifier.payloads, [])
 
 
 if __name__ == "__main__":

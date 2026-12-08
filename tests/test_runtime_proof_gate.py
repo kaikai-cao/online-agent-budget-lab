@@ -129,6 +129,11 @@ class FakeVerifier:
         return types.SimpleNamespace(outcome=self.outcome)
 
 
+def _wire_fr(commitment: bytes) -> str:
+    """Encode a Runtime big-endian commitment as CLI canonical little-endian hex."""
+    return commitment[::-1].hex()
+
+
 def build_payload(
     *,
     vk_set_id: str = VK_SET_ID,
@@ -146,12 +151,12 @@ def build_payload(
         "o2_public_inputs": {"approval_tag": "0" * 64},
         "b318_public_inputs": {"expected_allocation_state_commit": "0" * 64},
         "r_auth_public_inputs": {
-            "terminal_arguments_commit": terminal_arguments_commit(
-                arguments_digest(ARGUMENTS)
-            ).hex(),
-            "terminal_requested_cost": requested_cost.to_bytes(32, "big").hex(),
-            "terminal_exec_agent_commit": terminal_exec_agent_commit(subject_id).hex(),
-            "terminal_resource_commit": terminal_resource_commit(resource_id).hex(),
+            "terminal_arguments_commit": _wire_fr(
+                terminal_arguments_commit(arguments_digest(ARGUMENTS))
+            ),
+            "terminal_requested_cost": _wire_fr(requested_cost.to_bytes(32, "big")),
+            "terminal_exec_agent_commit": _wire_fr(terminal_exec_agent_commit(subject_id)),
+            "terminal_resource_commit": _wire_fr(terminal_resource_commit(resource_id)),
         },
     }
 
@@ -207,8 +212,8 @@ class RuntimeProofGateTests(unittest.TestCase):
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(verifier)
         payload = build_payload()
-        payload["r_auth_public_inputs"]["terminal_arguments_commit"] = (
-            terminal_arguments_commit(arguments_digest({"invoice_id": "INV-999"})).hex()
+        payload["r_auth_public_inputs"]["terminal_arguments_commit"] = _wire_fr(
+            terminal_arguments_commit(arguments_digest({"invoice_id": "INV-999"}))
         )
         self.assert_rejected_without_side_effects(runtime, gateway, executor, payload)
         self.assertEqual(verifier.calls, [])
@@ -217,9 +222,9 @@ class RuntimeProofGateTests(unittest.TestCase):
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(verifier)
         payload = build_payload()
-        payload["r_auth_public_inputs"]["terminal_requested_cost"] = (
-            REQUESTED_COST + 1
-        ).to_bytes(32, "big").hex()
+        payload["r_auth_public_inputs"]["terminal_requested_cost"] = _wire_fr(
+            (REQUESTED_COST + 1).to_bytes(32, "big")
+        )
         self.assert_rejected_without_side_effects(runtime, gateway, executor, payload)
         self.assertEqual(verifier.calls, [])
 
@@ -227,8 +232,8 @@ class RuntimeProofGateTests(unittest.TestCase):
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(verifier)
         payload = build_payload()
-        payload["r_auth_public_inputs"]["terminal_exec_agent_commit"] = (
-            terminal_exec_agent_commit("agent-attacker").hex()
+        payload["r_auth_public_inputs"]["terminal_exec_agent_commit"] = _wire_fr(
+            terminal_exec_agent_commit("agent-attacker")
         )
         self.assert_rejected_without_side_effects(runtime, gateway, executor, payload)
         self.assertEqual(verifier.calls, [])
@@ -237,8 +242,8 @@ class RuntimeProofGateTests(unittest.TestCase):
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(verifier)
         payload = build_payload()
-        payload["r_auth_public_inputs"]["terminal_resource_commit"] = (
-            terminal_resource_commit("resource-002").hex()
+        payload["r_auth_public_inputs"]["terminal_resource_commit"] = _wire_fr(
+            terminal_resource_commit("resource-002")
         )
         self.assert_rejected_without_side_effects(runtime, gateway, executor, payload)
         self.assertEqual(verifier.calls, [])
@@ -247,9 +252,9 @@ class RuntimeProofGateTests(unittest.TestCase):
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(verifier)
         payload = build_payload()
-        payload["r_auth_public_inputs"]["terminal_exec_agent_commit"] = (
-            terminal_exec_agent_commit(SUBJECT_ID).hex().upper()
-        )
+        payload["r_auth_public_inputs"]["terminal_exec_agent_commit"] = _wire_fr(
+            terminal_exec_agent_commit(SUBJECT_ID)
+        ).upper()
         self.assert_rejected_without_side_effects(runtime, gateway, executor, payload)
         self.assertEqual(verifier.calls, [])
 

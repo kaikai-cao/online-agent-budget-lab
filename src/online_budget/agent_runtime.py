@@ -80,7 +80,19 @@ def _canonical_cost_bytes(requested_cost: int) -> bytes:
     return requested_cost.to_bytes(32, "big")
 
 
-def _decode_canonical_fr_hex(value: Any, field: str) -> bytes:
+def _decode_cli_wire_fr_hex(value: Any, field: str) -> bytes:
+    """Decode an official CLI wire Fr field into Runtime big-endian bytes.
+
+    The proof CLI wire codec is the canonical 32-byte **little-endian** Fr
+    encoding, while Runtime commitments are canonical 32-byte **big-endian**.
+    The Gate therefore validates the wire string, reverses it into the Runtime
+    representation and compares that. The original payload is never rewritten,
+    because the CLI still consumes the little-endian form.
+
+    A pure byte reversal is not sufficient: the reversed value is still checked
+    against the BLS12-381 Fr modulus so non-canonical wire values are rejected.
+    """
+
     if not isinstance(value, str):
         raise ToolExecutionDenied(
             f"Runtime Proof Gate rejected: {field} must be a hexadecimal string"
@@ -89,12 +101,13 @@ def _decode_canonical_fr_hex(value: Any, field: str) -> bytes:
         raise ToolExecutionDenied(
             f"Runtime Proof Gate rejected: {field} must be 64 lowercase hexadecimal characters"
         )
-    raw = bytes.fromhex(value)
-    if int.from_bytes(raw, "big") >= FR_MODULUS:
+    wire_le = bytes.fromhex(value)
+    runtime_be = wire_le[::-1]
+    if int.from_bytes(runtime_be, "big") >= FR_MODULUS:
         raise ToolExecutionDenied(
             f"Runtime Proof Gate rejected: {field} is not a canonical Fr value"
         )
-    return raw
+    return runtime_be
 
 
 @dataclass(frozen=True)
@@ -174,7 +187,7 @@ class RuntimeProofGate:
                 f"Runtime Proof Gate rejected: trusted binding cannot be derived: {exc}"
             ) from exc
         for field, expected_bytes in expected.items():
-            actual = _decode_canonical_fr_hex(r_auth_inputs.get(field), field)
+            actual = _decode_cli_wire_fr_hex(r_auth_inputs.get(field), field)
             if actual != expected_bytes:
                 raise ToolExecutionDenied(
                     f"Runtime Proof Gate rejected: {field} does not match trusted runtime binding"

@@ -55,6 +55,11 @@ def _proof_gate(requested_cost: int) -> RuntimeProofGate:
     )
 
 
+def _wire_fr(commitment: bytes) -> str:
+    """Encode a Runtime big-endian commitment as CLI canonical little-endian hex."""
+    return commitment[::-1].hex()
+
+
 def _proof_bundle(arguments, requested_cost: int, subject_id: str = "agent-a") -> dict:
     return {
         "authorization_request_id": "req-rauth-1",
@@ -66,12 +71,12 @@ def _proof_bundle(arguments, requested_cost: int, subject_id: str = "agent-a") -
         "o2_public_inputs": {"approval_tag": "0" * 64},
         "b318_public_inputs": {"expected_allocation_state_commit": "0" * 64},
         "r_auth_public_inputs": {
-            "terminal_arguments_commit": terminal_arguments_commit(
-                arguments_digest(arguments)
-            ).hex(),
-            "terminal_requested_cost": requested_cost.to_bytes(32, "big").hex(),
-            "terminal_exec_agent_commit": terminal_exec_agent_commit(subject_id).hex(),
-            "terminal_resource_commit": terminal_resource_commit("resource-001").hex(),
+            "terminal_arguments_commit": _wire_fr(
+                terminal_arguments_commit(arguments_digest(arguments))
+            ),
+            "terminal_requested_cost": _wire_fr(requested_cost.to_bytes(32, "big")),
+            "terminal_exec_agent_commit": _wire_fr(terminal_exec_agent_commit(subject_id)),
+            "terminal_resource_commit": _wire_fr(terminal_resource_commit("resource-001")),
         },
     }
 
