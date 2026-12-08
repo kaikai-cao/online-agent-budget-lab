@@ -214,8 +214,8 @@ VECTOR_STATUS = NOT_YET_COMPUTED
 | 预算计数 | `global_used_count` / `allocation_used_count` | Coordinator | 否 |
 
 - 绑定承诺的前像**不包含自身**，消除 R0 的自引用。
-- `amount` 与 `requested_cost` 的契约：建议强制 `amount == requested_cost`，否则拒绝；这是
-  Host 语义（待批准，`OPEN_CONTRACT`）。
+- `amount` 与 `requested_cost` 的契约：**强制相等**（`RuntimeAllocationAdmission.amount ==
+  terminal_requested_cost == allocation_binding.amount`，见 §13.6），不一致即拒绝；禁止隐式换算。
 - 旧证明重放：要求 `allocation_state_root_commit` 随消费推进（含 version），否则旧证明可重放。
   此点依赖状态机定义 → `NEEDS_FURTHER_EVIDENCE`。
 
@@ -254,9 +254,9 @@ Host 重算比较（全部在 BLS12-381 Fr）：
 
 ```text
 terminal_arguments_commit == Fr(DST_ARGUMENTS, schema_hash[32] ‖ arguments_digest[32])
-terminal_requested_cost   == amount                       （OPEN_CONTRACT）
+terminal_requested_cost   == amount                       （强制，见 §13.6）
 terminal_exec_agent_commit == registry(agent_subject, key_epoch)
-terminal_resource_commit  == config(resource_root_id, scope_id)
+terminal_resource_commit  == config(resource_root_id, scope_id)（见 §14）
 ```
 
 ### 7.3 为什么不需要改 O2 / B318
@@ -359,47 +359,142 @@ call_commit = Fr(DST_CALL, canonical_call_encoding)
 DST_CALL = "OA-RT-CALL-v1"
 ```
 
-### 9.2 字段与编码
+### 9.2 通用编码规则
 
-| 顺序 | 字段 | 编码 |
+- 整数：无符号、大端序（`u8`/`u16BE`/`u32BE`/`u64BE`）。
+- 长度：`u16BE`，只表示 value 的字节长度，不含 tag 与长度字段自身。
+- Fr：32 字节大端；数值必须 `< r`，`≥ r` 拒绝。
+- 字符串：UTF-8 原始字节；**不做** NFC/NFD 规范化；长度上限 128 字节（ID 类）或 64 字节
+  （名称类，见 §9.3）。
+- 字段顺序固定；每个必需 tag 恰好出现一次；禁止未知 tag、重复 tag、缺失 tag、非法长度、尾随字节。
+- 所有承诺必须带 `schema_version`；**不同子承诺禁止复用同一 DST**。
+- 拒绝规则在编码层统一实现：`canonical_call_encoding` 必须由同一函数产出并被验证端重新计算。
+
+### 9.3 TLV tag 分配表
+
+#### 外层 `call_commit`（DST_CALL = `"OA-RT-CALL-v1"`，schema_version = 1）
+
+| tag | 字段 | 长度 | 编码 |
+|---|---|---|---|
+| `0x01` | `schema_version` | 1 | `u8 = 0x01` |
+| `0x02` | `identity_commit` | 32 | Fr 大端 |
+| `0x03` | `operation_commit` | 32 | Fr 大端 |
+| `0x04` | `allocation_binding_commit` | 32 | Fr 大端 |
+| `0x05` | `lifecycle_commit` | 32 | Fr 大端 |
+
+字节布局（共 `5×3 + 1 + 32×4 = 145` 字节）：
+
+```text
+01 0001 01
+02 0020 <identity_commit:32>
+03 0020 <operation_commit:32>
+04 0020 <allocation_binding_commit:32>
+05 0020 <lifecycle_commit:32>
+```
+
+#### IdentityCommit（DST_IDENTITY = `"OA-RT-IDENTITY-v1"`）
+
+| tag | 字段 | 长度 | 编码 |
+|---|---|---|---|
+| `0x01` | `schema_version` | 1 | `u8 = 0x01` |
+| `0x02` | `agent_subject` | 1–128 | UTF-8，`[a-z0-9._-]` |
+| `0x03` | `key_epoch` | 8 | `u64BE`（>0） |
+
+#### OperationCommit（DST_OPERATION = `"OA-RT-OPERATION-v1"`）
+
+| tag | 字段 | 长度 | 编码 |
+|---|---|---|---|
+| `0x01` | `schema_version` | 1 | `u8 = 0x01` |
+| `0x02` | `lease_id` | 1–128 | UTF-8，同上字符集 |
+| `0x03` | `grant_id` | 1–128 | UTF-8 |
+| `0x04` | `operation_id` | 1–128 | UTF-8 |
+| `0x05` | `tool_name` | 1–64 | UTF-8，同上字符集 |
+| `0x06` | `tool_schema_hash` | 32 | 原始字节（`sha256:` 前缀剥离） |
+| `0x07` | `arguments_digest` | 32 | 原始字节（同上） |
+
+#### AllocationBindingCommit（DST_ALLOCATION = `"OA-RT-ALLOCATION-v1"`）
+
+| tag | 字段 | 长度 | 编码 |
+|---|---|---|---|
+| `0x01` | `schema_version` | 1 | `u8 = 0x01` |
+| `0x02` | `resource_root_commit` | 32 | Fr 大端，`< r` |
+| `0x03` | `allocation_state_root_commit` | 32 | Fr 大端，`< r` |
+| `0x04` | `scope_commit` | 32 | Fr 大端，`< r` |
+| `0x05` | `amount` | 8 | `u64BE`，`0 < amount < 2^64` |
+
+#### LifecycleCommit（DST_LIFECYCLE = `"OA-RT-LIFECYCLE-v1"`）
+
+| tag | 字段 | 长度 | 编码 |
+|---|---|---|---|
+| `0x01` | `schema_version` | 1 | `u8 = 0x01` |
+| `0x02` | `lifecycle_id` | 16 | 原始 16 字节（CSPRNG 或单调计数） |
+
+`lifecycle_id` 唯一性：同一 `operation_id` 只允许一个 `lifecycle_id` 成功进入执行；不同
+`operation_id` 之间不复用；泄漏不影响安全性（不参与身份），但参与防重放比较。
+
+### 9.4 DST 与 schema 版本
+
+| 承诺 | DST | schema_version |
 |---|---|---|
-| 1 | `schema_version` | `u8 = 1` |
-| 2 | `identity_commit` | 32B 大端 Fr |
-| 3 | `operation_commit` | 32B 大端 Fr |
-| 4 | `allocation_binding_commit` | 32B 大端 Fr |
-| 5 | `lifecycle_commit` | 32B 大端 Fr |
+| `call_commit` | `OA-RT-CALL-v1` | 1 |
+| `identity_commit` | `OA-RT-IDENTITY-v1` | 1 |
+| `operation_commit` | `OA-RT-OPERATION-v1` | 1 |
+| `allocation_binding_commit` | `OA-RT-ALLOCATION-v1` | 1 |
+| `lifecycle_commit` | `OA-RT-LIFECYCLE-v1` | 1 |
+| `arguments_commit` | `OA-RT-ARGUMENTS-v1` | 1 |
 
-编码为固定顺序 TLV：
+任何 DST 或字段布局变更必须同时升级 `schema_version` 与 `vk_set_id`（C-2）。
 
-```text
-tag(u8) ‖ len(u16BE) ‖ value
-```
-
-tag 严格升序、不可重复、不可缺失；未知 tag/零长度/尾随字节 → 拒绝。
-
-### 9.3 子承诺
+### 9.5 Fr 转换与序列化
 
 ```text
-identity_commit   = Fr(DST_IDENTITY,  TLV(agent_subject, key_epoch u64BE))
-operation_commit  = Fr(DST_OPERATION, TLV(lease_id, grant_id, operation_id,
-                                          tool_name, schema_hash[32], arguments_digest[32]))
-allocation_binding_commit = Fr(DST_ALLOCATION,
-                               resource_root_commit[32] ‖ allocation_state_root_commit[32]
-                               ‖ scope_commit[32] ‖ amount u64BE)
-lifecycle_commit  = Fr(DST_LIFECYCLE, lifecycle_id[16])
+Fr(DST, bytes) = hash_to_field(expand_message_xmd(bytes, DST, 48, SHA-256), m=1) mod r
 ```
 
-### 9.4 使用边界
+- 输出恒为 32 字节大端；比较使用字节相等，不比较字符串；
+- 跨语言实现必须逐字节一致（Python/Rust/其他）；
+- `VECTOR_STATUS = NOT_YET_COMPUTED`（不得伪造示例值；§9.3 的布局示例只说明字节结构，不含
+  真实哈希结果）。
+
+### 9.6 使用边界
 
 | 问题 | 答案 |
 |---|---|
 | 由谁计算 | Host / Runtime（Python），证明生成端不计算 |
 | 是否进入 proof public input | **否**（A-min 使用 §7.2 的扁平字段） |
-| 是否进入签名记录 | 是（C-1 的 `RuntimeBindingRecordV1.call_commit`） |
-| 是否进入幂等键 | 是（`UNIQUE(operation_id, call_commit)`） |
-| C-1 / C-2 是否同一规范 | 是；C-2 仅把其中部分字段以 public input 暴露 |
+| 是否进入签名记录 | 是（§9.7 的 `RuntimeBindingRecordV1`） |
+| 是否进入幂等键 | **否**；幂等键只有 `operation_id`（见 §13.5），`call_commit` 仅用于冲突诊断 |
+| C-1 / C-2 是否同一规范 | 是；C-2 仅把部分字段以 public input 暴露 |
 | `operation_id`/`lease_id`/`grant_id` 是否分别纳入 | 通过 `operation_commit` 纳入，不单独暴露 |
 | 是否等同密码学绑定 | **否**；`call_commit` 是 Host 承诺，只有被电路使用的字段才具备电路保证 |
+
+### 9.7 `RuntimeBindingRecordV1` 签名覆盖
+
+```text
+RuntimeBindingRecordV1 {
+  version            u8 = 1
+  operation_id       str
+  call_commit        32B
+  authorization_request_id str (UUID)
+  vk_set_id          str
+  proof_bundle_digest 32B
+  allocation_binding_commit 32B
+  issued_at          u64BE
+  expires_at         u64BE
+  binding_key_id     str
+  key_epoch          u64BE
+  signature          64B (Ed25519)
+}
+```
+
+- 签名输入：`canonical_record_encoding`（与 §9.2 相同 TLV 规则的固定顺序编码，不含
+  `signature` 字段）；`Sig = Ed25519(sk_binding, SIG_DOMAIN ‖ canonical_record_encoding)`，
+  `SIG_DOMAIN = "OA-RT-BINDING-RECORD-v1\0"`。
+- 算法与版本：Ed25519 固定；`version` 变更必须换域并升级 `vk_set_id`/记录版本。
+- `binding_key_id` + `key_epoch` 用于选择公钥；验证方必须检查 `binding_key_id` 属于受信 Backend
+  集合且 `key_epoch` 未撤销。
+- 验证失败、过期、未知 key → 拒绝（`BINDING_RECORD_INVALID`），不降级。
+- **不得**把 `call_commit` 当作签名机制：它只是承诺，记录签名是独立一层。
 
 ---
 
@@ -469,7 +564,8 @@ RuntimeBindingRecordV1{
 ```
 
 - `binding_key_id` 使用独立 KMS/HSM 密钥；不得复用 Gateway/Executor 密钥；
-- 存储：`UNIQUE(operation_id, call_commit)`；`lifecycle_commit` 一次性；
+- 存储：**`UNIQUE(operation_id)`**（唯一幂等键）；`call_commit` 只用于冲突诊断，不参与唯一约束；
+  `lifecycle_commit` 一次性；签名覆盖范围见 §9.7；
 - Host 失陷：可把任意有效证明绑到任意调用 → 只剩访问控制与审计，**不得宣称 ZKP 绑定**。
 
 C-2 仍保留 Host 重算（§7.2），因为 public input 只说明"证明中的值"，Host 必须确认该值等于真实调用。
@@ -495,13 +591,109 @@ Frontend（意图）
 - 前端只提交意图；身份/租约/额度/工具 Schema 均由服务端解析。
 - `HTTP 200` 必须检查 `outcome == VALID`；`PROOF_INVALID` → 拒绝；`ROOT_UNTRUSTED` → 拒绝并单独告警。
 - 超时/崩溃/格式错误/未知 outcome → fail closed，禁止降级。
-- 重试幂等：`operation_id + call_commit`；已接受结果复用。
+
+### 13.5 幂等语义（`UNIQUE(operation_id)`）
+
+唯一键：`operation_id`。**不**使用 `(operation_id, call_commit)` 作为唯一约束。
+
+| 情况 | 事务行为 | 返回 |
+|---|---|---|
+| `operation_id` 不存在 | 在事务内创建幂等记录/状态预留，再进入验证与预算消费 | 正常流程 |
+| 已存在且 `call_commit` 相同 | 不消费预算、不执行工具；读取原结果 | 原结果（幂等成功） |
+| 已存在但 `call_commit` 不同 | 拒绝；不覆盖原记录、不新建、不消费、不执行 | `IDEMPOTENCY_CONFLICT` |
+| 并发同 `operation_id` | `BEGIN IMMEDIATE` 串行化；后获写锁者读到已存在记录并走上面两条分类 | 按分类 |
+
+并发与崩溃说明（设计层，尚未实现）：
+
+- 使用 SQLite `BEGIN IMMEDIATE`（与 `execution_store.py:54-76` 一致）获取写锁，保证"检查并插入"
+  原子；唯一键冲突不解析异常文本，回滚后在新事务中回读权威记录再分类。
+- 预算消费必须在幂等记录提交**之后**（或同一事务内）执行，禁止"先消费后记录"。
+- 进程崩溃：未提交事务整体回滚，无记录、无消费；已提交但未返回响应时，重试命中同一
+  `operation_id` 且 `call_commit` 相同 → 返回原结果。
+- `CRASH_RECOVERY_STATUS = IMPLEMENTATION_REQUIRED`（本阶段仅设计）。
+
+### 13.6 amount 强制一致
+
+```text
+RuntimeAllocationAdmission.amount == R_auth public input terminal_requested_cost
+                                  == allocation_binding_commit 中的 amount
+```
+
+- Host 在调用 Proof Service **之前**重算三者并比较；任何不一致 → `ALLOCATION_AMOUNT_MISMATCH`。
+- 拒绝时：不消费预算、不执行工具、不产生 ACCEPTED 状态，但必须保留拒绝审计记录。
+- **不得**引入隐式单位换算、精度舍入或计价转换；若未来确需换算，必须单独定义换算规则、单位、
+  舍入与溢出策略及可信来源（新增授权项，不在本契约内）。
 
 ---
 
-## 14. 攻击分析（14 项）
+## 14. Resource 映射契约
 
-| # | 场景 | 当前 | R2 责任层 | 验证方式 | 剩余信任 |
+### 14.1 对象关系
+
+```text
+resource_root_id (Runtime 字符串)
+  → 受信 ResourceEdgeRoot 记录（publisher 签名、version、scope 列表、freshness）
+scope_id (Runtime 字符串)
+  → 该 Root 下的 scope 记录 → 终端 scope（允许的 op/target/role/resource 集合）
+selected_edge_id (Fr)
+  → 在 scope 覆盖的 active 边中选择的唯一一条边
+resource_commit (Fr)
+  → 必须命中该边 selected_resource_ids 之一
+resource_edge_root_commit (Fr)
+  → 该受信 Root 的承诺（R_auth 公开输入）
+```
+
+### 14.2 逐项定义
+
+| 项 | 规则 | 责任层 |
+|---|---|---|
+| `resource_root_id → Root` | Host 用部署配置查表；记录必须由受信 publisher 签名、未过期、`version ≥` 本地防回滚锚点 | `ROOT_TRUST_VERIFIED`（C1） |
+| `scope_id → scope` | Host 在 Root 的 scope 列表中精确匹配；不存在或多义 → 拒绝 | `HOST_VERIFIED`（配置） |
+| `selected_edge_id` | 在 scope 覆盖的 active 边中按固定规则（如唯一匹配 `(root, scope, resource_id)`）选择；零匹配或多匹配 → 拒绝 | `HOST_VERIFIED` + 电路成员约束 |
+| `resource_commit` | 必须等于该边 `selected_resource_ids` 之一（`circuit.rs:973-991` 的等值乘积求和）；Host 重算见 §14.3 | `CIRCUIT_CONSTRAINED`（成员）+ `RUNTIME_RECOMPUTED`（取值） |
+| `resource_edge_root_commit` | 必须等于受信 Root 的承诺；不等 → `ROOT_UNTRUSTED` | `ROOT_TRUST_VERIFIED` |
+| Root 签名/版本/有效期 | 签名、`version`、`not_before/not_after`、按 scope 防回滚锚点全部检查 | `ROOT_TRUST_VERIFIED` |
+| 同一快照 | 证明构造与 Runtime 必须引用同一 `(root_id, root_version)`；Host 比较两者 | `HOST_VERIFIED` |
+| 撤销/更新/过期 | 当前 Root 版本更新或 scope 被撤销后，旧证明必须拒绝（见 §14.4） | `HOST_VERIFIED` + Root Trust |
+| 映射失败 | 任一环节失败 → fail closed，返回专用错误码，不消费预算 | 全层 |
+
+### 14.3 `resource_commit` 规范计算
+
+```text
+resource_commit = Fr(DST_RESOURCE, resource_id_utf8)      （提议）
+DST_RESOURCE = "OA-RT-RESOURCE-v1"
+```
+
+```text
+NEEDS_FURTHER_EVIDENCE：固定基线中未找到 resource_commit 的规范前像定义；fixture 直接提供
+Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布方与 Runtime 共同冻结前像，
+并在 fixture exporter 中统一生成；在此之前不得宣称 Host 可以独立重算该值。
+```
+
+### 14.4 旧证明与旧快照
+
+- 请求必须携带 `root_id + root_version`；Host 比较 Runtime 与证明构造端是否一致。
+- `root_version < 当前防回滚锚点` → 拒绝（`STALE_RESOURCE_ROOT`）。
+- Root 被撤销或 scope 移除 → 拒绝（`RESOURCE_REVOKED`）。
+- 电路不包含 `root_version`，因此**旧证明拒绝完全依赖 Host 与 Root Trust**，不得描述为电路保证。
+
+### 14.5 责任边界（禁止混淆）
+
+| 判断 | 分类 |
+|---|---|
+| Root 签名/版本/有效期/防回滚 | `ROOT_TRUST_VERIFIED` |
+| `resource_commit` 命中所选边的资源集合 | `RESOURCE_MEMBERSHIP_VERIFIED`（电路成员约束） |
+| `selected_edge_id`/`resource_commit` 由当前 Runtime 配置推出 | `RUNTIME_RECOMPUTED`（Host） |
+| `resource_commit` 进入 `subtask_commit`/`request_ref` | `CIRCUIT_CONSTRAINED` |
+
+**关键**：`resource_edge_root_commit` 受信 **不** 自动证明 Runtime 选择的 `resource_commit` 正确；
+必须同时满足"Host 重算一致"与"电路成员约束"。
+
+---
+
+## 15. 攻击分析（14 项）
+
+| # | 场景 | 当前 | R3 责任层 | 验证方式 | 剩余信任 |
 |---|---|---|---|---|---|
 | 1 | A 复用 B 的证明 | 否 | 注册表 + `terminal_exec_agent_commit` | 与 A 的注册值不等 → 拒绝 | 注册表 |
 | 2 | 跨 operation 重放 | 否 | Host 幂等 + lifecycle | 同 operation 不同 lifecycle → 拒绝 | 存储 |
@@ -522,7 +714,7 @@ Frontend（意图）
 
 ---
 
-## 15. I1.3-C 实现检查表（18 项）
+## 16. I1.3-C 实现检查表（29 项）
 
 | # | 项目 | 状态 |
 |---|---|---|
@@ -544,39 +736,53 @@ Frontend（意图）
 | 16 | Web E2E | `IMPLEMENTATION_REQUIRED` |
 | 17 | Replay/idempotency tests | `IMPLEMENTATION_REQUIRED` |
 | 18 | Audit record verification | `IMPLEMENTATION_REQUIRED` |
+| 19 | `call_commit` 编码跨语言测试向量 | `IMPLEMENTATION_REQUIRED` |
+| 20 | 四个子承诺跨语言一致性 | `IMPLEMENTATION_REQUIRED` |
+| 21 | `RuntimeBindingRecordV1` 签名测试 | `IMPLEMENTATION_REQUIRED` |
+| 22 | `operation_id` 幂等冲突测试 | `IMPLEMENTATION_REQUIRED` |
+| 23 | 并发重复请求测试（`BEGIN IMMEDIATE`） | `IMPLEMENTATION_REQUIRED` |
+| 24 | 崩溃恢复与重试测试 | `IMPLEMENTATION_REQUIRED` |
+| 25 | `amount` / `requested_cost` 不一致拒绝测试 | `IMPLEMENTATION_REQUIRED` |
+| 26 | Resource Root 过期拒绝测试 | `IMPLEMENTATION_REQUIRED` |
+| 27 | Resource Membership 不匹配拒绝测试 | `IMPLEMENTATION_REQUIRED` |
+| 28 | `selected_edge_id` 与 `resource_commit` 不一致拒绝测试 | `IMPLEMENTATION_REQUIRED` |
+| 29 | 旧 Resource Snapshot 重放拒绝测试 | `IMPLEMENTATION_REQUIRED` |
 
 ---
 
-## 16. 未决问题
+## 17. 未决问题
 
 | 编号 | 问题 | 类型 | 获取方法 |
 |---|---|---|---|
 | O1 | 身份关系 | **CLOSED** | 见 §4.2 |
-| O2 | `amount == requested_cost` | `OPEN_CONTRACT` | 与 Coordinator/分配状态机所有者确认 |
+| O2 | `amount == requested_cost` | **CLOSED（强制规则）** | §13.6；禁止隐式换算 |
 | O3 | `allocation_state_root_commit` 前像 | `NEEDS_FURTHER_EVIDENCE` | 阅读分配状态机与 `B2-3-0` |
 | O4 | `tool_name → (op,target)` 映射表 | `OPEN_CONTRACT` | 产品/授权域确认工具集合 |
 | O5 | RFC 9380 实例向量 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 实现阶段参考实现交叉验证 |
 | O6 | `arguments_commit` 在 fixture 中的既有前像 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 阅读 fixture exporter |
 | O7 | midnight Fr 与 ark Fr 字节一致性 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 跨实现向量测试 |
 | O8 | 性能影响 | `NEEDS_FURTHER_EVIDENCE` | 实验环境 benchmark |
+| O9 | `resource_commit` 的规范前像 | `NEEDS_FURTHER_EVIDENCE` | §14.3；Root 发布方与 Runtime 共同冻结 |
+| O10 | `scope_id → scope` 的可信配置来源 | `NEEDS_FURTHER_EVIDENCE` | 部署配置与 Root 记录的对应关系 |
 
 ---
 
-## 17. 后续授权清单
+## 18. 后续授权清单
 
 | 授权项 | 内容 |
 |---|---|
-| AUTH-C1 | `RuntimeBindingRecordV1` + 幂等存储 + fail-closed 测试 |
-| AUTH-C2-ENC | `runtime_binding_encoding`（RFC 9380 实例、Fr 序列化、向量） |
+| AUTH-C1 | `RuntimeBindingRecordV1` 生成/签名（§9.7）+ `UNIQUE(operation_id)` 幂等存储 + fail-closed 测试 |
+| AUTH-C2-ENC | `runtime_binding_encoding`（RFC 9380 实例、TLV、Fr 序列化、跨语言向量） |
 | AUTH-C2-PI | R_auth 方式 A 暴露字段；重建 VK；wire/fixture 更新 |
 | AUTH-C2-REG | Agent 身份注册表（subject→Fr、key_epoch、撤销） |
-| AUTH-C2-RT | Runtime gate 接入与重算比较 |
+| AUTH-C2-RES | Resource 映射实现与 Root 快照一致性（§14）；`resource_commit` 前像冻结 |
+| AUTH-C2-RT | Runtime gate 接入与重算比较（含 amount 三处一致） |
 | AUTH-C2-WEB | Proof Service 白名单与 Web API schema |
 | AUTH-C2-FULL | 仅当需要任意工具：扩展 op/target 语义 |
 
 ---
 
-## 18. 自检
+## 19. 自检
 
 - 仅修改本文档；未改源码、电路、witness、public inputs、VK、fixture、Web API。
 - O1 结论来自对 `circuit.rs:747-756, 864-895, 914` 与 `native.rs:462-491` 的实际阅读，已纠正
