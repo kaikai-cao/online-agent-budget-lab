@@ -21,6 +21,11 @@ Frozen encoding inherited from R3.2.3 §3.3 / R3.2.4 §5 / R3.2.9 §10:
 
 Domain constants use the byte lengths fixed by R3.2.9 §10.1:
   DOMAIN_PAYLOAD=16, DOMAIN_RECORD=15, DOMAIN_SIGNATURE=12 bytes.
+
+D2-AUTH-001 (2026-12-07) approves one independent payload domain:
+  (frame_version=0x0002, frame_type=2) -> DOMAIN_PAYLOAD_WITNESS_ACK_V1 (28B).
+All other supported frame types keep the existing shared DOMAIN_PAYLOAD; their
+authorization states are unchanged by this module.
 """
 
 from __future__ import annotations
@@ -49,6 +54,8 @@ __all__ = [
     "CcjSequenceGap",
     "CcjPrevDigestMismatch",
     "CommitCandidateStatus",
+    "DOMAIN_PAYLOAD_WITNESS_ACK_V1",
+    "payload_digest_domain",
     "parse_ccj_bytes",
     "scan_commit_candidate",
 ]
@@ -94,6 +101,8 @@ HEADER_STRUCT: Final[struct.Struct] = struct.Struct(">4sHBHIQ32sI")
 # + sequence(8) + previous_digest(32) + payload_length(4) = 57
 
 DOMAIN_PAYLOAD: Final[bytes] = b"IAM2-PAYLOAD-v1\x00"
+# D2-AUTH-001 (2026-12-07): WITNESS_ACK v1 uses its own 28-byte payload domain.
+DOMAIN_PAYLOAD_WITNESS_ACK_V1: Final[bytes] = b"IAM2-WITNESS-ACK-PAYLOAD-v1\x00"
 DOMAIN_RECORD: Final[bytes] = b"IAM2-RECORD-v1\x00"
 DOMAIN_SIGNATURE: Final[bytes] = b"IAM2-SIG-v1\x00"
 
@@ -249,6 +258,24 @@ def _sha256_with_domain(domain: bytes, value: bytes) -> bytes:
     return hashlib.sha256(domain + value).digest()
 
 
+def payload_digest_domain(*, version: int, frame_type: int) -> bytes:
+    """Select the payload digest domain from the structurally parsed header.
+
+    The mapping is fixed by D2-AUTH-001: ``(0x0002, 2)`` selects the
+    independent 28-byte WITNESS_ACK v1 domain. Every other supported frame
+    type keeps the existing shared domain. Selection never inspects payload
+    bytes and never consults the payload-internal envelope version; unknown
+    frame versions/types fail closed.
+    """
+    if version != VERSION:
+        raise CcjUnsupportedVersion(f"version={version}")
+    if frame_type not in SUPPORTED_FRAME_TYPES:
+        raise CcjUnsupportedType(f"type={frame_type}")
+    if frame_type == FRAME_TYPE_WITNESS_ACK:
+        return DOMAIN_PAYLOAD_WITNESS_ACK_V1
+    return DOMAIN_PAYLOAD
+
+
 def _looks_like_frame_header(buf: bytes, offset: int) -> bool:
     """Recognise a later frame boundary by structural fields only.
 
@@ -381,6 +408,10 @@ def parse_ccj_bytes(data: bytes) -> CcjPrefix:
                 offset=offset,
             )
 
+        # Domain selection happens before any payload byte is consumed and is
+        # keyed only by the parsed frame header.
+        payload_domain = payload_digest_domain(version=version, frame_type=frame_type)
+
         end = offset + record_length
         if end > len(buf):
             raise _incomplete_frame_error(buf, offset, record_length)
@@ -393,7 +424,7 @@ def parse_ccj_bytes(data: bytes) -> CcjPrefix:
         payload_digest_start = payload_end
         payload_digest_end = payload_digest_start + DIGEST_SIZE
         payload_digest = buf[payload_digest_start:payload_digest_end]
-        expected_payload_digest = _sha256_with_domain(DOMAIN_PAYLOAD, payload)
+        expected_payload_digest = _sha256_with_domain(payload_domain, payload)
         if payload_digest != expected_payload_digest:
             raise CcjDigestMismatch("payload_digest mismatch", offset=offset)
 

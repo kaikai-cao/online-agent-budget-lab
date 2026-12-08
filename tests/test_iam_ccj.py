@@ -14,6 +14,7 @@ import unittest
 from online_budget.iam_ccj import (
     COMMIT_MARKER,
     DOMAIN_PAYLOAD,
+    DOMAIN_PAYLOAD_WITNESS_ACK_V1,
     DOMAIN_RECORD,
     DOMAIN_SIGNATURE,
     FIRST_SEQUENCE,
@@ -44,6 +45,7 @@ from online_budget.iam_ccj import (
     CcjUnsupportedVersion,
     CommitCandidateStatus,
     parse_ccj_bytes,
+    payload_digest_domain,
     scan_commit_candidate,
 )
 
@@ -62,10 +64,22 @@ def make_frame_bytes(
     previous_digest: bytes = GENESIS_PREV_DIGEST,
     payload: bytes | None = None,
     version: int = VERSION,
+    payload_domain: bytes | None = None,
 ) -> tuple[bytes, bytes]:
-    """Build one frozen-layout CCJ frame; return (frame_bytes, record_digest)."""
+    """Build one frozen-layout CCJ frame; return (frame_bytes, record_digest).
+
+    ``payload_domain`` defaults to the frame-type mapping under test
+    (WITNESS_ACK uses the independent D2-AUTH-001 domain); callers may pass an
+    explicit domain to build deliberately mismatched vectors.
+    """
     if payload is None:
         payload = b'{"kind":"mvp01"}'
+    if payload_domain is None:
+        payload_domain = (
+            DOMAIN_PAYLOAD_WITNESS_ACK_V1
+            if frame_type == FRAME_TYPE_WITNESS_ACK
+            else DOMAIN_PAYLOAD
+        )
     record_length = FRAME_OVERHEAD + len(payload)
     header = HEADER_STRUCT.pack(
         MAGIC,
@@ -77,7 +91,7 @@ def make_frame_bytes(
         previous_digest,
         len(payload),
     )
-    payload_digest = _digest(DOMAIN_PAYLOAD, payload)
+    payload_digest = _digest(payload_domain, payload)
     record_core = header + payload + payload_digest + COMMIT_MARKER
     record_digest = _digest(DOMAIN_RECORD, record_core)
     signature = bytes([sequence % 256]) * SIGNATURE_SIZE
@@ -386,6 +400,110 @@ class TestIamCcjPhysicalParsing(unittest.TestCase):
         bad[record_digest_offset] ^= 0x01
         with self.assertRaises(CcjDigestMismatch):
             parse_ccj_bytes(bytes(bad))
+
+
+class TestWitnessAckPayloadDomainDispatch(unittest.TestCase):
+    def test_dispatch_mapping_is_exact(self) -> None:
+        self.assertEqual(len(DOMAIN_PAYLOAD_WITNESS_ACK_V1), 28)
+        self.assertEqual(
+            DOMAIN_PAYLOAD_WITNESS_ACK_V1, b"IAM2-WITNESS-ACK-PAYLOAD-v1\x00"
+        )
+        self.assertEqual(
+            DOMAIN_PAYLOAD_WITNESS_ACK_V1.hex(),
+            "49414d322d5749544e4553532d41434b2d5041594c4f41442d763100",
+        )
+        self.assertEqual(
+            payload_digest_domain(
+                version=VERSION, frame_type=FRAME_TYPE_WITNESS_ACK
+            ),
+            DOMAIN_PAYLOAD_WITNESS_ACK_V1,
+        )
+        for frame_type in (
+            FRAME_TYPE_COMMIT,
+            FRAME_TYPE_SERVING_ADMITTED,
+            FRAME_TYPE_ACTIVATION_REVOCATION,
+        ):
+            with self.subTest(frame_type=frame_type):
+                self.assertEqual(
+                    payload_digest_domain(version=VERSION, frame_type=frame_type),
+                    DOMAIN_PAYLOAD,
+                )
+
+    def test_dispatch_unknown_version_and_type_fail_closed(self) -> None:
+        with self.assertRaises(CcjUnsupportedVersion):
+            payload_digest_domain(
+                version=VERSION + 1, frame_type=FRAME_TYPE_WITNESS_ACK
+            )
+        with self.assertRaises(CcjUnsupportedType):
+            payload_digest_domain(version=VERSION, frame_type=99)
+
+    def test_witness_ack_uses_independent_domain(self) -> None:
+        raw, expected_digest = make_frame_bytes(
+            sequence=1, frame_type=FRAME_TYPE_WITNESS_ACK
+        )
+        frame = parse_ccj_bytes(raw).frames[0]
+        self.assertEqual(frame.frame_type, FRAME_TYPE_WITNESS_ACK)
+        self.assertEqual(
+            frame.payload_digest,
+            _digest(DOMAIN_PAYLOAD_WITNESS_ACK_V1, frame.payload),
+        )
+        self.assertEqual(frame.record_digest, expected_digest)
+
+    def test_witness_ack_with_shared_domain_digest_fails_closed(self) -> None:
+        raw, _ = make_frame_bytes(
+            sequence=1,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            payload_domain=DOMAIN_PAYLOAD,
+        )
+        with self.assertRaises(CcjDigestMismatch):
+            parse_ccj_bytes(raw)
+
+    def test_commit_keeps_shared_domain(self) -> None:
+        raw, _ = make_frame_bytes(sequence=1, frame_type=FRAME_TYPE_COMMIT)
+        frame = parse_ccj_bytes(raw).frames[0]
+        self.assertEqual(frame.payload_digest, _digest(DOMAIN_PAYLOAD, frame.payload))
+
+        raw_wrong, _ = make_frame_bytes(
+            sequence=1,
+            frame_type=FRAME_TYPE_COMMIT,
+            payload_domain=DOMAIN_PAYLOAD_WITNESS_ACK_V1,
+        )
+        with self.assertRaises(CcjDigestMismatch):
+            parse_ccj_bytes(raw_wrong)
+
+    def test_other_frame_types_keep_shared_domain(self) -> None:
+        for frame_type in (
+            FRAME_TYPE_SERVING_ADMITTED,
+            FRAME_TYPE_ACTIVATION_REVOCATION,
+        ):
+            with self.subTest(frame_type=frame_type):
+                raw, _ = make_frame_bytes(sequence=1, frame_type=frame_type)
+                frame = parse_ccj_bytes(raw).frames[0]
+                self.assertEqual(
+                    frame.payload_digest, _digest(DOMAIN_PAYLOAD, frame.payload)
+                )
+
+                raw_wrong, _ = make_frame_bytes(
+                    sequence=1,
+                    frame_type=frame_type,
+                    payload_domain=DOMAIN_PAYLOAD_WITNESS_ACK_V1,
+                )
+                with self.assertRaises(CcjDigestMismatch):
+                    parse_ccj_bytes(raw_wrong)
+
+    def test_payload_envelope_version_does_not_select_domain(self) -> None:
+        # The payload-internal envelope version never drives domain choice: a
+        # WITNESS_ACK frame whose payload starts with 0x0002 (not an approved
+        # envelope version) still parses at the CCJ layer.
+        for envelope_prefix in (b"\x00\x01", b"\x00\x02"):
+            with self.subTest(envelope_prefix=envelope_prefix):
+                raw, _ = make_frame_bytes(
+                    sequence=1,
+                    frame_type=FRAME_TYPE_WITNESS_ACK,
+                    payload=envelope_prefix + b"opaque",
+                )
+                frame = parse_ccj_bytes(raw).frames[0]
+                self.assertEqual(frame.payload[:2], envelope_prefix)
 
 
 if __name__ == "__main__":

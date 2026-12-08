@@ -28,6 +28,7 @@ from online_budget import iam_pipeline
 from online_budget.iam_ccj import (
     COMMIT_MARKER,
     DOMAIN_PAYLOAD,
+    DOMAIN_PAYLOAD_WITNESS_ACK_V1,
     DOMAIN_RECORD,
     DOMAIN_SIGNATURE,
     FIRST_SEQUENCE,
@@ -227,7 +228,12 @@ def _assemble_frame(
         previous_digest,
         len(payload),
     )
-    payload_digest = _digest(DOMAIN_PAYLOAD, payload)
+    payload_domain = (
+        DOMAIN_PAYLOAD_WITNESS_ACK_V1
+        if frame_type == FRAME_TYPE_WITNESS_ACK
+        else DOMAIN_PAYLOAD
+    )
+    payload_digest = _digest(payload_domain, payload)
     core = header + payload + payload_digest + COMMIT_MARKER
     record_digest = _digest(DOMAIN_RECORD, core)
     body = core + record_digest

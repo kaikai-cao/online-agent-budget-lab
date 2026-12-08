@@ -24,6 +24,7 @@ from online_budget.canonical import b64encode, canonical_json_bytes, public_key_
 from online_budget.iam_ccj import (
     COMMIT_MARKER,
     DOMAIN_PAYLOAD,
+    DOMAIN_PAYLOAD_WITNESS_ACK_V1,
     DOMAIN_RECORD,
     DOMAIN_SIGNATURE,
     FIRST_SEQUENCE,
@@ -211,7 +212,12 @@ def _assemble_frame(
         )
     if marker is None:
         marker = COMMIT_MARKER
-    payload_digest = _digest(DOMAIN_PAYLOAD, payload)
+    payload_domain = (
+        DOMAIN_PAYLOAD_WITNESS_ACK_V1
+        if frame_type == FRAME_TYPE_WITNESS_ACK
+        else DOMAIN_PAYLOAD
+    )
+    payload_digest = _digest(payload_domain, payload)
     record_core = header + payload + payload_digest + marker
     record_digest = _digest(DOMAIN_RECORD, record_core)
     body = record_core + record_digest
