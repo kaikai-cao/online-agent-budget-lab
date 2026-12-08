@@ -22,9 +22,12 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from online_budget.canonical import b64encode, canonical_json_bytes, public_key_bytes
+from online_budget import iam_commit_index
+from online_budget import iam_commit_prefix
 from online_budget import iam_commit_validation
 from online_budget import iam_commit_anchor
 from online_budget import iam_pipeline
+from online_budget import iam_witness_receipt_semantics
 from online_budget.iam_ccj import (
     COMMIT_MARKER,
     DOMAIN_PAYLOAD,
@@ -1149,6 +1152,132 @@ class TestWitnessAckFutureCommitExceptionIsolation(_WitnessAckBase):
         for result in (blocked, prior_exception, prior_invalid):
             self.assertIsNone(result.candidate)
             self.assertIsNot(result.status, WitnessAckValidationStatus.VALID)
+
+
+class TestWitnessAckDiagnosticPropagation(_WitnessAckBase):
+    """I1.1-B-R1.1-R1: captured future diagnostics survive later failures."""
+
+    def _append_future_commit(self, *, payload: bytes) -> bytes:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 2,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=self.ack_record_digest,
+            payload=payload,
+            writer_sk=self.writer_sk,
+        )
+        return self.ccj_bytes + frame
+
+    def _ccj_with_tampered_ack(self, ack_payload: bytes) -> bytes:
+        ack_frame, ack_digest = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 1,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=self.commit_record_digest,
+            payload=ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        future_frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 2,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=ack_digest,
+            payload=_COMMIT_PAYLOAD,
+            writer_sk=self.writer_sk,
+        )
+        return self.commit_frame + ack_frame + future_frame
+
+    def _patch_validator(self, *, raising=()):
+        real = iam_commit_validation.validate_commit_frame
+
+        def side_effect(frame, snapshot):
+            if frame.sequence in raising:
+                raise RuntimeError("injected commit validation failure")
+            return real(frame, snapshot)
+
+        return patch.object(
+            iam_commit_validation, "validate_commit_frame", side_effect=side_effect
+        )
+
+    def _assert_diagnostic_retained(self, result, *, stage_name: str) -> None:
+        self.assertIsNotNone(result)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIsNone(result.candidate)
+        self.assertIs(
+            self.stage(result, stage_name).status, PipelineStatus.INVALID
+        )
+        self.assertEqual(len(result.future_commit_diagnostics), 1)
+        diagnostic = result.future_commit_diagnostics[0]
+        self.assertEqual(diagnostic.sequence, FIRST_SEQUENCE + 2)
+        self.assertEqual(diagnostic.exception_type, "RuntimeError")
+        self.assertEqual(result.future_commit_outcomes, ())
+
+    def test_prefix_exception_retains_future_diagnostic(self) -> None:  # T1
+        ccj = self._append_future_commit(payload=_COMMIT_PAYLOAD)
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            with patch.object(
+                iam_commit_prefix,
+                "validate_commit_prefixes",
+                side_effect=RuntimeError("prefix boom"),
+            ):
+                result = self.verify(ccj_bytes=ccj)
+        self._assert_diagnostic_retained(result, stage_name=STAGE_COMMIT_PREFIX)
+        self.assertIsNone(self.stage(result, STAGE_ANCHOR_SELECTION).status)
+
+    def test_index_exception_retains_future_diagnostic(self) -> None:  # T2
+        ccj = self._append_future_commit(payload=_COMMIT_PAYLOAD)
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            with patch.object(
+                iam_commit_index,
+                "build_prefix_aware_commit_index",
+                side_effect=RuntimeError("index boom"),
+            ):
+                result = self.verify(ccj_bytes=ccj)
+        self._assert_diagnostic_retained(result, stage_name=STAGE_COMMIT_INDEX)
+
+    def test_binding_exception_retains_future_diagnostic(self) -> None:  # T3
+        ccj = self._append_future_commit(payload=_COMMIT_PAYLOAD)
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            with patch.object(
+                iam_witness_receipt_semantics,
+                "validate_witness_receipt_semantic_binding",
+                side_effect=RuntimeError("binding boom"),
+            ):
+                result = self.verify(ccj_bytes=ccj)
+        self._assert_diagnostic_retained(result, stage_name=STAGE_RECEIPT_BINDING)
+
+    def test_digest_mirror_mismatch_retains_future_diagnostic(self) -> None:  # T4
+        tampered = bytearray(self.commit_record_digest)
+        tampered[0] ^= 0x01
+        ack_payload = _ack_envelope_payload(
+            self.receipt_bytes, record_digest=bytes(tampered)
+        )
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            result = self.verify(ccj_bytes=self._ccj_with_tampered_ack(ack_payload))
+        self._assert_diagnostic_retained(
+            result, stage_name=ACK_STAGE_DIGEST_MIRROR
+        )
+
+    def test_witness_id_mirror_mismatch_retains_future_diagnostic(self) -> None:  # T5
+        ack_payload = _ack_envelope_payload(
+            self.receipt_bytes,
+            record_digest=self.commit_record_digest,
+            external_witness_id=b"ext-2",
+        )
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            result = self.verify(ccj_bytes=self._ccj_with_tampered_ack(ack_payload))
+        self._assert_diagnostic_retained(
+            result, stage_name=ACK_STAGE_WITNESS_ID_MIRROR
+        )
+
+    def test_counter_mirror_mismatch_retains_future_diagnostic(self) -> None:  # T6
+        ack_payload = _ack_envelope_payload(
+            self.receipt_bytes,
+            record_digest=self.commit_record_digest,
+            witness_counter=1002,
+        )
+        with self._patch_validator(raising={FIRST_SEQUENCE + 2}):
+            result = self.verify(ccj_bytes=self._ccj_with_tampered_ack(ack_payload))
+        self._assert_diagnostic_retained(
+            result, stage_name=ACK_STAGE_COUNTER_MIRROR
+        )
 
 
 class TestWitnessAckInputBoundary(_WitnessAckBase):

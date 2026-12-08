@@ -1349,6 +1349,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
         )
     stages.append(
         _outcome(
@@ -1384,6 +1385,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
         )
     stages.append(
@@ -1502,6 +1504,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
             anchor_selection=selection,
@@ -1543,6 +1546,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
             anchor_selection=selection,
@@ -1576,6 +1580,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
             anchor_selection=selection,
@@ -1609,6 +1614,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
             anchor_selection=selection,
