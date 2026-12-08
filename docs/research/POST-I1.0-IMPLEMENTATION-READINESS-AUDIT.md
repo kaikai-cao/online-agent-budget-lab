@@ -406,7 +406,7 @@ e1_runtime.py（E1.4 跨层编排）
 | **G4-B** | counter + duplicate 状态集成 | **G3 稳定输出契约 + G4-A 基础设施交付**；并满足六项：完整验证成功状态、Receipt identity / duplicate 语义依据、**已批准** counter 状态转换规则、原子事务边界、冲突与恢复语义 | 状态机落地 + 原子事务 + 恢复 | 并发/崩溃/未知提交 | 并发重复 ADVANCE；G4-A 完成即误认为可接受 | Case A/B/C 全通过；六项前置逐项留证 | 新持久化模块 | 改协议语义 / 未获批准即实现状态转换 | 事务审查 |
 | **G5** | E2E golden | **G3 + G4-B**（G4-A 单独不构成充分前置） | 真实 CCJ 流正负例 | 全链路 | 伪 golden | 可复现、可独立重算 | `tests/`、fixtures | 用 mock 替代真实签名 | 独立重算 |
 | **G6** | Agent IAM 集成 | G5 + 预算层 | 一次真实请求走完 IAM | 集成 | 绕过 IAM | 每次决策有可验证记录 | coordinator/web/agent | 改协议 | 链路审查 |
-| **G7** | ZKP 集成 | G6 + 授权 | public inputs 绑定 + verifier | circuit + 集成 | 装饰性 ZKP | 证明覆盖声明的 IAM 属性 | Rust + Python 适配 | 无授权上生产 | 证明系统评审 |
+| **G7** | ZKP 集成 | G6 + ZKP 选型/公开输入定义 + ZKP 生产授权 | public inputs 绑定 + verifier | circuit + 集成 | 装饰性 ZKP | 证明覆盖声明的 IAM 属性 | Rust + Python 适配 | 无授权上生产 | 证明系统评审 |
 
 **必须等待额外协议授权的阶段**：G7（ZKP 生产授权决策未建立）；G1 内 COMMIT v1 映射使用需先取得独立决议。
 
