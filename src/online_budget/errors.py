@@ -79,3 +79,18 @@ class AllocationCapacityExceeded(CoordinatorError):
 class AllocationBindingConflict(CoordinatorError):
     code = "ALLOCATION_BINDING_CONFLICT"
     http_status = 409
+
+
+class ReservationNotFound(CoordinatorError):
+    code = "RESERVATION_NOT_FOUND"
+    http_status = 404
+
+
+class ReservationStateConflict(CoordinatorError):
+    code = "RESERVATION_STATE_CONFLICT"
+    http_status = 409
+
+
+class ReservationBindingConflict(CoordinatorError):
+    code = "RESERVATION_BINDING_CONFLICT"
+    http_status = 409

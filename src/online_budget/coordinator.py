@@ -18,6 +18,7 @@ from .errors import (
     LeaseNotRegistered, OperationBindingConflict, AllocationAuthorityUnavailable,
     AllocationRootNotRegistered, AllocationScopeNotAuthorized,
     AllocationCapacityExceeded, AllocationBindingConflict,
+    ReservationNotFound, ReservationStateConflict, ReservationBindingConflict,
 )
 from .grants import (
     LeaseRevocation, OnlineLeaseGrant, execution_grant_digest,
@@ -30,6 +31,12 @@ from .allocation_receipts import (
     AllocationReceiptVerification,
     sign_allocation_receipt,
     verify_allocation_receipt,
+)
+from .reservation_receipts import (
+    ReservationCommitResult,
+    ReservationReceipt,
+    sign_reservation_receipt,
+    verify_reservation_receipt,
 )
 
 
@@ -213,6 +220,38 @@ class OnlineBudgetCoordinator:
                     receipt_digest TEXT NOT NULL,
                     FOREIGN KEY(operation_id) REFERENCES operations(operation_id),
                     FOREIGN KEY(operation_id) REFERENCES allocation_intents(operation_id)
+                );
+                CREATE TABLE IF NOT EXISTS reservations (
+                    reservation_id TEXT PRIMARY KEY,
+                    operation_id TEXT NOT NULL UNIQUE,
+                    gateway_id TEXT NOT NULL,
+                    lease_id TEXT NOT NULL,
+                    global_lease_grant_digest TEXT NOT NULL,
+                    execution_grant_digest TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    resource_root_id TEXT,
+                    resource_owner_id TEXT,
+                    scope_id TEXT,
+                    amount INTEGER CHECK(amount IS NULL OR amount > 0),
+                    config_snapshot_id TEXT,
+                    reservation_state TEXT NOT NULL
+                        CHECK(reservation_state IN ('RESERVED','CONSUMED','RELEASED')),
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    FOREIGN KEY(lease_id) REFERENCES leases(lease_id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_reservations_lease ON reservations(lease_id);
+                CREATE INDEX IF NOT EXISTS ix_reservations_scope ON reservations(scope_id);
+                CREATE INDEX IF NOT EXISTS ix_reservations_state ON reservations(reservation_state);
+                CREATE TABLE IF NOT EXISTS reservation_receipts (
+                    reservation_id TEXT NOT NULL,
+                    reservation_state TEXT NOT NULL
+                        CHECK(reservation_state IN ('RESERVED','CONSUMED','RELEASED')),
+                    receipt_json TEXT NOT NULL,
+                    signature_b64 TEXT NOT NULL,
+                    receipt_digest TEXT NOT NULL,
+                    PRIMARY KEY(reservation_id, reservation_state),
+                    FOREIGN KEY(reservation_id) REFERENCES reservations(reservation_id)
                 );
             """)
 
@@ -507,6 +546,11 @@ class OnlineBudgetCoordinator:
                     con.commit()
                     return BudgetReceipt(payload, signature)
 
+                if con.execute("SELECT 1 FROM reservations WHERE operation_id=?", (operation_id,)).fetchone() is not None:
+                    raise OperationBindingConflict(
+                        "operation_id is bound to a reservation; use the reservation commit API"
+                    )
+
                 lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (online_grant.lease_id,)).fetchone()
                 if lease is None:
                     raise LeaseNotRegistered("Lease must be registered before consumption")
@@ -688,6 +732,11 @@ class OnlineBudgetCoordinator:
                     con.commit()
                     return AllocationAdmissionReceipts(budget_receipt, allocation_receipt)
 
+                if con.execute("SELECT 1 FROM reservations WHERE operation_id=?", (operation_id,)).fetchone() is not None:
+                    raise OperationBindingConflict(
+                        "operation_id is bound to a reservation; use the reservation commit API"
+                    )
+
                 lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (online_grant.lease_id,)).fetchone()
                 if lease is None:
                     raise LeaseNotRegistered("Lease must be registered before consumption")
@@ -822,6 +871,655 @@ class OnlineBudgetCoordinator:
             receipt = BudgetReceipt(json.loads(row["receipt_json"]), row["signature_b64"])
             con.commit()
             return receipt
+
+    @staticmethod
+    def _reservation_id(
+        *, operation_id: str, gateway_id: str, lease_id: str,
+        global_lease_grant_digest: str, execution_grant_digest: str, request_digest: str,
+        resource_root_id: str | None, scope_id: str | None,
+        amount_or_quota_unit: int, config_snapshot_id: str | None,
+    ) -> str:
+        return "resv-" + sha256_hex({
+            "domain": "agent-coordinator-reservation-binding-v1",
+            "operation_id": operation_id,
+            "gateway_id": gateway_id,
+            "lease_id": lease_id,
+            "global_lease_grant_digest": global_lease_grant_digest,
+            "execution_grant_digest": execution_grant_digest,
+            "request_digest": request_digest,
+            "resource_root_id": resource_root_id or "",
+            "scope_id": scope_id or "",
+            "amount_or_quota_unit": amount_or_quota_unit,
+            "config_snapshot_id": config_snapshot_id or "",
+        })
+
+    def _reservation_payload(self, row: sqlite3.Row, state: str, amount_or_quota_unit: int) -> dict[str, Any]:
+        return {
+            "receipt_version": 1,
+            "coordinator_id": self.coordinator_id,
+            "coordinator_key_id": self.coordinator_key_id,
+            "reservation_id": row["reservation_id"],
+            "operation_id": row["operation_id"],
+            "gateway_id": row["gateway_id"],
+            "lease_id": row["lease_id"],
+            "global_lease_grant_digest": row["global_lease_grant_digest"],
+            "execution_grant_digest": row["execution_grant_digest"],
+            "request_digest": row["request_digest"],
+            "amount_or_quota_unit": amount_or_quota_unit,
+            "reservation_state": state,
+            "created_at": int(row["created_at"]),
+        }
+
+    def _fail_closed(self, con: sqlite3.Connection, reason: str) -> None:
+        con.execute(
+            "UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
+            (reason,),
+        )
+        con.commit()
+        raise CoordinatorIndeterminate(reason)
+
+    def _stored_reservation_receipt(
+        self, con: sqlite3.Connection, reservation_id: str, state: str,
+    ) -> ReservationReceipt:
+        rec = con.execute(
+            "SELECT receipt_json,signature_b64 FROM reservation_receipts WHERE reservation_id=? AND reservation_state=?",
+            (reservation_id, state),
+        ).fetchone()
+        if rec is None:
+            self._fail_closed(con, "reservation is missing its signed receipt")
+        return ReservationReceipt(json.loads(rec["receipt_json"]), rec["signature_b64"])
+
+    def reserve(
+        self,
+        gateway_id: str,
+        online_grant: OnlineLeaseGrant,
+        execution_grant: Mapping[str, Any],
+        *, operation_id: str,
+        request_digest: str,
+        resource_root_id: str | None = None,
+        scope_id: str | None = None,
+        amount: int | None = None,
+    ) -> ReservationReceipt:
+        """Atomically reserve one global unit, one Lease unit and any scope amount."""
+        allocation_scenario = any(value is not None for value in (resource_root_id, scope_id, amount))
+        auth = self.allocation_authority
+        resource_owner_id: str | None = None
+        config_snapshot_id: str | None = None
+        if allocation_scenario:
+            if auth is None:
+                raise AllocationAuthorityUnavailable("Allocation authority is not configured")
+            if (not isinstance(resource_root_id, str) or not resource_root_id.strip()
+                    or not isinstance(scope_id, str) or not scope_id.strip()
+                    or isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0):
+                raise ValueError("reservation allocation parameters are invalid")
+            root = auth.root(resource_root_id)
+            if root is None:
+                raise AllocationRootNotRegistered("resource_root_id is not registered by the trusted authority")
+            scope = auth.scope(scope_id)
+            if scope is None or scope.resource_root_id != resource_root_id:
+                raise AllocationScopeNotAuthorized("scope_id is not authorized for this resource_root_id")
+            resource_owner_id = root.resource_owner_id
+            config_snapshot_id = auth.config_snapshot_id
+        amount_or_unit = amount if allocation_scenario else 1
+        assert amount_or_unit is not None
+
+        try:
+            verify_online_lease_grant(online_grant, self.issuer_public_key)
+            execution = validate_execution_grant_v2(execution_grant, self.issuer_public_key)
+        except ValueError as exc:
+            raise GrantRejected(str(exc)) from exc
+        if online_grant.global_budget_id != self.global_budget_id:
+            raise GrantRejected("Online Lease Grant belongs to another budget epoch")
+        if not isinstance(operation_id, str) or not operation_id.strip() or execution["operation_id"] != operation_id:
+            raise GrantRejected("operation_id must match the signed Execution Grant")
+        if not is_sha256(request_digest):
+            raise GrantRejected("request_digest must be a sha256 digest")
+        exec_digest = self._pair_grants(gateway_id, online_grant, execution, self.coordinator_id)
+        grant_digest = online_grant.grant_digest
+        reservation_id = self._reservation_id(
+            operation_id=operation_id, gateway_id=gateway_id, lease_id=online_grant.lease_id,
+            global_lease_grant_digest=grant_digest, execution_grant_digest=exec_digest,
+            request_digest=request_digest, resource_root_id=resource_root_id,
+            scope_id=scope_id, amount_or_quota_unit=amount_or_unit,
+            config_snapshot_id=config_snapshot_id,
+        )
+        binding = (
+            gateway_id, online_grant.lease_id, grant_digest, exec_digest, request_digest,
+            resource_root_id, scope_id, amount, config_snapshot_id,
+        )
+        with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                meta = self._assert_ready(con)
+                self._assert_gateway_allowed(con, gateway_id, online_grant)
+                existing = con.execute(
+                    "SELECT * FROM reservations WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                if existing is not None:
+                    actual = (
+                        existing["gateway_id"], existing["lease_id"], existing["global_lease_grant_digest"],
+                        existing["execution_grant_digest"], existing["request_digest"],
+                        existing["resource_root_id"], existing["scope_id"],
+                        None if existing["amount"] is None else int(existing["amount"]),
+                        existing["config_snapshot_id"],
+                    )
+                    if actual != binding:
+                        raise ReservationBindingConflict(
+                            "operation_id is already bound to a different reservation binding"
+                        )
+                    receipt = self._stored_reservation_receipt(con, existing["reservation_id"], "RESERVED")
+                    con.commit()
+                    return receipt
+                if con.execute(
+                    "SELECT 1 FROM operations WHERE operation_id=?", (operation_id,)
+                ).fetchone() is not None:
+                    raise OperationBindingConflict(
+                        "operation_id has already been consumed and cannot be reserved"
+                    )
+
+                lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (online_grant.lease_id,)).fetchone()
+                if lease is None:
+                    raise LeaseNotRegistered("Lease must be registered before reservation")
+                if lease["grant_digest"] != grant_digest:
+                    raise GrantRejected("Online Lease Grant differs from registered signed content")
+                now = int(self.clock())
+                if now < int(lease["issued_at"]):
+                    raise GrantRejected("Lease is not yet valid")
+                if now >= int(lease["expires_at"]):
+                    con.execute("UPDATE leases SET state='EXPIRED' WHERE lease_id=? AND state='ACTIVE'", (lease["lease_id"],))
+                    con.commit()
+                    raise LeaseInactive("Lease has expired")
+                if now < int(execution["issued_at"]) or now >= int(execution["expires_at"]):
+                    raise GrantRejected("Execution Grant is not currently valid")
+                if lease["state"] == "REVOKED":
+                    raise LeaseInactive("Lease has been revoked")
+                if lease["state"] == "EXPIRED":
+                    raise LeaseInactive("Lease has expired")
+                if gateway_id not in json.loads(lease["allowed_gateway_ids_json"]):
+                    raise GatewayNotAuthorized("Gateway is not allowed by registered Lease")
+
+                # Capacity checks count committed usage plus active reservations
+                # inside this same serialized transaction.
+                reserved_lease = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE lease_id=? AND reservation_state='RESERVED'",
+                    (lease["lease_id"],),
+                ).fetchone()["n"])
+                if int(lease["used_count"]) + reserved_lease >= int(lease["quota_limit"]):
+                    raise LeaseCapExceeded("Lease quota cap is exhausted")
+                reserved_global = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE reservation_state='RESERVED'"
+                ).fetchone()["n"])
+                if int(meta["global_used_count"]) + reserved_global >= int(meta["global_quota_limit"]):
+                    raise GlobalBudgetExceeded("global budget is exhausted")
+                if allocation_scenario:
+                    scope_row = con.execute(
+                        "SELECT * FROM allocation_scopes WHERE scope_id=?", (scope_id,)
+                    ).fetchone()
+                    if scope_row is None or scope_row["config_snapshot_id"] != config_snapshot_id:
+                        raise AllocationAuthorityUnavailable("scope capacity snapshot is unavailable or stale")
+                    reserved_amount = int(con.execute(
+                        "SELECT COALESCE(SUM(amount),0) AS n FROM reservations "
+                        "WHERE scope_id=? AND reservation_state='RESERVED'",
+                        (scope_id,),
+                    ).fetchone()["n"])
+                    if int(scope_row["allocated"]) + reserved_amount + amount_or_unit > int(scope_row["capacity"]):
+                        raise AllocationCapacityExceeded("scope allocation capacity is exhausted")
+
+                payload = {
+                    "receipt_version": 1,
+                    "coordinator_id": self.coordinator_id,
+                    "coordinator_key_id": self.coordinator_key_id,
+                    "reservation_id": reservation_id,
+                    "operation_id": operation_id,
+                    "gateway_id": gateway_id,
+                    "lease_id": online_grant.lease_id,
+                    "global_lease_grant_digest": grant_digest,
+                    "execution_grant_digest": exec_digest,
+                    "request_digest": request_digest,
+                    "amount_or_quota_unit": amount_or_unit,
+                    "reservation_state": "RESERVED",
+                    "created_at": now,
+                }
+                receipt = sign_reservation_receipt(payload, self.coordinator_private_key)
+                con.execute(
+                    "INSERT INTO reservations(reservation_id,operation_id,gateway_id,lease_id,"
+                    "global_lease_grant_digest,execution_grant_digest,request_digest,resource_root_id,"
+                    "resource_owner_id,scope_id,amount,config_snapshot_id,reservation_state,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'RESERVED',?,?)",
+                    (reservation_id, operation_id, gateway_id, online_grant.lease_id, grant_digest,
+                     exec_digest, request_digest, resource_root_id, resource_owner_id, scope_id,
+                     amount if allocation_scenario else None, config_snapshot_id, now, now),
+                )
+                con.execute(
+                    "INSERT INTO reservation_receipts(reservation_id,reservation_state,receipt_json,"
+                    "signature_b64,receipt_digest) VALUES(?,?,?,?,?)",
+                    (reservation_id, "RESERVED", canonical_json_bytes(payload).decode("utf-8"),
+                     receipt.signature_b64, receipt.receipt_digest),
+                )
+                con.commit()
+                return receipt
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+
+    def commit_reservation(
+        self, gateway_id: str, reservation_id: str, operation_id: str,
+    ) -> ReservationCommitResult:
+        """RESERVED -> CONSUMED. The formal consumption is recorded exactly once."""
+        if not isinstance(reservation_id, str) or not reservation_id.strip():
+            raise ValueError("reservation_id must be a non-empty string")
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ValueError("operation_id must be a non-empty string")
+        with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                meta = self._assert_ready(con)
+                self._require_gateway_enabled(con, gateway_id)
+                row = con.execute(
+                    "SELECT * FROM reservations WHERE reservation_id=?", (reservation_id,)
+                ).fetchone()
+                if row is None:
+                    raise ReservationNotFound("reservation does not exist")
+                if row["gateway_id"] != gateway_id or row["operation_id"] != operation_id:
+                    raise ReservationBindingConflict(
+                        "reservation is bound to another operation or Gateway"
+                    )
+                state = row["reservation_state"]
+                if state == "RELEASED":
+                    raise ReservationStateConflict("released reservations cannot be committed")
+                if state == "CONSUMED":
+                    budget_rec = con.execute(
+                        "SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?",
+                        (operation_id,),
+                    ).fetchone()
+                    if budget_rec is None:
+                        self._fail_closed(con, "committed reservation is missing its Budget Receipt")
+                    budget_receipt = BudgetReceipt(
+                        json.loads(budget_rec["receipt_json"]), budget_rec["signature_b64"]
+                    )
+                    allocation_receipt = None
+                    if row["amount"] is not None:
+                        allocation_rec = con.execute(
+                            "SELECT receipt_json,signature_b64 FROM allocation_receipts WHERE operation_id=?",
+                            (operation_id,),
+                        ).fetchone()
+                        if allocation_rec is None:
+                            self._fail_closed(con, "committed reservation is missing its Allocation Receipt")
+                        allocation_receipt = AllocationReceipt(
+                            json.loads(allocation_rec["receipt_json"]), allocation_rec["signature_b64"]
+                        )
+                    receipt = self._stored_reservation_receipt(con, reservation_id, "CONSUMED")
+                    con.commit()
+                    return ReservationCommitResult(budget_receipt, receipt, allocation_receipt)
+
+                lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (row["lease_id"],)).fetchone()
+                if lease is None or lease["grant_digest"] != row["global_lease_grant_digest"]:
+                    self._fail_closed(con, "reservation Lease binding is inconsistent")
+                now = int(self.clock())
+                if int(lease["used_count"]) >= int(lease["quota_limit"]):
+                    raise LeaseCapExceeded("Lease quota cap is exhausted")
+                if int(meta["global_used_count"]) >= int(meta["global_quota_limit"]):
+                    raise GlobalBudgetExceeded("global budget is exhausted")
+                is_allocation = row["amount"] is not None
+                reservation_amount = int(row["amount"]) if is_allocation else None
+                if is_allocation:
+                    scope_row = con.execute(
+                        "SELECT * FROM allocation_scopes WHERE scope_id=?", (row["scope_id"],)
+                    ).fetchone()
+                    if scope_row is None or scope_row["config_snapshot_id"] != row["config_snapshot_id"]:
+                        raise AllocationAuthorityUnavailable("scope capacity snapshot is unavailable or stale")
+                    if int(scope_row["allocated"]) + reservation_amount > int(scope_row["capacity"]):
+                        raise AllocationCapacityExceeded("scope allocation capacity is exhausted")
+
+                sequence = int(meta["next_global_sequence"])
+                next_lease_used = int(lease["used_count"]) + 1
+                next_global_used = int(meta["global_used_count"]) + 1
+                committed_at = now
+                receipt_payload = {
+                    "receipt_version": 1,
+                    "coordinator_id": self.coordinator_id,
+                    "coordinator_key_id": self.coordinator_key_id,
+                    "global_budget_id": self.global_budget_id,
+                    "global_sequence": sequence,
+                    "gateway_id": row["gateway_id"],
+                    "lease_id": row["lease_id"],
+                    "global_lease_grant_digest": row["global_lease_grant_digest"],
+                    "execution_grant_digest": row["execution_grant_digest"],
+                    "operation_id": row["operation_id"],
+                    "request_digest": row["request_digest"],
+                    "lease_used_count": next_lease_used,
+                    "global_used_count": next_global_used,
+                    "committed_at": committed_at,
+                }
+                budget_receipt = sign_budget_receipt(receipt_payload, self.coordinator_private_key)
+                allocation_receipt = None
+                if is_allocation:
+                    allocation_payload = {
+                        "receipt_version": 1,
+                        "coordinator_id": self.coordinator_id,
+                        "coordinator_key_id": self.coordinator_key_id,
+                        "operation_id": row["operation_id"],
+                        "request_digest": row["request_digest"],
+                        "budget_receipt_digest": budget_receipt.receipt_digest,
+                        "config_snapshot_id": row["config_snapshot_id"],
+                        "resource_root_id": row["resource_root_id"],
+                        "resource_owner_id": row["resource_owner_id"],
+                        "scope_id": row["scope_id"],
+                        "amount": reservation_amount,
+                    }
+                    allocation_receipt = sign_allocation_receipt(
+                        allocation_payload, self.coordinator_private_key
+                    )
+                    occupied = con.execute(
+                        "UPDATE allocation_scopes SET allocated=allocated+? "
+                        "WHERE scope_id=? AND config_snapshot_id=? AND allocated+?<=capacity",
+                        (reservation_amount, row["scope_id"], row["config_snapshot_id"], reservation_amount),
+                    ).rowcount
+                    if occupied != 1:
+                        raise AllocationCapacityExceeded(
+                            "scope allocation capacity changed unexpectedly during serialized commit"
+                        )
+                changed = con.execute(
+                    "UPDATE leases SET used_count=? WHERE lease_id=? AND used_count=?",
+                    (next_lease_used, row["lease_id"], int(lease["used_count"])),
+                ).rowcount
+                if changed != 1:
+                    raise CoordinatorIndeterminate("Lease usage changed unexpectedly during serialized commit")
+                con.execute(
+                    "UPDATE budget_meta SET global_used_count=?,next_global_sequence=? WHERE singleton_id=1",
+                    (next_global_used, sequence + 1),
+                )
+                con.execute(
+                    "INSERT INTO operations(operation_id,gateway_id,lease_id,global_lease_grant_digest,"
+                    "execution_grant_digest,request_digest,global_sequence,lease_used_count,global_used_count,committed_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (row["operation_id"], row["gateway_id"], row["lease_id"],
+                     row["global_lease_grant_digest"], row["execution_grant_digest"],
+                     row["request_digest"], sequence, next_lease_used, next_global_used, committed_at),
+                )
+                con.execute(
+                    "INSERT INTO receipts(operation_id,receipt_json,signature_b64,receipt_digest) VALUES(?,?,?,?)",
+                    (row["operation_id"], canonical_json_bytes(receipt_payload).decode("utf-8"),
+                     budget_receipt.signature_b64, budget_receipt.receipt_digest),
+                )
+                if is_allocation:
+                    intent_binding = {
+                        "operation_id": row["operation_id"],
+                        "resource_root_id": row["resource_root_id"],
+                        "resource_owner_id": row["resource_owner_id"],
+                        "scope_id": row["scope_id"],
+                        "amount": reservation_amount,
+                        "config_snapshot_id": row["config_snapshot_id"],
+                        "request_digest": row["request_digest"],
+                    }
+                    binding_digest = "sha256:" + sha256_hex(intent_binding)
+                    con.execute(
+                        "INSERT INTO allocation_intents(operation_id,scope_id,resource_root_id,"
+                        "resource_owner_id,amount,config_snapshot_id,binding_digest,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (row["operation_id"], row["scope_id"], row["resource_root_id"],
+                         row["resource_owner_id"], reservation_amount, row["config_snapshot_id"],
+                         binding_digest, committed_at),
+                    )
+                    con.execute(
+                        "INSERT INTO allocation_receipts(operation_id,receipt_json,signature_b64,receipt_digest) "
+                        "VALUES(?,?,?,?)",
+                        (row["operation_id"], canonical_json_bytes(allocation_payload).decode("utf-8"),
+                         allocation_receipt.signature_b64, allocation_receipt.receipt_digest),
+                    )
+                transitioned = con.execute(
+                    "UPDATE reservations SET reservation_state='CONSUMED',updated_at=? "
+                    "WHERE reservation_id=? AND reservation_state='RESERVED'",
+                    (now, reservation_id),
+                ).rowcount
+                if transitioned != 1:
+                    raise CoordinatorIndeterminate("reservation state changed unexpectedly during serialized commit")
+                reservation_payload = self._reservation_payload(
+                    row, "CONSUMED", reservation_amount if is_allocation else 1
+                )
+                reservation_receipt = sign_reservation_receipt(
+                    reservation_payload, self.coordinator_private_key
+                )
+                con.execute(
+                    "INSERT INTO reservation_receipts(reservation_id,reservation_state,receipt_json,"
+                    "signature_b64,receipt_digest) VALUES(?,?,?,?,?)",
+                    (reservation_id, "CONSUMED", canonical_json_bytes(reservation_payload).decode("utf-8"),
+                     reservation_receipt.signature_b64, reservation_receipt.receipt_digest),
+                )
+                con.commit()
+                return ReservationCommitResult(budget_receipt, reservation_receipt, allocation_receipt)
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+
+    def release_reservation(
+        self, gateway_id: str, reservation_id: str, operation_id: str,
+    ) -> ReservationReceipt:
+        """RESERVED -> RELEASED. No TTL and no automatic release exist."""
+        if not isinstance(reservation_id, str) or not reservation_id.strip():
+            raise ValueError("reservation_id must be a non-empty string")
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ValueError("operation_id must be a non-empty string")
+        with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                self._assert_ready(con)
+                self._require_gateway_enabled(con, gateway_id)
+                row = con.execute(
+                    "SELECT * FROM reservations WHERE reservation_id=?", (reservation_id,)
+                ).fetchone()
+                if row is None:
+                    raise ReservationNotFound("reservation does not exist")
+                if row["gateway_id"] != gateway_id or row["operation_id"] != operation_id:
+                    raise ReservationBindingConflict(
+                        "reservation is bound to another operation or Gateway"
+                    )
+                state = row["reservation_state"]
+                if state == "CONSUMED":
+                    raise ReservationStateConflict("consumed reservations cannot be released")
+                if state == "RELEASED":
+                    receipt = self._stored_reservation_receipt(con, reservation_id, "RELEASED")
+                    con.commit()
+                    return receipt
+                now = int(self.clock())
+                transitioned = con.execute(
+                    "UPDATE reservations SET reservation_state='RELEASED',updated_at=? "
+                    "WHERE reservation_id=? AND reservation_state='RESERVED'",
+                    (now, reservation_id),
+                ).rowcount
+                if transitioned != 1:
+                    raise CoordinatorIndeterminate("reservation state changed unexpectedly during serialized release")
+                payload = self._reservation_payload(
+                    row, "RELEASED", int(row["amount"]) if row["amount"] is not None else 1
+                )
+                receipt = sign_reservation_receipt(payload, self.coordinator_private_key)
+                con.execute(
+                    "INSERT INTO reservation_receipts(reservation_id,reservation_state,receipt_json,"
+                    "signature_b64,receipt_digest) VALUES(?,?,?,?,?)",
+                    (reservation_id, "RELEASED", canonical_json_bytes(payload).decode("utf-8"),
+                     receipt.signature_b64, receipt.receipt_digest),
+                )
+                con.commit()
+                return receipt
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+
+    def lookup_reservation(
+        self, gateway_id: str, *, reservation_id: str | None = None, operation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Read the authoritative state of a reservation; never guesses."""
+        if reservation_id is None and operation_id is None:
+            raise ValueError("reservation_id or operation_id is required")
+        with self._db() as con:
+            con.execute("BEGIN")
+            self._require_gateway_enabled(con, gateway_id)
+            if reservation_id is not None:
+                row = con.execute(
+                    "SELECT * FROM reservations WHERE reservation_id=?", (reservation_id,)
+                ).fetchone()
+                if row is not None and operation_id is not None and row["operation_id"] != operation_id:
+                    con.commit()
+                    raise ReservationBindingConflict("reservation_id and operation_id do not describe one reservation")
+            else:
+                row = con.execute(
+                    "SELECT * FROM reservations WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+            if row is None:
+                con.commit()
+                return {"found": False}
+            if row["gateway_id"] != gateway_id:
+                con.commit()
+                raise ReservationBindingConflict("reservation belongs to another Gateway")
+            state = row["reservation_state"]
+            receipt = self._stored_reservation_receipt(con, row["reservation_id"], state)
+            result: dict[str, Any] = {
+                "found": True,
+                "reservation_id": row["reservation_id"],
+                "operation_id": row["operation_id"],
+                "reservation_state": state,
+                "reservation_receipt": receipt,
+                "budget_receipt": None,
+                "allocation_receipt": None,
+            }
+            if state == "CONSUMED":
+                budget_rec = con.execute(
+                    "SELECT receipt_json,signature_b64 FROM receipts WHERE operation_id=?",
+                    (row["operation_id"],),
+                ).fetchone()
+                if budget_rec is None:
+                    self._fail_closed(con, "committed reservation is missing its Budget Receipt")
+                result["budget_receipt"] = BudgetReceipt(
+                    json.loads(budget_rec["receipt_json"]), budget_rec["signature_b64"]
+                )
+                if row["amount"] is not None:
+                    allocation_rec = con.execute(
+                        "SELECT receipt_json,signature_b64 FROM allocation_receipts WHERE operation_id=?",
+                        (row["operation_id"],),
+                    ).fetchone()
+                    if allocation_rec is None:
+                        self._fail_closed(con, "committed reservation is missing its Allocation Receipt")
+                    result["allocation_receipt"] = AllocationReceipt(
+                        json.loads(allocation_rec["receipt_json"]), allocation_rec["signature_b64"]
+                    )
+            con.commit()
+            return result
+
+    def _reservation_ledger_ok(self, con: sqlite3.Connection) -> bool:
+        """Cross-check reservations and their receipts against the consumption ledger."""
+        try:
+            def plain_int(value):
+                return isinstance(value, int) and not isinstance(value, bool)
+
+            rows = con.execute("SELECT * FROM reservations").fetchall()
+            receipt_rows = con.execute("SELECT * FROM reservation_receipts").fetchall()
+            reservation_ids = [row["reservation_id"] for row in rows]
+            if len(reservation_ids) != len(set(reservation_ids)):
+                return False
+            receipts_by_reservation: dict[str, dict[str, sqlite3.Row]] = {}
+            for rec in receipt_rows:
+                bucket = receipts_by_reservation.setdefault(rec["reservation_id"], {})
+                if rec["reservation_state"] in bucket:
+                    return False
+                bucket[rec["reservation_state"]] = rec
+            if set(receipts_by_reservation) - set(reservation_ids):
+                return False
+
+            for row in rows:
+                state = row["reservation_state"]
+                if state not in ("RESERVED", "CONSUMED", "RELEASED"):
+                    return False
+                expected_states = {"RESERVED"} if state == "RESERVED" else {"RESERVED", state}
+                bucket = receipts_by_reservation.get(row["reservation_id"], {})
+                if set(bucket) != expected_states:
+                    return False
+
+                amount = None if row["amount"] is None else row["amount"]
+                if amount is None:
+                    if any(row[name] is not None for name in
+                           ("scope_id", "resource_root_id", "resource_owner_id", "config_snapshot_id")):
+                        return False
+                    amount_or_unit = 1
+                else:
+                    if (not plain_int(amount) or amount <= 0
+                            or not isinstance(row["scope_id"], str) or not row["scope_id"]
+                            or not isinstance(row["resource_root_id"], str) or not row["resource_root_id"]
+                            or not isinstance(row["resource_owner_id"], str) or not row["resource_owner_id"]
+                            or not isinstance(row["config_snapshot_id"], str) or not row["config_snapshot_id"]):
+                        return False
+                    amount_or_unit = int(amount)
+
+                expected_id = self._reservation_id(
+                    operation_id=row["operation_id"], gateway_id=row["gateway_id"],
+                    lease_id=row["lease_id"],
+                    global_lease_grant_digest=row["global_lease_grant_digest"],
+                    execution_grant_digest=row["execution_grant_digest"],
+                    request_digest=row["request_digest"],
+                    resource_root_id=row["resource_root_id"], scope_id=row["scope_id"],
+                    amount_or_quota_unit=amount_or_unit,
+                    config_snapshot_id=row["config_snapshot_id"],
+                )
+                if row["reservation_id"] != expected_id or not plain_int(row["created_at"]):
+                    return False
+
+                for receipt_state, rec in bucket.items():
+                    receipt = ReservationReceipt(json.loads(rec["receipt_json"]), rec["signature_b64"])
+                    expected = {
+                        "coordinator_id": self.coordinator_id,
+                        "coordinator_key_id": self.coordinator_key_id,
+                        "reservation_id": row["reservation_id"],
+                        "operation_id": row["operation_id"],
+                        "gateway_id": row["gateway_id"],
+                        "lease_id": row["lease_id"],
+                        "global_lease_grant_digest": row["global_lease_grant_digest"],
+                        "execution_grant_digest": row["execution_grant_digest"],
+                        "request_digest": row["request_digest"],
+                        "amount_or_quota_unit": amount_or_unit,
+                        "reservation_state": receipt_state,
+                        "created_at": int(row["created_at"]),
+                    }
+                    if (not verify_reservation_receipt(
+                            receipt, self.coordinator_public_key, expected=expected)
+                            or receipt.receipt_digest != rec["receipt_digest"]):
+                        return False
+
+                op = con.execute(
+                    "SELECT * FROM operations WHERE operation_id=?", (row["operation_id"],)
+                ).fetchone()
+                if state == "CONSUMED":
+                    if op is None:
+                        return False
+                    if (op["gateway_id"] != row["gateway_id"] or op["lease_id"] != row["lease_id"]
+                            or op["global_lease_grant_digest"] != row["global_lease_grant_digest"]
+                            or op["execution_grant_digest"] != row["execution_grant_digest"]
+                            or op["request_digest"] != row["request_digest"]):
+                        return False
+                    intent = con.execute(
+                        "SELECT * FROM allocation_intents WHERE operation_id=?", (row["operation_id"],)
+                    ).fetchone()
+                    allocation_receipt_row = con.execute(
+                        "SELECT 1 FROM allocation_receipts WHERE operation_id=?", (row["operation_id"],)
+                    ).fetchone()
+                    if amount is None:
+                        if intent is not None or allocation_receipt_row is not None:
+                            return False
+                    else:
+                        if intent is None or allocation_receipt_row is None:
+                            return False
+                        if (intent["scope_id"] != row["scope_id"]
+                                or intent["resource_root_id"] != row["resource_root_id"]
+                                or intent["resource_owner_id"] != row["resource_owner_id"]
+                                or int(intent["amount"]) != int(amount)
+                                or intent["config_snapshot_id"] != row["config_snapshot_id"]):
+                            return False
+                elif op is not None:
+                    return False
+            return True
+        except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError, sqlite3.Error):
+            return False
 
     def _allocation_ledger_ok(self, con: sqlite3.Connection) -> bool:
         """Cross-check persisted Allocation Receipts against authoritative ledger rows.
@@ -1028,9 +1726,17 @@ class OnlineBudgetCoordinator:
                                   ("allocation ledger invariant violation",))
                     write.commit()
                 raise CoordinatorIndeterminate("allocation ledger invariant violation")
+            if not self._reservation_ledger_ok(con):
+                with self._db() as write:
+                    write.execute("BEGIN IMMEDIATE")
+                    write.execute("UPDATE budget_meta SET health='INDETERMINATE',health_reason=? WHERE singleton_id=1",
+                                  ("reservation ledger invariant violation",))
+                    write.commit()
+                raise CoordinatorIndeterminate("reservation ledger invariant violation")
+            reservations = con.execute("SELECT COUNT(*) AS n FROM reservations").fetchone()
             return {"global_used_count": used, "global_quota_limit": int(meta["global_quota_limit"]),
                     "lease_used_total": int(leases["used"]), "operation_count": int(operations["n"]),
-                    "receipt_count": int(receipts["n"])}
+                    "receipt_count": int(receipts["n"]), "reservation_count": int(reservations["n"])}
 
     def inspect(self) -> dict[str, Any]:
         with self._db() as con:

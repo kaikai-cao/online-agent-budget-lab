@@ -15,6 +15,7 @@ from .errors import (
     AuthenticationError, CoordinatorError, CoordinatorIndeterminate, GlobalBudgetExceeded,
     GatewayNotAuthorized, GrantRejected, LeaseCapExceeded, LeaseInactive,
     LeaseNotRegistered, OperationBindingConflict,
+    ReservationBindingConflict, ReservationNotFound, ReservationStateConflict,
 )
 from .grants import LeaseRevocation, OnlineLeaseGrant, execution_grant_dict, execution_grant_digest
 from .receipts import BudgetReceipt, verify_budget_receipt
@@ -23,6 +24,11 @@ from .allocation_receipts import (
     AllocationReceipt,
     AllocationReceiptVerification,
     verify_allocation_receipt,
+)
+from .reservation_receipts import (
+    ReservationCommitResult,
+    ReservationReceipt,
+    verify_reservation_receipt,
 )
 
 
@@ -40,6 +46,9 @@ HTTP_ERRORS = {
     "ALLOCATION_SCOPE_NOT_AUTHORIZED": AllocationScopeNotAuthorized,
     "ALLOCATION_CAPACITY_EXHAUSTED": AllocationCapacityExceeded,
     "ALLOCATION_BINDING_CONFLICT": AllocationBindingConflict,
+    "RESERVATION_NOT_FOUND": ReservationNotFound,
+    "RESERVATION_STATE_CONFLICT": ReservationStateConflict,
+    "RESERVATION_BINDING_CONFLICT": ReservationBindingConflict,
     "COORDINATOR_INDETERMINATE": CoordinatorIndeterminate,
 }
 
@@ -242,3 +251,193 @@ class OnlineBudgetClient:
         if not verify_budget_receipt(receipt, self.coordinator_public_key, expected=expected):
             raise CoordinatorIndeterminate("stored Coordinator receipt failed identity or binding verification")
         return receipt
+
+    def _verify_reservation_receipt(
+        self, receipt: ReservationReceipt, expected: dict[str, Any], *, context: str,
+    ) -> None:
+        if self.coordinator_key_id is not None:
+            expected["coordinator_key_id"] = self.coordinator_key_id
+        if not verify_reservation_receipt(receipt, self.coordinator_public_key, expected=expected):
+            raise CoordinatorIndeterminate(f"{context} failed signature or binding verification")
+
+    def reserve(
+        self, online_grant: OnlineLeaseGrant, execution_grant: Any, *,
+        operation_id: str, request_digest: str,
+        resource_root_id: str | None = None, scope_id: str | None = None,
+        amount: int | None = None,
+    ) -> ReservationReceipt:
+        grant_dict = execution_grant_dict(execution_grant)
+        body: dict[str, Any] = {
+            "online_lease_grant": online_grant.as_dict(),
+            "execution_grant": grant_dict,
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+        }
+        if resource_root_id is not None or scope_id is not None or amount is not None:
+            body["resource_root_id"] = resource_root_id
+            body["scope_id"] = scope_id
+            body["amount"] = amount
+        result = self._post("/v1/reservations/reserve", body)
+        try:
+            receipt = ReservationReceipt.from_dict(result)
+        except (TypeError, ValueError) as exc:
+            raise CoordinatorUnavailable("Coordinator returned a malformed Reservation Receipt") from exc
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "gateway_id": self.gateway_id,
+            "lease_id": online_grant.lease_id,
+            "global_lease_grant_digest": online_grant.grant_digest,
+            "execution_grant_digest": execution_grant_digest(grant_dict),
+            "operation_id": operation_id,
+            "request_digest": request_digest,
+            "amount_or_quota_unit": amount if amount is not None else 1,
+            "reservation_state": "RESERVED",
+        }
+        self._verify_reservation_receipt(receipt, expected, context="Reservation Receipt")
+        return receipt
+
+    def commit_reservation(self, reservation_id: str, operation_id: str) -> ReservationCommitResult:
+        result = self._post("/v1/reservations/commit", {
+            "reservation_id": reservation_id, "operation_id": operation_id,
+        })
+        if not isinstance(result, Mapping) or set(result) != {
+            "budget_receipt", "reservation_receipt", "allocation_receipt",
+        }:
+            raise CoordinatorUnavailable("Commit response is missing a required signed credential")
+        try:
+            budget_receipt = BudgetReceipt.from_dict(result["budget_receipt"])
+            reservation_receipt = ReservationReceipt.from_dict(result["reservation_receipt"])
+            allocation_receipt = (
+                None if result["allocation_receipt"] is None
+                else AllocationReceipt.from_dict(result["allocation_receipt"])
+            )
+        except (TypeError, ValueError) as exc:
+            raise CoordinatorUnavailable("Commit response contains a malformed credential") from exc
+        reservation_expected = {
+            "coordinator_id": self.coordinator_id,
+            "reservation_id": reservation_id,
+            "operation_id": operation_id,
+            "reservation_state": "CONSUMED",
+        }
+        self._verify_reservation_receipt(
+            reservation_receipt, reservation_expected, context="Commit Reservation Receipt"
+        )
+        payload = reservation_receipt.payload
+        budget_expected = {
+            "coordinator_id": self.coordinator_id,
+            "global_budget_id": self.global_budget_id,
+            "gateway_id": self.gateway_id,
+            "lease_id": payload["lease_id"],
+            "global_lease_grant_digest": payload["global_lease_grant_digest"],
+            "execution_grant_digest": payload["execution_grant_digest"],
+            "operation_id": operation_id,
+            "request_digest": payload["request_digest"],
+        }
+        if not verify_budget_receipt(budget_receipt, self.coordinator_public_key, expected=budget_expected):
+            raise CoordinatorIndeterminate("Commit Budget Receipt signature or binding is invalid")
+        if allocation_receipt is not None:
+            allocation_expected = {
+                "coordinator_id": self.coordinator_id,
+                "operation_id": operation_id,
+                "request_digest": payload["request_digest"],
+                "budget_receipt_digest": budget_receipt.receipt_digest,
+                "amount": payload["amount_or_quota_unit"],
+            }
+            if self.trusted_allocation_config_snapshot_id is not None:
+                allocation_expected["config_snapshot_id"] = self.trusted_allocation_config_snapshot_id
+            status = verify_allocation_receipt(
+                allocation_receipt,
+                trusted_keys=self.trusted_allocation_keys_for(allocation_receipt),
+                expected=allocation_expected,
+            )
+            if status is not AllocationReceiptVerification.VALID:
+                raise CoordinatorIndeterminate(
+                    f"Commit Allocation Receipt verification failed: {status.value}"
+                )
+        return ReservationCommitResult(budget_receipt, reservation_receipt, allocation_receipt)
+
+    def release_reservation(self, reservation_id: str, operation_id: str) -> ReservationReceipt:
+        result = self._post("/v1/reservations/release", {
+            "reservation_id": reservation_id, "operation_id": operation_id,
+        })
+        try:
+            receipt = ReservationReceipt.from_dict(result)
+        except (TypeError, ValueError) as exc:
+            raise CoordinatorUnavailable("Coordinator returned a malformed Release Receipt") from exc
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "reservation_id": reservation_id,
+            "operation_id": operation_id,
+            "reservation_state": "RELEASED",
+        }
+        self._verify_reservation_receipt(receipt, expected, context="Release Reservation Receipt")
+        return receipt
+
+    def lookup_reservation(
+        self, *, reservation_id: str | None = None, operation_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        body: dict[str, Any] = {}
+        if reservation_id is not None:
+            body["reservation_id"] = reservation_id
+        if operation_id is not None:
+            body["operation_id"] = operation_id
+        if not body:
+            raise ValueError("reservation_id or operation_id is required")
+        result = self._post("/v1/reservations/lookup", body)
+        if not isinstance(result, Mapping):
+            raise CoordinatorUnavailable("Reservation lookup response has an invalid shape")
+        if not result.get("found"):
+            return None
+        try:
+            receipt = ReservationReceipt.from_dict(result["reservation_receipt"])
+        except (TypeError, ValueError) as exc:
+            raise CoordinatorUnavailable("Reservation lookup returned a malformed receipt") from exc
+        state = result["reservation_state"]
+        expected = {
+            "coordinator_id": self.coordinator_id,
+            "gateway_id": self.gateway_id,
+            "reservation_id": result["reservation_id"],
+            "operation_id": result["operation_id"],
+            "reservation_state": state,
+        }
+        self._verify_reservation_receipt(receipt, expected, context="Stored Reservation Receipt")
+        budget_receipt = None
+        allocation_receipt = None
+        if result.get("budget_receipt") is not None:
+            try:
+                budget_receipt = BudgetReceipt.from_dict(result["budget_receipt"])
+            except (TypeError, ValueError) as exc:
+                raise CoordinatorUnavailable("Reservation lookup returned a malformed Budget Receipt") from exc
+            budget_expected = {
+                "coordinator_id": self.coordinator_id,
+                "global_budget_id": self.global_budget_id,
+                "gateway_id": self.gateway_id,
+                "operation_id": receipt.payload["operation_id"],
+                "request_digest": receipt.payload["request_digest"],
+            }
+            if not verify_budget_receipt(
+                budget_receipt, self.coordinator_public_key, expected=budget_expected
+            ):
+                raise CoordinatorIndeterminate("Stored commit Budget Receipt failed verification")
+        if result.get("allocation_receipt") is not None:
+            try:
+                allocation_receipt = AllocationReceipt.from_dict(result["allocation_receipt"])
+            except (TypeError, ValueError) as exc:
+                raise CoordinatorUnavailable("Reservation lookup returned a malformed Allocation Receipt") from exc
+            status = verify_allocation_receipt(
+                allocation_receipt,
+                trusted_keys=self.trusted_allocation_keys_for(allocation_receipt),
+                expected={"coordinator_id": self.coordinator_id},
+            )
+            if status is not AllocationReceiptVerification.VALID:
+                raise CoordinatorIndeterminate(
+                    f"Stored commit Allocation Receipt verification failed: {status.value}"
+                )
+        return {
+            "reservation_id": result["reservation_id"],
+            "operation_id": result["operation_id"],
+            "reservation_state": state,
+            "reservation_receipt": receipt,
+            "budget_receipt": budget_receipt,
+            "allocation_receipt": allocation_receipt,
+        }

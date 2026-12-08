@@ -74,6 +74,8 @@ class CoordinatorRequestHandler(BaseHTTPRequestHandler):
         if path not in {
             "/v1/leases/register", "/v1/leases/revoke", "/v1/leases/lookup",
             "/v1/budget/consume", "/v1/budget/lookup", "/v1/allocation/consume",
+            "/v1/reservations/reserve", "/v1/reservations/commit",
+            "/v1/reservations/release", "/v1/reservations/lookup",
         }:
             # The request body has not been consumed; close to prevent keep-alive desynchronization.
             self.close_connection = True
@@ -167,6 +169,50 @@ class CoordinatorRequestHandler(BaseHTTPRequestHandler):
             return {
                 "budget_receipt": budget_receipt.as_dict(),
                 "allocation_receipt": allocation_receipt.as_dict(),
+            }
+        if path == "/v1/reservations/reserve":
+            grant = OnlineLeaseGrant.from_dict(payload["online_lease_grant"])
+            receipt = c.reserve(
+                gateway_id, grant, payload["execution_grant"],
+                operation_id=payload["operation_id"], request_digest=payload["request_digest"],
+                resource_root_id=payload.get("resource_root_id"),
+                scope_id=payload.get("scope_id"),
+                amount=payload.get("amount"),
+            )
+            return receipt.as_dict()
+        if path == "/v1/reservations/commit":
+            result = c.commit_reservation(
+                gateway_id, payload["reservation_id"], payload["operation_id"]
+            )
+            return {
+                "budget_receipt": result.budget_receipt.as_dict(),
+                "reservation_receipt": result.reservation_receipt.as_dict(),
+                "allocation_receipt": (
+                    None if result.allocation_receipt is None else result.allocation_receipt.as_dict()
+                ),
+            }
+        if path == "/v1/reservations/release":
+            return c.release_reservation(
+                gateway_id, payload["reservation_id"], payload["operation_id"]
+            ).as_dict()
+        if path == "/v1/reservations/lookup":
+            result = c.lookup_reservation(
+                gateway_id,
+                reservation_id=payload.get("reservation_id"),
+                operation_id=payload.get("operation_id"),
+            )
+            if not result.get("found"):
+                return result
+            reservation_receipt = result["reservation_receipt"]
+            budget_receipt = result.get("budget_receipt")
+            allocation_receipt = result.get("allocation_receipt")
+            return {
+                **result,
+                "reservation_receipt": reservation_receipt.as_dict(),
+                "budget_receipt": None if budget_receipt is None else budget_receipt.as_dict(),
+                "allocation_receipt": (
+                    None if allocation_receipt is None else allocation_receipt.as_dict()
+                ),
             }
         raise ValueError("unhandled endpoint")
 

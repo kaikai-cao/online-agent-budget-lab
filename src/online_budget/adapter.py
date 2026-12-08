@@ -21,6 +21,7 @@ from .allocation_receipts import (
     verify_allocation_receipt,
 )
 from .receipt_chain import build_online_receipt_chain
+from .reservation_receipts import ReservationReceipt, verify_reservation_receipt
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,12 @@ class OnlineBudgetExecutionAdapter:
                 "receipt_digest TEXT NOT NULL, resource_root_id TEXT NOT NULL, resource_owner_id TEXT NOT NULL, "
                 "scope_id TEXT NOT NULL, amount INTEGER NOT NULL, config_snapshot_id TEXT NOT NULL, "
                 "request_digest TEXT NOT NULL, budget_receipt_digest TEXT NOT NULL)"
+            )
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS reservation_receipts_local ("
+                "reservation_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, "
+                "reservation_state TEXT NOT NULL, receipt_json TEXT NOT NULL, "
+                "signature_b64 TEXT NOT NULL, receipt_digest TEXT NOT NULL)"
             )
 
     def _persist_binding(self, execution: dict[str, Any], online_grant: OnlineLeaseGrant) -> None:
@@ -556,6 +563,124 @@ class OnlineBudgetExecutionAdapter:
             coordinator_receipt=coordinator_receipt.as_dict(),
             allocation_receipt=allocation_receipt.as_dict(),
             allocation_receipt_digest=allocation_receipt.receipt_digest,
+        )
+
+    def _persist_reservation_receipt(self, receipt: ReservationReceipt) -> None:
+        p = receipt.payload
+        if p.get("coordinator_id") != self.coordinator_id or p.get("gateway_id") != self.client.gateway_id:
+            raise GrantRejected("Reservation Receipt is bound to another Coordinator or Gateway")
+        if not verify_reservation_receipt(
+            receipt, self.client.coordinator_public_key,
+            expected={"coordinator_id": self.coordinator_id, "gateway_id": self.client.gateway_id},
+        ):
+            raise GrantRejected("Coordinator Reservation Receipt failed independent verification")
+        receipt_json = json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        allowed_next = {
+            "RESERVED": {"RESERVED", "CONSUMED", "RELEASED"},
+            "CONSUMED": {"CONSUMED"},
+            "RELEASED": {"RELEASED"},
+        }
+        with self._cache_db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                row = con.execute(
+                    "SELECT operation_id,reservation_state FROM reservation_receipts_local "
+                    "WHERE reservation_id=?",
+                    (p["reservation_id"],),
+                ).fetchone()
+                if row is not None:
+                    if row[0] != p["operation_id"]:
+                        raise OperationBindingConflict("local reservation cache is bound to another operation")
+                    if p["reservation_state"] not in allowed_next.get(row[1], set()):
+                        raise OperationBindingConflict("local reservation cache state cannot regress")
+                    con.execute(
+                        "UPDATE reservation_receipts_local SET reservation_state=?,receipt_json=?,"
+                        "signature_b64=?,receipt_digest=? WHERE reservation_id=?",
+                        (p["reservation_state"], receipt_json, receipt.signature_b64,
+                         receipt.receipt_digest, p["reservation_id"]),
+                    )
+                else:
+                    con.execute(
+                        "INSERT INTO reservation_receipts_local(reservation_id,operation_id,reservation_state,"
+                        "receipt_json,signature_b64,receipt_digest) VALUES(?,?,?,?,?,?)",
+                        (p["reservation_id"], p["operation_id"], p["reservation_state"], receipt_json,
+                         receipt.signature_b64, receipt.receipt_digest),
+                    )
+                con.commit()
+            except Exception:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+
+    def _bound_pair_for(self, execution_grant: Any, operation_id: str):
+        self.binding_for_execution_grant(execution_grant)
+        execution = validate_execution_grant_v2(execution_grant_dict(execution_grant), self.issuer_public_key)
+        if execution["operation_id"] != operation_id:
+            raise GrantRejected("operation_id does not match the signed Execution Grant")
+        key = execution_grant_digest(execution)
+        pair = self._bindings.get(key)
+        if pair is None:
+            raise GrantRejected("Online Lease binding disappeared")
+        return execution, pair
+
+    def reserve_for_grant(
+        self, execution_grant: Any, *, operation_id: str, request_digest: str,
+        resource_root_id: str | None = None, scope_id: str | None = None, amount: int | None = None,
+    ) -> ReservationReceipt:
+        execution, pair = self._bound_pair_for(execution_grant, operation_id)
+        receipt = self.client.reserve(
+            pair[1], execution, operation_id=operation_id, request_digest=request_digest,
+            resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,
+        )
+        self._persist_reservation_receipt(receipt)
+        return receipt
+
+    def commit_reserved(
+        self, execution_grant: Any, *, reservation_id: str, operation_id: str,
+    ) -> OnlineBudgetExecutionReceipt:
+        self._bound_pair_for(execution_grant, operation_id)
+        result = self.client.commit_reservation(reservation_id, operation_id)
+        self._persist_reservation_receipt(result.reservation_receipt)
+        budget_receipt = result.budget_receipt
+        if result.allocation_receipt is None:
+            self._persist_receipt(budget_receipt)
+        else:
+            p = result.allocation_receipt.payload
+            self._persist_allocation_receipts(
+                budget_receipt, result.allocation_receipt,
+                resource_root_id=p["resource_root_id"], scope_id=p["scope_id"],
+                amount=int(p["amount"]), request_digest=p["request_digest"],
+            )
+        payload = budget_receipt.payload
+        return OnlineBudgetExecutionReceipt(
+            lease_id=payload["lease_id"], operation_id=payload["operation_id"],
+            request_digest=payload["request_digest"], counter_value=payload["global_sequence"],
+            global_budget_id=payload["global_budget_id"], global_sequence=payload["global_sequence"],
+            lease_used_count=payload["lease_used_count"],
+            global_lease_grant_digest=payload["global_lease_grant_digest"],
+            coordinator_receipt_digest=budget_receipt.receipt_digest,
+            coordinator_receipt=budget_receipt.as_dict(),
+            allocation_receipt=(
+                None if result.allocation_receipt is None else result.allocation_receipt.as_dict()
+            ),
+            allocation_receipt_digest=(
+                None if result.allocation_receipt is None else result.allocation_receipt.receipt_digest
+            ),
+        )
+
+    def release_reserved(
+        self, execution_grant: Any, *, reservation_id: str, operation_id: str,
+    ) -> ReservationReceipt:
+        self._bound_pair_for(execution_grant, operation_id)
+        receipt = self.client.release_reservation(reservation_id, operation_id)
+        self._persist_reservation_receipt(receipt)
+        return receipt
+
+    def lookup_reserved(
+        self, *, reservation_id: str | None = None, operation_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        return self.client.lookup_reservation(
+            reservation_id=reservation_id, operation_id=operation_id
         )
 
     def coordinator_receipt_for_operation(self, operation_id: str) -> dict[str, Any] | None:
