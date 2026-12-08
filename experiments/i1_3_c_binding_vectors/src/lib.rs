@@ -176,6 +176,55 @@ pub fn hash_to_fr_be(message: &[u8], dst: &[u8]) -> [u8; 32] {
     reduce(&expand_message_xmd(message, dst, 48))
 }
 
+/// Frozen V2 production DST (I1.3-C-004-004-A3-A1 design gate).
+pub const RESOURCE_ROOT_DST_V2: &[u8] = b"OA-RT-RESOURCE-v1";
+/// Frozen V2 preimage schema version.
+pub const RESOURCE_ROOT_SCHEMA_VERSION_V2: u8 = 0x01;
+/// Frozen V2 preimage length: 1 + 32 + 8 + 8 + 8.
+pub const RESOURCE_ROOT_PREIMAGE_V2_LENGTH: usize = 57;
+
+/// Canonical 57-byte V2 preimage, independently implemented for cross-language
+/// vectors:
+///
+/// `schema_version(u8) || resource_edge_root(32B BE) || mapping_version(u64BE)
+///  || map_epoch(u64BE) || ledger_state_version(u64BE)`
+///
+/// Rejects a non-canonical `resource_edge_root` (`>= r`).
+pub fn resource_root_preimage_v2(
+    resource_edge_root_be: &[u8; 32],
+    mapping_version: u64,
+    map_epoch: u64,
+    ledger_state_version: u64,
+) -> Result<[u8; RESOURCE_ROOT_PREIMAGE_V2_LENGTH], &'static str> {
+    if ge(resource_edge_root_be, &MODULUS) {
+        return Err("non-canonical resource_edge_root");
+    }
+    let mut out = [0u8; RESOURCE_ROOT_PREIMAGE_V2_LENGTH];
+    out[0] = RESOURCE_ROOT_SCHEMA_VERSION_V2;
+    out[1..33].copy_from_slice(resource_edge_root_be);
+    out[33..41].copy_from_slice(&mapping_version.to_be_bytes());
+    out[41..49].copy_from_slice(&map_epoch.to_be_bytes());
+    out[49..57].copy_from_slice(&ledger_state_version.to_be_bytes());
+    Ok(out)
+}
+
+/// RFC 9380 XMD commitment over the frozen V2 preimage.
+pub fn resource_root_commit_v2_be(
+    resource_edge_root_be: &[u8; 32],
+    mapping_version: u64,
+    map_epoch: u64,
+    ledger_state_version: u64,
+    dst: &[u8],
+) -> Result<[u8; 32], &'static str> {
+    let preimage = resource_root_preimage_v2(
+        resource_edge_root_be,
+        mapping_version,
+        map_epoch,
+        ledger_state_version,
+    )?;
+    Ok(hash_to_fr_be(&preimage, dst))
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -264,5 +313,101 @@ mod tests {
             back.reverse();
             assert_eq!(be, back);
         }
+    }
+}
+
+#[cfg(test)]
+mod resource_root_v2_vectors {
+    use super::*;
+
+    fn hex32(text: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).expect("hex");
+        }
+        out
+    }
+
+    fn r() -> [u8; 32] {
+        hex32("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001")
+    }
+
+    #[test]
+    fn cross_language_vectors() {
+        let vectors: [(&str, &str, u64, u64, u64, &str, &str); 8] = [
+            (
+                "all_zero",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                0, 0, 0,
+                "010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                "0987da6213562b611291966ef7c6a3018529ef77211e5d645eb106c16b5ee03a",
+            ),
+            (
+                "root_one",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+                0, 0, 0,
+                "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000",
+                "20a1ea69f92d5b0d7e9d5b8b71c5d4160ae8775b23a8c7b668f9c0dde9aad7a1",
+            ),
+            (
+                "root_r_minus_one",
+                "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+                0, 0, 0,
+                "0173eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000000000000000000000000000000000000000000000000000",
+                "4cd78495979a0b9f236f03b0f79aa4a33d924db8f9e1347a569caac345fb18f5",
+            ),
+            (
+                "mapping_only",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+                1, 0, 0,
+                "010000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000000000000000000000",
+                "650c7f4afeeec7f6530a36d6f895bdb2208ae97bc521a10d028e402b6a12c19c",
+            ),
+            (
+                "epoch_only",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+                0, 1, 0,
+                "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000010000000000000000",
+                "456d431cc2f9b534ae34a1a2e833be8731ad25cf600885dc1dd45e98c4ba7b5c",
+            ),
+            (
+                "ledger_only",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+                0, 0, 1,
+                "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000001",
+                "2c4188031e725fc8f71798115dc240a264a7f71602e7ba9cd276bb3270348a18",
+            ),
+            (
+                "all_versions",
+                "0000000000000000000000000000000000000000000000000000000000000001",
+                1, 2, 3,
+                "010000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000020000000000000003",
+                "3a1f934e4ba99c6f026918f07a22d7435d93d64034a9af547d618b5454ad4752",
+            ),
+            (
+                "max_versions",
+                "0000000000000000000000000000000000000000000000000000000000000002",
+                u64::MAX, u64::MAX, u64::MAX,
+                "010000000000000000000000000000000000000000000000000000000000000002ffffffffffffffffffffffffffffffffffffffffffffffff",
+                "5a65f773975481ee221b1456399f5ae6b4ddd2fc567b5e88e0f4ed4a966e43ff",
+            ),
+        ];
+        for (name, root_hex, mapping, epoch, ledger, preimage_hex, output_hex) in vectors {
+            let root = hex32(root_hex);
+            let preimage = resource_root_preimage_v2(&root, mapping, epoch, ledger)
+                .unwrap_or_else(|err| panic!("{name}: {err}"));
+            let output = resource_root_commit_v2_be(
+                &root, mapping, epoch, ledger, RESOURCE_ROOT_DST_V2,
+            )
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+            assert_eq!(to_hex(&preimage), preimage_hex, "{name} preimage");
+            assert_eq!(to_hex(&output), output_hex, "{name} output");
+        }
+    }
+
+    #[test]
+    fn rejects_non_canonical_root() {
+        assert!(resource_root_preimage_v2(&r(), 0, 0, 0).is_err());
+        assert!(resource_root_commit_v2_be(&r(), 0, 0, 0, RESOURCE_ROOT_DST_V2).is_err());
     }
 }

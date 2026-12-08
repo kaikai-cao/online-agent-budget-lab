@@ -31,19 +31,33 @@ use crate::TrustError;
 /// A verified Resource Root projection.
 ///
 /// The value is the canonical 32-byte little-endian encoding of the validated
-/// `resource_edge_root` field element. It is obtained only through
-/// [`project_resource_root_le`] after the full C.1 trust chain succeeds.
+/// `resource_edge_root` field element, plus the three C.1 freshness versions
+/// (`mapping_version`, `map_epoch`, `ledger_state_version`) read from the same
+/// verified record. It is obtained only through [`project_resource_root_le`]
+/// after the full C.1 trust chain succeeds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedResourceRootProjection {
     root_id: RootId,
     resource_edge_root_le: [u8; 32],
+    mapping_version: u64,
+    map_epoch: u64,
+    ledger_state_version: u64,
 }
 
 impl VerifiedResourceRootProjection {
-    fn new(root_id: RootId, resource_edge_root_le: [u8; 32]) -> Self {
+    fn new(
+        root_id: RootId,
+        resource_edge_root_le: [u8; 32],
+        mapping_version: u64,
+        map_epoch: u64,
+        ledger_state_version: u64,
+    ) -> Self {
         Self {
             root_id,
             resource_edge_root_le,
+            mapping_version,
+            map_epoch,
+            ledger_state_version,
         }
     }
 
@@ -56,6 +70,21 @@ impl VerifiedResourceRootProjection {
     /// `resource_edge_root`.
     pub fn resource_edge_root_le(&self) -> [u8; 32] {
         self.resource_edge_root_le
+    }
+
+    /// Verified `mapping_version` from the same C.1 record.
+    pub fn mapping_version(&self) -> u64 {
+        self.mapping_version
+    }
+
+    /// Verified `map_epoch` from the same C.1 record.
+    pub fn map_epoch(&self) -> u64 {
+        self.map_epoch
+    }
+
+    /// Verified `ledger_state_version` from the same C.1 record.
+    pub fn ledger_state_version(&self) -> u64 {
+        self.ledger_state_version
     }
 }
 
@@ -90,6 +119,9 @@ pub fn project_resource_root_le(
     Ok(VerifiedResourceRootProjection::new(
         root_id.clone(),
         verified.resource_edge_root().to_canonical_le_bytes(),
+        verified.mapping_version(),
+        verified.map_epoch(),
+        verified.ledger_state_version(),
     ))
 }
 

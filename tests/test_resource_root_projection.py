@@ -78,13 +78,21 @@ def make_config() -> ProjectionBridgeConfig:
     )
 
 
-def ok_payload(le_hex: str) -> bytes:
+def ok_payload(
+    le_hex: str,
+    mapping_version: int = 0,
+    map_epoch: int = 0,
+    ledger_state_version: int = 0,
+) -> bytes:
     return json.dumps(
         {
             "protocol_version": PROJECTION_PROTOCOL_VERSION,
             "outcome": "OK",
             "failure_code": None,
             "resource_edge_root_le": le_hex,
+            "mapping_version": mapping_version,
+            "map_epoch": map_epoch,
+            "ledger_state_version": ledger_state_version,
         }
     ).encode("utf-8")
 
@@ -96,7 +104,9 @@ class CrossLanguageVectorTests(unittest.TestCase):
                 cfg = make_config()
                 with mock.patch(
                     "online_budget.resource_root_projection.subprocess.run",
-                    return_value=FakeCompleted(0, ok_payload(le_hex)),
+                    return_value=FakeCompleted(
+                        0, ok_payload(le_hex, mapping_version=3, map_epoch=7, ledger_state_version=9)
+                    ),
                 ):
                     out = project_resource_root(
                         "root-1", cfg, env={"TEST_SIGNER_PUBKEY": "ab" * 32}
@@ -104,6 +114,10 @@ class CrossLanguageVectorTests(unittest.TestCase):
                 self.assertEqual(len(out.resource_edge_root_be), FR_LENGTH)
                 self.assertEqual(out.resource_edge_root_be.hex(), expected_be)
                 self.assertLess(int.from_bytes(out.resource_edge_root_be, "big"), FR_MODULUS)
+                self.assertEqual(
+                    (out.mapping_version, out.map_epoch, out.ledger_state_version),
+                    (3, 7, 9),
+                )
 
 
 class ReceiverFailClosedTests(unittest.TestCase):
@@ -215,12 +229,51 @@ class ReceiverFailClosedTests(unittest.TestCase):
             with self.assertRaises(RootProjectionUnavailable):
                 project_resource_root("root-1", cfg, env={"TEST_SIGNER_PUBKEY": "ab" * 32})
 
+    def test_missing_or_invalid_versions_fail_closed(self) -> None:
+        cfg = make_config()
+        base = {
+            "protocol_version": PROJECTION_PROTOCOL_VERSION,
+            "outcome": "OK",
+            "failure_code": None,
+            "resource_edge_root_le": C1_LE_VECTORS[0][1],
+            "mapping_version": 0,
+            "map_epoch": 0,
+            "ledger_state_version": 0,
+        }
+        cases = []
+        missing = dict(base)
+        del missing["map_epoch"]
+        cases.append(missing)
+        for field, bad in (
+            ("mapping_version", "3"),
+            ("map_epoch", True),
+            ("ledger_state_version", -1),
+            ("ledger_state_version", 1 << 64),
+        ):
+            case = dict(base)
+            case[field] = bad
+            cases.append(case)
+        for case in cases:
+            with self.subTest(case=case):
+                with mock.patch(
+                    "online_budget.resource_root_projection.subprocess.run",
+                    return_value=FakeCompleted(0, json.dumps(case).encode("utf-8")),
+                ):
+                    with self.assertRaises(RootProjectionUnavailable):
+                        project_resource_root(
+                            "root-1", cfg, env={"TEST_SIGNER_PUBKEY": "ab" * 32}
+                        )
+
     def test_fabricated_values_cannot_bypass_real_cli_projection(self) -> None:
         # A fabricated result object carries no authority. The public entry
         # point accepts neither a result object as ``root_id`` nor one as a
         # bridge config, and it never spawns the CLI for such input.
         fabricated = ResourceRootProjectionResult(
-            root_id="root-1", resource_edge_root_be=bytes(FR_LENGTH)
+            root_id="root-1",
+            resource_edge_root_be=bytes(FR_LENGTH),
+            mapping_version=0,
+            map_epoch=0,
+            ledger_state_version=0,
         )
         cfg = make_config()
         with mock.patch("online_budget.resource_root_projection.subprocess.run") as run:
@@ -248,7 +301,7 @@ class ReceiverFailClosedTests(unittest.TestCase):
                 hasattr(ResourceRootProjectionResult, marker),
                 f"unexpected trust marker or factory: {marker}",
             )
-        fabricated = ResourceRootProjectionResult("root-1", bytes(FR_LENGTH))
+        fabricated = ResourceRootProjectionResult("root-1", bytes(FR_LENGTH), 0, 0, 0)
         self.assertEqual(fabricated.root_id, "root-1")
         self.assertEqual(fabricated.resource_edge_root_be, bytes(FR_LENGTH))
 

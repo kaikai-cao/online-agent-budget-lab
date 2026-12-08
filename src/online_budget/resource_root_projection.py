@@ -29,9 +29,10 @@ Trust layering (the layers are deliberately kept distinct):
 * This module does NOT accept a raw root record, a ``verified=true`` flag, a
   custom type tag, or a caller-provided Root byte string. There is no public
   path that marks such input as trusted.
-* It performs no hash-to-field and computes no ``resource_root_commit``.
-  ``DST_RESOURCE`` is not frozen and is deliberately not consumed here. The
-  only transformation is the frozen C1 LE -> Runtime BE Fr conversion, with
+* It performs no hash-to-field and computes no ``resource_root_commit``. The
+  V2 commitment is computed by ``runtime_commitments.resource_root_commit_v2``
+  from the returned values; no DST is consumed in this module. The only
+  transformation here is the frozen C1 LE -> Runtime BE Fr conversion, with
   canonicality checks.
 
 Fail-closed: any CLI/transport error, malformed response, untrusted outcome,
@@ -125,11 +126,17 @@ class ResourceRootProjectionResult:
     having called :func:`project_resource_root` and received this value.
 
     ``resource_edge_root_be`` is the 32-byte big-endian canonical Fr produced
-    by the frozen C1 LE -> Runtime BE conversion.
+    by the frozen C1 LE -> Runtime BE conversion. The three version fields are
+    copied from the same verified C.1 record by the CLI; they are untrusted
+    metadata until a commitment binds them, but they are never taken from a
+    caller request.
     """
 
     root_id: str
     resource_edge_root_be: bytes
+    mapping_version: int
+    map_epoch: int
+    ledger_state_version: int
 
 
 def _decode_le_hex(text: object) -> bytes:
@@ -142,6 +149,20 @@ def _decode_le_hex(text: object) -> bytes:
     if len(raw) != FR_LENGTH:
         raise RootProjectionUnavailable("INVALID_LE_LENGTH")
     return raw
+
+
+_U64_MAX = (1 << 64) - 1
+
+
+def _require_u64(payload: Mapping[str, object], field: str) -> int:
+    if field not in payload:
+        raise RootProjectionUnavailable(f"MISSING_{field.upper()}")
+    value = payload[field]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RootProjectionUnavailable(f"INVALID_{field.upper()}")
+    if not 0 <= value <= _U64_MAX:
+        raise RootProjectionUnavailable(f"INVALID_{field.upper()}")
+    return value
 
 
 def project_resource_root(
@@ -233,10 +254,19 @@ def project_resource_root(
     le = _decode_le_hex(payload.get("resource_edge_root_le"))
     if payload.get("failure_code") is not None:
         raise RootProjectionUnavailable("OK_RESULT_CARRIES_FAILURE")
+    mapping_version = _require_u64(payload, "mapping_version")
+    map_epoch = _require_u64(payload, "map_epoch")
+    ledger_state_version = _require_u64(payload, "ledger_state_version")
     # Frozen C1 LE -> Runtime BE conversion. This also rejects non-canonical Fr
     # encodings (value >= r) and wrong lengths.
     be = c1_le_to_runtime_be(le)
     if len(be) != FR_LENGTH:
         raise RootProjectionUnavailable("INVALID_BE_LENGTH")
     runtime_be_to_fr_value(be)  # explicit canonicality re-check
-    return ResourceRootProjectionResult(root_id, be)
+    return ResourceRootProjectionResult(
+        root_id,
+        be,
+        mapping_version,
+        map_epoch,
+        ledger_state_version,
+    )

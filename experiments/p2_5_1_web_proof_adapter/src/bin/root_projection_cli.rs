@@ -45,8 +45,9 @@ struct ProjectionRequest {
     root_id: String,
 }
 
-/// Stable semantic result. Contains only the validated LE projection on
-/// success; a trust failure carries only a stable error code.
+/// Stable semantic result. Contains only the validated LE projection and its
+/// three verified versions on success; a trust failure carries only a stable
+/// error code.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ProjectionResult {
     protocol_version: String,
@@ -55,6 +56,12 @@ struct ProjectionResult {
     failure_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resource_edge_root_le: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mapping_version: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    map_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ledger_state_version: Option<u64>,
 }
 
 struct Args {
@@ -186,12 +193,18 @@ fn process() -> Result<ProjectionResult, String> {
             outcome: "OK".to_string(),
             failure_code: None,
             resource_edge_root_le: Some(to_hex(&projection.resource_edge_root_le())),
+            mapping_version: Some(projection.mapping_version()),
+            map_epoch: Some(projection.map_epoch()),
+            ledger_state_version: Some(projection.ledger_state_version()),
         }),
         Err(error) => Ok(ProjectionResult {
             protocol_version: PROJECTION_PROTOCOL_VERSION.to_string(),
             outcome: "ROOT_UNTRUSTED".to_string(),
             failure_code: Some(trust_failure_code(&error)),
             resource_edge_root_le: None,
+            mapping_version: None,
+            map_epoch: None,
+            ledger_state_version: None,
         }),
     }
 }

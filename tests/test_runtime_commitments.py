@@ -19,8 +19,13 @@ from online_budget.runtime_commitments import (  # noqa: E402
     FR_LENGTH,
     FR_MODULUS,
     RESOURCE_COMMIT_DOMAIN,
+    RESOURCE_ROOT_DST_V2,
+    RESOURCE_ROOT_PREIMAGE_V2_LENGTH,
+    RESOURCE_ROOT_SCHEMA_VERSION_V2,
     RuntimeCommitmentError,
     resource_root_commit,
+    resource_root_commit_v2,
+    resource_root_preimage_v2,
     terminal_exec_agent_commit,
     terminal_resource_commit,
 )
@@ -251,6 +256,231 @@ class ResourceRootCommitmentTests(unittest.TestCase):
             self.assertEqual(resource_root_commit(root, dst=TEST_ROOT_DST), committed)
         # No production DST constant is introduced by this module.
         self.assertFalse(hasattr(runtime_commitments, "DST_RESOURCE"))
+
+
+V2_VECTORS = (
+    (
+        "all_zero",
+        "00" * 32,
+        0, 0, 0,
+        "010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "0987da6213562b611291966ef7c6a3018529ef77211e5d645eb106c16b5ee03a",
+    ),
+    (
+        "root_one",
+        "00" * 31 + "01",
+        0, 0, 0,
+        "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000",
+        "20a1ea69f92d5b0d7e9d5b8b71c5d4160ae8775b23a8c7b668f9c0dde9aad7a1",
+    ),
+    (
+        "root_r_minus_one",
+        "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+        0, 0, 0,
+        "0173eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000000000000000000000000000000000000000000000000000",
+        "4cd78495979a0b9f236f03b0f79aa4a33d924db8f9e1347a569caac345fb18f5",
+    ),
+    (
+        "mapping_only",
+        "00" * 31 + "01",
+        1, 0, 0,
+        "010000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000000000000000000000",
+        "650c7f4afeeec7f6530a36d6f895bdb2208ae97bc521a10d028e402b6a12c19c",
+    ),
+    (
+        "epoch_only",
+        "00" * 31 + "01",
+        0, 1, 0,
+        "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000010000000000000000",
+        "456d431cc2f9b534ae34a1a2e833be8731ad25cf600885dc1dd45e98c4ba7b5c",
+    ),
+    (
+        "ledger_only",
+        "00" * 31 + "01",
+        0, 0, 1,
+        "010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000001",
+        "2c4188031e725fc8f71798115dc240a264a7f71602e7ba9cd276bb3270348a18",
+    ),
+    (
+        "all_versions",
+        "00" * 31 + "01",
+        1, 2, 3,
+        "010000000000000000000000000000000000000000000000000000000000000001000000000000000100000000000000020000000000000003",
+        "3a1f934e4ba99c6f026918f07a22d7435d93d64034a9af547d618b5454ad4752",
+    ),
+    (
+        "max_versions",
+        "00" * 31 + "02",
+        (1 << 64) - 1, (1 << 64) - 1, (1 << 64) - 1,
+        "010000000000000000000000000000000000000000000000000000000000000002ffffffffffffffffffffffffffffffffffffffffffffffff",
+        "5a65f773975481ee221b1456399f5ae6b4ddd2fc567b5e88e0f4ed4a966e43ff",
+    ),
+)
+
+
+class ResourceRootCommitmentV2Tests(unittest.TestCase):
+    """Frozen 57-byte V2 preimage and RFC 9380 commitment (A3-A1)."""
+
+    def _commit(
+        self, root_hex: str, mapping: int, epoch: int, ledger: int
+    ) -> tuple[bytes, bytes]:
+        root = bytes.fromhex(root_hex)
+        preimage = resource_root_preimage_v2(
+            root,
+            schema_version=RESOURCE_ROOT_SCHEMA_VERSION_V2,
+            mapping_version=mapping,
+            map_epoch=epoch,
+            ledger_state_version=ledger,
+        )
+        commit = resource_root_commit_v2(
+            root,
+            schema_version=RESOURCE_ROOT_SCHEMA_VERSION_V2,
+            mapping_version=mapping,
+            map_epoch=epoch,
+            ledger_state_version=ledger,
+            dst=RESOURCE_ROOT_DST_V2,
+        )
+        return preimage, commit
+
+    def test_rust_cross_language_vectors(self) -> None:
+        for name, root_hex, mapping, epoch, ledger, pre_hex, out_hex in V2_VECTORS:
+            with self.subTest(vector=name):
+                preimage, commit = self._commit(root_hex, mapping, epoch, ledger)
+                self.assertEqual(preimage.hex(), pre_hex)
+                self.assertEqual(commit.hex(), out_hex)
+                self.assertEqual(len(preimage), RESOURCE_ROOT_PREIMAGE_V2_LENGTH)
+                self.assertEqual(preimage[0], RESOURCE_ROOT_SCHEMA_VERSION_V2)
+                self.assertEqual(len(commit), FR_LENGTH)
+                self.assertLess(int.from_bytes(commit, "big"), FR_MODULUS)
+
+    def test_deterministic_and_version_sensitive(self) -> None:
+        root_hex = "00" * 31 + "01"
+        base = self._commit(root_hex, 0, 0, 0)[1]
+        self.assertEqual(self._commit(root_hex, 0, 0, 0)[1], base)
+        for changed in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 2, 3)):
+            self.assertNotEqual(self._commit(root_hex, *changed)[1], base)
+
+    def test_boundary_values_accepted(self) -> None:
+        _, zero_root = self._commit("00" * 32, 0, 0, 0)
+        _, max_root = self._commit(
+            "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000", 0, 0, 0
+        )
+        maximum = (1 << 64) - 1
+        _, max_versions = self._commit("00" * 31 + "02", maximum, maximum, maximum)
+        for value in (zero_root, max_root, max_versions):
+            self.assertEqual(len(value), FR_LENGTH)
+            self.assertLess(int.from_bytes(value, "big"), FR_MODULUS)
+
+    def test_schema_version_is_frozen(self) -> None:
+        root = bytes.fromhex("00" * 32)
+        for bad in (0, 2, True, "1", None, 1.0):
+            with self.subTest(schema=repr(bad)):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit_v2(
+                        root,
+                        schema_version=bad,  # type: ignore[arg-type]
+                        mapping_version=0,
+                        map_epoch=0,
+                        ledger_state_version=0,
+                        dst=RESOURCE_ROOT_DST_V2,
+                    )
+                self.assertEqual(
+                    raised.exception.code, "UNSUPPORTED_RESOURCE_ROOT_SCHEMA_VERSION"
+                )
+
+    def test_rejects_invalid_versions(self) -> None:
+        root = bytes.fromhex("00" * 32)
+        cases = (
+            ("mapping_version", -1, "INVALID_MAPPING_VERSION_RANGE"),
+            ("mapping_version", 1 << 64, "INVALID_MAPPING_VERSION_RANGE"),
+            ("mapping_version", "1", "INVALID_MAPPING_VERSION_TYPE"),
+            ("map_epoch", True, "INVALID_MAP_EPOCH_TYPE"),
+            ("ledger_state_version", 1.5, "INVALID_LEDGER_STATE_VERSION_TYPE"),
+        )
+        for field, value, code in cases:
+            kwargs = {
+                "mapping_version": 0,
+                "map_epoch": 0,
+                "ledger_state_version": 0,
+            }
+            kwargs[field] = value
+            with self.subTest(field=field, value=repr(value)):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit_v2(
+                        root,
+                        schema_version=1,
+                        dst=RESOURCE_ROOT_DST_V2,
+                        **kwargs,  # type: ignore[arg-type]
+                    )
+                self.assertEqual(raised.exception.code, code)
+
+    def test_rejects_bad_root(self) -> None:
+        for bad, code in (
+            (b"\x00" * 31, "INVALID_RESOURCE_ROOT_LENGTH"),
+            (b"\x00" * 33, "INVALID_RESOURCE_ROOT_LENGTH"),
+            ("00" * 32, "INVALID_RESOURCE_ROOT_TYPE"),
+            (bytearray(32), "INVALID_RESOURCE_ROOT_TYPE"),
+            (bytes.fromhex(FR_MODULUS_HEX), "NON_CANONICAL_RESOURCE_ROOT"),
+        ):
+            with self.subTest(root=repr(bad)[:40]):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit_v2(
+                        bad,  # type: ignore[arg-type]
+                        schema_version=1,
+                        mapping_version=0,
+                        map_epoch=0,
+                        ledger_state_version=0,
+                        dst=RESOURCE_ROOT_DST_V2,
+                    )
+                self.assertEqual(raised.exception.code, code)
+
+    def test_rejects_bad_dst(self) -> None:
+        root = bytes.fromhex("00" * 32)
+        for bad, code in (
+            ("OA-RT-RESOURCE-v1", "INVALID_DST_TYPE"),
+            (bytearray(b"dst"), "INVALID_DST_TYPE"),
+            (b"", "EMPTY_DST"),
+            (b"a" * 256, "DST_TOO_LONG"),
+        ):
+            with self.subTest(dst=repr(bad)[:40]):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit_v2(
+                        root,
+                        schema_version=1,
+                        mapping_version=0,
+                        map_epoch=0,
+                        ledger_state_version=0,
+                        dst=bad,  # type: ignore[arg-type]
+                    )
+                self.assertEqual(raised.exception.code, code)
+
+    def test_rejects_extra_fields(self) -> None:
+        with self.assertRaises(TypeError):
+            resource_root_commit_v2(
+                bytes(32),
+                schema_version=1,
+                mapping_version=0,
+                map_epoch=0,
+                ledger_state_version=0,
+                dst=RESOURCE_ROOT_DST_V2,
+                extra_field=b"x",  # type: ignore[call-arg]
+            )
+
+    def test_a2_api_and_identifier_commitment_unchanged(self) -> None:
+        # A2 must not secretly route through V2.
+        with mock.patch.object(
+            runtime_commitments,
+            "resource_root_preimage_v2",
+            side_effect=AssertionError("A2 must not call V2"),
+        ):
+            for root_hex, expected in ROOT_VECTORS:
+                self.assertEqual(
+                    resource_root_commit(bytes.fromhex(root_hex), dst=TEST_ROOT_DST).hex(),
+                    expected,
+                )
+        _, v2_commit = self._commit("00" * 31 + "01", 0, 0, 0)
+        self.assertNotEqual(v2_commit, terminal_resource_commit("resource-001"))
+        self.assertNotEqual(v2_commit, resource_root_commit(bytes(32), dst=TEST_ROOT_DST))
 
 
 if __name__ == "__main__":
