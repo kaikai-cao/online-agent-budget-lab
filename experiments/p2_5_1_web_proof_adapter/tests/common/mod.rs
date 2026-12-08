@@ -9,6 +9,7 @@ use agent_iam_zkp_ac1::ac1_witness::{valid_witness, Ac1Witness};
 use agent_iam_zkp_ac1_perf::opt_identity_direct;
 use ark_bls12_381::{Bls12_381, Fr};
 use ark_crypto_primitives::snark::{CircuitSpecificSetupSNARK, SNARK};
+use ark_ff::PrimeField;
 use ark_groth16::{Groth16, Proof, VerifyingKey};
 use ark_std::rand::rngs::StdRng;
 use ark_std::rand::SeedableRng;
@@ -206,7 +207,15 @@ fn alternate_allocation_edge_set() -> EdgeSet {
 }
 
 fn build_fixture() -> Fixture {
-    let witness = r_auth_witness();
+    build_fixture_from_witness(r_auth_witness())
+}
+
+/// Build the full three-proof fixture from an explicit R_auth witness.
+///
+/// PAPER-M1.2-F1 uses this to export a fixture whose terminal public inputs
+/// match the Python Runtime commitments. All proving keys, verifying keys,
+/// manifests and root records remain the existing ones.
+pub fn build_fixture_from_witness(witness: AuthScopeChainWitness) -> Fixture {
     let r_auth_inputs = public_inputs_native(&witness);
     let o2_witness = r_auth_bound_o2_witness(&witness);
     let o2_public = opt_identity_direct::public_inputs_from_witness(&o2_witness);
@@ -351,6 +360,76 @@ pub fn temp_db_path() -> PathBuf {
         "p2-5-1-b1-adapter-{}-{nanos}.sqlite",
         std::process::id()
     ))
+}
+
+fn fr_from_be_hex(value: &str) -> Fr {
+    assert_eq!(value.len(), 64, "Fr hex must be 32 bytes");
+    let mut bytes = [0u8; 32];
+    for (index, chunk) in value.as_bytes().chunks(2).enumerate() {
+        let text = std::str::from_utf8(chunk).expect("hex is ascii");
+        bytes[index] = u8::from_str_radix(text, 16).expect("valid hex");
+    }
+    Fr::from_be_bytes_mod_order(&bytes)
+}
+
+/// Build an R_auth witness whose terminal bindings equal the Python Runtime
+/// commitments supplied as canonical 32-byte big-endian Fr hex strings.
+///
+/// The terminal task resource must be a member of the terminal Scope, and every
+/// child Scope must remain a subset of its parent Scope. Replacing resource
+/// slot 0 at every active depth preserves that inclusion chain, so the witness
+/// stays satisfiable without changing any circuit or public-input layout. The
+/// credential chain and delegation edges are then re-committed to the mutated
+/// Scope / terminal-agent fields.
+pub fn runtime_aligned_witness(
+    arguments_commit_hex: &str,
+    exec_agent_commit_hex: &str,
+    resource_commit_hex: &str,
+    requested_cost: u64,
+) -> AuthScopeChainWitness {
+    use p2_5_1_b3_3_1_auth_scope_chain::native::{
+        credential_commit_native, delegation_state_commit_native, root_authorization_commit_native,
+        scope_commit_native, terminal_index,
+    };
+
+    let mut witness = r_auth_witness();
+    let terminal = terminal_index(&witness);
+    let resource_commit = fr_from_be_hex(resource_commit_hex);
+
+    for credential in witness.credentials.iter_mut().take(terminal + 1) {
+        credential.scope.resource_ids[0] = resource_commit;
+    }
+    witness.root_scope = witness.credentials[0].scope.clone();
+    witness.credentials[terminal].subject_agent_commit = fr_from_be_hex(exec_agent_commit_hex);
+
+    witness.credentials[0].parent_credential_commit = root_authorization_commit_native(&witness);
+    let mut credential_commits = vec![Fr::from(0u64); terminal + 1];
+    for i in 0..=terminal {
+        credential_commits[i] = credential_commit_native(
+            &witness.credentials[i],
+            scope_commit_native(&witness.credentials[i].scope),
+            delegation_state_commit_native(&witness.credentials[i].delegation_state),
+        );
+        if i < terminal {
+            witness.credentials[i + 1].parent_credential_commit = credential_commits[i];
+        }
+    }
+    for i in 1..=terminal {
+        let parent = &witness.credentials[i - 1];
+        let child = &witness.credentials[i];
+        let edge = &mut witness.delegations[i - 1];
+        edge.parent_credential_commit = credential_commits[i - 1];
+        edge.parent_agent_commit = parent.subject_agent_commit;
+        edge.child_agent_commit = child.subject_agent_commit;
+        edge.parent_scope_commit = scope_commit_native(&parent.scope);
+        edge.child_scope_commit = scope_commit_native(&child.scope);
+    }
+
+    witness.task.arguments_commit = fr_from_be_hex(arguments_commit_hex);
+    witness.task.resource_commit = resource_commit;
+    witness.task.requested_cost = Fr::from(requested_cost);
+    refresh_request_bindings_native(&mut witness);
+    witness
 }
 
 #[derive(Clone, Debug)]
