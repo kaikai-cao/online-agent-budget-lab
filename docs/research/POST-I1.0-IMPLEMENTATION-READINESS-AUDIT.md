@@ -19,7 +19,7 @@
 | `STATEFUL_COUNTER` | `NOT IMPLEMENTED` |
 | `E2E_VALIDATION` | `NOT IMPLEMENTED`（pipeline 存在但被 WITNESS_ACK 提取阶段永久阻塞，**设计上不可能达到 VALID**） |
 | `AGENT_IAM_INTEGRATION` | `NOT INTEGRATED`（IAM 验证管线不被任何运行路径导入） |
-| `AGENT_IDENTITY_DELEGATION` | `NOT IMPLEMENTED`（仅 executor 级 `ToolCallBinding` / `ExecutorAuthorization`，无 agent_id / delegation chain，见 §8.5） |
+| `AGENT_IDENTITY_DELEGATION` | `NOT IMPLEMENTED`（**已有** `subject_id` / `executor_id` / `issuer_id` 等调用级标识且 `subject_id` 受签名保护、跨 grant 校验；但**无** Agent principal 定义、注册/唯一性/生命周期、delegation chain） |
 | `ZKP_INTEGRATION` | `NOT INTEGRATED`（存在 Rust Halo2/Groth16 实验栈与 Web proof CLI 适配器，但未绑定 IAM 状态） |
 | `NEXT_RECOMMENDED_TASK` | `I1.1-WITNESS-ACK-DECODER-IMPLEMENTATION`（需先完成 G1 前置核对） |
 
@@ -241,33 +241,44 @@ e1_runtime.py（E1.4 跨层编排）
 
 ### 8.5 身份原语边界：ToolCallBinding / ExecutorAuthorization vs Agent identity / delegation
 
-**回答：当前仓库没有实现完整的多 Agent identity + delegation IAM → `NOT IMPLEMENTED`。**
+**回答：当前仓库尚未实现完整、可验证的多 Agent identity + delegation IAM → `AGENT_IDENTITY_DELEGATION = NOT IMPLEMENTED`。**
 
-**现有能力（`VERIFIED`，源码字段级）**：
+> 该结论**不是**"仓库没有任何主体标识字段"。仓库已有 `subject_id` / `executor_id` / `issuer_id` 等标识，但它们属于**单次租约/执行授权的调用上下文**，不是稳定 Agent principal，也不构成 delegation 体系。
 
-| 结构 | 实际字段 / 参数 | 证据 |
-|---|---|---|
-| `ToolCallBinding`（dataclass） | `version`、`operation_id`、`gateway_id`、`coordinator_id`、`global_budget_id`、`lease_id`、`global_lease_grant_digest`、`execution_grant_digest`、`context_digest`、`tool_name`、`tool_schema_hash`、`arguments_digest`、`canonicalization_version`、`executor_id` | `tool_binding.py:77-91`；构造入口 `build_tool_call_binding` L150-153 |
-| `ExecutorAuthorization` | `payload` 字典（由 issuer 私钥签名）；构建参数含 `issuer_id`、`authorization_id`、`gateway_id`、`coordinator_id`、`executor_id`、`executor_public_key`、`tool_name`、`tool_schema_hash`、`issued_at`、`expires_at`、`arguments` | `executor_authorization.py:123-124`、L157-170 |
+**已有能力（`VERIFIED`，字段定义 + 签名覆盖 + 调用关系）**：
 
-这些字段描述的是**一次工具调用**的预算/租约/执行器绑定与授权，**不是** Agent 身份体系。
+| 结构 | 实际字段 / 参数 | 是否进入签名 / digest | 定义与消费点 |
+|---|---|---|---|
+| `OnlineLeaseGrant`（dataclass） | `version`、`issuer_id`、`grant_id`、`lease_id`、`nonce`、`global_budget_id`、`quota_limit`、`issued_at`、`expires_at`、`coordinator_audience`、`allowed_gateway_ids`、**`subject_id`**、`context_digest`、`allowed_tools`、`signature_b64` | **是**：`subject_id` 在 `unsigned_dict()` 中（`grants.py:47-64`，`subject_id` 在 L60），参与 `grant_digest`（L66-67）与签名 | 定义 `grants.py:25-46`；持久化 `coordinator.py:154`（`subject_id TEXT NOT NULL`）、L359-364；透传 `adapter.py:187,398,410` |
+| Execution Grant v2（字典 schema） | 必填字段含 `issuer_id`、`grant_id`、`lease_id`、**`subject_id`**、`audience`、`context_digest`、`parent_authorization_digest`、`operation_id` 等 16 项 | **是**：schema 固定字段集合并要求非空（`grants.py:243-251`） | 由 coordinator 签发、executor 校验 |
+| 跨结构一致性校验 | `execution["subject_id"] != online.subject_id` → 拒绝 | — | `executor_authorization.py:91-104`（`_validate_shared_grants`；`subject_id` 比对在 L98，同时比对 `issuer_id`、`grant_id`、`lease_id`、`context_digest`、`nonce`、`quota_limit`、时间窗） |
+| `ToolCallBinding`（dataclass） | `version`、`operation_id`、`gateway_id`、`coordinator_id`、`global_budget_id`、`lease_id`、`global_lease_grant_digest`、`execution_grant_digest`、`context_digest`、`tool_name`、`tool_schema_hash`、`arguments_digest`、`canonicalization_version`、`executor_id`（**无 `subject_id`**，经两个 grant digest 间接绑定） | — | `tool_binding.py:77-91`；构造 `build_tool_call_binding` L150-153 |
+| `ExecutorAuthorization` | `payload` 字典（issuer 私钥签名）；构建参数含 `issuer_id`、`authorization_id`、`gateway_id`、`coordinator_id`、`executor_id`、`executor_public_key`、`tool_name`、`tool_schema_hash`、`issued_at`、`expires_at`、`arguments` | 是（issuer 签名） | `executor_authorization.py:123-124`、L157-170 |
 
-**明确缺失（检索 `delegation|delegate|agent_id|principal_id|agent_identity`：`src/` 除一处英文注释用词外零命中）**：
+**主体标识的真实语义边界**：
 
-1. 稳定且独立的 Agent identity（无 `agent_id` / `principal_id` 概念）；
-2. Agent-to-Agent delegation；
-3. delegation chain；
-4. 委托范围与权限约束；
-5. 可转授权限；
-6. delegation revocation；
+- `subject_id` 是**租约/执行授权范围内的字符串标签**，由 issuer 在签发时写入并受签名保护，executor 侧只校验两个 grant 的 `subject_id` 相等；没有任何注册表、唯一性约束（`leases` 表无 `subject_id` 唯一索引）、生命周期管理、属性/凭证或跨 gateway/coordinator 的身份一致性证明。
+- `executor_id` 标识**执行进程/执行器**，不是 Agent；`issuer_id` 标识**签发者**；`gateway_id` / `coordinator_id` 标识服务端组件。
+- 因此 `subject_id` **不能**被视为已定义的 Agent principal，`execution.subject_id == online.subject_id` 也**不能**被视为 Agent 身份认证或 delegation 校验。
+
+**明确缺失**：
+
+1. 稳定且独立的 Agent identity（无 `agent_id` / `principal_id` 对象；`subject_id` 未定义为 principal，见上）；
+2. Agent 身份注册、唯一性约束、生命周期与跨组件一致性；
+3. Agent-to-Agent delegation；
+4. delegation chain；
+5. 委托 scope 与权限约束（现有 `allowed_tools` 是租约内的工具白名单，不是委托范围）；
+6. 可转授权限与撤销机制（`leases.state` 的 `REVOKED` 是租约状态，不是 delegation 撤销）；
 7. 多 Agent 身份之间的授权关系；
 8. delegation 与 ZKP public inputs 的密码学绑定。
 
+检索说明：`delegation|delegate|agent_id|principal_id|agent_identity` 在 `src/` 仅 1 处英文注释用词；上述缺失结论同时基于结构定义与调用关系，而非仅凭 grep 无命中。
+
 因此：
 
-- 可以把 `ToolCallBinding` / `ExecutorAuthorization` 作为 **MVP 的工程入口**（复用其 canonicalization、签名、预算准入），
+- 可以把 `OnlineLeaseGrant` / `Execution Grant v2` / `ToolCallBinding` / `ExecutorAuthorization` 作为 **MVP 的工程入口**（复用其 canonicalization、签名、`subject_id` 一致性校验、预算准入）；
 - 但**不得**把它们描述为 Agent IAM，也不得据此宣称多 Agent 授权已可用；
-- ZKP 若仅证明"工具调用摘要"，则与 IAM 决策状态无关，属装饰性证明（见 §13.4）。
+- MVP 仍需**设计并实现**完整 Agent identity / delegation 数据模型，并把实际 IAM 决策状态绑定到 ZKP（否则 ZKP 仅证明工具调用摘要，属装饰性证明，见 §13.4）。
 
 ---
 
@@ -345,6 +356,7 @@ e1_runtime.py（E1.4 跨层编排）
 - **G4-A（持久化基础设施准备）可与 G2 / G3 的准备工作并行**：允许提前研究 SQLite schema、事务接口、持久化抽象、崩溃恢复需求、并发测试设计与 duplicate-index 存储草案；但**不得**实现 Receipt 接受逻辑、不得推进 counter、不得在校验结果不完整时写入 `ACCEPTED`、不得自行确定协议未批准的状态语义。
 - **G4-B（counter / duplicate 状态集成）必须等待**：G3 stateless 验证的稳定输出接口、完整验证成功状态、Receipt identity / duplicate 语义依据、counter 状态转换规则、原子事务边界、冲突与恢复语义全部就位后才能实施。
 - 因此"数据库基础设施准备"与"状态接受逻辑"不得混为同一阶段，也不得用 G4-A 的进度暗示 counter 已可用。
+- **G4-A 完成不代表 counter / duplicate index 已实现**：它只交付 schema 草案、事务接口与恢复需求；对外的状态接受能力仍取决于 G4-B 是否通过其前置条件。
 - 必须等待额外协议授权：G1 中 COMMIT v1 映射仍 `PROPOSED`；G7 的 ZKP 生产授权决策未建立。
 - 不可跳过的安全依赖：G3 不得绕过 G2；G4-B 不得在校验通过前写状态；G5 不得使用伪 golden。
 
@@ -409,7 +421,7 @@ Envelope length = 2 + 4 + receipt_v2_length
 | 模块 | `iam_witness_ack`（decoder）、`iam_pipeline` 接线、counter store（SQLite + `BEGIN IMMEDIATE`，可参考 `execution_store.py`） |
 | API | 1 个验证入口：`POST /v1/iam/verify-ack`（body: 完整 CCJ 流） |
 | 数据结构 | WITNESS_ACK v1 envelope；counter state `(witness_id, max_counter)`；duplicate index `(witness_id, receipt_bytes_digest, receipt_bytes)` |
-| Agent identity / delegation | **当前仓库为 `NOT IMPLEMENTED`**（见 §8.5）。现有 `ToolCallBinding` + `ExecutorAuthorization` 仅作为**可复用的工程入口**（executor 级授权），第一版仍须**设计并实现** Agent identity 与 delegation 数据模型；IAM 授权决策必须同时检查 Agent identity、delegation、permission scope 与 budget |
+| Agent identity / delegation | **当前为 `NOT IMPLEMENTED`**（见 §8.5）：已有 `subject_id`（签名保护、跨 grant 校验）+ executor 级授权原语，但无 Agent principal、注册/生命周期、delegation。第一版仍须**设计并实现** Agent identity 与 delegation 数据模型；IAM 授权决策必须同时检查 Agent identity、delegation、permission scope 与 budget |
 | IAM 检查 | 九步 stateless + counter 裁决，并校验 delegation 链与权限范围（当前无实现） |
 | Receipt / Journal | 每次决策写一条 journal 记录，含 ACK digest 与 counter 结果 |
 | ZKP circuits | **第一版可暂缓**（见 13.2） |
