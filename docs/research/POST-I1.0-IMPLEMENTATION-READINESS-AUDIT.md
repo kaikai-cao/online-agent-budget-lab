@@ -19,6 +19,7 @@
 | `STATEFUL_COUNTER` | `NOT IMPLEMENTED` |
 | `E2E_VALIDATION` | `NOT IMPLEMENTED`（pipeline 存在但被 WITNESS_ACK 提取阶段永久阻塞，**设计上不可能达到 VALID**） |
 | `AGENT_IAM_INTEGRATION` | `NOT INTEGRATED`（IAM 验证管线不被任何运行路径导入） |
+| `AGENT_IDENTITY_DELEGATION` | `NOT IMPLEMENTED`（仅 executor 级 `ToolCallBinding` / `ExecutorAuthorization`，无 agent_id / delegation chain，见 §8.5） |
 | `ZKP_INTEGRATION` | `NOT INTEGRATED`（存在 Rust Halo2/Groth16 实验栈与 Web proof CLI 适配器，但未绑定 IAM 状态） |
 | `NEXT_RECOMMENDED_TASK` | `I1.1-WITNESS-ACK-DECODER-IMPLEMENTATION`（需先完成 G1 前置核对） |
 
@@ -167,6 +168,29 @@
 
 ---
 
+### 7.1 I0.2 现有排序 vs I1.0 九步协议排序
+
+`iam_pipeline.py` 的阶段常量顺序为 `CCJ_PARSE → TRUST_ROOT_SNAPSHOT → WRITER_SIGNATURES → COMMIT_VALIDATION`（L109-112、L127-131），即 **Trust Root snapshot 预验证先于 Writer 外层验签**；而 I1.0 九步中 Step 2 是 Writer 验签、Step 4 才是 Witness 身份 / Trust Root / key resolution。两者**不是同一个顺序**，但也不能未经分析就判定 pipeline 违反协议。
+
+四个必须分开的概念：
+
+| 概念 | 内容 | 在 I0.2 中的位置 | 与 I1.0 的关系 |
+|---|---|---|---|
+| A. CCJ 物理解析 | frame parsing、长度/结构检查、payload 提取 | `STAGE_CCJ_PARSE` | 对应九步 Step 1 的结构部分（不含域分派） |
+| B. Trust Root snapshot 预验证 | snapshot 完整性与可信来源，为后续密钥使用提供前置条件 | `STAGE_TRUST_ROOT_SNAPSHOT` | **是准备步骤**，不等同 Step 4 的 Witness 身份绑定，也不构成任何身份认证结论 |
+| C. Writer 外层签名验证 | Writer 身份与 frame 的签名关系 | `STAGE_WRITER_SIGNATURES` | 对应九步 Step 2；不等于 Witness 内层签名（Step 5） |
+| D. Witness 身份与 key resolution | `external_witness_id → witness_id → witness_key_id`、key validity、Trust Root 授权范围 | `iam_witness_key_resolution`（独立模块） | 对应九步 Step 4，现仅在单元测试中调用，未接入 ACK 路径 |
+
+边界说明：
+
+1. Trust Root snapshot 预验证**可以**作为 Writer 验签之前的准备步骤；这只是工程排序，不是协议顺序。
+2. 该准备步骤**不能**替代 Step 4 的 Witness 身份解析与绑定，也不能被描述为"已完成 Witness 身份验证"。
+3. 现有 pipeline **不是**完整的 WITNESS_ACK validation pipeline；由于 decoder 与 mirror extraction 未实现，Step 3–9 不能视为已接入。
+4. 不能仅凭 pipeline 内部调用顺序推断九步协议已完成。
+5. 现有排序与协议语义是否完全兼容，缺少可执行证据 → 标记 **`NEEDS_IMPLEMENTATION_STAGE_CONFIRMATION`**（不是"已兼容"，也不是"违反协议"）。
+
+---
+
 ## 8. Web / Backend / Agent / IAM / ZKP Call Graph
 
 ### 8.1 实际存在的调用链
@@ -212,6 +236,38 @@ e1_runtime.py（E1.4 跨层编排）
 ### 8.4 后续集成最小路径
 
 `WITNESS_ACK decoder → 九步 stateless → counter 事务 → 在 coordinator 的一次请求路径上调用 iam_pipeline → Web 展示验证结果 → 再把 ZKP 的 public inputs 绑定到 IAM 决策`。
+
+---
+
+### 8.5 身份原语边界：ToolCallBinding / ExecutorAuthorization vs Agent identity / delegation
+
+**回答：当前仓库没有实现完整的多 Agent identity + delegation IAM → `NOT IMPLEMENTED`。**
+
+**现有能力（`VERIFIED`，源码字段级）**：
+
+| 结构 | 实际字段 / 参数 | 证据 |
+|---|---|---|
+| `ToolCallBinding`（dataclass） | `version`、`operation_id`、`gateway_id`、`coordinator_id`、`global_budget_id`、`lease_id`、`global_lease_grant_digest`、`execution_grant_digest`、`context_digest`、`tool_name`、`tool_schema_hash`、`arguments_digest`、`canonicalization_version`、`executor_id` | `tool_binding.py:77-91`；构造入口 `build_tool_call_binding` L150-153 |
+| `ExecutorAuthorization` | `payload` 字典（由 issuer 私钥签名）；构建参数含 `issuer_id`、`authorization_id`、`gateway_id`、`coordinator_id`、`executor_id`、`executor_public_key`、`tool_name`、`tool_schema_hash`、`issued_at`、`expires_at`、`arguments` | `executor_authorization.py:123-124`、L157-170 |
+
+这些字段描述的是**一次工具调用**的预算/租约/执行器绑定与授权，**不是** Agent 身份体系。
+
+**明确缺失（检索 `delegation|delegate|agent_id|principal_id|agent_identity`：`src/` 除一处英文注释用词外零命中）**：
+
+1. 稳定且独立的 Agent identity（无 `agent_id` / `principal_id` 概念）；
+2. Agent-to-Agent delegation；
+3. delegation chain；
+4. 委托范围与权限约束；
+5. 可转授权限；
+6. delegation revocation；
+7. 多 Agent 身份之间的授权关系；
+8. delegation 与 ZKP public inputs 的密码学绑定。
+
+因此：
+
+- 可以把 `ToolCallBinding` / `ExecutorAuthorization` 作为 **MVP 的工程入口**（复用其 canonicalization、签名、预算准入），
+- 但**不得**把它们描述为 Agent IAM，也不得据此宣称多 Agent 授权已可用；
+- ZKP 若仅证明"工具调用摘要"，则与 IAM 决策状态无关，属装饰性证明（见 §13.4）。
 
 ---
 
@@ -270,10 +326,13 @@ e1_runtime.py（E1.4 跨层编排）
    ├─> [G3 stateless 九步]  ← 依赖 G2 + 现有 Stage B–E
    │        │  (第 6 步接线；第 7–9 步新增)
    │        ▼
-   └─> [G4 counter/persistence]  ← 依赖 G3 输出；独立于 G2 可并行开工（schema + 事务骨架）
+   ├─> [G4-A persistence infrastructure]  ← 仅 schema/事务接口/恢复需求/并发测试设计
+   │        │  (不得接受 Receipt、不得推进 counter)
+   │        ▼
+   └─> [G4-B counter/duplicate 集成]  ← 依赖 G3 稳定输出契约 + 已批准状态转换语义
             │
             ▼
-        [G5 E2E golden]  ← 依赖 G3 + G4
+        [G5 E2E golden]  ← 依赖 G3 + G4-B
             │
             ├─> [G6 Agent IAM 集成]  ← 依赖 G5 + 预算层（已有）
             │
@@ -282,10 +341,12 @@ e1_runtime.py（E1.4 跨层编排）
 
 **串行/并行判断：**
 
-- 必须串行：G1 → G2 → G3 → G5。
-- 可并行：G4 的存储骨架与 G2/G3 并行（接口先定）。
+- 必须串行：G1 → G2 → G3 → G4-B → G5。
+- **G4-A（持久化基础设施准备）可与 G2 / G3 的准备工作并行**：允许提前研究 SQLite schema、事务接口、持久化抽象、崩溃恢复需求、并发测试设计与 duplicate-index 存储草案；但**不得**实现 Receipt 接受逻辑、不得推进 counter、不得在校验结果不完整时写入 `ACCEPTED`、不得自行确定协议未批准的状态语义。
+- **G4-B（counter / duplicate 状态集成）必须等待**：G3 stateless 验证的稳定输出接口、完整验证成功状态、Receipt identity / duplicate 语义依据、counter 状态转换规则、原子事务边界、冲突与恢复语义全部就位后才能实施。
+- 因此"数据库基础设施准备"与"状态接受逻辑"不得混为同一阶段，也不得用 G4-A 的进度暗示 counter 已可用。
 - 必须等待额外协议授权：G1 中 COMMIT v1 映射仍 `PROPOSED`；G7 的 ZKP 生产授权决策未建立。
-- 不可跳过的安全依赖：G3 不得绕过 G2；G4 不得在校验通过前写状态；G5 不得使用伪 golden。
+- 不可跳过的安全依赖：G3 不得绕过 G2；G4-B 不得在校验通过前写状态；G5 不得使用伪 golden。
 
 ---
 
@@ -296,14 +357,46 @@ e1_runtime.py（E1.4 跨层编排）
 | 阶段 | 目标 | 前置 | 输出 | 测试 | 安全风险 | 验收 | 允许修改范围 | 禁止 | 审查点 |
 |---|---|---|---|---|---|---|---|---|---|
 | **G1** | 协议→接口映射核对 | 无（只读） | 映射表（4 项批准 → 代码常量/函数） | 文档核对 | 把 `APPROVED` 误当 `IMPLEMENTED` | 每项有落点或明确"未实现" | 仅新文档 | 改源码 | 完成后暂停 |
-| **G2** | WITNESS_ACK v1 decoder | G1；D2-AUTH-001 | `decode_witness_ack_v1()` + 域查表 + fail-closed | 正例/负例/未知版本/未知 tag | 域选错 → 摘要验证失效 | 28B 常量、镜像 56B、envelope 275/277B 实测一致 | `iam_ccj.py`、新 `iam_witness_ack*.py` | 改 Receipt v2 | 版本/域表审查 |
+| **G2** | WITNESS_ACK v1 decoder | G1；D2-AUTH-001 | `decode_witness_ack_v1()` + 域查表 + fail-closed | 正例/负例/未知版本/未知 tag | 域选错 → 摘要验证失效 | 长度按 §12.1 公式逐字段校验（不得以固定总长作验收） | `iam_ccj.py`、新 `iam_witness_ack*.py` | 改 Receipt v2 | 版本/域表审查 |
 | **G3** | 九步 stateless 接线 | G2；Stage B–E | 第 6 步接线 + 第 7–9 步比较 | 每步正负例；mirror 篡改 | 跳过第 5 步 | 9 步全绿 + 负例 | `iam_pipeline.py`、新模块 | 改九步顺序 | 逐步审查 |
-| **G4** | counter + duplicate index | G3 输出格式 | SQLite schema + 事务 + 恢复 | 并发/崩溃/未知提交 | 并发重复 ADVANCE | Case A/B/C 全通过 | 新持久化模块 | 改协议语义 | 事务审查 |
-| **G5** | E2E golden | G3+G4 | 真实 CCJ 流正负例 | 全链路 | 伪 golden | 可复现、可独立重算 | `tests/`、fixtures | 用 mock 替代真实签名 | 独立重算 |
+| **G4-A** | 持久化基础设施准备 | 可与 G2/G3 并行（接口先定） | SQLite schema、事务接口、持久化抽象、恢复需求、并发测试设计 | schema 单测、事务接口契约 | 误把基础设施当作已可接受 Receipt | 不含任何接受逻辑、无 counter 写入 | 新持久化模块（仅骨架） | 接受 Receipt / 推进 counter | 边界审查 |
+| **G4-B** | counter + duplicate 状态集成 | G3 稳定输出契约 + 已批准状态转换语义 | 状态机落地 + 原子事务 + 恢复 | 并发/崩溃/未知提交 | 并发重复 ADVANCE | Case A/B/C 全通过 | 新持久化模块 | 改协议语义 | 事务审查 |
+| **G5** | E2E golden | G3 + G4-B | 真实 CCJ 流正负例 | 全链路 | 伪 golden | 可复现、可独立重算 | `tests/`、fixtures | 用 mock 替代真实签名 | 独立重算 |
 | **G6** | Agent IAM 集成 | G5 + 预算层 | 一次真实请求走完 IAM | 集成 | 绕过 IAM | 每次决策有可验证记录 | coordinator/web/agent | 改协议 | 链路审查 |
 | **G7** | ZKP 集成 | G6 + 授权 | public inputs 绑定 + verifier | circuit + 集成 | 装饰性 ZKP | 证明覆盖声明的 IAM 属性 | Rust + Python 适配 | 无授权上生产 | 证明系统评审 |
 
 **必须等待额外协议授权的阶段**：G7（ZKP 生产授权决策未建立）；G1 内 COMMIT v1 映射使用需先取得独立决议。
+
+### 12.1 Envelope v1 长度口径（校正原"56B / 275B / 277B"表述）
+
+原报告把 `28B`、`56B`、`275/277B` 并列为"实测一致"的验收值，口径混淆。正确区分如下（唯一依据：`docs/research/I1.0-WITNESS-ACK-PROTOCOL-CLOSURE.md`，未修改）：
+
+| 类别 | 对象 | 值 | 性质 |
+|---|---|---|---|
+| 固定长度 | `DOMAIN_PAYLOAD_WITNESS_ACK_V1` | **28 字节**（27B ASCII + 1B NUL） | **域常量**长度，与 envelope 长度无关；不随 payload 变化 |
+| 固定长度 | `envelope_version` | 2 字节 | 协议固定 |
+| 固定长度 | `receipt_v2_length` | 4 字节 | 协议固定 |
+| 可变长度 | `receipt_v2` | `receipt_v2_length` 字节 | 由 Receipt v2 编码长度决定（最小 213B，取决于四个字符串长度） |
+| 可变长度 | `external_witness_id`（tag20） | `5 + L` 字节，`L` = value 长度（1..128） | TLV：tag 1B + len 4B + value |
+| 固定长度 | `witness_counter`（tag21） | 13 字节 | TLV：tag 1B + len 4B + value 8B |
+| 固定长度 | `confirmed_record_digest`（tag22） | 37 字节 | TLV：tag 1B + len 4B + value 32B |
+
+**通用公式**：
+
+```text
+Envelope length = 2 + 4 + receipt_v2_length
+                + (5 + external_witness_id_length)
+                + 13 + 37
+              = 61 + receipt_v2_length + external_witness_id_length
+```
+
+**特定示例（不是协议固定长度）**：
+
+- `275B` = 最小值示例：`receipt_v2_length = 213`（四个字符串各 1B）+ `external_witness_id_length = 1` → `61 + 213 + 1 = 275`。
+- `277B` = G-1 示例：`receipt_v2_length = 215`（`activation_id = "ACT"` 3B）+ `external_witness_id_length = 1` → `61 + 215 + 1 = 277`。
+- `56B` 仅在 `external_witness_id_length = 1` 时成立：`(5+1) + 13 + 37 = 56`；`L > 1` 时 TLV 总长与 envelope 总长同步增长。
+
+**因此**：G2 的验收不得使用"固定 56B / 275B / 277B"，必须按逐字段长度校验，并由 parser 依协议约束验证 `receipt_v2_length`、`external_witness_id` 合法性。Receipt v2 的**协议上限**未在本审计中确定（`UNKNOWN`，需从 Receipt v2 schema 推导），本报告不假设上限、不引入新长度限制。
 
 ---
 
@@ -316,8 +409,8 @@ e1_runtime.py（E1.4 跨层编排）
 | 模块 | `iam_witness_ack`（decoder）、`iam_pipeline` 接线、counter store（SQLite + `BEGIN IMMEDIATE`，可参考 `execution_store.py`） |
 | API | 1 个验证入口：`POST /v1/iam/verify-ack`（body: 完整 CCJ 流） |
 | 数据结构 | WITNESS_ACK v1 envelope；counter state `(witness_id, max_counter)`；duplicate index `(witness_id, receipt_bytes_digest, receipt_bytes)` |
-| Agent identity / delegation | 复用现有 `ToolCallBinding` + `ExecutorAuthorization`（已有），补一条到 IAM 验证结果的引用 |
-| IAM 检查 | 九步 stateless + counter 裁决 |
+| Agent identity / delegation | **当前仓库为 `NOT IMPLEMENTED`**（见 §8.5）。现有 `ToolCallBinding` + `ExecutorAuthorization` 仅作为**可复用的工程入口**（executor 级授权），第一版仍须**设计并实现** Agent identity 与 delegation 数据模型；IAM 授权决策必须同时检查 Agent identity、delegation、permission scope 与 budget |
+| IAM 检查 | 九步 stateless + counter 裁决，并校验 delegation 链与权限范围（当前无实现） |
 | Receipt / Journal | 每次决策写一条 journal 记录，含 ACK digest 与 counter 结果 |
 | ZKP circuits | **第一版可暂缓**（见 13.2） |
 | E2E tests | 正例 1、mirror 篡改 3、重放 1、并发同 counter 1 |
