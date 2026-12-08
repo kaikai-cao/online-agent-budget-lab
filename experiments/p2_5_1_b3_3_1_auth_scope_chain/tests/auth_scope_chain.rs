@@ -208,6 +208,10 @@ fn circuit_public_inputs(circuit: &AuthScopeChainCircuit) -> PublicInputs {
         allocation_state_commit: circuit.expected_allocation_state_commit,
         o2_edge_binding_commit: circuit.expected_o2_edge_binding_commit,
         resource_edge_root_commit: circuit.expected_resource_edge_root_commit,
+        terminal_arguments_commit: circuit.expected_terminal_arguments_commit,
+        terminal_requested_cost: circuit.expected_terminal_requested_cost,
+        terminal_exec_agent_commit: circuit.expected_terminal_exec_agent_commit,
+        terminal_resource_commit: circuit.expected_terminal_resource_commit,
     }
 }
 
@@ -403,7 +407,7 @@ fn positive_chain_is_satisfied_for_every_allowed_depth() {
         );
         assert!(ok, "depth={depth} was unexpectedly unsatisfied");
         assert!(constraints > 0);
-        assert_eq!(instance_vars, 14); // one constant one + thirteen logical public inputs
+        assert_eq!(instance_vars, 18); // one constant one + seventeen logical public inputs
         assert!(witness_vars > 0);
     }
 }
@@ -426,7 +430,7 @@ fn task_public_input_order_is_stable() {
     refresh_chain_bindings(&mut witness);
     let pi = public_inputs_native(&witness);
     let values = pi.as_vec();
-    assert_eq!(values.len(), 13);
+    assert_eq!(values.len(), 17);
     assert_eq!(values[0], root_authorization_commit_native(&witness));
     assert_eq!(values[1], terminal_credential_commit_native(&witness));
     assert_eq!(values[2], witness.task.root_task_commit);
@@ -453,6 +457,12 @@ fn task_public_input_order_is_stable() {
             witness.resource_edge_map.publisher_commitment,
         )
     );
+
+    // A-min exposures: appended after the original thirteen inputs.
+    assert_eq!(values[13], witness.request.arguments_commit);
+    assert_eq!(values[14], witness.request.requested_cost);
+    assert_eq!(values[15], witness.request.exec_agent_commit);
+    assert_eq!(values[16], witness.request.resource_commit);
 
     let circuit = AuthScopeChainCircuit::new(witness);
     assert_eq!(circuit_public_inputs(&circuit), pi);
@@ -1239,11 +1249,37 @@ fn neg_request_child_credential_commit_changed_with_old_public_commit() {
     });
 }
 
+// A-min (I1.3-C-IMPL-003-001): `arguments_commit`, `requested_cost`,
+// `exec_agent_commit` and `resource_commit` are public inputs now, so mutating
+// the raw request field alone no longer changes the statement. The meaningful
+// attack is mutating the field *and* its public input together, which must
+// still be rejected by the preserved equality against the task witness.
+fn assert_pi_and_witness_mutation_unsat(
+    name: &str,
+    mutate_witness: impl FnOnce(&mut AuthScopeChainWitness),
+    mutate_pi: impl FnOnce(&mut PublicInputs),
+) {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let mut pi = public_inputs_native(&witness);
+    let mut mutated = witness;
+    mutate_witness(&mut mutated);
+    mutate_pi(&mut pi);
+    let (ok, constraints, _, _) = r1cs_report(AuthScopeChainCircuit::with_public_inputs_struct(
+        mutated, pi,
+    ));
+    assert!(
+        !ok,
+        "{name} unexpectedly satisfied with mutated PI (constraints={constraints})"
+    );
+}
+
 #[test]
 fn neg_request_exec_agent_commit_changed_with_old_public_commit() {
-    assert_fixed_pi_unsat("request exec_agent_commit changed with old PI", |w| {
-        w.request.exec_agent_commit += Scalar::from(1u64);
-    });
+    assert_pi_and_witness_mutation_unsat(
+        "request exec_agent_commit changed together with PI",
+        |w| w.request.exec_agent_commit += Scalar::from(1u64),
+        |pi| pi.terminal_exec_agent_commit += Scalar::from(1u64),
+    );
 }
 
 #[test]
@@ -1269,9 +1305,11 @@ fn neg_request_target_changed_with_old_public_commit() {
 
 #[test]
 fn neg_request_resource_commit_changed_with_old_public_commit() {
-    assert_fixed_pi_unsat("request resource_commit changed with old PI", |w| {
-        w.request.resource_commit += Scalar::from(1u64);
-    });
+    assert_pi_and_witness_mutation_unsat(
+        "request resource_commit changed together with PI",
+        |w| w.request.resource_commit += Scalar::from(1u64),
+        |pi| pi.terminal_resource_commit += Scalar::from(1u64),
+    );
 }
 
 #[test]
@@ -1283,16 +1321,20 @@ fn neg_request_selected_edge_id_changed_with_old_public_commit() {
 
 #[test]
 fn neg_request_arguments_commit_changed_with_old_public_commit() {
-    assert_fixed_pi_unsat("request arguments_commit changed with old PI", |w| {
-        w.request.arguments_commit += Scalar::from(1u64);
-    });
+    assert_pi_and_witness_mutation_unsat(
+        "request arguments_commit changed together with PI",
+        |w| w.request.arguments_commit += Scalar::from(1u64),
+        |pi| pi.terminal_arguments_commit += Scalar::from(1u64),
+    );
 }
 
 #[test]
 fn neg_request_requested_cost_changed_with_old_public_commit() {
-    assert_fixed_pi_unsat("request requested_cost changed with old PI", |w| {
-        w.request.requested_cost += Scalar::from(1u64);
-    });
+    assert_pi_and_witness_mutation_unsat(
+        "request requested_cost changed together with PI",
+        |w| w.request.requested_cost += Scalar::from(1u64),
+        |pi| pi.terminal_requested_cost += Scalar::from(1u64),
+    );
 }
 
 #[test]
@@ -1928,4 +1970,63 @@ fn groth16_setup_prove_verify_and_public_input_binding() {
         "GROTH16_SETUP_MS={setup_ms} PROVE_MS={prove_ms} VERIFY_MS={verify_ms} PUBLIC_INPUTS={}",
         inputs.len()
     );
+}
+
+// ---- I1.3-C-IMPL-003-001: A-min public input binding --------------------
+
+fn assert_tampered_terminal_pi_unsat(name: &str, mutate: impl FnOnce(&mut PublicInputs)) {
+    let witness = valid_chain_with_depth(MAX_DEPTH);
+    let mut pi = public_inputs_native(&witness);
+    mutate(&mut pi);
+    let (ok, constraints, _, _) = r1cs_report(AuthScopeChainCircuit::with_public_inputs_struct(
+        witness, pi,
+    ));
+    assert!(
+        !ok,
+        "{name} unexpectedly satisfied with tampered public input (constraints={constraints})"
+    );
+}
+
+#[test]
+fn neg_terminal_arguments_commit_public_input_is_tampered() {
+    assert_tampered_terminal_pi_unsat("terminal_arguments_commit", |pi| {
+        pi.terminal_arguments_commit += Scalar::from(1u64)
+    });
+}
+
+#[test]
+fn neg_terminal_requested_cost_public_input_is_tampered() {
+    assert_tampered_terminal_pi_unsat("terminal_requested_cost", |pi| {
+        pi.terminal_requested_cost += Scalar::from(1u64)
+    });
+}
+
+#[test]
+fn neg_terminal_exec_agent_commit_public_input_is_tampered() {
+    assert_tampered_terminal_pi_unsat("terminal_exec_agent_commit", |pi| {
+        pi.terminal_exec_agent_commit += Scalar::from(1u64)
+    });
+}
+
+#[test]
+fn neg_terminal_resource_commit_public_input_is_tampered() {
+    assert_tampered_terminal_pi_unsat("terminal_resource_commit", |pi| {
+        pi.terminal_resource_commit += Scalar::from(1u64)
+    });
+}
+
+#[test]
+fn task_binding_constraint_count_matches_baseline() {
+    let deep = r1cs_report(AuthScopeChainCircuit::new(valid_chain_with_depth(
+        MAX_DEPTH,
+    )));
+    assert!(deep.0);
+    eprintln!(
+        "R_AUTH_TASK_BINDING_CONSTRAINTS={} INSTANCE_VARS={} WITNESS_VARS={}",
+        deep.1, deep.2, deep.3
+    );
+    // 17 logical public inputs + the constant-one instance variable.
+    assert_eq!(deep.2, 18);
+    // Must equal the pre-change baseline measured at 85137d9 (99438).
+    assert_eq!(deep.1, 99438);
 }

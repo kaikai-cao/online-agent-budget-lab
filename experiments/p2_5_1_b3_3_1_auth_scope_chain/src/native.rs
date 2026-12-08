@@ -316,6 +316,14 @@ pub struct PublicInputs {
     pub allocation_state_commit: Scalar,
     pub o2_edge_binding_commit: Scalar,
     pub resource_edge_root_commit: Scalar,
+    /// A-min exposure of `request.arguments_commit` (logical input 14).
+    pub terminal_arguments_commit: Scalar,
+    /// A-min exposure of `request.requested_cost` (logical input 15).
+    pub terminal_requested_cost: Scalar,
+    /// A-min exposure of `request.exec_agent_commit` (logical input 16).
+    pub terminal_exec_agent_commit: Scalar,
+    /// A-min exposure of `request.resource_commit` (logical input 17).
+    pub terminal_resource_commit: Scalar,
 }
 
 impl PublicInputs {
@@ -334,6 +342,10 @@ impl PublicInputs {
             self.allocation_state_commit,
             self.o2_edge_binding_commit,
             self.resource_edge_root_commit,
+            self.terminal_arguments_commit,
+            self.terminal_requested_cost,
+            self.terminal_exec_agent_commit,
+            self.terminal_resource_commit,
         ]
     }
 }
@@ -760,6 +772,10 @@ pub fn public_inputs_native(witness: &AuthScopeChainWitness) -> PublicInputs {
             witness.resource_edge_map.ledger_state_version,
             witness.resource_edge_map.publisher_commitment,
         ),
+        terminal_arguments_commit: witness.request.arguments_commit,
+        terminal_requested_cost: witness.request.requested_cost,
+        terminal_exec_agent_commit: witness.request.exec_agent_commit,
+        terminal_resource_commit: witness.request.resource_commit,
     }
 }
 

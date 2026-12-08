@@ -6,7 +6,7 @@
 //! Request Body opening, frozen O2 request/op digest recomputation, and
 //! B.3.1.8 allocation-state / O2 edge-binding public anchors, and fixed-depth
 //! ResourceEdgeMap leaf / Merkle / root-commitment binding. The circuit has
-//! exactly thirteen logical public inputs.
+//! exactly seventeen logical public inputs.
 
 use ark_crypto_primitives::sponge::poseidon::PoseidonConfig;
 use ark_ff::Field;
@@ -411,6 +411,12 @@ pub struct AuthScopeChainCircuit {
     pub expected_allocation_state_commit: Scalar,
     pub expected_o2_edge_binding_commit: Scalar,
     pub expected_resource_edge_root_commit: Scalar,
+    // A-min exposures (logical public inputs 14..17), appended after the
+    // original thirteen inputs without reordering any of them.
+    pub expected_terminal_arguments_commit: Scalar,
+    pub expected_terminal_requested_cost: Scalar,
+    pub expected_terminal_exec_agent_commit: Scalar,
+    pub expected_terminal_resource_commit: Scalar,
 }
 
 impl AuthScopeChainCircuit {
@@ -435,6 +441,10 @@ impl AuthScopeChainCircuit {
             expected_allocation_state_commit: pi.allocation_state_commit,
             expected_o2_edge_binding_commit: pi.o2_edge_binding_commit,
             expected_resource_edge_root_commit: pi.resource_edge_root_commit,
+            expected_terminal_arguments_commit: pi.terminal_arguments_commit,
+            expected_terminal_requested_cost: pi.terminal_requested_cost,
+            expected_terminal_exec_agent_commit: pi.terminal_exec_agent_commit,
+            expected_terminal_resource_commit: pi.terminal_resource_commit,
         }
     }
 
@@ -457,6 +467,12 @@ impl AuthScopeChainCircuit {
         expected_o2_edge_binding_commit: Scalar,
         expected_resource_edge_root_commit: Scalar,
     ) -> Self {
+        // A-min: public values equal the frozen Request Body fields, so the
+        // positional constructor derives them from the same witness.
+        let terminal_arguments_commit = witness.request.arguments_commit;
+        let terminal_requested_cost = witness.request.requested_cost;
+        let terminal_exec_agent_commit = witness.request.exec_agent_commit;
+        let terminal_resource_commit = witness.request.resource_commit;
         Self {
             witness,
             expected_root_authorization_commit,
@@ -472,6 +488,10 @@ impl AuthScopeChainCircuit {
             expected_allocation_state_commit,
             expected_o2_edge_binding_commit,
             expected_resource_edge_root_commit,
+            expected_terminal_arguments_commit: terminal_arguments_commit,
+            expected_terminal_requested_cost: terminal_requested_cost,
+            expected_terminal_exec_agent_commit: terminal_exec_agent_commit,
+            expected_terminal_resource_commit: terminal_resource_commit,
         }
     }
 }
@@ -1060,14 +1080,21 @@ impl ConstraintSynthesizer<Scalar> for AuthScopeChainCircuit {
             FpVar::new_witness(cs.clone(), || Ok(request.assignment_commit))?;
         let req_child_credential_commit =
             FpVar::new_witness(cs.clone(), || Ok(request.child_credential_commit))?;
+        // A-min: the four frozen Request Body fields are exposed directly as
+        // public inputs 14..17 (no duplicate witness, no new equality). The
+        // existing equality constraints below bind them to the task witness and
+        // they keep feeding the unchanged Request Body Poseidon chain.
+        let req_arguments_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_terminal_arguments_commit))?;
+        let req_requested_cost =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_terminal_requested_cost))?;
         let req_exec_agent_commit =
-            FpVar::new_witness(cs.clone(), || Ok(request.exec_agent_commit))?;
+            FpVar::new_input(cs.clone(), || Ok(self.expected_terminal_exec_agent_commit))?;
+        let req_resource_commit =
+            FpVar::new_input(cs.clone(), || Ok(self.expected_terminal_resource_commit))?;
         let req_op = FpVar::new_witness(cs.clone(), || Ok(request.op))?;
         let req_target = FpVar::new_witness(cs.clone(), || Ok(request.target))?;
-        let req_resource_commit = FpVar::new_witness(cs.clone(), || Ok(request.resource_commit))?;
         let req_selected_edge_id = FpVar::new_witness(cs.clone(), || Ok(request.selected_edge_id))?;
-        let req_arguments_commit = FpVar::new_witness(cs.clone(), || Ok(request.arguments_commit))?;
-        let req_requested_cost = FpVar::new_witness(cs.clone(), || Ok(request.requested_cost))?;
         let req_exec_nonce = FpVar::new_witness(cs.clone(), || Ok(request.exec_nonce))?;
         let req_allocation_state_commit =
             FpVar::new_witness(cs.clone(), || Ok(request.allocation_state_commit))?;
