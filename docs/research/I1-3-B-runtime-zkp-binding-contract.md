@@ -1,33 +1,36 @@
-# I1.3-B-DESIGN-001-R1 — Runtime ↔ ZKP Binding Contract（修订版）
+# I1.3-B-DESIGN-001-R2 — Runtime ↔ ZKP Binding Contract（最终修订）
 
-- 状态：设计稿 R1（冻结候选），未实现、未修改任何电路、源码或测试
-- 原任务提交：`939793a9a9dff55c833d7afa35f2d0aa34dc6881`
-- 固定父提交：`20052debf32bac62f2456c9ae29254e7df2fa902`
+- 状态：设计稿 R2（冻结候选），未实现、未修改任何电路、源码或测试
+- 当前基线提交：`6cd7c33e8d34a42e15fa1accfee17e06ac96edbd`
+- 原固定父提交：`20052debf32bac62f2456c9ae29254e7df2fa902`
 - Publish root HEAD：`84fbb342910015acfdc2d293c4f6b5e37a3995a2`
-- 本文件是本轮唯一变更
 
-> R1 的核心修正：R_auth **已经存在结构化的 Request Body 承诺**（`op/target/resource_commit/
-> arguments_commit/requested_cost/exec_agent_commit/allocation_state_commit/selected_edge_id` 全部
-> 进入 `request_ref`，再进入 `o2_request_commit` 与 `op_digest`）。因此绑定 Runtime 不需要重造
-> 一套全新承诺，**首选方案是把这些已受约束的 witness 暴露为 public input，由 Host 重算比较**，
-> 而不是新增 `runtime_*` 承诺再跨证明连线。O2 与 B318 在本方案下无需修改。
+R2 相对 R1 的实质变化：
+
+1. 废弃 `SHA-256 mod r` 并给出正确的偏置计算（20.8% / 79.2% 双/三原像）。
+2. **O1 关闭**：`selected_exec_agent` 与 terminal credential 的一致性由选择器乘积累加约束，且有连续
+   active 前缀唯一性；此前"未发现等式"是审计遗漏，不是电路缺口。
+3. 补全 `arguments_commit` 从 Runtime JSON 到 Fr 的完整生成契约（复用现有
+   `python-canonical-json-v1`）。
+4. 补全 `call_commit` 的 TLV 编码、字段、用途与"不是公开输入"的边界。
+5. 明确 A-min 的零新增约束实现方式：把 `new_witness` 改为 `new_input`，而不是新增 public input
+   再做 `enforce_equal`（后者会新增约束）。
+6. 增加 18 项 I1.3-C 实现检查表与迁移清单。
 
 ---
 
-## 1. 背景与问题定义
+## 1. 问题定义
 
-I1.3-A 报告 `BLOCKED_BINDING_CONTRACT_MISSING`：三证明只对抽象 Fr 负责，没有任何前像契约把
-Agent 身份、Lease/Grant、operation_id、tool/schema、arguments_digest、resource_root、scope、amount
-与证明连接起来。
+I1.3-A 报告 `BLOCKED_BINDING_CONTRACT_MISSING`。R2 的目标是给出**可冻结、可实现、可测试**的绑定契约，
+并明确哪些关系由电路约束、哪些由 Host 重算、哪些仍依赖注册表或状态机。
 
-R1 需要回答：**在已有 R_auth 结构化请求约束之上，最小的绑定改造是什么？**
+结论：
 
-结论先行：
-
-- 最小改造 = R_auth 新增 4–6 个 public input（不新增约束），O2/B318 不变；
-- 仍需一次 VK 重建与 wire 白名单更新；
-- Agent 身份仍需要 Host 侧可信注册表，电路只证明"该身份承诺参与了请求"；
-- 若要求支持任意工具名（超出 `op∈{1,2}`、`target∈{1,2,3}` 的固定宇宙），必须扩展电路。
+- 绑定所需字段**已经存在于 R_auth 的 Request Body**，无需重造承诺；
+- 最小改造 = 将这些字段以 public input 方式暴露（方式 A，零新增约束），重建 VK；
+- O2 / B318 不需要修改；
+- Agent 身份字符串 → Fr 的映射必须由 Host 注册表承担，电路只证明"该承诺在请求中"；
+- 工具名受 `op∈{1,2}`、`target∈{1,2,3}` 限制，任意工具需 A-full。
 
 ---
 
@@ -35,419 +38,549 @@ R1 需要回答：**在已有 R_auth 结构化请求约束之上，最小的绑�
 
 | 组件 | 路径 | 结论 |
 |---|---|---|
-| Runtime 入口 | `src/online_budget/agent_runtime.py:36-130` | 授权 → ToolCallBinding → allocation consume → execute；无证明输入 |
-| Allocation 参数 | `src/online_budget/agent_runtime.py:16-33` | `RuntimeAllocationAdmission{resource_root_id, scope_id, amount}` 为部署侧配置 |
-| 结构化任务字段 | `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/circuit.rs:923-951` | `op`、`target`、`resource_commit`、`role_id`、`arguments_commit`、`requested_cost` 均为 witness 并受约束 |
-| Scope 成员关系 | 同上 `:953-1000` | `op/target/role/resource` 必须在终端 scope 内；`requested_cost ≤ cap`（u64） |
-| Task 承诺链 | 同上 `:1002-1047` | `subtask_commit → assignment_commit → task_commit`（Poseidon）并等于公开值 |
-| 结构化 Request Body | 同上 `:1049-1110` | 15 字段 Poseidon → `request_ref`，并等于 `expected_request_ref` witness |
-| O2 承诺闭合 | 同上 `:1112-1138` | `o2_request_commit = Poseidon(D_REQUEST, request_ref, rho_req)`；`op_digest = Poseidon(D_OPERATION, req_op, req_target, o2_request_commit, anchor_tag)`，均约束等于公开值 |
-| O2 边绑定 | 同上 `:1140-1155` | `o2_edge_binding_commit = Poseidon(D_EDGE, schema, o2_request_commit, selected_edge_id, nonce)` |
-| 交叉一致性 | 同上 `:1077-1087` | `req_*=task.*` 全部 `enforce_equal`，不存在第二份可漂移副本 |
-| R_auth 宿主 | `.../src/host.rs:74-96, 108-133, 162-179` | 字段搬运 + root commit 比较；无 Runtime 字段 |
-| O2 电路 | `experiments/halo2_o2_relation/src/lib.rs:938-952` | `op_digest` 前像含 `op, target, request_commit, anchor_tag`；`op↔authorized_op`、`target↔authorized_target` 受约束（`:878, :883`） |
-| O2 witness | `experiments/agent_iam_zkp_ac1/src/ac1_witness.rs:39-81` | 全为自由标量，无签名材料 |
+| Runtime 入口 | `src/online_budget/agent_runtime.py:36-130` | 授权→Binding→消费→执行；无证明输入 |
+| Allocation 参数 | `src/online_budget/agent_runtime.py:16-33` | 部署侧 `resource_root_id/scope_id/amount` |
+| 结构化任务字段 | `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/circuit.rs:923-951` | op/target/resource/arguments/cost 为 witness 并受约束 |
+| Scope 成员与成本 | 同上 `:953-1000` | `op/target/role/resource` 命中终端 scope；`cost ≤ cap` |
+| Task 承诺链 | 同上 `:1002-1047` | subtask→assignment→task（Poseidon） |
+| Request Body | 同上 `:1049-1110` | 15 字段 Poseidon → `request_ref` |
+| O2 承诺闭合 | 同上 `:1112-1138` | `o2_request_commit`、`op_digest` 重算并等于公开值 |
+| 连续 active 前缀 | 同上 `:747-756` | `cred[0]=cred[1]=active`；`active[i]·(1-active[i-1])=0` |
+| 终端选择器 | 同上 `:864-895` | `selector_i = active_i·(1-active_{i+1})`；`selected_exec_agent = Σ selector_i·subject_agent_commit_i` |
+| 终端凭证约束 | 同上 `:914` | `selected == expected_terminal_credential_commitment` |
+| 请求一致性 | 同上 `:1077-1087` | `req_*` 与 task 字段全部相等 |
+| PublicInputs 顺序 | `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/native.rs:305-337` | 13 个 Fr，顺序固定（`as_vec`） |
+| native 终端函数 | 同上 `:462-491` | `terminal_index` 取 **最后一个 active**；`terminal_agent_commit_native` = 该凭证 `subject_agent_commit` |
+| native 公开输入 | 同上 `:738-760` | `public_inputs_native` 与电路同源 |
+| 曲线依赖 | `.../Cargo.toml` | `ark-bls12-381 = 0.5.0`（R_auth 为 BLS12-381 **Fr**） |
+| O2 曲线 | `experiments/halo2_o2_relation/Cargo.toml` | `midnight-curves`（BLS12-381 标量域实现） |
+| 参数规范化 | `src/online_budget/tool_binding.py:10-12, 46-73` | `python-canonical-json-v1`；`agent-tool-arguments-v1`；digest 为 `"sha256:"+hex` |
+| Canonical JSON | `src/online_budget/canonical.py:13-25` | `sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False`，UTF-8 |
+| JSON 允许值 | `src/online_budget/tool_binding.py:15-44` | 仅 null/str/bool/int64/list/object；**拒绝 float**；key 必须 str |
+| Python 编码工具 | `src/online_budget/e1_encoding.py:7, 29-30` | 不计算 Poseidon；使用 Pallas Fp（≠ BLS12-381 Fr） |
+| Proof Service 白名单 | `web/proof_service.py:46-90, 165-217` | 9 顶层项 + 5/13/3 Fr；未知字段拒绝 |
 | Root Trust | `experiments/p2_5_1_c1_resource_edge_root_trust/src/verifier_adapter.rs:24-140` | 签名、freshness、按 scope 防回滚 |
-| B318 | `experiments/p2_5_1_b3_e2e_composition/src/lib.rs:49-106` | `expected_*` 三字段，成员关系电路 |
-| 字段白名单 | `web/proof_service.py:46-90, 165-217` | 仅 9 顶层项与 5/13/3 个 Fr；未知字段拒绝 |
-| Python 编码工具 | `src/online_budget/e1_encoding.py:7, 24-30` | 明确"不计算 Poseidon 承诺"；使用 Pallas Fp，与非本电路曲线不同 |
-| 项目结论 | `docs/research/B2-3-0-resource-allocation-contract.md:234, 292` | 证明与 Coordinator 预算状态"无任何绑定" |
+| B318 | `experiments/p2_5_1_b3_e2e_composition/src/lib.rs:49-106` | `expected_*` 三字段 |
+| 项目结论 | `docs/research/B2-3-0-resource-allocation-contract.md:234, 292` | 证明与 Coordinator 预算状态无绑定 |
 
 ---
 
-## 3. Runtime 调用上下文（修订）
+## 3. Runtime 调用上下文
 
-| 字段 | 语义 | 可信来源 | 与证明的连接（R1 结论） |
-|---|---|---|---|
-| `agent_subject` | 稳定身份 | Backend 会话 + 身份注册表 | 通过注册表映射到 `subject_agent_commit` / `exec_agent_commit`（Host 注册表） |
-| `lease_id` / `grant_id` | 授权关系 | 服务端授权存储 | 与 R_auth 的凭证链/assignment 语义无直接字段；Host 绑定，电路不识别字符串 |
-| `operation_id` | 操作/幂等键 | 服务端生成 | 不进入电路；用于 Host 幂等与重放防护 |
-| `tool_name` + `tool_schema_hash` | 工具与版本 | 服务端注册表 | 经 Host 映射表映射到 `(op, target)`；**映射表是新增契约** |
-| `arguments_digest` | 参数摘要 | Runtime ToolCallBinding | 映射到 `arguments_commit`（Fr），Host 重算比较 |
-| `resource_root_id` / `scope_id` | 资源根与范围 | 部署配置 | 映射到 ResourceEdgeRoot / `selected_edge_id` / `resource_commit`，由 Root Trust + Host 配置承担 |
-| `amount` | 本次额度 | 部署配置 | 与 `requested_cost` 的关系需契约化（见 §6） |
-| `allocation_state_commit` | 分配状态承诺 | 可信分配状态机 | 已是 R_auth 公开输入，Host 重算比较 |
-| `request_lifecycle_id` | 防重放 | Backend | 不进入电路；Host 唯一约束 |
-
----
-
-## 4. R_auth 结构化请求约束审计（本轮重点）
-
-### 4.1 字段级审计（行号取自固定提交）
-
-| 字段 | witness 来源 | 电路表达式/约束 | public input | Host 重算 | 与 Runtime 绑定 |
-|---|---|---|---|---|---|
-| `op` | `task.op`（`:923`） | 约束 `op = 1 + op_bit`，即 `op ∈ {1,2}`（`:933-935`）；并须命中终端 scope 的 `selected_op_bits`（`:953-957`）；同时进入 `subtask_commit`（`:1011`）与 `request_ref`（`:1100`，经 `req_op == op` 于 `:1083`） | 间接（`o2_op_digest`） | 否 | **UNBOUND**（无工具名映射；宇宙仅 2 值） |
-| `target` | `task.target`（`:924`） | `target = 1 + b0 + 2b1`、`b0*b1=0` → `{1,2,3}`（`:937-947`）；命中 scope（`:959-966`）；进入 `subtask_commit`（`:1012`）与 `request_ref`（`:1101`，经 `:1084`） | 间接 | 否 | **UNBOUND**（宇宙仅 3 值） |
-| `resource_commit` | `task.resource_commit`（`:925`） | 与 `selected_resource_ids[j]` 做等值乘积求和并要求非零（`:973-991`）；进入 `subtask_commit`（`:1013`）与 `request_ref`（`:1102`，经 `:1085`） | 间接 | 否 | **HOST_VERIFIED 候选**：需 Host 由 `resource_root_id/scope_id` 查表得到同一 Fr |
-| `arguments_commit` | `task.arguments_commit`（`:927`） | 进入 `request_ref`（`:1104`，经 `:1086`）；无其它语义约束 | 否 | 否 | **UNBOUND**（值可自由选取；Host 看不到） |
-| `requested_cost` | `task.requested_cost`（`:928`） | u64 范围（`:929`）；`≤ selected_cap`（`:993-1000`）；进入 `request_ref`（`:1105`，经 `:1087`） | 否 | 否 | **UNBOUND**（与 `amount` 无契约） |
-| `selected_exec_agent` | 凭证选择结果（`:1029`） | 进入 `assignment_commit`；与 `req_exec_agent_commit` 相等（`:1082`），后者进入 `request_ref`（`:1098`） | 否 | 否 | **UNBOUND**（Fr 承诺，无字符串映射） |
-| `subject_agent_commit` | 凭证 witness（`:349`） | 参与凭证链承诺；**未见与 `selected_exec_agent` 的等式约束** | 否 | 否 | **UNBOUND / EVIDENCE_GAP** |
-| `allocation_state_commit` | `request.allocation_state_commit`（`:1072-1073`） | 与公开值 `expected_allocation_state_commit` 相等（`:1078`）；进入 `request_ref`（`:1099`） | 是 | 否 | **UNBOUND**（语义未定义，仅"公开值==witness"） |
-| `request_ref` | 由 15 字段 Poseidon 重算（`:1089-1110`） | 等于 `expected_request_ref` witness（`:1110`）；再进入 `o2_request_commit`（`:1113-1121`） | 间接（`o2_request_commit`） | 否 | **UNBOUND**（Host 无 Poseidon 实现，见 §5.3） |
-| `o2_request_commit` | Poseidon(D_REQUEST, request_ref, rho_req)（`:1113-1121`） | 等于 `expected_o2_request_commit`（`:1122`） | 是 | 否 | 经 O2 交叉检查与抽象承诺闭合 |
-| `op_digest` | Poseidon(D_OPERATION, req_op, req_target, o2_request_commit, anchor_tag)（`:1127-1137`） | 等于 `expected_o2_op_digest`（`:1138`） | 是 | 否 | 经 O2 交叉检查闭合 |
-
-### 4.2 关键结论
-
-1. **R_auth 已经把"请求内容"结构化并约束到 `op_digest`**，包括参数承诺与成本；O2 的
-   `op_digest` 必须与它相等（Host 检查），所以只要 Host 能确认这些字段的值，三证明整体
-   就已经对同一个抽象请求闭合。
-2. 目前缺的不是"电路关系"，而是**可见性**：`arguments_commit`、`requested_cost`、
-   `exec_agent_commit`、`subject_agent_commit`、`resource_commit` 都不是 public input，Host 无法
-   比较它们与真实调用的值。
-3. `op`/`target` 的取值宇宙被电路硬编码为 `{1,2}` / `{1,2,3}`（`:933-947`），因此
-   **工具名不能任意映射**；可支持的工具有上限，超出必须改电路。
-4. `allocation_state_commit` 只是公开值与 witness 相等（`:1078`），不证明"额度状态正确"；
-   它进入 `request_ref` 只是让状态值参与请求承诺。
-5. `subject_agent_commit` 与 `selected_exec_agent` 之间**未发现等式约束**；这是一个必须补证的
-   证据缺口（可能由凭证链其它约束间接保证，需电路作者确认）。
-
-### 4.3 复用方案比较（回答 §4.2 的 A/B/C）
-
-| 方案 | 内容 | 新增约束 | 新增公开输入 | VK 影响 | 安全性 |
-|---|---|---|---|---|---|
-| A. 完全复用现有字段 | 不改电路，只靠现有 public inputs | 0 | 0 | 无 | **不可行**：Host 无法看到 `arguments_commit` 等 |
-| B. 复用现有字段 + 暴露最小集合 | 将已有 witness 暴露为 public input（`arguments_commit`、`requested_cost`、`exec_agent_commit`、`subject_agent_commit`，必要时 `resource_commit`/`selected_edge_id`） | **0**（只是新增实例列） | 4–6 | 需重建 VK / `vk_set_id` | **可达 CIRCUIT_CONSTRAINED**：public input 受电路约束，Host 重算比较 |
-| C. 新增独立 Runtime 承诺 | 新增 `runtime_*` 并跨证明连线 | 多条新约束 | 多条 | 最大 | 语义最直观，但改动与审计成本最高 |
-
-**推荐 B（最小暴露）**，理由：不新增语义约束，只把已有受约束值"显影"；O2/B318 无需改动；
-Host 只需重算这 4–6 个值。
-
-### 4.4 字段映射矩阵（不得因同名而合并）
-
-| Runtime 字段 | 候选 R_auth 字段 | 是否可等价复用 | 说明 |
-|---|---|---|---|
-| `tool_name` | `op` / `target` | **否（除非新增映射表且限制工具数）** | 电路宇宙 `{1,2}`×`{1,2,3}`；映射表是新的 Host 契约 |
-| `tool_schema_hash` | 无 | 否 | 需进入 `arguments_commit` 前像或独立公开字段 |
-| `arguments_digest` | `arguments_commit` | **可（Fr 映射后）** | 需定义 Fr 转换并与 Host 重算一致 |
-| `amount` | `requested_cost` | **需契约确认** | `requested_cost` 是单操作成本上限内的数值；与 allocation 消费额度的关系必须显式规定（建议要求 `amount == requested_cost`，否则拒绝） |
-| `agent_subject` | `exec_agent_commit` / `subject_agent_commit` | **需注册表** | 字符串 → Fr 承诺的登记必须由可信签发方完成 |
-| `resource_root_id` / `scope_id` | ResourceEdgeRoot / `selected_edge_id` / `resource_commit` | **部分（Host+Root Trust）** | 字符串→Fr 的映射由部署配置承担 |
-| `lease_id` / `grant_id` | 无 | 否 | 仅 Host 授权层绑定；电路不识别 |
-| `operation_id` | 无 | 否 | Host 幂等键 |
-
----
-
-## 5. Hash-to-Field 与承诺编码规范（修订）
-
-### 5.1 问题
-
-R0 使用 `SHA-256(...) mod r`。256 位输出对 255 位模数做约简时，输出落在 `[0, 2^256)`，约简后
-前 `2^256 - r` 个值的概率是后者的 2 倍，偏置约 `2^-255`，实际影响可忽略，但规范上必须写明，
-不能只写"可忽略"。R1 采用**有明确标准依据**的方案。
-
-### 5.2 选定方案：RFC 9380 `expand_message_xmd` + `hash_to_field`
-
-```text
-expand_message_xmd(msg, DST, len_in_bytes = 48, H = SHA-256)
-u = OS2IP(...); field_element = u mod r        # m = 1, L = 48
-```
-
-- `L = ceil((ceil(log2(r)) + k) / 8) = ceil((255 + 128)/8) = 48`，因此偏置 < `2^-128`。
-- 严格说明：RFC 9380 的 BLS12-381 套件针对基域 `Fp`；本项目把同一 `expand_message_xmd` +
-  `hash_to_field` 机制实例化到 **BLS12-381 标量域 `Fr`**（`r = 0x73eda753299d7d48…00000001`）。
-  这是"采用 RFC 9380 机制的项目定义实例"，**不是** RFC 认证套件，必须在实现中固定并测试。
-- 域分隔：每个承诺使用独立 DST 字符串（见 §5.4），长度 ≤ 255 字节。
-- Fr 序列化：32 字节大端；非规范（`≥ r`）一律拒绝。
-- 曲线/域一致性：P2.5.1 使用 arkworks BLS12-381 标量域；`e1_encoding.py` 使用的是 Pallas `Fp`
-  （`e1_encoding.py:29-30`），**两者不可混用**，必须在实现层显式区分。
-
-候选对比：
-
-| 方案 | 偏置 | 标准依据 | 备注 |
-|---|---|---|---|
-| RFC 9380 xmd + hash_to_field（推荐） | < 2^-128 | RFC 9380 §5.2/§5.3 | 有参考实现与测试向量格式 |
-| SHA-512 宽输出后约简 | < 2^-257 | 统计距离分析 | 简单，但需自行论证 |
-| `SHA-256 mod r`（R0） | ≈2^-255 但分布不均 | 无 | 不作为规范 |
-
-### 5.3 Host 侧可计算性（关键约束）
-
-`src/online_budget/e1_encoding.py:7` 明确写明"不计算 Poseidon 承诺，且不得替代"。Python 侧
-**没有**与电路一致的 Poseidon 实现。因此：
-
-- 任何要求 Host 独立重算的承诺，**不得使用 Poseidon**（除非新增 Rust/Python Poseidon 实现并
-  单独授权）；
-- 本方案中 Host 只重算“扁平”承诺（`arguments_commit` 等的 Fr 映射），Poseidon 仅存在于电路内部，
-  Host 通过 **public input 相等**获得保证，无需重算 Poseidon。
-
-### 5.4 承诺定义（全部使用同一转换）
-
-```text
-Fr(X) = hash_to_field_Fr(msg = X, DST = DST_X, len = 48)
-
-DST_ARGUMENTS   = "OA-RT-ARGUMENTS-v1"
-DST_IDENTITY    = "OA-RT-IDENTITY-v1"
-DST_OPERATION   = "OA-RT-OPERATION-v1"
-DST_ALLOCATION  = "OA-RT-ALLOCATION-v1"
-DST_LIFECYCLE   = "OA-RT-LIFECYCLE-v1"
-DST_CALL        = "OA-RT-CALL-v1"
-```
-
-| 承诺 | 输入（规范字节） | 用途 |
+| 字段 | 可信来源 | 与证明/电路的关系 |
 |---|---|---|
-| `arguments_commit` | `schema_hash(32) \|\| arguments_digest(32)` | 与 R_auth witness 相等；Host 重算比较 |
-| `identity_commit` | `agent_subject(UTF-8 规范化) \|\| key_epoch(u64BE)` | 注册表登记值；与 `exec_agent_commit`/`subject_agent_commit` 比较 |
-| `operation_commit` | `lease_id \|\| grant_id \|\| operation_id \|\| tool_name \|\| schema_hash \|\| arguments_digest`（TLV） | Host 幂等/审计与工具映射校验 |
-| `allocation_binding_commit` | 见 §6（不含自身状态值） | Host 侧绑定与审计 |
-| `lifecycle_commit` | `lifecycle_id(16B)` | 防重放 |
+| `agent_subject` | Backend 会话 + 注册表 | 经注册表映射为 Fr，与 `selected_exec_agent` 比较（O1 已闭合） |
+| `lease_id` / `grant_id` | 服务端授权存储 | Host 授权层；电路不识别字符串 |
+| `operation_id` | 服务端生成 | Host 幂等；不进入电路 |
+| `tool_name` / `tool_schema_hash` | 服务端注册表 | 经映射表 → `(op,target)`；schema 参与 `arguments_commit` |
+| `arguments_digest` | `ToolCallBinding` | → `arguments_commit`（Fr），Host 重算比较 |
+| `resource_root_id` / `scope_id` | 部署配置 | → `selected_edge_id` / `resource_commit`；Root Trust |
+| `amount` | 部署配置 | 契约要求等于 `requested_cost`（待批准） |
+| `allocation_state_commit` | 分配状态机 | 已是 R_auth 公开输入 |
+| `request_lifecycle_id` | Backend | Host 防重放；不进入电路 |
 
-### 5.5 测试向量规范
+---
+
+## 4. R_auth 结构化请求约束审计
+
+### 4.1 字段级
+
+| 字段 | witness 来源 | 电路约束 | public input | Host 重算 | 状态 |
+|---|---|---|---|---|---|
+| `op` | `task.op`（`:923`） | `{1,2}`（`:933-935`）；命中 scope（`:953-957`）；进 subtask/request_ref（`:1011, :1100`） | 间接 `o2_op_digest` | 否 | CIRCUIT_CONSTRAINED（取值域受限） |
+| `target` | `task.target`（`:924`） | `{1,2,3}`（`:937-947`）；命中 scope（`:959-966`）；进入链（`:1012, :1101`） | 间接 | 否 | CIRCUIT_CONSTRAINED |
+| `resource_commit` | `task.resource_commit`（`:925`） | 等于终端 scope 某 active 资源（`:973-991`）；进入链（`:1013, :1102`） | 否 | 需配置查表 | HOST_VERIFIED 候选 |
+| `arguments_commit` | `task.arguments_commit`（`:927`） | 进入 `request_ref`（`:1104`，经 `:1086`） | 否（R2 建议暴露） | 需 Fr 映射 | UNBOUND（R2 后 HOST_VERIFIED） |
+| `requested_cost` | `task.requested_cost`（`:928`） | u64（`:929`）；`≤cap`（`:994-1000`）；进入链（`:1105, :1087`） | 否（建议暴露） | 与 amount 比较 | UNBOUND（R2 后 HOST_VERIFIED） |
+| `selected_exec_agent` | 选择器结果（`:888`） | `Σ selector·subject_agent_commit`；进入 assignment（`:1029`）与 request（`:1082, :1098`） | 否（建议暴露） | 需注册表 | **CIRCUIT_CONSTRAINED（O1 CLOSED）** |
+| `subject_agent_commit` | credential witness（`:349`） | 参与凭证链；由选择器选中 | 间接 | 注册表 | CIRCUIT_CONSTRAINED（作为终端身份） |
+| `allocation_state_commit` | `request.`（`:1072`） | `== expected`（`:1078`）；进入 `request_ref`（`:1099`） | 是 | 需状态机 | HOST_VERIFIED（语义未证明） |
+| `request_ref` | 15 字段 Poseidon（`:1089-1110`） | `== expected_request_ref`（`:1110`） | 间接 | 否（无 Poseidon） | CIRCUIT_CONSTRAINED |
+| `o2_request_commit` | **Poseidon(D_REQUEST, request_ref, rho_req)** | `== expected`（`:1122`） | 是 | 否 | CIRCUIT_CONSTRAINED |
+| `op_digest` | Poseidon(D_OPERATION, req_op, req_target, o2_request_commit, anchor_tag)（`:1127-1137`） | `== expected`（`:1138`） | 是 | 否 | CIRCUIT_CONSTRAINED |
+
+**注意（针对 R0 表述的修正）**：`o2_request_commit` 的完整定义见 `:1113-1121`，其中
+`request_ref` 是电路重算值；R0 文本引用的 "H(D_REQUEST, request_ref, rho_req)" 省略了 Poseidon
+上下文，R2 以电路为准。
+
+### 4.2 O1：身份关系审计结论 = CLOSED
+
+证据链：
+
+1. **连续 active 前缀**（`:747-756`）：`cred_vars[0]` 与 `cred_vars[1]` 强制 active；对 `i≥2`，
+   `active_i · (1 - active_{i-1}) = 0`，即不存在"inactive 之后又 active"的凭证。
+2. **终端选择器**（`:880-886`）：`selector_i = active_i · (1 - active_{i+1})`（最后一槽为 `active_i`）。
+   由于前缀连续，**恰好一个** `selector_i = 1`，且其索引等于最后一个 active 凭证。
+3. **执行 Agent 取值**（`:888`）：`selected_exec_agent = Σ selector_i · subject_agent_commit_i`，
+   等价于"最后一个 active 凭证的 subject_agent_commit"。
+4. **终端凭证公开值**（`:914`）：`selected == expected_terminal_credential_commitment`；`selected`
+   同样是 `Σ selector_i · credential_commit_i`（`:887`）。
+5. **native 侧一致**（`native.rs:476-484`）：`terminal_index()` 用 `.rev().find(active)` 取最后一个
+   active，`terminal_agent_commit_native()` 返回其 `subject_agent_commit`，与电路语义一致。
+6. **请求侧一致**（`:1082`）：`req_exec_agent_commit == selected_exec_agent`。
+
+结论：
+
+- 终端选择器唯一性：**已证明**（由连续前缀 + 乘积式选择器保证）。
+- 电路 `selected_exec_agent` 与 native `terminal_agent_commit_native()` 一致：**已证明**（同一定义，
+  且 `public_inputs_native` 使用 native 函数，电路使用同一选择器语义）。
+- `subject_agent_commit` 是终端凭证主体身份；`selected_exec_agent` 是该主体的执行身份（同一 Fr）。
+- **O1 = CLOSED，不需要新增等式约束。**
+
+仍需 Host 承担的部分（不是缺口，是分层）：
+
+- `agent_subject`（字符串）→ `subject_agent_commit`（Fr）的注册表映射；
+- Lease/Grant 与 Assignment 的业务一致性（电路只证明请求内容，不证明租约状态）；
+- Web 会话身份（Host 认证）。
+
+因此 Runtime 注册表**必须**解析"当前执行 Agent"（`selected_exec_agent`），而不是任意凭证主体；
+A 使用 B 的凭证会在 `selected_exec_agent` 与注册表比较时失败。
+
+### 4.3 复用结论
+
+| 方案 | 新增约束 | 新增 public input | 可行性 |
+|---|---|---|---|
+| A. 完全复用（不改电路） | 0 | 0 | 不可行（Host 看不到 witness） |
+| **B. 暴露已有 witness（R2 推荐）** | **0**（见 §7.2 方式 A） | 4–6 | 可行 |
+| C. 新增独立 `runtime_*` 承诺 | 多条 | 多条 | 不必要 |
+
+---
+
+## 5. Hash-to-Field（修正）
+
+### 5.1 直接模约简的错误（R1 已纠正，R2 固化）
+
+对 `x = SHA-256(msg) mod r`：
+
+- `2^256 / r ≈ 2.20826`，`floor(2^256/r) = 2`。
+- 值域 `[0, 2^256 - 2r)` 的元素有 **3** 个原像，其余 `[2^256 - 2r, r)` 的元素有 **2** 个原像。
+- 比例：`(2^256 - 2r)/r ≈ 0.20826` → **约 20.8% 的域元素有 3 个原像，约 79.2% 有 2 个**。
+- 因此输出**不是均匀分布**，R0/R1 中"偏置 ≈2^-255、可忽略"的表述错误。
+- 标记：`DEPRECATED_UNSAFE_FOR_UNIFORM_HASH_TO_FIELD`。
+
+### 5.2 采用方案
 
 ```text
-input_bytes, domain(DST), hash_algorithm(SHA-256), expand_len(48),
-output_bytes(32), field_modulus(r), expected_field_element, expected_field_encoding
+expand_message_xmd(msg = input_bytes, DST = DST_X, len_in_bytes = 48, H = SHA-256)
+u = OS2IP(uniform_bytes)          # 384 bit
+e = u mod r                        # m = 1, L = 48
+```
+
+- 偏置上界 < `2^-128`（384 位输入对 255 位模数）。
+- **明确声明**：这是把 RFC 9380 的 `expand_message_xmd`/`hash_to_field` 机制**实例化到
+  BLS12-381 标量域**的项目自定义方案；RFC 9380 的 BLS12-381 套件针对基域 `Fp`，本项目**不声称**
+  符合任何认证套件。
+- 每个承诺使用独立 DST（≤255 字节），禁止共享"统一 DST"。
+- Fr 序列化：32 字节大端；`≥ r` 拒绝；跨语言必须逐字节一致。
+
+### 5.3 字段模数审计
+
+| 组件 | 域 | 证据 |
+|---|---|---|
+| R_auth（Groth16） | BLS12-381 **Fr** | `Cargo.toml: ark-bls12-381 = 0.5.0` |
+| O2（Halo2/midnight） | BLS12-381 标量域（midnight-curves 实现） | `halo2_o2_relation/Cargo.toml` |
+| E1 / `e1_encoding.py` | **Pallas Fp**（不同曲线） | `e1_encoding.py:29-30` |
+
+因此：
+
+- 本契约只使用 BLS12-381 Fr；**不得**用 `e1_encoding.py` 的 `fp_*` 函数；
+- 两个 Rust 实现（arkworks 与 midnight）必须通过固定向量证明 Fr 字节一致；
+- `NEEDS_IMPLEMENTATION_CONFIRMATION`：midnight-curves 标量域模数与 ark-bls12-381 Fr 是否逐位一致
+  （理论上同为 BLS12-381 Fr，但需实现层验证）。
+
+### 5.4 测试向量
+
+```text
+input_bytes, dst, hash_algorithm=SHA-256, expand_len=48,
+output_bytes=32, field_modulus=r,
+expected_field_element, expected_field_encoding
 ```
 
 ```text
 VECTOR_STATUS = NOT_YET_COMPUTED
 ```
 
-不得伪造数值；实现阶段必须用独立参考实现（RFC 9380 测试工具 + 电路侧 Rust）双向生成并交叉校验，
-至少覆盖：空输入、最大长度输入、DST 边界长度、`≥ r` 拒绝路径。
+实现阶段用 RFC 9380 参考实现与 Rust 侧双向生成；覆盖空输入、最大长度、DST 边界、`≥r` 拒绝。
 
 ---
 
-## 6. Allocation 承诺（消除自引用）
+## 6. Allocation 承诺（无自引用）
 
-R0 的 `allocation_commit = H(... tag12=`allocation_state_commit`)` 再要求
-`allocation_state_commit == runtime_allocation_commit`，构成自引用/循环。R1 拆分为四个概念：
-
-| 概念 | 定义 | 产生者 | 是否进入电路 |
+| 概念 | 定义 | 产生者 | 进入电路 |
 |---|---|---|---|
-| `allocation_state_root_commit` | 分配状态机当前状态的承诺（剩余额度、版本、资源根） | Coordinator 分配状态机（Host） | 以现有 `allocation_state_commit` 公共输入出现 |
-| `allocation_state_commit`（R_auth 字段） | 上述状态根在请求中的取值 | 请求构造者（Host） | 是（`:1078` 与 `:1099`） |
-| `runtime_allocation_binding_commit` | `Fr(DST_ALLOCATION, resource_root_commit \|\| allocation_state_root_commit \|\| scope_commit \|\| amount(u64BE))` | Host/Runtime | **否**（Host-only，用于审计与幂等） |
-| 预算计数 | `global_used_count` / `allocation_used_count`（SQLite） | Coordinator | 否 |
+| `allocation_state_root_commit` | 分配状态机状态（remaining/used/version）的承诺 | Coordinator 状态机 | 否（仅语义） |
+| `allocation_state_commit`（R_auth 字段） | 上述状态根在请求中的取值 | 请求构造者 | 是（`:1078, :1099`） |
+| `runtime_allocation_binding_commit` | `Fr(DST_ALLOCATION, resource_root_commit ‖ allocation_state_root_commit ‖ scope_commit ‖ u64BE(amount))` | Host/Runtime | 否（Host-only，审计/幂等） |
+| 预算计数 | `global_used_count` / `allocation_used_count` | Coordinator | 否 |
 
-回答 §6 的问题：
-
-1. `allocation_state_root_commit` 来自分配状态机；当前代码中该字段由请求方提供，**没有电路约束其
-   语义**，只约束"公开值==witness"（`:1078`）。→ `NEEDS_FURTHER_EVIDENCE`（状态机定义）。
-2. 是否由现有电路约束：仅约束取值一致，不约束正确性。
-3. 是否绑定 ResourceEdgeRoot：不直接；ResourceEdgeRoot 由 `resource_edge_root_commit` +
-   Root Trust 承担（`verifier_adapter.rs:24-140`）。
-4. `scope_commit` 来自 Host 配置（`scope_id` → Fr），当前不在电路中。
-5. `amount` 与 `requested_cost`：建议契约要求相等；`requested_cost` 已经 u64 且 ≤ 终端 cap
-   （`:993-1000`），可与 `amount` 直接比较。→ 标记为**待批准契约**。
-6. 状态是否包含剩余/已用/版本：需状态机确认；建议至少包含 `version` 与 `remaining`。
-7. 旧证明重放：由 `allocation_state_root_commit` 变更 + Root Trust 防回滚 + Host 幂等共同限制；
-   若状态根不随消费变化，则旧证明可重放 → 必须要求状态根随消费推进（待批准）。
-8. 与 B318/Runtime 的对应：B318 的 `expected_allocation_state_commit` 已与 R_auth 一致；
-   Runtime 侧通过 public input 比较与 Host 消费记录关联，不再构造含自身的哈希。
+- 绑定承诺的前像**不包含自身**，消除 R0 的自引用。
+- `amount` 与 `requested_cost` 的契约：建议强制 `amount == requested_cost`，否则拒绝；这是
+  Host 语义（待批准，`OPEN_CONTRACT`）。
+- 旧证明重放：要求 `allocation_state_root_commit` 随消费推进（含 version），否则旧证明可重放。
+  此点依赖状态机定义 → `NEEDS_FURTHER_EVIDENCE`。
 
 ---
 
-## 7. O2 / R_auth / B318 跨证明闭合（修订）
+## 7. A-min：零新增约束的 public input 暴露
 
-### 7.1 已有闭合（HOST_VERIFIED）
+### 7.1 两种方式（必须区分）
 
-```text
-O2.op_digest            == R_auth.o2_op_digest
-O2.request_commit       == R_auth.o2_request_commit
-B318.expected_*         == R_auth.*
-R_auth.resource_edge_root_commit == 受信 root 承诺
-```
-
-### 7.2 R1 新增闭合（Route B 最小暴露）
-
-```text
-R_auth public（新增）:
-  terminal_arguments_commit
-  terminal_requested_cost
-  terminal_exec_agent_commit
-  terminal_subject_commit
-  （可选）terminal_resource_commit / terminal_selected_edge_id
-
-Host 重算比较:
-  terminal_arguments_commit == Fr(DST_ARGUMENTS, schema_hash || arguments_digest)
-  terminal_requested_cost   == amount                （待批准契约）
-  terminal_exec_agent_commit == registry(agent_subject, key_epoch)
-  terminal_subject_commit    == registry(agent_subject, key_epoch)   （若与 exec 不同则分别登记）
-```
-
-因为：
-
-- 这些值在电路中已进入 `request_ref`（`:1089-1110`）、`o2_request_commit`（`:1113-1121`）、
-  `op_digest`（`:1127-1138`），并被 O2 的 `op_digest` 交叉检查锁定；
-- 暴露为 public input 后，Host 可以比较；比较通过即意味着"该证明只能对这一个参数/成本/身份成立"。
-
-**注意**：这一步不是"新增语义约束"，电路仍是原有关系；安全性来自"公开值必须等于 Host 重算值"。
-
-### 7.3 不需要改 O2 / B318 的理由
-
-- O2 的 `op_digest` 由 R_auth 重算并宿主比较；R_auth 的 `request_ref` 已包含参数与成本；
-  故 O2 通过 `op_digest` 间接受绑，无需新增字段。
-- B318 只闭合 `expected_*` 三值，不承载额外语义，无需修改。
-
-### 7.4 仍需单独验证的关系
-
-| 关系 | 现状 | 责任 |
+| 方式 | 做法 | 约束变化 |
 |---|---|---|
-| `subject_agent_commit == selected_exec_agent` | 未发现电路约束 | 证据缺口，需电路作者确认或新增约束 |
-| `tool_name → (op,target)` | 无 | 新增 Host 映射表（受支持工具上限 2×3） |
-| `scope_id / resource_root_id → selected_edge_id/resource_commit` | 无 | Host 配置 + Root Trust |
-| `amount == requested_cost` | 无 | 待批准契约（建议强制） |
-| `allocation_state_root_commit` 正确性 | 无 | 分配状态机 |
+| **A（推荐）** | 把原 `FpVar::new_witness(...)` 改为 `FpVar::new_input(...)`，后续关系继续使用该变量 | **零新增约束**（变量从 witness 变 instance） |
+| B（不推荐） | 保留 witness，新增 public input，再 `enforce_equal` | 每个字段 +1 条约束 |
+
+R2 明确推荐方式 A。方式 A 的实现条件：
+
+- 该字段在电路中只被"读取"、不需要保密（`arguments_commit`、`requested_cost`、
+  `exec_agent_commit`、`subject_agent_commit` 均可公开）；
+- `AuthScopeChainWitness` 中对应字段改为不再从 witness 取值，或保留但忽略（需同步
+  `public_inputs_native`）；
+- `PublicInputs::as_vec()` 顺序追加，**尾部追加**以降低旧索引错位风险；
+- 电路头部注释"exactly thirteen logical public inputs"必须同步更新。
+
+### 7.2 建议新增的 public inputs（4–6 个）
+
+```text
+terminal_arguments_commit
+terminal_requested_cost
+terminal_exec_agent_commit
+terminal_subject_commit        （若与 exec 恒等，可省略）
+terminal_resource_commit       （可选）
+terminal_selected_edge_id      （可选）
+```
+
+Host 重算比较（全部在 BLS12-381 Fr）：
+
+```text
+terminal_arguments_commit == Fr(DST_ARGUMENTS, schema_hash[32] ‖ arguments_digest[32])
+terminal_requested_cost   == amount                       （OPEN_CONTRACT）
+terminal_exec_agent_commit == registry(agent_subject, key_epoch)
+terminal_resource_commit  == config(resource_root_id, scope_id)
+```
+
+### 7.3 为什么不需要改 O2 / B318
+
+- O2 的 `op_digest` 与 R_auth 的 `expected_o2_op_digest` 由 Host 比较相等（`host.rs:74-96`）；
+- R_auth 的 `op_digest` 由 `req_op/req_target/o2_request_commit/anchor_tag` 重算（`:1127-1138`）；
+- `o2_request_commit` 由 `request_ref` 得出，而 `request_ref` 包含 `arguments_commit` 与
+  `requested_cost`（`:1104-1105`）；
+- 因此暴露上述 public input 后，**O2 间接受绑**，B318 只做 `expected_*` 闭合，无需修改。
+
+### 7.4 同步改动清单（R2 冻结）
+
+| 对象 | 改动 |
+|---|---|
+| `native.rs::PublicInputs` | 追加字段（尾部） |
+| `PublicInputs::as_vec()` | 追加顺序 |
+| `public_inputs_native()` | 从 witness 取值 |
+| `AuthScopeChainCircuit` / `with_public_inputs*` | 透传字段 |
+| `generate_constraints()` | `new_witness` → `new_input`（方式 A） |
+| Groth16 setup / PK / VK | **必须重建**；旧 VK 不兼容 |
+| Rust Adapter（`wire.rs`） | R_auth public inputs 字段扩展 |
+| `web/proof_service.py` | `_RAUTH_FIELDS` 白名单扩展 |
+| Web API schema | 请求体新增字段 |
+| Runtime recomputation | §7.2 四条比较 |
+| fixtures / E2E | 重新导出；旧 proof 拒绝 |
+
+**旧 proof 策略**：`vk_set_id` 必须随 public input schema 版本升级；旧 `vk_set_id` 默认拒绝，
+不得"兼容读取"。
 
 ---
 
-## 8. Agent 身份承诺来源与边界
+## 8. `arguments_commit` 端到端生成契约
 
-| 概念 | 载体 | 当前状态 |
+```text
+Runtime Tool Arguments (Mapping)
+  → snapshot_arguments()             # tool_binding.py:46-65
+  → canonical JSON bytes             # canonical.py:13-25
+  → arguments_digest                 # tool_binding.py:67-73
+  → arguments_commit (Fr)            # 本契约 §8.2
+  → R_auth request.arguments_commit  # circuit.rs:927
+  → request_ref → o2_request_commit → op_digest
+```
+
+### 8.1 规范化规则（复用现有实现，不新造）
+
+- 序列化：`json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)`，
+  UTF-8（`canonical.py:13-25`）。
+- 允许值：`null`、`str`、`bool`、`int64`、`list`、`object`（key 必须为 `str`）；**拒绝 float**
+  （`tool_binding.py:15-44`）。
+- Unicode：不做 NFC/NFD 规范化（Python `ensure_ascii=False` + UTF-8 原样）；跨语言实现必须保持
+  同一策略，不得一端规范化另一端不规范化。
+- 版本：`canonicalization_version = "python-canonical-json-v1"` 参与 digest
+  （`tool_binding.py:10, 71`）。
+- `arguments_digest` 定义：
+
+```text
+digest_json = {"domain": "agent-tool-arguments-v1",
+               "canonicalization_version": "python-canonical-json-v1",
+               "arguments": <snapshot>}
+arguments_digest = "sha256:" + hex(SHA-256(canonical_json_bytes(digest_json)))
+```
+
+### 8.2 Fr 映射
+
+```text
+arguments_commit = Fr(DST_ARGUMENTS,
+                      schema_hash_bytes[32] ‖ arguments_digest_bytes[32])
+DST_ARGUMENTS = "OA-RT-ARGUMENTS-v1"
+```
+
+- `schema_hash_bytes`：`ToolCallBinding.tool_schema_hash` 的原始 32 字节（去掉 `sha256:` 前缀后
+  hex 解码）；
+- `arguments_digest_bytes`：同上；
+- 二者顺序固定，长度固定 32，无长度歧义；
+- `Fr()` 采用 §5.2 的 RFC 9380 实例。
+
+### 8.3 责任边界
+
+| 关系 | 责任 |
+|---|---|
+| R_auth 中 `arguments_commit` 进入 `request_ref` 并被 `op_digest` 间接绑定 | `CIRCUIT_CONSTRAINED` |
+| `arguments_commit` 确实来自当前工具参数 | `HOST_VERIFIED`（Host 用 §8.1/§8.2 重算并比较 public input） |
+| 电路直接验证 JSON 字节的 SHA-256 | **未实现**（电路无 SHA gadget）；不得宣称 |
+
+### 8.4 失败处理与迁移
+
+- Host 重算不等 → 拒绝（`BINDING_MISMATCH`），不消费预算、不执行。
+- 旧 fixtures：schema 版本升级后必须重新导出；旧 witness（`arguments_commit` 语义不同）不得复用。
+- `NEEDS_IMPLEMENTATION_CONFIRMATION`：Rust 侧是否已有 `arguments_commit` 的计算约定（例如
+  fixture exporter 如何生成该值），需在实现阶段对齐，避免 Python 与 fixture 使用不同前像。
+
+---
+
+## 9. `call_commit` 规范（完整）
+
+### 9.1 定义
+
+```text
+call_commit = Fr(DST_CALL, canonical_call_encoding)
+DST_CALL = "OA-RT-CALL-v1"
+```
+
+### 9.2 字段与编码
+
+| 顺序 | 字段 | 编码 |
 |---|---|---|
-| 稳定身份 | `agent_subject`（Backend 会话 + 注册表） | Host 可信 |
-| 当前执行 Agent | `selected_exec_agent`（assignment，`:1029`） | 电路承诺，无字符串映射 |
-| Credential 主体 | `subject_agent_commit`（`:349`） | 电路承诺；与 exec agent 关系待证 |
-| 终端凭证 | `terminal_credential_commitment`（public input） | 电路约束 |
-| Lease 授权 | `lease_id` + Coordinator 记录 | Host 可信，电路不识别 |
-| Grant 执行授权 | `grant_id` + Executor Authorization | Host 可信，电路不识别 |
-| Web 会话主体 | 登录态 | Host 可信 |
+| 1 | `schema_version` | `u8 = 1` |
+| 2 | `identity_commit` | 32B 大端 Fr |
+| 3 | `operation_commit` | 32B 大端 Fr |
+| 4 | `allocation_binding_commit` | 32B 大端 Fr |
+| 5 | `lifecycle_commit` | 32B 大端 Fr |
 
-结论：
-
-- **禁止**把前端传入的 `agent_id` 当身份来源；
-- 必须新增 Host 注册表：`agent_subject → (identity_commit, key_epoch, status)`，由凭证签发流程写入；
-- A 使用 B 的证明：`terminal_exec_agent_commit != registry(A)` → 拒绝；
-- 轮换：`key_epoch` 进入 `identity_commit`；旧 epoch 的证明按策略拒绝或仅审计；
-- 电路能证明的是"该承诺参与了请求并满足链式关系"，**不能**证明"字符串 agent_subject 就是该承诺"——
-  这一层永远是 Host 注册表信任。
-
----
-
-## 9. 路线 A/B/C 重新评估
-
-### 9.1 路线 A-min（推荐目标态）：暴露已有 witness
-
-- 改动：R_auth 新增 4–6 个 public input（无新约束）；重建 VK、更新 `vk_set_id`、wire 白名单
-  （`proof_service.py:46-90`）、fixture export（`tests/run_web_proof_e2e.py:135-200`）。
-- 安全性：达到 `CIRCUIT_CONSTRAINED`（针对这些字段），依赖上述 Host 重算。
-- 限制：工具宇宙受 `op/target` 约束；任意工具需 A-full。
-
-### 9.2 路线 A-full：扩展工具语义
-
-- 需把 `tool_name`/`schema_hash` 摘要编码为新 witness 并进入 `request_ref`，同时扩展
-  `op`/`target` 宇宙或替换为哈希承诺；新增约束、VK、wire、fixture 全面变更。
-- 成本最高，审计面最大；仅在必须支持任意工具时采用。
-
-### 9.3 路线 B：Host 签名绑定
-
-`RuntimeBindingRecordV1{operation_id, call_commit, authorization_request_id, vk_set_id,
-proof_bundle_digest, allocation_binding_commit, issued_at, expires_at, binding_key_id, signature}`。
-
-- 签名密钥：独立于 Gateway/Executor 的绑定密钥，存放在 Backend KMS/HSM；
-- 存储：`UNIQUE(operation_id, call_commit)`，一次性 lifecycle；
-- Host 失陷：可把任意有效证明绑定到任意调用 → 只剩访问控制与审计，**不得宣称 ZKP 保证**；
-- 与 ZKP 关联：记录中保存 `proof_bundle_digest` 与 `vk_set_id`，供审计复验。
-
-### 9.4 路线 C：混合
+编码为固定顺序 TLV：
 
 ```text
-C-1：路线 B（过渡，标注 HOST_VERIFIED）
-C-2：路线 A-min（目标，CIRCUIT_CONSTRAINED）
+tag(u8) ‖ len(u16BE) ‖ value
 ```
 
-两阶段共用同一 `arguments_commit`/`amount`/`agent_subject` 语义与重算函数；C-1 的记录格式保留
-`call_commit` 与 `proof_bundle_digest`，C-2 上线后旧 bundle（旧 `vk_set_id`）必须默认拒绝。
+tag 严格升序、不可重复、不可缺失；未知 tag/零长度/尾随字节 → 拒绝。
 
-### 9.5 结论
-
-`RECOMMENDATION = C`（C-1 立即，C-2 需授权）。
-`CIRCUIT_EXTENSION_REQUIRED = YES`（仅 public input 暴露，不新增约束；若需任意工具则升级为 A-full）。
-
----
-
-## 10. Web Backend 契约（更新）
+### 9.3 子承诺
 
 ```text
-Frontend（仅意图）
-  → Web Backend Authentication（会话 → agent_subject）
-  → Trusted Agent Identity Resolution（注册表 → identity_commit/key_epoch）
-  → Lease / Grant Resolution（服务端存储）
-  → Runtime Context Construction（operation_id/lifecycle_id、schema、arguments_digest）
-  → Runtime Commit Recalculation（§5.4 的 Fr 映射）
-  → Proof Service（三证明 + Root Trust + public input 比较）
-  → Cross-Proof Consistency（O2/R_auth/B318）
-  → Budget Admission（仅通过后）
-  → Trusted Tool Executor
-  → Audit & State（记录 call_commit、outcome、receipt、binding record）
+identity_commit   = Fr(DST_IDENTITY,  TLV(agent_subject, key_epoch u64BE))
+operation_commit  = Fr(DST_OPERATION, TLV(lease_id, grant_id, operation_id,
+                                          tool_name, schema_hash[32], arguments_digest[32]))
+allocation_binding_commit = Fr(DST_ALLOCATION,
+                               resource_root_commit[32] ‖ allocation_state_root_commit[32]
+                               ‖ scope_commit[32] ‖ amount u64BE)
+lifecycle_commit  = Fr(DST_LIFECYCLE, lifecycle_id[16])
 ```
 
-- 前端只提交意图；身份、租约、额度、工具 Schema 全部服务端解析。
-- Proof Service 返回 HTTP 200 后必须再检查 `outcome == VALID`；`PROOF_INVALID` → 拒绝（403）；
-  `ROOT_UNTRUSTED` → 拒绝（503）且单独告警，不得与前者合并。
-- 超时/崩溃/格式错误/未知 outcome → fail closed，禁止降级执行。
-- 重试：`operation_id + call_commit` 幂等；已接受结果复用，不重复消费。
+### 9.4 使用边界
+
+| 问题 | 答案 |
+|---|---|
+| 由谁计算 | Host / Runtime（Python），证明生成端不计算 |
+| 是否进入 proof public input | **否**（A-min 使用 §7.2 的扁平字段） |
+| 是否进入签名记录 | 是（C-1 的 `RuntimeBindingRecordV1.call_commit`） |
+| 是否进入幂等键 | 是（`UNIQUE(operation_id, call_commit)`） |
+| C-1 / C-2 是否同一规范 | 是；C-2 仅把其中部分字段以 public input 暴露 |
+| `operation_id`/`lease_id`/`grant_id` 是否分别纳入 | 通过 `operation_commit` 纳入，不单独暴露 |
+| 是否等同密码学绑定 | **否**；`call_commit` 是 Host 承诺，只有被电路使用的字段才具备电路保证 |
 
 ---
 
-## 11. 攻击分析（14 项）
+## 10. 跨证明闭合与责任分类
 
-| # | 场景 | 前提/能力 | 当前能否阻止 | 修订后责任层 | 验证方式 | 剩余信任 |
-|---|---|---|---|---|---|---|
-| 1 | A 复用 B 的证明 | 持有 B 的 bundle | 否 | A-min + 注册表 | `terminal_exec_agent_commit ≠ registry(A)` → 拒绝 | 注册表 |
-| 2 | 跨 operation 重放 | 旧 bundle | 否 | Host 幂等 + 生命周期 | 同 `operation_id` 不同 lifecycle → 拒绝 | 存储 |
-| 3 | 修改 tool_name | 改请求 | 否 | Host 映射表 + `arguments_commit` | 改 tool → 重算 Fr 不等或映射缺失 → 拒绝 | 映射表 |
-| 4 | 修改 schema hash | 改注册表 | 否 | `arguments_commit` 前像含 schema | 改 schema → 拒绝 | 注册表 |
-| 5 | 修改 arguments | 改参数 | 否 | `arguments_commit` public input | 改参数 → 拒绝 | 无 |
-| 6 | 修改 amount/scope | 改配置 | 否 | `requested_cost` + allocation binding | 改额度/范围 → 拒绝 | 状态机 |
-| 7 | Allocation 状态回滚 | 旧状态证明 | 部分 | Root Trust 防回滚 + 状态根 | 旧 `allocation_state_commit` → 拒绝 | 状态机 |
-| 8 | 替换 resource root | 替换 bundle | 部分 | Root Trust | root commit 不等 → `ROOT_UNTRUSTED` | 发布者密钥 |
-| 9 | 跨 Web 请求重放 | 重放请求 | 否 | 存储唯一键 | 第二次 → `EXACT_DUPLICATE`/`REJECTED` | 存储 |
-| 10 | 生命周期标识替换 | 改 lifecycle | 否 | `lifecycle_commit` + 存储 | 不匹配 → 拒绝 | 存储 |
-| 11 | 伪造 Host 绑定记录 | 无签名密钥 | 否（C-1 后为是） | 绑定密钥 | 签名失败 → 拒绝 | KMS/HSM |
-| 12 | Hash-to-Field/编码不一致 | 控制一侧实现 | 否 | 固定向量测试 | 跨语言向量 diff → 失败即拒绝发布 | 测试流程 |
-| 13 | 证明 Bundle 版本混用 | 旧 `vk_set_id` | 否 | Proof Service 白名单 | 未知 vk_set_id → 拒绝 | 配置 |
-| 14 | Lease/Grant 撤销后仍使用 | 旧授权 | 部分是（Executor 校验） | 授权层 + Host | 撤销状态检查 → 拒绝 | 授权存储 |
+```text
+CIRCUIT_CONSTRAINED:
+  op/target ∈ terminal scope; arguments_commit/requested_cost/exec_agent_commit ∈ request_ref;
+  request_ref → o2_request_commit → op_digest → expected_*（R_auth）
+  selected_exec_agent == terminal credential subject（O1 CLOSED）
+  O2: op_digest 前像约束；op↔authorized_op
+HOST_VERIFIED:
+  O2.op_digest == R_auth.o2_op_digest; O2.request_commit == R_auth.o2_request_commit
+  B318.expected_* == R_auth.*
+  Host 重算 §7.2 四个字段并与新增 public input 比较
+ROOT_TRUST_VERIFIED:
+  resource_edge_root_commit == 受信 root（签名/freshness/防回滚）
+RUNTIME_RECOMPUTED:
+  arguments_commit / amount / agent_subject 映射 / allocation binding
+AUDIT_ONLY:
+  authorization_request_id、call_commit（用于日志与幂等）
+```
+
+**必须强调**：三证明各自有效 + public inputs 相互一致 + Root Trust 成立，**仍然不够**；
+必须再加上 Runtime 重算并与新增 public input 比较，才算"证明对应当前调用"。
+
+---
+
+## 11. Agent 身份分层
+
+| 概念 | 载体 | 保证层 |
+|---|---|---|
+| 稳定身份 | `agent_subject` | Host 注册表 + Web 认证 |
+| Credential 主体 | `subject_agent_commit`（`:349`） | 电路（参与链与终端选择） |
+| 当前执行 Agent | `selected_exec_agent`（`:888`） | 电路（终端选择器），O1 CLOSED |
+| 终端凭证 | `terminal_credential_commitment`（`:914`） | 电路 |
+| Lease 授权 | `lease_id` + Coordinator 记录 | Host |
+| Grant 执行授权 | `grant_id` + Executor Authorization | Host |
+| Web 会话 | 登录态 | Host |
+
+规则：
+
+- 注册表必须登记 `agent_subject → (subject_agent_commit, key_epoch, status, revoked_at)`；
+- Runtime 必须绑定"当前执行 Agent"（`selected_exec_agent`），不得绑定任意凭证主体；
+- 不支持把 `lease_id`/`grant_id` 作为身份；
+- 轮换：`key_epoch` 进入 `identity_commit`；撤销后旧 proof 拒绝（Host 检查 `status`）。
+
+---
+
+## 12. 路线 A/B/C
+
+| 路线 | 内容 | 新增约束 | VK | 结论 |
+|---|---|---|---|---|
+| A-min | §7 方式 A 暴露已有字段 | **0** | 重建 | **推荐目标态** |
+| A-full | 扩展 op/target 宇宙或加入工具哈希 gadget | 多条 | 重建 | 仅在任意工具必需时 |
+| B | `RuntimeBindingRecordV1` 签名记录 | 0（电路外） | 无 | C-1 过渡 |
+| C | C-1(B) → C-2(A-min) | 0 | 分阶段 | **最终推荐** |
+
+C-1 记录：
+
+```text
+RuntimeBindingRecordV1{
+  version, operation_id, call_commit, authorization_request_id,
+  vk_set_id, proof_bundle_digest, allocation_binding_commit,
+  issued_at, expires_at, binding_key_id, signature
+}
+```
+
+- `binding_key_id` 使用独立 KMS/HSM 密钥；不得复用 Gateway/Executor 密钥；
+- 存储：`UNIQUE(operation_id, call_commit)`；`lifecycle_commit` 一次性；
+- Host 失陷：可把任意有效证明绑到任意调用 → 只剩访问控制与审计，**不得宣称 ZKP 绑定**。
+
+C-2 仍保留 Host 重算（§7.2），因为 public input 只说明"证明中的值"，Host 必须确认该值等于真实调用。
+
+---
+
+## 13. Web Backend 契约
+
+```text
+Frontend（意图）
+ → Web Backend Authentication（会话 → agent_subject）
+ → Trusted Agent Identity Resolution（注册表 → Fr / key_epoch / status）
+ → Lease / Grant Resolution（服务端存储，检查撤销与配额）
+ → Runtime Context Construction（operation_id/lifecycle_id/schema/arguments_digest）
+ → Runtime Commit Recalculation（§8.2、§7.2）
+ → Proof Service（三证明 + Root Trust + public input 校验）
+ → Cross-Proof Consistency（O2/R_auth/B318）
+ → Budget Admission（仅在全部通过后）
+ → Trusted Tool Executor
+ → Audit & State
+```
+
+- 前端只提交意图；身份/租约/额度/工具 Schema 均由服务端解析。
+- `HTTP 200` 必须检查 `outcome == VALID`；`PROOF_INVALID` → 拒绝；`ROOT_UNTRUSTED` → 拒绝并单独告警。
+- 超时/崩溃/格式错误/未知 outcome → fail closed，禁止降级。
+- 重试幂等：`operation_id + call_commit`；已接受结果复用。
+
+---
+
+## 14. 攻击分析（14 项）
+
+| # | 场景 | 当前 | R2 责任层 | 验证方式 | 剩余信任 |
+|---|---|---|---|---|---|
+| 1 | A 复用 B 的证明 | 否 | 注册表 + `terminal_exec_agent_commit` | 与 A 的注册值不等 → 拒绝 | 注册表 |
+| 2 | 跨 operation 重放 | 否 | Host 幂等 + lifecycle | 同 operation 不同 lifecycle → 拒绝 | 存储 |
+| 3 | 修改 tool_name | 否 | 映射表 + `arguments_commit` | 重算不等/映射缺失 → 拒绝 | 映射表 |
+| 4 | 修改 schema hash | 否 | `arguments_commit` 前像含 schema | 不等 → 拒绝 | 注册表 |
+| 5 | 修改 arguments | 否 | `arguments_commit` public input | 不等 → 拒绝 | 无 |
+| 6 | 修改 amount/scope | 否 | `requested_cost` + allocation binding | 不等 → 拒绝 | 状态机 |
+| 7 | Allocation 状态回滚 | 部分 | 状态根 + Root Trust | 旧状态根 → 拒绝 | 状态机 |
+| 8 | 替换 resource root | 部分 | Root Trust | root 不等 → `ROOT_UNTRUSTED` | 发布者密钥 |
+| 9 | 跨 Web 请求重放 | 否 | 存储唯一键 | 第二次 → 拒绝/重复 | 存储 |
+| 10 | 生命周期标识替换 | 否 | lifecycle + 存储 | 不匹配 → 拒绝 | 存储 |
+| 11 | 伪造 Host 绑定记录 | 否（C-1 后为是） | 绑定密钥 | 签名失败 → 拒绝 | KMS/HSM |
+| 12 | Hash-to-Field/编码不一致 | 否 | 固定向量测试 | 向量 diff → 阻止发布 | 测试流程 |
+| 13 | 证明 Bundle 版本混用 | 否 | `vk_set_id` 白名单 | 未知 vk → 拒绝 | 配置 |
+| 14 | Lease/Grant 撤销后使用 | 部分是 | 授权层 + 注册表 | 撤销状态 → 拒绝 | 授权存储 |
 
 所有拒绝路径必须断言：`global_used_count` 不变、`allocation_used_count` 不变、`dispatches` 不变。
 
 ---
 
-## 12. 兼容性与性能
+## 15. I1.3-C 实现检查表（18 项）
 
-- O2 / B318 电路不变；仅 R_auth 的实例列（public inputs）增加 4–6 个，约束数不变 → 证明时间
-  影响预计在噪声级，但必须以实测为准（`NEEDS_FURTHER_EVIDENCE`）。
-- 旧证明（旧 `vk_set_id`）在 C-2 上线后默认拒绝；如需过渡，必须显式配置白名单，并标注降级风险。
-- `e1_encoding.py` 不得用于本契约的任何 Fr 计算（域不同，且无 Poseidon）；实现阶段需新增
-  独立的 `runtime_binding_encoding` 模块。
-- Wire 请求体新增字段 → `proof_service.py` 白名单与 `wire.rs` 同步更新，旧客户端 fail closed。
-
----
-
-## 13. 未决问题（含获取方法）
-
-| 编号 | 问题 | 获取方法 |
+| # | 项目 | 状态 |
 |---|---|---|
-| O1 | `subject_agent_commit` 与 `selected_exec_agent` 是否已有隐含等式约束 | 审计凭证选择与 assignment 全部约束（`circuit.rs` 全部 `enforce_equal`），或询问电路作者 |
-| O2 | `requested_cost` 与 allocation `amount` 的语义关系 | 与 Coordinator 分配状态机所有者确认；建议契约 `amount == requested_cost` |
-| O3 | `allocation_state_root_commit` 的前像（remaining/used/version） | 阅读分配状态机实现与 `B2-3-0` 契约，形成字段表 |
-| O4 | `tool_name → (op,target)` 映射表的业务来源 | 产品/授权域确认可用工具集合（≤2×3） |
-| O5 | RFC 9380 实例在 Fr 上的参考实现与向量 | 实现阶段用参考库生成并与 Rust 交叉验证 |
-| O6 | R_auth public input 扩容后的实测性能 | 在实验环境 benchmark（证明生成/验证/proof size） |
-| O7 | 注册表存储与轮换流程 | 身份/凭证签发流程设计（需单独文档） |
+| 1 | Runtime context construction | `IMPLEMENTATION_REQUIRED` |
+| 2 | Trusted Agent identity resolution（注册表） | `IMPLEMENTATION_REQUIRED` |
+| 3 | Lease/Grant resolution | `ALREADY_EXISTS`（`agent_runtime.py:36-130`） |
+| 4 | Tool schema canonicalization | `ALREADY_EXISTS`（`registry.schema_hash`） |
+| 5 | Arguments canonicalization | `ALREADY_EXISTS`（`tool_binding.py:46-73`） |
+| 6 | Hash-to-Field implementation | `IMPLEMENTATION_REQUIRED` |
+| 7 | R_auth public input exposure（方式 A） | `IMPLEMENTATION_REQUIRED` |
+| 8 | Groth16 setup / VK migration | `IMPLEMENTATION_REQUIRED` |
+| 9 | Rust/Python cross-language vectors | `IMPLEMENTATION_REQUIRED` |
+| 10 | Proof Service public input validation | `IMPLEMENTATION_REQUIRED`（白名单扩展） |
+| 11 | Cross-proof consistency | `ALREADY_EXISTS`（`host.rs:74-96`） |
+| 12 | Runtime commitment recomputation | `IMPLEMENTATION_REQUIRED` |
+| 13 | Allocation freshness / rollback | `NEEDS_FURTHER_EVIDENCE`（状态根定义） |
+| 14 | Budget admission ordering | `ALREADY_EXISTS`（`agent_runtime.py:105-123`） |
+| 15 | Trusted Tool Executor boundary | `ALREADY_EXISTS` |
+| 16 | Web E2E | `IMPLEMENTATION_REQUIRED` |
+| 17 | Replay/idempotency tests | `IMPLEMENTATION_REQUIRED` |
+| 18 | Audit record verification | `IMPLEMENTATION_REQUIRED` |
 
 ---
 
-## 14. 后续授权清单（更新）
+## 16. 未决问题
 
-| 授权项 | 内容 | 前置 |
-|---|---|---|
-| AUTH-C1 | `RuntimeBindingRecordV1` + 幂等存储 + fail-closed 测试 | 本文档通过 |
-| AUTH-C2-PI | R_auth 暴露 4–6 个 public input；重建 VK/`vk_set_id`；wire/fixture 更新 | O1/O2/O4 结论 |
-| AUTH-C2-ENC | 新增 `runtime_binding_encoding`（RFC 9380 实例、Fr 序列化、测试向量） | O5 |
-| AUTH-C2-REG | Agent 身份注册表（subject→commit、key_epoch、撤销） | O7 |
-| AUTH-C2-RT | Runtime gate 接入：授权 → 证明 → prepare → 预算消费 | C1 完成 |
-| AUTH-C2-FULL | 若需任意工具：扩展 `op/target` 语义（A-full） | O4 结论 |
+| 编号 | 问题 | 类型 | 获取方法 |
+|---|---|---|---|
+| O1 | 身份关系 | **CLOSED** | 见 §4.2 |
+| O2 | `amount == requested_cost` | `OPEN_CONTRACT` | 与 Coordinator/分配状态机所有者确认 |
+| O3 | `allocation_state_root_commit` 前像 | `NEEDS_FURTHER_EVIDENCE` | 阅读分配状态机与 `B2-3-0` |
+| O4 | `tool_name → (op,target)` 映射表 | `OPEN_CONTRACT` | 产品/授权域确认工具集合 |
+| O5 | RFC 9380 实例向量 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 实现阶段参考实现交叉验证 |
+| O6 | `arguments_commit` 在 fixture 中的既有前像 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 阅读 fixture exporter |
+| O7 | midnight Fr 与 ark Fr 字节一致性 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 跨实现向量测试 |
+| O8 | 性能影响 | `NEEDS_FURTHER_EVIDENCE` | 实验环境 benchmark |
 
 ---
 
-## 15. 自检
+## 17. 后续授权清单
 
-- 仅修改本文档；未改源码、测试、电路、witness、public inputs、Rust Adapter、VK、fixture、Web API。
-- 所有关键判断附固定基线路径与行号；新增结论来自本轮对 `circuit.rs:923-1155` 的实际阅读。
-- 区分 `CIRCUIT_CONSTRAINED / HOST_VERIFIED / ROOT_TRUST_VERIFIED / RUNTIME_RECOMPUTED /
-  AUDIT_ONLY / UNBOUND`；未把跨证明 Host 检查表述为电路约束。
-- 未伪造测试向量（`VECTOR_STATUS = NOT_YET_COMPUTED`）。
-- 未宣称 Host-only 方案具备电路级保证。
+| 授权项 | 内容 |
+|---|---|
+| AUTH-C1 | `RuntimeBindingRecordV1` + 幂等存储 + fail-closed 测试 |
+| AUTH-C2-ENC | `runtime_binding_encoding`（RFC 9380 实例、Fr 序列化、向量） |
+| AUTH-C2-PI | R_auth 方式 A 暴露字段；重建 VK；wire/fixture 更新 |
+| AUTH-C2-REG | Agent 身份注册表（subject→Fr、key_epoch、撤销） |
+| AUTH-C2-RT | Runtime gate 接入与重算比较 |
+| AUTH-C2-WEB | Proof Service 白名单与 Web API schema |
+| AUTH-C2-FULL | 仅当需要任意工具：扩展 op/target 语义 |
+
+---
+
+## 18. 自检
+
+- 仅修改本文档；未改源码、电路、witness、public inputs、VK、fixture、Web API。
+- O1 结论来自对 `circuit.rs:747-756, 864-895, 914` 与 `native.rs:462-491` 的实际阅读，已纠正
+  R1 的"未发现约束"表述。
+- Hash-to-Field 偏置计算已修正；旧方案标记为 `DEPRECATED_UNSAFE_FOR_UNIFORM_HASH_TO_FIELD`。
+- 未伪造 test vector（`VECTOR_STATUS = NOT_YET_COMPUTED`）。
+- 未把 Host 签名记录描述为电路证明。
