@@ -6,18 +6,21 @@ import hashlib
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+import online_budget.runtime_commitments as runtime_commitments  # noqa: E402
 from online_budget.runtime_commitments import (  # noqa: E402
     AGENT_COMMIT_DOMAIN,
     FR_LENGTH,
     FR_MODULUS,
     RESOURCE_COMMIT_DOMAIN,
     RuntimeCommitmentError,
+    resource_root_commit,
     terminal_exec_agent_commit,
     terminal_resource_commit,
 )
@@ -46,6 +49,28 @@ RESOURCE_VECTORS = (
     (
         "resource-r1",
         "07ba6cba457dd8f1db34cbe03caf076b5764cb022fe4c69ed24cbc1c39041389",
+    ),
+)
+
+# Test-only DST. No production DST is defined or frozen by this module.
+TEST_ROOT_DST = b"OA-RT-TEST-RESOURCE-v1"
+FR_MODULUS_HEX = (
+    "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001"
+)
+# Cross-language vectors generated independently with
+# experiments/i1_3_c_binding_vectors::hash_to_fr_be (Rust, RFC 9380 XMD).
+ROOT_VECTORS = (
+    (
+        "0" * 63 + "1",
+        "25182a277de7bb67e3a3f0185a232c64d7516e5212e773e06bb2e04c7b4c156c",
+    ),
+    (
+        "0" * 63 + "2",
+        "3c0820bfec44c89e63f1e0d4b385148fd34072c45c791a34d11db1c8dc40aba0",
+    ),
+    (
+        "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000000",
+        "3679e319a78b234efa0ea61132069c9f58541abf293ffa3f6748659488eebf44",
     ),
 )
 
@@ -135,6 +160,97 @@ class RuntimeCommitmentTests(unittest.TestCase):
             value = int.from_bytes(output, "big")
             self.assertLess(value, FR_MODULUS)
             self.assertEqual(value.to_bytes(FR_LENGTH, "big"), output)
+
+
+class ResourceRootCommitmentTests(unittest.TestCase):
+    """RFC 9380 XMD Resource Root commitment primitive (A2 scope only)."""
+
+    def test_rust_cross_language_vectors(self) -> None:
+        for root_hex, expected in ROOT_VECTORS:
+            with self.subTest(root=root_hex):
+                output = resource_root_commit(bytes.fromhex(root_hex), dst=TEST_ROOT_DST)
+                self.assertEqual(output.hex(), expected)
+
+    def test_outputs_are_canonical_be_fr(self) -> None:
+        for root_hex, _ in ROOT_VECTORS:
+            output = resource_root_commit(bytes.fromhex(root_hex), dst=TEST_ROOT_DST)
+            self.assertIsInstance(output, bytes)
+            self.assertEqual(len(output), FR_LENGTH)
+            value = int.from_bytes(output, "big")
+            self.assertLess(value, FR_MODULUS)
+            self.assertEqual(value.to_bytes(FR_LENGTH, "big"), output)
+
+    def test_deterministic_and_input_sensitive(self) -> None:
+        root_a = bytes.fromhex(ROOT_VECTORS[0][0])
+        root_b = bytes.fromhex(ROOT_VECTORS[1][0])
+        self.assertEqual(
+            resource_root_commit(root_a, dst=TEST_ROOT_DST),
+            resource_root_commit(root_a, dst=TEST_ROOT_DST),
+        )
+        self.assertNotEqual(
+            resource_root_commit(root_a, dst=TEST_ROOT_DST),
+            resource_root_commit(root_b, dst=TEST_ROOT_DST),
+        )
+        self.assertNotEqual(
+            resource_root_commit(root_a, dst=TEST_ROOT_DST),
+            resource_root_commit(root_a, dst=b"OA-RT-TEST-RESOURCE-v2"),
+        )
+
+    def test_r_minus_one_is_accepted(self) -> None:
+        root = bytes.fromhex(ROOT_VECTORS[2][0])
+        self.assertEqual(
+            resource_root_commit(root, dst=TEST_ROOT_DST).hex(), ROOT_VECTORS[2][1]
+        )
+
+    def test_rejects_non_canonical_values(self) -> None:
+        for bad_hex in (FR_MODULUS_HEX, FR_MODULUS_HEX[:-1] + "2"):
+            with self.subTest(value=bad_hex):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit(bytes.fromhex(bad_hex), dst=TEST_ROOT_DST)
+                self.assertEqual(raised.exception.code, "NON_CANONICAL_RESOURCE_ROOT")
+
+    def test_rejects_wrong_lengths(self) -> None:
+        for bad in (b"\x00" * 31, b"\x00" * 33, b""):
+            with self.subTest(length=len(bad)):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit(bad, dst=TEST_ROOT_DST)
+                self.assertEqual(raised.exception.code, "INVALID_RESOURCE_ROOT_LENGTH")
+
+    def test_rejects_non_bytes_root(self) -> None:
+        for bad in (
+            None, "0" * 64, 1, 1.5, True, bytearray(32), memoryview(bytes(32)), [0] * 32,
+        ):
+            with self.subTest(value=repr(bad)):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit(bad, dst=TEST_ROOT_DST)  # type: ignore[arg-type]
+                self.assertEqual(raised.exception.code, "INVALID_RESOURCE_ROOT_TYPE")
+
+    def test_rejects_invalid_dst(self) -> None:
+        root = bytes.fromhex(ROOT_VECTORS[0][0])
+        for bad, code in (
+            ("OA-RT-TEST-RESOURCE-v1", "INVALID_DST_TYPE"),
+            (bytearray(b"dst"), "INVALID_DST_TYPE"),
+            (b"", "EMPTY_DST"),
+            (b"a" * 256, "DST_TOO_LONG"),
+        ):
+            with self.subTest(dst=repr(bad)):
+                with self.assertRaises(RuntimeCommitmentError) as raised:
+                    resource_root_commit(root, dst=bad)  # type: ignore[arg-type]
+                self.assertEqual(raised.exception.code, code)
+
+    def test_isolated_from_identifier_commitment(self) -> None:
+        root = bytes.fromhex(ROOT_VECTORS[0][0])
+        committed = resource_root_commit(root, dst=TEST_ROOT_DST)
+        self.assertNotEqual(committed, terminal_resource_commit("resource-001"))
+        # The primitive must not depend on the identifier mapping at all.
+        with mock.patch.object(
+            runtime_commitments,
+            "terminal_resource_commit",
+            side_effect=AssertionError("identifier mapping must not be called"),
+        ):
+            self.assertEqual(resource_root_commit(root, dst=TEST_ROOT_DST), committed)
+        # No production DST constant is introduced by this module.
+        self.assertFalse(hasattr(runtime_commitments, "DST_RESOURCE"))
 
 
 if __name__ == "__main__":

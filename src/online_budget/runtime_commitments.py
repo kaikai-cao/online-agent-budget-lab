@@ -18,6 +18,13 @@ Rules enforced here:
   C-002 ``runtime_binding_encoding.hash_to_fr`` helper, which stays reserved
   for its own runtime binding encoding.
 
+This module also provides ``resource_root_commit``: an RFC 9380
+``expand_message_xmd`` hash-to-field mapping of a C1-verified Resource Root
+(32-byte big-endian canonical Fr) with a caller-supplied DST. It is a distinct
+Runtime Binding primitive: it is neither the C1 Poseidon ``root_commitment`` /
+R_auth PI 13 ``resource_edge_root_commit`` nor the ``P2_5_1_ID_V1`` identifier
+commitment above. No production DST is defined here; the caller must pass one.
+
 This module only provides the deterministic mapping. It does not prove that a
 resource exists or who owns it; authenticity remains the responsibility of the
 trusted Resource Registry, Root Trust, and the proof relation.
@@ -28,12 +35,15 @@ from __future__ import annotations
 import hashlib
 from typing import Final
 
+from .runtime_binding_encoding import hash_to_fr, runtime_be_to_fr_value
+
 __all__ = [
     "AGENT_COMMIT_DOMAIN",
     "FR_LENGTH",
     "FR_MODULUS",
     "RESOURCE_COMMIT_DOMAIN",
     "RuntimeCommitmentError",
+    "resource_root_commit",
     "terminal_exec_agent_commit",
     "terminal_resource_commit",
 ]
@@ -107,3 +117,51 @@ def terminal_resource_commit(resource_id: str) -> bytes:
     """
 
     return _commit(RESOURCE_COMMIT_DOMAIN, resource_id, "RESOURCE_ID")
+
+
+def resource_root_commit(resource_edge_root_be: bytes, *, dst: bytes) -> bytes:
+    """Commit a C1-verified Resource Root with RFC 9380 XMD hash-to-field.
+
+    The message is exactly the 32-byte big-endian canonical Fr produced by the
+    O9 projection (C1 canonical LE -> Runtime BE). ``hash_to_fr`` applies
+    ``expand_message_xmd`` with a 48-byte output, reduces it modulo the
+    BLS12-381 scalar field and returns 32 big-endian bytes.
+
+    ``dst`` is mandatory and explicit: this module defines no production DST
+    and must not freeze ``OA-RT-RESOURCE-v1``. Only ``OA-RT-TEST-RESOURCE-v1``
+    is used by tests.
+
+    This is a Runtime Binding commitment primitive only. It is deliberately
+    distinct from:
+
+    - the C1 Poseidon ``root_commitment``, which is R_auth public input 13
+      ``resource_edge_root_commit``;
+    - :func:`terminal_resource_commit`, the ``P2_5_1_ID_V1`` identifier
+      commitment.
+
+    Root authenticity and freshness are not established here; they remain the
+    responsibility of C1 Root Trust.
+    """
+    if not isinstance(resource_edge_root_be, bytes):
+        raise RuntimeCommitmentError(
+            "INVALID_RESOURCE_ROOT_TYPE", "resource_edge_root_be must be bytes"
+        )
+    if len(resource_edge_root_be) != FR_LENGTH:
+        raise RuntimeCommitmentError(
+            "INVALID_RESOURCE_ROOT_LENGTH",
+            f"resource_edge_root_be must be exactly {FR_LENGTH} bytes",
+        )
+    if not isinstance(dst, bytes):
+        raise RuntimeCommitmentError("INVALID_DST_TYPE", "dst must be bytes")
+    if not dst:
+        raise RuntimeCommitmentError("EMPTY_DST", "dst must not be empty")
+    if len(dst) > 255:
+        raise RuntimeCommitmentError("DST_TOO_LONG", "dst must be at most 255 bytes")
+    try:
+        runtime_be_to_fr_value(resource_edge_root_be)
+    except ValueError:
+        raise RuntimeCommitmentError(
+            "NON_CANONICAL_RESOURCE_ROOT",
+            "resource_edge_root_be must be a canonical Fr encoding (< r)",
+        ) from None
+    return hash_to_fr(resource_edge_root_be, dst)
