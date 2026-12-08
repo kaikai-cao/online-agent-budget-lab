@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -10,6 +11,9 @@ from .executor_authorization import (
 )
 from .grants import OnlineLeaseGrant
 from .canonical import public_key_bytes
+from .runtime_commitments import (
+    FR_MODULUS, terminal_exec_agent_commit, terminal_resource_commit,
+)
 from .tool_binding import ToolCallBinding, build_tool_call_binding, snapshot_arguments
 
 
@@ -33,6 +37,154 @@ class RuntimeAllocationAdmission:
             raise ValueError("amount must be a positive integer")
 
 
+# ---- I1.3-C-004-002 Runtime Proof Gate -------------------------------------
+
+# R_auth identifier mapping domain (same string as Rust ``DOMAIN_ID``).
+_ARGS_COMMIT_DOMAIN = "P2_5_1_ID_V1"
+
+
+def terminal_arguments_commit(arguments_digest: str) -> bytes:
+    """Trusted Runtime Arguments Commitment for the Proof Gate.
+
+    The identifier is the canonical ``sha256:<hex>`` ToolCallBinding arguments
+    digest. It is mapped with the B.1 formula
+    ``SHA256(domain || 0x00 || identifier_utf8)``, reduced little-endian into
+    BLS12-381 ``Fr`` and returned as a 32-byte big-endian canonical Fr.
+    ``domain`` is the R_auth identifier domain ``P2_5_1_ID_V1``.
+    """
+
+    if (
+        not isinstance(arguments_digest, str)
+        or len(arguments_digest) != 71
+        or not arguments_digest.startswith("sha256:")
+        or any(character not in "0123456789abcdef" for character in arguments_digest[7:])
+    ):
+        raise ValueError(
+            "arguments_digest must be a 'sha256:<64 lowercase hex>' digest"
+        )
+    digest = hashlib.sha256(
+        _ARGS_COMMIT_DOMAIN.encode("utf-8")
+        + b"\x00"
+        + arguments_digest.encode("utf-8")
+    ).digest()
+    value = int.from_bytes(digest, "little") % FR_MODULUS
+    return value.to_bytes(32, "big")
+
+
+def _canonical_cost_bytes(requested_cost: int) -> bytes:
+    if isinstance(requested_cost, bool) or not isinstance(requested_cost, int):
+        raise ValueError("requested_cost must be an integer")
+    if not 0 <= requested_cost < FR_MODULUS:
+        raise ValueError("requested_cost is outside the canonical Fr range")
+    return requested_cost.to_bytes(32, "big")
+
+
+def _decode_canonical_fr_hex(value: Any, field: str) -> bytes:
+    if not isinstance(value, str):
+        raise ToolExecutionDenied(
+            f"Runtime Proof Gate rejected: {field} must be a hexadecimal string"
+        )
+    if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+        raise ToolExecutionDenied(
+            f"Runtime Proof Gate rejected: {field} must be 64 lowercase hexadecimal characters"
+        )
+    raw = bytes.fromhex(value)
+    if int.from_bytes(raw, "big") >= FR_MODULUS:
+        raise ToolExecutionDenied(
+            f"Runtime Proof Gate rejected: {field} is not a canonical Fr value"
+        )
+    return raw
+
+
+class RuntimeProofGate:
+    """Fail-closed Proof Gate executed before budget admission and dispatch.
+
+    The gate recomputes the four terminal bindings from trusted backend
+    context, compares them with the R_auth public inputs at logical positions
+    14..17, and only then delegates proof verification to the existing proof
+    runtime adapter (``verify(payload, request_id) -> result.outcome``, as
+    exposed by ``web.proof_cli.ProofCliRunner``).
+    """
+
+    def __init__(
+        self,
+        *,
+        verifier: Any,
+        resource_id: str,
+        requested_cost: int,
+        vk_set_id: str,
+    ) -> None:
+        if not callable(getattr(verifier, "verify", None)):
+            raise ValueError("verifier must expose verify(payload, request_id)")
+        if not isinstance(resource_id, str) or not resource_id:
+            raise ValueError("resource_id must be a non-empty string")
+        _canonical_cost_bytes(requested_cost)
+        if not isinstance(vk_set_id, str) or not vk_set_id:
+            raise ValueError("vk_set_id must be a non-empty string")
+        self.verifier = verifier
+        self.resource_id = resource_id
+        self.requested_cost = requested_cost
+        self.vk_set_id = vk_set_id
+
+    def enforce(
+        self,
+        *,
+        payload: Any,
+        request_id: str,
+        subject_id: str,
+        arguments_digest: str,
+    ) -> None:
+        """Reject unless proofs verify and all four terminal bindings match."""
+
+        if not isinstance(payload, Mapping):
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: proof bundle is missing or not an object"
+            )
+        if not isinstance(request_id, str) or not request_id:
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: authorization request id is unavailable"
+            )
+        if payload.get("vk_set_id") != self.vk_set_id:
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: vk_set_id is not the pinned Runtime VK set"
+            )
+        r_auth_inputs = payload.get("r_auth_public_inputs")
+        if not isinstance(r_auth_inputs, Mapping):
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: R_auth public inputs are missing"
+            )
+        try:
+            expected = {
+                "terminal_arguments_commit": terminal_arguments_commit(arguments_digest),
+                "terminal_requested_cost": _canonical_cost_bytes(self.requested_cost),
+                "terminal_exec_agent_commit": terminal_exec_agent_commit(subject_id),
+                "terminal_resource_commit": terminal_resource_commit(self.resource_id),
+            }
+        except ValueError as exc:
+            raise ToolExecutionDenied(
+                f"Runtime Proof Gate rejected: trusted binding cannot be derived: {exc}"
+            ) from exc
+        for field, expected_bytes in expected.items():
+            actual = _decode_canonical_fr_hex(r_auth_inputs.get(field), field)
+            if actual != expected_bytes:
+                raise ToolExecutionDenied(
+                    f"Runtime Proof Gate rejected: {field} does not match trusted runtime binding"
+                )
+        try:
+            result = self.verifier.verify(dict(payload), request_id)
+        except ToolExecutionDenied:
+            raise
+        except Exception as exc:
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: proof verification failed"
+            ) from exc
+        outcome = getattr(result, "outcome", None)
+        if outcome != "VALID":
+            raise ToolExecutionDenied(
+                f"Runtime Proof Gate rejected: proof verification outcome {outcome}"
+            )
+
+
 class AgentToolRuntime:
     """Minimal Planner -> Gateway/Coordinator -> trusted local Executor path.
 
@@ -43,7 +195,8 @@ class AgentToolRuntime:
     def __init__(self, *, gateway_adapter: OnlineBudgetExecutionAdapter, executor: TrustedToolExecutor,
                  online_lease_grant: OnlineLeaseGrant, execution_grant: Mapping[str, Any], executor_id: str,
                  executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None,
-                 allocation_admission: RuntimeAllocationAdmission | None = None) -> None:
+                 allocation_admission: RuntimeAllocationAdmission | None = None,
+                 proof_gate: RuntimeProofGate | None = None) -> None:
         self.gateway_adapter = gateway_adapter
         self.executor = executor
         self.online_lease_grant = online_lease_grant
@@ -51,8 +204,10 @@ class AgentToolRuntime:
         self.executor_id = executor_id
         self.executor_authorization = executor_authorization
         self.allocation_admission = allocation_admission
+        self.proof_gate = proof_gate
 
-    def run_tool_call(self, *, tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def run_tool_call(self, *, tool_name: str, arguments: Mapping[str, Any],
+                      proof_bundle: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if (
             self.executor.authorization_policy == "authorization_required"
             and self.executor_authorization is None
@@ -77,6 +232,20 @@ class AgentToolRuntime:
             executor_id=self.executor_id,
         )
         admission_digest = binding.binding_digest
+        # I1.3-C-004-002: the Proof Gate runs on trusted runtime context before
+        # any executor authorization, budget admission or tool dispatch.
+        if self.proof_gate is not None:
+            subject_id = self.execution_grant.get("subject_id")
+            if not isinstance(subject_id, str) or not subject_id:
+                raise ToolExecutionDenied(
+                    "Runtime Proof Gate rejected: Agent identity cannot be confirmed"
+                )
+            self.proof_gate.enforce(
+                payload=proof_bundle,
+                request_id=operation_id,
+                subject_id=subject_id,
+                arguments_digest=binding.arguments_digest,
+            )
         if self.executor_authorization is not None:
             try:
                 # D10.6: verify against this exact binding's argument digest and
