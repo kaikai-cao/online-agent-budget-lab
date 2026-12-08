@@ -98,7 +98,7 @@ mod tests {
     use super::*;
     use crate::publisher_registry::{PublisherKeyId, PublisherKeyRecord, PublisherKeyStatus};
     use crate::record::{CanonicalFr, ResourceEdgeRootRecord, ResourceEdgeRootRecordInput};
-    use crate::identity::{RootIdentityBinding, RootIdentityBindingInput};
+    use crate::identity::{ResourceScopeId, RootIdentityBinding, RootIdentityBindingInput};
     use ark_bls12_381::Fr;
     use ed25519_dalek::{Signer, SigningKey};
     use p2_5_1_b3_3_1_auth_scope_chain::host::{
@@ -120,11 +120,13 @@ mod tests {
         expected_le: [u8; 32],
     }
 
-    fn make_fixture(resource_root: Fr, epoch: u64) -> Fixture {
+    fn make_record_and_binding(
+        resource_root: Fr,
+        epoch: u64,
+        root_id_str: &str,
+    ) -> (ResourceEdgeRootRecord, RootIdentityBinding, [u8; 32]) {
         let signing_key = SigningKey::from_bytes(&[0x41; 32]);
-        let signer_hex = signing_key.verifying_key().as_bytes().to_vec();
         let key_id = "projection-key";
-        let root_id_str = "projection-root";
         let scope = "projection-scope";
 
         let allocation = Fr::from(2u64);
@@ -174,6 +176,18 @@ mod tests {
         let bsig = signing_key.sign(&bmsg).to_bytes();
         let signed_binding = RootIdentityBindingInput { signature: &bsig, ..unsigned_binding };
         let binding = RootIdentityBinding::from_input(&signed_binding).expect("binding");
+
+        (record, binding, resource_le)
+    }
+
+    fn make_fixture(resource_root: Fr, epoch: u64) -> Fixture {
+        let root_id_str = "projection-root";
+        let signing_key = SigningKey::from_bytes(&[0x41; 32]);
+        let signer_hex = signing_key.verifying_key().as_bytes().to_vec();
+        let key_id = "projection-key";
+        let publisher = Fr::from(3u64);
+        let (record, binding, resource_le) =
+            make_record_and_binding(resource_root, epoch, root_id_str);
 
         let key = PublisherKeyRecord::new(
             PublisherKeyId::new(key_id).expect("key id"),
@@ -286,9 +300,9 @@ mod tests {
     }
 
     #[test]
-    fn project_freshness_rollback_fails_closed() {
-        // First verification at epoch 5 commits the anchor; a second record
-        // with a lower epoch under a new id but same scope must be rejected.
+    fn project_same_version_repeat_is_idempotent() {
+        // Re-verifying the same record at identical versions is idempotent and
+        // is intentionally kept separate from the rollback test.
         let f = make_fixture(Fr::from(11u64), 5);
         project_resource_root_le(
             &f.root_id,
@@ -298,8 +312,6 @@ mod tests {
             &f.store,
         )
         .expect("first projection");
-        // Reuse the same directories but a fresh store with a high-water anchor
-        // is not needed: verify the same id again is idempotent (no rollback).
         let out = project_resource_root_le(
             &f.root_id,
             &f.root_directory,
@@ -309,6 +321,67 @@ mod tests {
         )
         .expect("idempotent projection");
         assert_eq!(out.resource_edge_root_le(), f.expected_le);
+        std::fs::remove_file(&f.db_path).ok();
+    }
+
+    #[test]
+    fn project_freshness_rollback_fails_closed() {
+        // Root A: legitimate record at map_epoch 5 commits the scope anchor.
+        let mut f = make_fixture(Fr::from(11u64), 5);
+        let out_a = project_resource_root_le(
+            &f.root_id,
+            &f.root_directory,
+            &f.identity_directory,
+            &f.registry,
+            &f.store,
+        )
+        .expect("root A projection");
+        assert_eq!(out_a.resource_edge_root_le(), f.expected_le);
+
+        let scope = ResourceScopeId::new("projection-scope").expect("scope");
+        let anchor_before = f
+            .store
+            .current_scope(&scope)
+            .expect("anchor read")
+            .expect("anchor row");
+        assert_eq!(anchor_before.map_epoch(), 5);
+
+        // Root B: independent RootId under the same resource_scope_id S, with
+        // its own valid record signature and valid identity binding, but a
+        // lower map_epoch (4). Everything except freshness is valid.
+        let (record_b, binding_b, _) =
+            make_record_and_binding(Fr::from(99u64), 4, "projection-root-b");
+        f.root_directory.insert(record_b).expect("insert root B record");
+        f.identity_directory.insert(binding_b).expect("insert root B binding");
+        let root_b = RootId::new("projection-root-b").expect("root B id");
+
+        let err = project_resource_root_le(
+            &root_b,
+            &f.root_directory,
+            &f.identity_directory,
+            &f.registry,
+            &f.store,
+        )
+        .unwrap_err();
+        assert_eq!(err, TrustError::StaleMapEpoch);
+
+        // No projection result exists (the error carries none) and the
+        // committed anchor plus identity mapping are unchanged.
+        let anchor_after = f
+            .store
+            .current_scope(&scope)
+            .expect("anchor read")
+            .expect("anchor row");
+        assert_eq!(anchor_after.map_epoch(), 5);
+        assert_eq!(
+            anchor_after.content_fingerprint(),
+            anchor_before.content_fingerprint()
+        );
+        assert!(f
+            .store
+            .identity_scope(&root_b)
+            .expect("identity lookup")
+            .is_none());
         std::fs::remove_file(&f.db_path).ok();
     }
 }

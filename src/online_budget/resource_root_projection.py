@@ -5,7 +5,22 @@ Python side of the Rust -> Runtime projection bridge. It calls the controlled
 configuration, executes the full C.1 trust chain, and returns only the
 validated ``resource_edge_root`` as 32-byte canonical little-endian hex.
 
-Trust boundary:
+Trust layering (the layers are deliberately kept distinct):
+
+1. The Rust CLI executes the complete C.1 root trust chain (registry and key
+   status/validity, publisher commitment, identity binding, record signature,
+   Poseidon root commitment recomputation, freshness and persistent
+   anti-rollback). Python never re-implements or replaces that verification.
+2. This module only receives the CLI result and checks its structure, protocol
+   version, failure code and the frozen C1 LE -> Runtime BE encoding. Any
+   fault raises and produces nothing.
+3. The returned object is an inert data carrier. It is NOT a cryptographic
+   proof, NOT an unforgeable capability, and it carries no verification token
+   or ``verified`` marker. Downstream code must not treat its type, its
+   presence or any attribute as evidence that C.1 validation happened. The only
+   thing that establishes that is the caller having invoked
+   :func:`project_resource_root`, which runs the CLI. This module makes no
+   claim about in-process resistance to arbitrary code execution.
 
 * The only caller-supplied business value is ``root_id``. The CLI command,
   trusted config directory, state directory and pinned signer public key are
@@ -45,7 +60,7 @@ __all__ = [
     "ResourceRootProjectionError",
     "RootProjectionUnavailable",
     "RootProjectionRejected",
-    "VerifiedResourceRootProjection",
+    "ResourceRootProjectionResult",
     "project_resource_root",
 ]
 
@@ -98,27 +113,23 @@ class ProjectionBridgeConfig:
 
 
 @dataclass(frozen=True)
-class VerifiedResourceRootProjection:
-    """A verified projection produced ONLY by :func:`project_resource_root`.
+class ResourceRootProjectionResult:
+    """Plain data carrier for one successful projection CLI round-trip.
+
+    This object is inert data, not a security capability. Only
+    :func:`project_resource_root` runs the C.1 validation CLI and checks its
+    outcome before constructing this value. The type itself proves nothing: a
+    caller already executing arbitrary code in this process can construct an
+    equal instance directly. Downstream code must never use this type, a
+    ``verified`` flag or any attribute as authorization; it may rely only on
+    having called :func:`project_resource_root` and received this value.
 
     ``resource_edge_root_be`` is the 32-byte big-endian canonical Fr produced
-    by the frozen C1 LE -> Runtime BE conversion. This type has no public
-    constructor accepting caller bytes; instances are created only after the
-    Rust trust chain returned OK and all checks below passed.
+    by the frozen C1 LE -> Runtime BE conversion.
     """
 
-    _token: object
     root_id: str
     resource_edge_root_be: bytes
-
-    # The token is created inside this module and cannot be forged by a caller.
-    _ISSUER = object()
-
-
-def _issue(root_id: str, be: bytes) -> VerifiedResourceRootProjection:
-    return VerifiedResourceRootProjection(
-        VerifiedResourceRootProjection._ISSUER, root_id, be
-    )
 
 
 def _decode_le_hex(text: object) -> bytes:
@@ -138,7 +149,7 @@ def project_resource_root(
     config: ProjectionBridgeConfig,
     *,
     env: Mapping[str, str] | None = None,
-) -> VerifiedResourceRootProjection:
+) -> ResourceRootProjectionResult:
     """Project the verified Resource Root for ``root_id``.
 
     Args:
@@ -149,8 +160,9 @@ def project_resource_root(
             Defaults to ``os.environ``.
 
     Returns:
-        A :class:`VerifiedResourceRootProjection` with 32-byte big-endian
-        canonical Fr bytes.
+        A plain :class:`ResourceRootProjectionResult` data carrier with
+        32-byte big-endian canonical Fr bytes. The object is not a proof; the
+        C.1 validation happened only inside the CLI this function invoked.
 
     Raises:
         ResourceRootProjectionError: on any untrusted, malformed or failed
@@ -227,4 +239,4 @@ def project_resource_root(
     if len(be) != FR_LENGTH:
         raise RootProjectionUnavailable("INVALID_BE_LENGTH")
     runtime_be_to_fr_value(be)  # explicit canonicality re-check
-    return _issue(root_id, be)
+    return ResourceRootProjectionResult(root_id, be)

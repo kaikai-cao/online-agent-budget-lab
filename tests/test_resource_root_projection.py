@@ -4,8 +4,9 @@ Two categories:
 
 1. Receiver-logic tests use a *fake child process* that emits fixed CLI
    responses. These test only the Python receiver (parsing, LE->BE, fail-closed,
-   anti-forgery). They do NOT claim a real trust chain passed — that is covered
-   by the Rust e2e tests which spawn the real CLI with a real signed config.
+   inert result semantics). They do NOT claim a real trust chain passed — that is
+   covered by the Rust e2e tests which spawn the real CLI with a real signed
+   config. The Python result object itself is data, not a proof.
 
 2. Cross-language vectors are LE hex strings emitted by the real C1
    `CanonicalFr::to_canonical_le_bytes()` codec (see Rust example
@@ -26,10 +27,10 @@ from unittest import mock
 from online_budget.resource_root_projection import (
     PROJECTION_PROTOCOL_VERSION,
     ProjectionBridgeConfig,
+    ResourceRootProjectionResult,
     ResourceRootProjectionError,
     RootProjectionRejected,
     RootProjectionUnavailable,
-    VerifiedResourceRootProjection,
     project_resource_root,
 )
 from online_budget.runtime_binding_encoding import FR_LENGTH, FR_MODULUS
@@ -214,24 +215,42 @@ class ReceiverFailClosedTests(unittest.TestCase):
             with self.assertRaises(RootProjectionUnavailable):
                 project_resource_root("root-1", cfg, env={"TEST_SIGNER_PUBKEY": "ab" * 32})
 
-    def test_forged_dict_cannot_mark_verified(self) -> None:
-        # A plain dict / `verified=true` marker cannot be passed as a trusted
-        # bridge config; `project_resource_root` rejects anything that is not a
-        # server-owned ProjectionBridgeConfig, and there is no public
-        # from_dict/from_bytes constructor on the result type.
-        forged = {
-            "verified": True,
-            "resource_edge_root_be": C1_LE_VECTORS[0][2],
-        }
-        with self.assertRaises(ResourceRootProjectionError):
-            project_resource_root("root-1", forged, env={})  # type: ignore[arg-type]
-        # The only issuer is the module-private token; the result type exposes
-        # no classmethod/factory that accepts caller-supplied bytes.
-        for factory in ("from_bytes", "from_dict", "from_raw", "verified"):
+    def test_fabricated_values_cannot_bypass_real_cli_projection(self) -> None:
+        # A fabricated result object carries no authority. The public entry
+        # point accepts neither a result object as ``root_id`` nor one as a
+        # bridge config, and it never spawns the CLI for such input.
+        fabricated = ResourceRootProjectionResult(
+            root_id="root-1", resource_edge_root_be=bytes(FR_LENGTH)
+        )
+        cfg = make_config()
+        with mock.patch("online_budget.resource_root_projection.subprocess.run") as run:
+            with self.assertRaises(ResourceRootProjectionError):
+                project_resource_root(
+                    fabricated, cfg, env={"TEST_SIGNER_PUBKEY": "ab" * 32}  # type: ignore[arg-type]
+                )
+            with self.assertRaises(ResourceRootProjectionError):
+                project_resource_root(
+                    "root-1", fabricated, env={"TEST_SIGNER_PUBKEY": "ab" * 32}  # type: ignore[arg-type]
+                )
+            with self.assertRaises(ResourceRootProjectionError):
+                project_resource_root(
+                    "root-1",
+                    {"verified": True, "resource_edge_root_be": "00" * FR_LENGTH},
+                    env={"TEST_SIGNER_PUBKEY": "ab" * 32},
+                )  # type: ignore[arg-type]
+            run.assert_not_called()
+
+    def test_result_type_is_inert_data_without_trust_markers(self) -> None:
+        # The result type is a plain carrier: no token, no verified flag and no
+        # factory that could be mistaken for a verification API.
+        for marker in ("verified", "_token", "_ISSUER", "from_bytes", "from_dict", "from_raw"):
             self.assertFalse(
-                hasattr(VerifiedResourceRootProjection, factory),
-                f"unexpected public factory: {factory}",
+                hasattr(ResourceRootProjectionResult, marker),
+                f"unexpected trust marker or factory: {marker}",
             )
+        fabricated = ResourceRootProjectionResult("root-1", bytes(FR_LENGTH))
+        self.assertEqual(fabricated.root_id, "root-1")
+        self.assertEqual(fabricated.resource_edge_root_be, bytes(FR_LENGTH))
 
 
 if __name__ == "__main__":
