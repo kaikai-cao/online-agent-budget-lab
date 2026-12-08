@@ -1,21 +1,24 @@
-# I1.3-B-DESIGN-001-R2 — Runtime ↔ ZKP Binding Contract（最终修订）
+# I1.3-B-DESIGN-001-R3.1 — Runtime ↔ ZKP Binding Contract（R3.1 定点修订稿）
 
-- 状态：设计稿 R2（冻结候选），未实现、未修改任何电路、源码或测试
-- 当前基线提交：`6cd7c33e8d34a42e15fa1accfee17e06ac96edbd`
+- 状态：R3.1 定点修订稿，待独立审查；未实现、未修改任何电路、源码或测试
+- 当前基线提交：`29cf9a0099e05f662aca2fdfde3c7c9566e742c5`
 - 原固定父提交：`20052debf32bac62f2456c9ae29254e7df2fa902`
 - Publish root HEAD：`84fbb342910015acfdc2d293c4f6b5e37a3995a2`
 
-R2 相对 R1 的实质变化：
+### 修订记录
 
-1. 废弃 `SHA-256 mod r` 并给出正确的偏置计算（20.8% / 79.2% 双/三原像）。
-2. **O1 关闭**：`selected_exec_agent` 与 terminal credential 的一致性由选择器乘积累加约束，且有连续
-   active 前缀唯一性；此前"未发现等式"是审计遗漏，不是电路缺口。
-3. 补全 `arguments_commit` 从 Runtime JSON 到 Fr 的完整生成契约（复用现有
-   `python-canonical-json-v1`）。
-4. 补全 `call_commit` 的 TLV 编码、字段、用途与"不是公开输入"的边界。
-5. 明确 A-min 的零新增约束实现方式：把 `new_witness` 改为 `new_input`，而不是新增 public input
-   再做 `enforce_equal`（后者会新增约束）。
-6. 增加 18 项 I1.3-C 实现检查表与迁移清单。
+| 版本 | 主要变化 |
+|---|---|
+| R2 → R3 | 补全 call_commit 与四个子承诺的 TLV/DST 编码；幂等键改为 `UNIQUE(operation_id)`；`amount == requested_cost` 强制；新增 Resource 映射契约；Checklist 扩至 29 项 |
+| R3 → R3.1 | ① `RuntimeBindingRecordV1` 独立 TLV 与签名输入、公钥选择、撤销/epoch 规则；② 幂等状态机（PENDING→…→SUCCEEDED/FAILED/RECONCILIATION_REQUIRED）与崩溃矩阵、外部副作用边界；③ 修正 `selected_edge_id` 保证边界（仅 Host，电路无成员约束）；④ 新增 C1 CanonicalFr(LE) ↔ Runtime Fr(BE) 转换规范；⑤ 统一文档版本为 R3.1 |
+
+本文件的约定分类：
+
+- **设计契约**：§7、§8、§9、§13.5、§13.6、§14（不含标注项）。
+- **已有源码证据**：§2、§4（O1 CLOSED）、§14.2 的 `resource_commit` 成员约束（`circuit.rs:973-991`）、
+  `selected_edge_id` 仅为 witness（`circuit.rs:1068`）、C1 LE 编码（`identity.rs:101, 140`）。
+- **待 I1.3-C 实现**：Checklist 中标 `IMPLEMENTATION_REQUIRED` 的全部条目。
+- **NEEDS_FURTHER_EVIDENCE**：O3、O8、O9、O10、O11（见 §17）。
 
 ---
 
@@ -62,6 +65,8 @@ I1.3-A 报告 `BLOCKED_BINDING_CONTRACT_MISSING`。R2 的目标是给出**可冻
 | Root Trust | `experiments/p2_5_1_c1_resource_edge_root_trust/src/verifier_adapter.rs:24-140` | 签名、freshness、按 scope 防回滚 |
 | B318 | `experiments/p2_5_1_b3_e2e_composition/src/lib.rs:49-106` | `expected_*` 三字段 |
 | 项目结论 | `docs/research/B2-3-0-resource-allocation-contract.md:234, 292` | 证明与 Coordinator 预算状态无绑定 |
+| C1 Fr 编码 | `experiments/p2_5_1_c1_resource_edge_root_trust/src/identity.rs:101, 140` | `CanonicalFr::from_canonical_le_bytes`（little-endian） |
+| `selected_edge_id` | `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/circuit.rs:1068, 1103, 1151` | 仅 `new_witness` 并进入 edge binding，无 edge 集合成员约束 |
 
 ---
 
@@ -468,33 +473,83 @@ Fr(DST, bytes) = hash_to_field(expand_message_xmd(bytes, DST, 48, SHA-256), m=1)
 | `operation_id`/`lease_id`/`grant_id` 是否分别纳入 | 通过 `operation_commit` 纳入，不单独暴露 |
 | 是否等同密码学绑定 | **否**；`call_commit` 是 Host 承诺，只有被电路使用的字段才具备电路保证 |
 
-### 9.7 `RuntimeBindingRecordV1` 签名覆盖
+### 9.7 `RuntimeBindingRecordV1` 完整 TLV 与签名
+
+#### 9.7.1 记录字段表（独立 schema）
+
+| tag | 字段 | 类型 | 编码 | 长度 | 必填 | 空值 | 重复 | 未知 |
+|---|---|---|---|---|---|---|---|---|
+| `0x01` | `schema_version` | u8 | `0x01` | 1 | 是 | 否 | 否 | 拒绝 |
+| `0x02` | `operation_id` | str | UTF-8，`[a-z0-9._-]` | 1–128 | 是 | 否 | 否 | 拒绝 |
+| `0x03` | `call_commit` | Fr | 32B 大端，`< r` | 32 | 是 | 否 | 否 | 拒绝 |
+| `0x04` | `authorization_request_id` | str | 小写 UUID v4（36 字节，含连字符） | 36 | 是 | 否 | 否 | 拒绝 |
+| `0x05` | `vk_set_id` | str | UTF-8，`[A-Za-z0-9._-]` | 1–64 | 是 | 否 | 否 | 拒绝 |
+| `0x06` | `proof_bundle_digest` | bytes | 原始 SHA-256 | 32 | 是 | 否 | 否 | 拒绝 |
+| `0x07` | `allocation_binding_commit` | Fr | 32B 大端，`< r` | 32 | 是 | 否 | 否 | 拒绝 |
+| `0x08` | `issued_at` | u64 | `u64BE`（Unix 秒） | 8 | 是 | 否 | 否 | 拒绝 |
+| `0x09` | `expires_at` | u64 | `u64BE`，`> issued_at` | 8 | 是 | 否 | 否 | 拒绝 |
+| `0x0A` | `binding_key_id` | str | UTF-8，`[A-Za-z0-9._-]` | 1–64 | 是 | 否 | 否 | 拒绝 |
+| `0x0B` | `key_epoch` | u64 | `u64BE`，`> 0` | 8 | 是 | 否 | 否 | 拒绝 |
+| `0x0C` | `signature` | bytes | Ed25519 原始 64B | 64 | 是 | 否 | 否 | 拒绝 |
+
+编码规则（与 §9.2 一致）：`tag(u8) ‖ len(u16BE) ‖ value`；tag 严格升序；签名必为最后一个 tag；
+未知/重复/缺失/空值/尾随字节 → 拒绝。`signature` 不参与签名输入。
+
+字节布局（未含真实哈希/签名值，仅结构）：
 
 ```text
-RuntimeBindingRecordV1 {
-  version            u8 = 1
-  operation_id       str
-  call_commit        32B
-  authorization_request_id str (UUID)
-  vk_set_id          str
-  proof_bundle_digest 32B
-  allocation_binding_commit 32B
-  issued_at          u64BE
-  expires_at         u64BE
-  binding_key_id     str
-  key_epoch          u64BE
-  signature          64B (Ed25519)
-}
+01 0001 01
+02 <len> <operation_id>
+03 0020 <call_commit:32>
+04 0024 <uuid:36>
+05 <len> <vk_set_id>
+06 0020 <proof_bundle_digest:32>
+07 0020 <allocation_binding_commit:32>
+08 0008 <issued_at:u64BE>
+09 0008 <expires_at:u64BE>
+0A <len> <binding_key_id>
+0B 0008 <key_epoch:u64BE>
+0C 0040 <signature:64>
 ```
 
-- 签名输入：`canonical_record_encoding`（与 §9.2 相同 TLV 规则的固定顺序编码，不含
-  `signature` 字段）；`Sig = Ed25519(sk_binding, SIG_DOMAIN ‖ canonical_record_encoding)`，
-  `SIG_DOMAIN = "OA-RT-BINDING-RECORD-v1\0"`。
-- 算法与版本：Ed25519 固定；`version` 变更必须换域并升级 `vk_set_id`/记录版本。
-- `binding_key_id` + `key_epoch` 用于选择公钥；验证方必须检查 `binding_key_id` 属于受信 Backend
-  集合且 `key_epoch` 未撤销。
-- 验证失败、过期、未知 key → 拒绝（`BINDING_RECORD_INVALID`），不降级。
-- **不得**把 `call_commit` 当作签名机制：它只是承诺，记录签名是独立一层。
+#### 9.7.2 签名输入
+
+```text
+unsigned_bytes = TLV(0x01..0x0B，严格升序)
+signature      = Ed25519.Sign(sk_binding,
+                    "OA-RT-BINDING-RECORD-v1\0" ‖ unsigned_bytes)
+```
+
+- 域分隔含末尾 NUL，固定 28 字节；
+- 签名验证方必须用相同规则重算 `unsigned_bytes`，不得按"反转字节/重新排序"等方式猜测；
+- Python / Rust 必须产出完全相同的字节串（见 §9.7.4）。
+
+#### 9.7.3 公钥选择与状态检查
+
+```text
+binding_key_id + key_epoch
+  → Trusted Binding Key Registry（受信 Backend 集合）
+  → key 存在？valid_from ≤ now ≤ valid_until？revoked_at 为空？epoch 匹配？
+  → Ed25519.Verify(pk, SIG_DOMAIN ‖ unsigned_bytes, signature)
+```
+
+失败一律 fail closed，并区分错误码：
+
+```text
+KEY_UNKNOWN / KEY_REVOKED / KEY_EPOCH_MISMATCH / RECORD_EXPIRED / SIGNATURE_INVALID
+```
+
+记录过期（`now > expires_at`）或 `issued_at` 在未来 → 拒绝。**签名验证不等于 ZKP 证明**；
+它只证明记录由受信 Backend 签发。
+
+#### 9.7.4 测试向量与实现清单
+
+```text
+VECTOR_STATUS = NOT_YET_COMPUTED（字节布局已定义；哈希与签名不得伪造）
+```
+
+I1.3-C 必测：Python canonical bytes、Rust canonical bytes、两者逐字节相等、签名验证成功、
+任一字段变更导致签名失败、`key_epoch` 不匹配拒绝、撤销密钥拒绝、未知/重复/缺失 tag 拒绝。
 
 ---
 
@@ -612,6 +667,42 @@ Frontend（意图）
   `operation_id` 且 `call_commit` 相同 → 返回原结果。
 - `CRASH_RECOVERY_STATUS = IMPLEMENTATION_REQUIRED`（本阶段仅设计）。
 
+#### 13.5.1 幂等状态机
+
+| 状态 | 进入条件 | 持久化时机 | 允许的下一状态 | 重试 | 失败 |
+|---|---|---|---|---|---|
+| `PENDING` | 新 `operation_id` 首次到达 | 事务内插入 | `PROOF_VERIFIED` / `FAILED` | 复用该记录 | 标记 `FAILED(reason)` |
+| `PROOF_VERIFIED` | 三证明 + Root Trust + Host 重算通过 | 状态更新提交 | `BUDGET_RESERVED` / `FAILED` | 不重复验证（可复用结果） | `FAILED` |
+| `BUDGET_RESERVED` | 预算预留成功（含预留凭证） | 与预留同一事务 | `EXECUTING` / `RELEASED` | 不重复预留 | 释放预留后 `FAILED` |
+| `EXECUTING` | 工具调用已发起 | 发起**前**写入 | `SUCCEEDED` / `FAILED` / `RECONCILIATION_REQUIRED` | **禁止盲目重试** | 见 §13.5.2 |
+| `SUCCEEDED` | 工具返回且结果已持久化 | 结果与状态同事务 | 终态 | 返回既有结果 | 不适用 |
+| `FAILED` | 确定性失败（验证/授权/预算/工具明确失败） | 失败时 | 终态 | 返回原失败 | 不适用 |
+| `RECONCILIATION_REQUIRED` | 无法判定外部副作用是否发生 | 检测到不确定时 | 人工/对账后 → `SUCCEEDED`/`FAILED` | 需人工核对 | 不自动重试 |
+
+约束：终态（`SUCCEEDED`/`FAILED`）不可回退；`RECONCILIATION_REQUIRED` 只能由人工或对账任务
+关闭；任何状态变更都必须带 `call_commit` 并拒绝不同 `call_commit` 的改写。
+
+#### 13.5.2 崩溃场景矩阵
+
+| # | 崩溃点 | 数据库最终状态 | 预算 | 工具副作用 | 允许自动恢复 | 重试返回 |
+|---|---|---|---|---|---|---|
+| 1 | 创建 `PENDING` 后 | 回滚 → 无记录 | 未消费 | 无 | 是（重新开始） | 重新执行 |
+| 2 | 验证后、预算预留前 | `PROOF_VERIFIED` 或回滚 | 未消费 | 无 | 是 | 继续预留 |
+| 3 | 预算预留后、执行前 | `BUDGET_RESERVED` | 已预留未消费 | 无 | 是（可释放或继续） | 继续执行 |
+| 4 | 工具执行期间 | `EXECUTING` | 已预留 | **不确定** | **否** | `RECONCILIATION_REQUIRED` |
+| 5 | 副作用已发生、结果未落库 | `EXECUTING` | 已预留 | 可能已发生 | **否** | 人工对账 |
+| 6 | 执行成功、结果写入前 | `EXECUTING` | 已预留 | 已发生 | 否（先对账） | 对账后返回既有结果 |
+| 7 | 终态写入后重复请求 | `SUCCEEDED`/`FAILED` | 不变 | 不重复 | 是 | 返回既有结果 |
+
+#### 13.5.3 外部副作用边界（不得宣称 exactly-once）
+
+- SQLite `BEGIN IMMEDIATE` 只保证**本地**事务串行化，不保证：
+  SQLite 与外部工具原子提交、网络请求恰好执行一次、外部系统副作用可回滚。
+- 因此：`EXECUTING` 且无法确认外部结果时必须进入 `RECONCILIATION_REQUIRED`，**禁止盲目重试**。
+- 明确区分五层：本地数据库事务 / 预算预留与释放 / 工具执行 / 外部副作用 / 最终结果持久化。
+- 本设计**不声称**实现 exactly-once execution；仅承诺"本地状态不重复推进 + 不确定时人工对账"。
+- 所有状态转换与恢复逻辑：`IMPLEMENTATION_REQUIRED`（本阶段不改 ExecutionStore/Runtime/Schema）。
+
 ### 13.6 amount 强制一致
 
 ```text
@@ -638,7 +729,7 @@ scope_id (Runtime 字符串)
 selected_edge_id (Fr)
   → 在 scope 覆盖的 active 边中选择的唯一一条边
 resource_commit (Fr)
-  → 必须命中该边 selected_resource_ids 之一
+  → 必须命中终端 Credential Scope 的 selected_resource_ids 之一（电路成员约束）
 resource_edge_root_commit (Fr)
   → 该受信 Root 的承诺（R_auth 公开输入）
 ```
@@ -649,8 +740,8 @@ resource_edge_root_commit (Fr)
 |---|---|---|
 | `resource_root_id → Root` | Host 用部署配置查表；记录必须由受信 publisher 签名、未过期、`version ≥` 本地防回滚锚点 | `ROOT_TRUST_VERIFIED`（C1） |
 | `scope_id → scope` | Host 在 Root 的 scope 列表中精确匹配；不存在或多义 → 拒绝 | `HOST_VERIFIED`（配置） |
-| `selected_edge_id` | 在 scope 覆盖的 active 边中按固定规则（如唯一匹配 `(root, scope, resource_id)`）选择；零匹配或多匹配 → 拒绝 | `HOST_VERIFIED` + 电路成员约束 |
-| `resource_commit` | 必须等于该边 `selected_resource_ids` 之一（`circuit.rs:973-991` 的等值乘积求和）；Host 重算见 §14.3 | `CIRCUIT_CONSTRAINED`（成员）+ `RUNTIME_RECOMPUTED`（取值） |
+| `selected_edge_id` | Host 在 scope 覆盖的 active 边中按固定规则选择；零匹配或多匹配 → 拒绝。电路仅把它作为 witness 纳入 `o2_edge_binding_commit`（`circuit.rs:1068, 1103, 1151`），**没有针对 edge 集合的成员约束** | `HOST_VERIFIED` |
+| `resource_commit` | 必须等于终端 Credential Scope 的 `selected_resource_ids` 之一（`circuit.rs:973-991` 的等值乘积求和）；Host 重算见 §14.3 | `CREDENTIAL_SCOPE_RESOURCE_MEMBERSHIP` = `CIRCUIT_CONSTRAINED` + `RUNTIME_RECOMPUTED`（取值） |
 | `resource_edge_root_commit` | 必须等于受信 Root 的承诺；不等 → `ROOT_UNTRUSTED` | `ROOT_TRUST_VERIFIED` |
 | Root 签名/版本/有效期 | 签名、`version`、`not_before/not_after`、按 scope 防回滚锚点全部检查 | `ROOT_TRUST_VERIFIED` |
 | 同一快照 | 证明构造与 Runtime 必须引用同一 `(root_id, root_version)`；Host 比较两者 | `HOST_VERIFIED` |
@@ -677,17 +768,59 @@ Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布�
 - Root 被撤销或 scope 移除 → 拒绝（`RESOURCE_REVOKED`）。
 - 电路不包含 `root_version`，因此**旧证明拒绝完全依赖 Host 与 Root Trust**，不得描述为电路保证。
 
-### 14.5 责任边界（禁止混淆）
+### 14.5 安全保证矩阵（禁止合并不同命题）
 
-| 判断 | 分类 |
-|---|---|
-| Root 签名/版本/有效期/防回滚 | `ROOT_TRUST_VERIFIED` |
-| `resource_commit` 命中所选边的资源集合 | `RESOURCE_MEMBERSHIP_VERIFIED`（电路成员约束） |
-| `selected_edge_id`/`resource_commit` 由当前 Runtime 配置推出 | `RUNTIME_RECOMPUTED`（Host） |
-| `resource_commit` 进入 `subtask_commit`/`request_ref` | `CIRCUIT_CONSTRAINED` |
+| 安全命题 | 当前保证方 | 状态 |
+|---|---|---|
+| Root 签名有效 | C1 Host / Root Trust | `ROOT_TRUST_VERIFIED` |
+| `root_version` 未回滚 | C1 Host / Root Trust | `ROOT_TRUST_VERIFIED` |
+| Root scope 未撤销/未过期 | C1 Host / Root Trust | `ROOT_TRUST_VERIFIED` |
+| Credential Scope 包含 `resource_commit` | R_auth 电路（`:973-991`） | `CREDENTIAL_SCOPE_RESOURCE_MEMBERSHIP` / `CIRCUIT_CONSTRAINED` |
+| `selected_edge_id` 的选择正确 | Host 配置与匹配规则 | `HOST_VERIFIED` |
+| `selected_edge_id` 属于 ResourceEdgeRoot | 当前电路无成员约束（仅 witness 进入 edge binding） | `NEEDS_FURTHER_EVIDENCE`（未证实） |
+| Runtime `resource_commit` 与电路输入一致 | Host 重算 + public input 比较 | `IMPLEMENTATION_REQUIRED` |
 
-**关键**：`resource_edge_root_commit` 受信 **不** 自动证明 Runtime 选择的 `resource_commit` 正确；
-必须同时满足"Host 重算一致"与"电路成员约束"。
+**关键区分**：
+
+```text
+ROOT_TRUST_VERIFIED != RESOURCE_MEMBERSHIP_VERIFIED
+```
+
+`resource_edge_root_commit` 受信 **不** 自动证明 Runtime 选择的 `resource_commit` 正确，也不证明
+`selected_edge_id` 属于该 Root；必须分别满足"Host 重算一致"与"电路成员约束（当前仅覆盖
+Credential Scope 资源集合）"。
+
+### 14.6 C1 CanonicalFr（LE）↔ Runtime Binding Fr（BE）转换
+
+固定基线中 C1 使用 little-endian 的 `CanonicalFr`（`identity.rs:101, 140` 的
+`CanonicalFr::from_canonical_le_bytes`），而本契约的 Runtime Binding 使用 32 字节大端。
+
+转换必须**先解析为数值、再按目标协议序列化**，禁止直接反转任意输入字节：
+
+```text
+C1 LE bytes (32)
+  → CanonicalFr::from_canonical_le_bytes（拒绝 ≥ r）
+  → Fr numeric value
+  → 32B big-endian 序列化（数值 < r）
+  → Runtime BE bytes (32)
+```
+
+反向：
+
+```text
+Runtime BE bytes (32)
+  → 按 BE 解析为 Fr（拒绝 ≥ r）
+  → 32B little-endian 序列化
+  → C1 CanonicalFr bytes (32)
+```
+
+规则：
+
+- 两侧都必须做非规范值拒绝（`≥ r`）；零值与 `r-1` 必须可正确往返；
+- 输出恒为 32 字节，不做可变长度编码；
+- **不混淆** BLS12-381 Fr 与 Pallas Fp（`e1_encoding.py` 属后者）；不声称跨曲线同构或数值等价；
+- `VECTOR_STATUS = NOT_YET_COMPUTED`（需在实现阶段生成 0 / 1 / `r-1` / 随机值 / 往返 / 非规范拒绝
+  的跨语言向量）。
 
 ---
 
@@ -714,7 +847,7 @@ Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布�
 
 ---
 
-## 16. I1.3-C 实现检查表（29 项）
+## 16. I1.3-C 实现检查表（41 项）
 
 | # | 项目 | 状态 |
 |---|---|---|
@@ -747,6 +880,18 @@ Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布�
 | 27 | Resource Membership 不匹配拒绝测试 | `IMPLEMENTATION_REQUIRED` |
 | 28 | `selected_edge_id` 与 `resource_commit` 不一致拒绝测试 | `IMPLEMENTATION_REQUIRED` |
 | 29 | 旧 Resource Snapshot 重放拒绝测试 | `IMPLEMENTATION_REQUIRED` |
+| 30 | `RuntimeBindingRecordV1` 完整 TLV 编码 | `IMPLEMENTATION_REQUIRED` |
+| 31 | Ed25519 签名输入字节一致性 | `IMPLEMENTATION_REQUIRED` |
+| 32 | Python/Rust 签名互操作 | `IMPLEMENTATION_REQUIRED` |
+| 33 | 幂等状态机实现 | `IMPLEMENTATION_REQUIRED` |
+| 34 | 崩溃恢复与人工核对（`RECONCILIATION_REQUIRED`） | `IMPLEMENTATION_REQUIRED` |
+| 35 | 预算预留、释放与重复消费保护 | `IMPLEMENTATION_REQUIRED` |
+| 36 | 外部副作用不确定状态处理 | `IMPLEMENTATION_REQUIRED` |
+| 37 | `selected_edge_id` Host 验证 | `IMPLEMENTATION_REQUIRED` |
+| 38 | Credential Scope 资源成员关系 | `ALREADY_EXISTS`（`circuit.rs:973-991`） |
+| 39 | ResourceEdgeRoot Trust | `ALREADY_EXISTS`（C1 `verifier_adapter.rs:24-140`） |
+| 40 | C1 CanonicalFr(LE) ↔ Runtime Fr(BE) 转换 | `IMPLEMENTATION_REQUIRED` |
+| 41 | Fr 非规范编码拒绝（`≥r`） | `IMPLEMENTATION_REQUIRED` |
 
 ---
 
@@ -764,6 +909,8 @@ Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布�
 | O8 | 性能影响 | `NEEDS_FURTHER_EVIDENCE` | 实验环境 benchmark |
 | O9 | `resource_commit` 的规范前像 | `NEEDS_FURTHER_EVIDENCE` | §14.3；Root 发布方与 Runtime 共同冻结 |
 | O10 | `scope_id → scope` 的可信配置来源 | `NEEDS_FURTHER_EVIDENCE` | 部署配置与 Root 记录的对应关系 |
+| O11 | `selected_edge_id ∈ ResourceEdgeRoot` 的成员约束 | `NEEDS_FURTHER_EVIDENCE` | 当前电路仅作为 witness（`circuit.rs:1068`），无成员约束；需电路扩展或接受 Host-only |
+| O12 | C1 `CanonicalFr` 解析器与 Runtime BE 的跨语言一致性 | `NEEDS_IMPLEMENTATION_CONFIRMATION` | 实现阶段生成 0/1/`r-1`/随机/往返/非规范拒绝向量 |
 
 ---
 
@@ -790,3 +937,11 @@ Fr 值（`auth_scope_chain` 测试构造）。实现阶段必须由 Root 发布�
 - Hash-to-Field 偏置计算已修正；旧方案标记为 `DEPRECATED_UNSAFE_FOR_UNIFORM_HASH_TO_FIELD`。
 - 未伪造 test vector（`VECTOR_STATUS = NOT_YET_COMPUTED`）。
 - 未把 Host 签名记录描述为电路证明。
+- R3.1：`RuntimeBindingRecordV1` 使用独立 tag 表；签名输入排除 `signature`，公钥经注册表按
+  `binding_key_id + key_epoch` 选择并检查撤销/有效期。
+- R3.1：幂等状态机与崩溃矩阵区分本地事务、预算预留、工具执行、外部副作用、结果持久化五层，
+  明确 **不声称** exactly-once。
+- R3.1：`selected_edge_id` 仅为 witness（`circuit.rs:1068`），**不**宣称电路证明其属于 ResourceEdgeRoot；
+  `ROOT_TRUST_VERIFIED` 与 `CREDENTIAL_SCOPE_RESOURCE_MEMBERSHIP` 分开表述。
+- R3.1：C1 `CanonicalFr` 为 little-endian（`identity.rs:101, 140`），与 Runtime BE 的转换必须
+  "先解析数值再按目标规范序列化"，两侧均拒绝 `≥ r`。
