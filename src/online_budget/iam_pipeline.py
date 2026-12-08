@@ -96,6 +96,7 @@ __all__ = [
     "ACK_STAGE_WITNESS_ID_MIRROR",
     "ACK_STAGE_COUNTER_MIRROR",
     "WitnessAckValidationStatus",
+    "FutureCommitDiagnostic",
     "VerifiedWitnessAckCandidate",
     "WitnessAckValidationResult",
     "verify_witness_ack_candidate",
@@ -896,6 +897,20 @@ class VerifiedWitnessAckCandidate:
 
 
 @dataclass(frozen=True)
+class FutureCommitDiagnostic:
+    """Immutable diagnostic for a future COMMIT whose validation raised.
+
+    This is NEVER evidence of validity, NEVER an anchor input, and NEVER a
+    substitute for a ``CommitValidationOutcome``.  It exists so a future-frame
+    failure stays visible without changing the current ACK's required stages.
+    """
+
+    sequence: int
+    exception_type: str
+    message: str
+
+
+@dataclass(frozen=True)
 class WitnessAckValidationResult:
     """Immutable outcome of ``verify_witness_ack_candidate``.
 
@@ -915,6 +930,7 @@ class WitnessAckValidationResult:
     receipt_evidence: iam_witness_key_resolution.WitnessReceiptTrustRootVerificationResult | None = None
     commit_outcomes: tuple[iam_commit_validation.CommitValidationOutcome, ...] = ()
     future_commit_outcomes: tuple[iam_commit_validation.CommitValidationOutcome, ...] = ()
+    future_commit_diagnostics: tuple[FutureCommitDiagnostic, ...] = ()
     prefix_facts: tuple[iam_commit_prefix.CommitPrefixFact, ...] = ()
     commit_index: iam_commit_index.PrefixAwareValidatedCommitIndex | None = None
     anchor_selection: iam_commit_anchor.AnchorSelection | None = None
@@ -1233,34 +1249,56 @@ def verify_witness_ack_candidate(
 
     prior_outcomes: list[iam_commit_validation.CommitValidationOutcome] = []
     future_commit_outcomes: list[iam_commit_validation.CommitValidationOutcome] = []
-    try:
-        for frame in all_commit_frames:
-            outcome = iam_commit_validation.validate_commit_frame(frame, snapshot)
-            if frame.sequence < target_ack_sequence:
-                prior_outcomes.append(outcome)
-            else:
-                future_commit_outcomes.append(outcome)
-    except Exception as exc:
-        stages.append(
-            _outcome(
-                STAGE_COMMIT_VALIDATION,
-                PipelineStatus.INVALID,
-                raw_status="EXCEPTION",
-                code=_exception_code(exc),
-                diagnostic_code=type(exc).__name__,
-                detail=str(exc),
+    future_commit_diagnostics: list[FutureCommitDiagnostic] = []
+
+    # R2: a prior COMMIT exception fails the current ACK closed.
+    for frame in all_commit_frames:
+        if frame.sequence >= target_ack_sequence:
+            continue
+        try:
+            prior_outcomes.append(
+                iam_commit_validation.validate_commit_frame(frame, snapshot)
             )
-        )
-        return _ack_finalize(
-            WitnessAckValidationStatus.INVALID,
-            target_ack_sequence,
-            stages,
-            ccj_prefix=prefix,
-            writer_verification=writer,
-            trust_root_snapshot=snapshot,
-            envelope=envelope,
-            receipt_evidence=receipt_evidence,
-        )
+        except Exception as exc:
+            stages.append(
+                _outcome(
+                    STAGE_COMMIT_VALIDATION,
+                    PipelineStatus.INVALID,
+                    raw_status="EXCEPTION",
+                    code=_exception_code(exc),
+                    diagnostic_code=type(exc).__name__,
+                    detail=str(exc),
+                )
+            )
+            return _ack_finalize(
+                WitnessAckValidationStatus.INVALID,
+                target_ack_sequence,
+                stages,
+                ccj_prefix=prefix,
+                writer_verification=writer,
+                trust_root_snapshot=snapshot,
+                envelope=envelope,
+                receipt_evidence=receipt_evidence,
+            )
+
+    # R3: a future COMMIT exception is diagnostic-only; it never changes the
+    # prior prefix, the required-stage status, the anchor, or final validity.
+    for frame in all_commit_frames:
+        if frame.sequence <= target_ack_sequence:
+            continue
+        try:
+            future_commit_outcomes.append(
+                iam_commit_validation.validate_commit_frame(frame, snapshot)
+            )
+        except Exception as exc:
+            future_commit_diagnostics.append(
+                FutureCommitDiagnostic(
+                    sequence=frame.sequence,
+                    exception_type=type(exc).__name__,
+                    message=str(exc),
+                )
+            )
+
     commit_outcomes = tuple(prior_outcomes)
     commit_stage = _commit_aggregate(commit_outcomes)
     stages.append(commit_stage)
@@ -1279,6 +1317,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
         )
 
     # Full forward-only history feeds prefix/index (future entries only inform
@@ -1356,6 +1395,35 @@ def verify_witness_ack_candidate(
         )
     )
 
+    # R4-B: with no prior COMMIT and no validated future outcome, a future
+    # validation exception must not be disguised as a normal FUTURE anchor.
+    # It is reported as an unverified future indicator and stays BLOCKED.
+    if not commit_outcomes and not future_commit_outcomes and future_commit_diagnostics:
+        stages.append(
+            _outcome(
+                STAGE_ANCHOR_SELECTION,
+                BLOCKED,
+                raw_status="FUTURE_UNVERIFIED",
+                code="FUTURE_COMMIT_EXCEPTION_UNVERIFIED",
+                detail="future_sequences=%s"
+                % ",".join(str(item.sequence) for item in future_commit_diagnostics),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.BLOCKED,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+        )
+
     try:
         selection = iam_commit_anchor.select_validated_commit_anchor(
             commit_index, target_ack_sequence
@@ -1381,6 +1449,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
         )
@@ -1398,6 +1467,7 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
             commit_outcomes=commit_outcomes,
+            future_commit_diagnostics=tuple(future_commit_diagnostics),
             prefix_facts=prefix_facts,
             commit_index=commit_index,
             anchor_selection=selection,
@@ -1571,6 +1641,7 @@ def verify_witness_ack_candidate(
         receipt_evidence=receipt_evidence,
         commit_outcomes=commit_outcomes,
         future_commit_outcomes=tuple(future_commit_outcomes),
+        future_commit_diagnostics=tuple(future_commit_diagnostics),
         prefix_facts=prefix_facts,
         commit_index=commit_index,
         anchor_selection=selection,
