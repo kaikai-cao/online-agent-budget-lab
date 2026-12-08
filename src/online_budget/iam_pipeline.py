@@ -18,11 +18,15 @@ any new protocol semantics and does NOT modify any frozen module:
 
 Hard boundaries (I0.2)
 ----------------------
-1. The WITNESS_ACK outer payload has NO frozen physical encoding.  This module
-   NEVER treats an arbitrary CCJ frame payload as a Receipt and NEVER builds
-   outer mirror fields.  The WITNESS_ACK extraction stage is therefore always
-   ``BLOCKED_PENDING_PROTOCOL_AUTHORIZATION``.  Consequently a v1 pipeline run
-   can never end in ``VALID``; that is intentional, not a defect.
+1. ``verify_iam_pipeline`` keeps its original boundary: it NEVER treats an
+   arbitrary CCJ frame payload as a Receipt and NEVER builds outer mirror
+   fields.  Its WITNESS_ACK extraction stage is therefore always
+   ``BLOCKED_PENDING_PROTOCOL_AUTHORIZATION`` and a v1 pipeline run can never
+   end in ``VALID``; that is intentional, not a defect.  I1.1-B adds a
+   SEPARATE entry point, ``verify_witness_ack_candidate``, which decodes the
+   frozen Envelope v1 (D2-AUTH-001) from the target WITNESS_ACK frame and runs
+   the nine stateless steps.  A candidate result is still NOT a Receipt
+   acceptance fact and NOT an authorization decision.
 2. Receipt bytes may only be supplied explicitly by the caller via
    ``receipt_bytes``; they are never read from ``CcjFrame.payload``.  Passing
    the B3/B5/B6-A stages proves only what those stages prove.  It does NOT
@@ -63,6 +67,7 @@ from online_budget import (
     iam_commit_index,
     iam_commit_prefix,
     iam_commit_validation,
+    iam_witness_ack_payload,
     iam_witness_key_resolution,
     iam_witness_receipt,
     iam_witness_receipt_semantics,
@@ -85,6 +90,15 @@ __all__ = [
     "STAGE_RECEIPT_BINDING",
     "STAGE_WITNESS_ACK_EXTRACTION",
     "BLOCK_REASON_WITNESS_ACK_ENCODING_UNFROZEN",
+    "ACK_STAGE_DECODE",
+    "ACK_STAGE_WITNESS_KEY_RESOLUTION",
+    "ACK_STAGE_DIGEST_MIRROR",
+    "ACK_STAGE_WITNESS_ID_MIRROR",
+    "ACK_STAGE_COUNTER_MIRROR",
+    "WitnessAckValidationStatus",
+    "VerifiedWitnessAckCandidate",
+    "WitnessAckValidationResult",
+    "verify_witness_ack_candidate",
     "verify_iam_pipeline",
 ]
 
@@ -814,3 +828,711 @@ def verify_iam_pipeline(
     )
 
     return _finalize(stages, blocking_reasons=tuple(blocking), **evidence)
+
+
+# --- I1.1-B: stateless WITNESS_ACK candidate verification ----------------------
+#
+# This entry point is deliberately separate from ``verify_iam_pipeline``.  It
+# accepts ONLY raw CCJ bytes and a target ACK sequence; the Receipt is always
+# extracted from that target WITNESS_ACK frame and can never be injected by
+# the caller.  The result is a stateless verification outcome, NOT a witness
+# counter acceptance fact and NOT an authorization decision.
+
+ACK_STAGE_DECODE = "ACK_DECODE"
+ACK_STAGE_WITNESS_KEY_RESOLUTION = "WITNESS_KEY_RESOLUTION"
+ACK_STAGE_DIGEST_MIRROR = "DIGEST_MIRROR"
+ACK_STAGE_WITNESS_ID_MIRROR = "WITNESS_ID_MIRROR"
+ACK_STAGE_COUNTER_MIRROR = "COUNTER_MIRROR"
+
+_ACK_STAGES: tuple[str, ...] = (
+    STAGE_CCJ_PARSE,
+    STAGE_WRITER_SIGNATURES,
+    ACK_STAGE_DECODE,
+    STAGE_TRUST_ROOT_SNAPSHOT,
+    ACK_STAGE_WITNESS_KEY_RESOLUTION,
+    STAGE_RECEIPT_VERIFICATION,
+    STAGE_COMMIT_VALIDATION,
+    STAGE_COMMIT_PREFIX,
+    STAGE_COMMIT_INDEX,
+    STAGE_ANCHOR_SELECTION,
+    STAGE_RECEIPT_BINDING,
+    ACK_STAGE_DIGEST_MIRROR,
+    ACK_STAGE_WITNESS_ID_MIRROR,
+    ACK_STAGE_COUNTER_MIRROR,
+)
+
+TARGET_ACK_SEQUENCE_NOT_FOUND = "TARGET_ACK_SEQUENCE_NOT_FOUND"
+TARGET_FRAME_NOT_WITNESS_ACK = "TARGET_FRAME_NOT_WITNESS_ACK"
+MIRROR_DIGEST_MISMATCH = "MIRROR_DIGEST_MISMATCH"
+MIRROR_WITNESS_ID_MISMATCH = "MIRROR_WITNESS_ID_MISMATCH"
+MIRROR_COUNTER_MISMATCH = "MIRROR_COUNTER_MISMATCH"
+
+
+class WitnessAckValidationStatus(str, Enum):
+    """Stateless nine-step verification outcome (not an acceptance fact)."""
+
+    VALID = "VALID"
+    INVALID = "INVALID"
+    UNKNOWN = "UNKNOWN"
+    BLOCKED = "BLOCKED"
+
+
+@dataclass(frozen=True)
+class VerifiedWitnessAckCandidate:
+    """Immutable evidence produced only after all nine stateless steps pass.
+
+    ``anchor_selection`` is a pre-ACK COMMIT anchor candidate
+    (``commit_sequence < target_ack_sequence``); it is never an authorization
+    decision.  ``receipt_binding`` is the B6-A receipt-vs-COMMIT semantic
+    binding; mirror equality is additionally proven by the pipeline stages,
+    not encoded into this object.
+    """
+
+    target_ack_sequence: int
+    envelope: iam_witness_ack_payload.WitnessAckEnvelopeV1
+    receipt_evidence: iam_witness_key_resolution.WitnessReceiptTrustRootVerificationResult
+    anchor_selection: iam_commit_anchor.AnchorSelection
+    receipt_binding: iam_witness_receipt_semantics.WitnessReceiptSemanticBindingResult
+
+
+@dataclass(frozen=True)
+class WitnessAckValidationResult:
+    """Immutable outcome of ``verify_witness_ack_candidate``.
+
+    ``candidate`` is populated ONLY for ``VALID``; every other status is a
+    fail-closed refusal to produce a candidate.  ``stages`` preserves the
+    full per-step audit trail (NOT_RUN stages included).
+    """
+
+    status: WitnessAckValidationStatus
+    target_ack_sequence: int
+    stages: tuple[StageOutcome, ...]
+    candidate: VerifiedWitnessAckCandidate | None = None
+    ccj_prefix: iam_ccj.CcjPrefix | None = None
+    trust_root_snapshot: iam_witness_key_resolution.VerifiedTrustRootSnapshot | None = None
+    writer_verification: iam_ccj_writer_signature.CcjWriterSignatureVerificationResult | None = None
+    envelope: iam_witness_ack_payload.WitnessAckEnvelopeV1 | None = None
+    receipt_evidence: iam_witness_key_resolution.WitnessReceiptTrustRootVerificationResult | None = None
+    commit_outcomes: tuple[iam_commit_validation.CommitValidationOutcome, ...] = ()
+    prefix_facts: tuple[iam_commit_prefix.CommitPrefixFact, ...] = ()
+    commit_index: iam_commit_index.PrefixAwareValidatedCommitIndex | None = None
+    anchor_selection: iam_commit_anchor.AnchorSelection | None = None
+    receipt_binding: iam_witness_receipt_semantics.WitnessReceiptSemanticBindingResult | None = None
+
+
+def _ack_finalize(
+    status: WitnessAckValidationStatus,
+    target_ack_sequence: int,
+    stages: list[StageOutcome],
+    **evidence: Any,
+) -> WitnessAckValidationResult:
+    """Complete the nine-step trace; every missing stage is NOT_RUN."""
+    present = {s.stage for s in stages}
+    completed = list(stages)
+    for stage in _ACK_STAGES:
+        if stage not in present:
+            completed.append(_not_run(stage, reason="PREREQUISITE_STAGE_FAILED"))
+    return WitnessAckValidationResult(
+        status=status,
+        target_ack_sequence=target_ack_sequence,
+        stages=tuple(completed),
+        **evidence,
+    )
+
+
+def _ack_status_from_pipeline(status: PipelineStatus | None) -> WitnessAckValidationStatus:
+    """Translate the shared stage-status vocabulary into the ACK vocabulary."""
+    if status is PipelineStatus.VALID:
+        return WitnessAckValidationStatus.VALID
+    if status is PipelineStatus.INVALID:
+        return WitnessAckValidationStatus.INVALID
+    if status is BLOCKED:
+        return WitnessAckValidationStatus.BLOCKED
+    return WitnessAckValidationStatus.UNKNOWN
+
+
+def _ack_receipt_stage(exc: BaseException) -> str:
+    """Name the failing receipt sub-stage using the frozen exception taxonomy."""
+    if isinstance(
+        exc,
+        (
+            iam_witness_receipt_verifier.WitnessReceiptSignatureError,
+            iam_witness_receipt_verifier.WitnessReceiptPublicKeyError,
+            iam_witness_receipt.WitnessReceiptFieldError,
+        ),
+    ):
+        return STAGE_RECEIPT_VERIFICATION
+    return ACK_STAGE_WITNESS_KEY_RESOLUTION
+
+
+def verify_witness_ack_candidate(
+    ccj_bytes: bytes,
+    *,
+    target_ack_sequence: int,
+    anchor: Any,
+    trust_root: Any,
+    current_time: int,
+    current_epoch: int,
+) -> WitnessAckValidationResult:
+    """Run the nine stateless WITNESS_ACK verification steps.
+
+    Input contract: only raw CCJ bytes and the target ACK sequence.  The
+    Receipt v2 is extracted from the target WITNESS_ACK frame payload; no
+    caller-supplied ``receipt_bytes`` exists.  Anchor selection reuses the
+    real ACK sequence as the dependency sequence, so only COMMIT frames with
+    ``commit_sequence < target_ack_sequence`` can become the anchor; future
+    COMMIT frames never do and never retroactively change prior validity.
+
+    ``VALID`` (and only ``VALID``) returns a candidate.  Deterministic
+    mismatches are ``INVALID``; insufficient identity/key/anchor evidence is
+    ``UNKNOWN``; untrusted prefixes, ambiguous anchors and internal index
+    invariant violations are ``BLOCKED``.  No stage advances a counter.
+    """
+    if type(target_ack_sequence) is not int or target_ack_sequence < 0:
+        raise ValueError("target_ack_sequence must be a non-negative int")
+
+    stages: list[StageOutcome] = []
+
+    # Step 1: CCJ structure, digest chain, previous-digest and sequence checks.
+    try:
+        prefix = iam_ccj.parse_ccj_bytes(ccj_bytes)
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_CCJ_PARSE,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID, target_ack_sequence, stages
+        )
+    stages.append(
+        _outcome(
+            STAGE_CCJ_PARSE,
+            PipelineStatus.VALID,
+            raw_status="PARSED",
+            detail="frames=%d" % len(prefix.frames),
+        )
+    )
+
+    # Step 2: Writer outer signatures over every frame.
+    try:
+        writer = iam_ccj_writer_signature.verify_ccj_writer_signatures(
+            prefix,
+            anchor,
+            trust_root,
+            current_time=current_time,
+            current_epoch=current_epoch,
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_WRITER_SIGNATURES,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+        )
+    stages.append(
+        _outcome(
+            STAGE_WRITER_SIGNATURES,
+            PipelineStatus.VALID,
+            raw_status="VERIFIED",
+            detail="verified_frames=%d" % len(writer.verified_frames),
+        )
+    )
+
+    # Step 3: locate the REAL target frame and decode Envelope v1 from it.
+    target_frame = next(
+        (frame for frame in prefix.frames if frame.sequence == target_ack_sequence),
+        None,
+    )
+    if target_frame is None:
+        stages.append(
+            _outcome(
+                ACK_STAGE_DECODE,
+                PipelineStatus.INVALID,
+                raw_status="TARGET_NOT_FOUND",
+                code=TARGET_ACK_SEQUENCE_NOT_FOUND,
+                detail="target_ack_sequence=%d" % target_ack_sequence,
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+        )
+    if target_frame.frame_type != iam_ccj.FRAME_TYPE_WITNESS_ACK:
+        stages.append(
+            _outcome(
+                ACK_STAGE_DECODE,
+                PipelineStatus.INVALID,
+                raw_status="TYPE_MISMATCH",
+                code=TARGET_FRAME_NOT_WITNESS_ACK,
+                detail="frame_type=%d" % target_frame.frame_type,
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+        )
+    try:
+        envelope = iam_witness_ack_payload.decode_witness_ack_envelope_v1(
+            target_frame.payload
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                ACK_STAGE_DECODE,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+        )
+    stages.append(
+        _outcome(
+            ACK_STAGE_DECODE,
+            PipelineStatus.VALID,
+            raw_status="DECODED",
+            detail="envelope_bytes=%d,receipt_bytes=%d"
+            % (len(target_frame.payload), envelope.receipt_length),
+        )
+    )
+
+    # Step 4: independent verified Trust Root snapshot at the fixed time/epoch.
+    try:
+        snapshot = iam_witness_key_resolution.create_verified_trust_root_snapshot(
+            anchor,
+            trust_root,
+            current_time=current_time,
+            current_epoch=current_epoch,
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_TRUST_ROOT_SNAPSHOT,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            envelope=envelope,
+        )
+    stages.append(
+        _outcome(
+            STAGE_TRUST_ROOT_SNAPSHOT,
+            PipelineStatus.VALID,
+            raw_status="VERIFIED",
+        )
+    )
+
+    # Steps 4-5: identity/key binding + Ed25519 receipt verification, delegated
+    # verbatim to the frozen combined resolver/verifier.
+    receipt = envelope.receipt
+    try:
+        receipt_evidence = (
+            iam_witness_key_resolution.verify_receipt_v2_with_trust_root(
+                receipt, snapshot
+            )
+        )
+    except Exception as exc:
+        failure_stage = _ack_receipt_stage(exc)
+        status = _receipt_verification_status(exc)
+        stages.append(
+            _outcome(
+                failure_stage,
+                status,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            _ack_status_from_pipeline(status),
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+        )
+    stages.append(
+        _outcome(
+            ACK_STAGE_WITNESS_KEY_RESOLUTION,
+            PipelineStatus.VALID,
+            raw_status="RESOLVED",
+            detail="witness_id=%s,key_id=%s"
+            % (
+                receipt_evidence.resolution.witness_id,
+                receipt_evidence.resolution.witness_key_id,
+            ),
+        )
+    )
+    stages.append(
+        _outcome(
+            STAGE_RECEIPT_VERIFICATION,
+            PipelineStatus.VALID,
+            raw_status="VERIFIED",
+            detail="trust_root_bound_signature",
+        )
+    )
+
+    # Step 6: COMMIT validation / prefix / index / anchor selection.  The real
+    # ACK sequence is the selector dependency, so the window is strictly
+    # commit_sequence < target_ack_sequence.
+    commit_frames = [
+        frame for frame in prefix.frames if frame.frame_type == iam_ccj.FRAME_TYPE_COMMIT
+    ]
+    collected: list[iam_commit_validation.CommitValidationOutcome] = []
+    try:
+        for frame in commit_frames:
+            collected.append(iam_commit_validation.validate_commit_frame(frame, snapshot))
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_COMMIT_VALIDATION,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+        )
+    commit_outcomes = tuple(collected)
+    stages.append(_commit_aggregate(commit_outcomes))
+
+    try:
+        prefix_facts = iam_commit_prefix.validate_commit_prefixes(
+            commit_outcomes, trust_root=snapshot.trust_root
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_COMMIT_PREFIX,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+        )
+    stages.append(
+        _outcome(
+            STAGE_COMMIT_PREFIX,
+            PipelineStatus.VALID,
+            raw_status="PROPAGATED",
+            detail="facts=%d" % len(prefix_facts),
+        )
+    )
+
+    try:
+        commit_index = iam_commit_index.build_prefix_aware_commit_index(
+            commit_outcomes, prefix_facts
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_COMMIT_INDEX,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+        )
+    stages.append(
+        _outcome(
+            STAGE_COMMIT_INDEX,
+            PipelineStatus.VALID,
+            raw_status="BUILT",
+            detail="entries=%d" % len(commit_index),
+        )
+    )
+
+    try:
+        selection = iam_commit_anchor.select_validated_commit_anchor(
+            commit_index, target_ack_sequence
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_ANCHOR_SELECTION,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+        )
+    selection_stage = _map_anchor(selection)
+    stages.append(selection_stage)
+    anchor_status = _ack_status_from_pipeline(selection_stage.status)
+    if anchor_status is not WitnessAckValidationStatus.VALID:
+        return _ack_finalize(
+            anchor_status,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+            anchor_selection=selection,
+        )
+
+    # Step 7a: Receipt <-> anchored COMMIT semantic binding (B6-A).
+    try:
+        commit_facts, jd_facts = _semantic_facts_from_anchor(selection)
+        binding = (
+            iam_witness_receipt_semantics.validate_witness_receipt_semantic_binding(
+                receipt_evidence, commit_facts, jd_facts
+            )
+        )
+    except Exception as exc:
+        stages.append(
+            _outcome(
+                STAGE_RECEIPT_BINDING,
+                PipelineStatus.INVALID,
+                raw_status="EXCEPTION",
+                code=_exception_code(exc),
+                diagnostic_code=type(exc).__name__,
+                detail=str(exc),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+            anchor_selection=selection,
+        )
+    stages.append(
+        _outcome(
+            STAGE_RECEIPT_BINDING,
+            PipelineStatus.VALID,
+            raw_status="BOUND",
+            detail="candidate_anchor_only",
+        )
+    )
+
+    # Step 7b: three-way digest mirror (outer TLV, Receipt field 9, anchor).
+    digest_failures = []
+    if envelope.mirror_confirmed_record_digest != receipt.commit_record_digest:
+        digest_failures.append("outer!=receipt.commit_record_digest")
+    if receipt.commit_record_digest != commit_facts.record_digest:
+        digest_failures.append("receipt.commit_record_digest!=anchor.record_digest")
+    if envelope.mirror_confirmed_record_digest != commit_facts.record_digest:
+        digest_failures.append("outer!=anchor.record_digest")
+    if digest_failures:
+        stages.append(
+            _outcome(
+                ACK_STAGE_DIGEST_MIRROR,
+                PipelineStatus.INVALID,
+                raw_status="MISMATCH",
+                code=MIRROR_DIGEST_MISMATCH,
+                detail=";".join(digest_failures),
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+            anchor_selection=selection,
+            receipt_binding=binding,
+        )
+    stages.append(
+        _outcome(
+            ACK_STAGE_DIGEST_MIRROR,
+            PipelineStatus.VALID,
+            raw_status="MATCHED",
+        )
+    )
+
+    # Step 8: outer external_witness_id mirror vs Receipt field 3.
+    if envelope.mirror_external_witness_id != receipt.external_witness_id:
+        stages.append(
+            _outcome(
+                ACK_STAGE_WITNESS_ID_MIRROR,
+                PipelineStatus.INVALID,
+                raw_status="MISMATCH",
+                code=MIRROR_WITNESS_ID_MISMATCH,
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+            anchor_selection=selection,
+            receipt_binding=binding,
+        )
+    stages.append(
+        _outcome(
+            ACK_STAGE_WITNESS_ID_MIRROR,
+            PipelineStatus.VALID,
+            raw_status="MATCHED",
+        )
+    )
+
+    # Step 9: outer witness_counter mirror vs Receipt field 8.
+    if envelope.mirror_witness_counter != receipt.witness_counter:
+        stages.append(
+            _outcome(
+                ACK_STAGE_COUNTER_MIRROR,
+                PipelineStatus.INVALID,
+                raw_status="MISMATCH",
+                code=MIRROR_COUNTER_MISMATCH,
+            )
+        )
+        return _ack_finalize(
+            WitnessAckValidationStatus.INVALID,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+            prefix_facts=prefix_facts,
+            commit_index=commit_index,
+            anchor_selection=selection,
+            receipt_binding=binding,
+        )
+    stages.append(
+        _outcome(
+            ACK_STAGE_COUNTER_MIRROR,
+            PipelineStatus.VALID,
+            raw_status="MATCHED",
+        )
+    )
+
+    candidate = VerifiedWitnessAckCandidate(
+        target_ack_sequence=target_ack_sequence,
+        envelope=envelope,
+        receipt_evidence=receipt_evidence,
+        anchor_selection=selection,
+        receipt_binding=binding,
+    )
+    return _ack_finalize(
+        WitnessAckValidationStatus.VALID,
+        target_ack_sequence,
+        stages,
+        candidate=candidate,
+        ccj_prefix=prefix,
+        trust_root_snapshot=snapshot,
+        writer_verification=writer,
+        envelope=envelope,
+        receipt_evidence=receipt_evidence,
+        commit_outcomes=commit_outcomes,
+        prefix_facts=prefix_facts,
+        commit_index=commit_index,
+        anchor_selection=selection,
+        receipt_binding=binding,
+    )

@@ -64,6 +64,11 @@ from online_budget.iam_witness_receipt_verifier import (
     WitnessReceiptSignatureError,
 )
 from online_budget.iam_pipeline import (
+    ACK_STAGE_COUNTER_MIRROR,
+    ACK_STAGE_DECODE,
+    ACK_STAGE_DIGEST_MIRROR,
+    ACK_STAGE_WITNESS_ID_MIRROR,
+    ACK_STAGE_WITNESS_KEY_RESOLUTION,
     BLOCK_REASON_WITNESS_ACK_ENCODING_UNFROZEN,
     PipelineStatus,
     STAGE_ANCHOR_SELECTION,
@@ -77,7 +82,10 @@ from online_budget.iam_pipeline import (
     STAGE_TRUST_ROOT_SNAPSHOT,
     STAGE_WITNESS_ACK_EXTRACTION,
     STAGE_WRITER_SIGNATURES,
+    VerifiedWitnessAckCandidate,
+    WitnessAckValidationStatus,
     verify_iam_pipeline,
+    verify_witness_ack_candidate,
 )
 
 _HEADER = struct.Struct(">4sHBHIQ32sI")
@@ -147,6 +155,8 @@ def _make_trust_root(
     witness_key_id: str = "wit-1",
     witness_keys_key_id: str | None = None,
     broken_external_entry: bool = False,
+    witness_key_purpose: str = "witness_receipt",
+    decider_public_key_b64: str | None = None,
 ):
     """Build (anchor, trust_root) with real root signature and all tables."""
     root_sk = Ed25519PrivateKey.generate()
@@ -165,7 +175,11 @@ def _make_trust_root(
         "algorithm_suite": ALGORITHM_SUITE,
         "witness_identity": {witness_id: _identity(witness_id)},
         "decider_keys": {
-            "dec-1": _key_record("decision", _pk_b64(_DECIDER_SK), "decider_id")
+            "dec-1": _key_record(
+                "decision",
+                decider_public_key_b64 or _pk_b64(_DECIDER_SK),
+                "decider_id",
+            )
         },
         "actor_keys": {
             "act-1": _key_record("activation_confirmation", _pk_b64(_ACTOR_SK), "actor_id")
@@ -177,7 +191,7 @@ def _make_trust_root(
         "witness_keys": {
             witness_id: {
                 (witness_keys_key_id or witness_key_id): _key_record(
-                    "witness_receipt", b64encode(w_pk)
+                    witness_key_purpose, b64encode(w_pk)
                 )
             }
         },
@@ -288,6 +302,558 @@ def _make_receipt(
         b"IAM2-WITNESS-RECEIPT-v2\x00" + build_unsigned_bytes(probe)
     )
     return encode_receipt_v2(WitnessReceiptV2(**fields))
+
+
+# --- I1.1-B: real WITNESS_ACK Envelope v1 vectors ------------------------------
+#
+# The envelope is built from the frozen §4.2 layout; the Receipt v2 inside it
+# is signed by a real Ed25519 witness key and bound to the real COMMIT frame
+# produced by the fixture payload.  No mock is used on the success path.
+
+
+def _tlv(tag: int, value: bytes) -> bytes:
+    return bytes([tag]) + len(value).to_bytes(4, "big") + value
+
+
+def _ack_envelope_payload(
+    receipt_bytes: bytes,
+    *,
+    record_digest: bytes,
+    version: int = 1,
+    external_witness_id: bytes = b"ext-1",
+    witness_counter: int = 1001,
+    trailing: bytes = b"",
+) -> bytes:
+    mirrors = (
+        _tlv(20, external_witness_id)
+        + _tlv(21, witness_counter.to_bytes(8, "big"))
+        + _tlv(22, record_digest)
+    )
+    return (
+        version.to_bytes(2, "big")
+        + len(receipt_bytes).to_bytes(4, "big")
+        + receipt_bytes
+        + mirrors
+        + trailing
+    )
+
+
+def _build_valid_ack_chain(
+    anchor,
+    trust_root,
+    writer_sk: Ed25519PrivateKey,
+    witness_sk: Ed25519PrivateKey,
+    *,
+    receipt_signing_sk: Ed25519PrivateKey | None = None,
+    jd_trust_root=None,
+):
+    """Build (ccj, commit_digest, receipt_bytes, ack_payload, frame1, frame2).
+
+    ``jd_trust_root`` lets a caller derive the JointDecision digest under a
+    different (correct-signer) Trust Root while the CCJ frames are signed by
+    ``writer_sk`` of ``trust_root`` -- used only for the "prior COMMIT
+    INVALID" vector.
+    """
+    from online_budget.iam_witness_key_resolution import (
+        create_verified_trust_root_snapshot,
+    )
+
+    payload = decode_commit_payload(_COMMIT_PAYLOAD)
+    snapshot = create_verified_trust_root_snapshot(
+        anchor, trust_root, current_time=NOW, current_epoch=EPOCH
+    )
+    jd_snapshot = snapshot
+    if jd_trust_root is not None:
+        jd_anchor, jd_root_value = jd_trust_root
+        jd_snapshot = create_verified_trust_root_snapshot(
+            jd_anchor, jd_root_value, current_time=NOW, current_epoch=EPOCH
+        )
+    jd = verify_joint_decision_v1(payload.joint_decision_bytes, jd_snapshot)
+
+    commit_frame, commit_digest = _assemble_frame(
+        sequence=FIRST_SEQUENCE,
+        frame_type=FRAME_TYPE_COMMIT,
+        previous_digest=bytes(32),
+        payload=_COMMIT_PAYLOAD,
+        writer_sk=writer_sk,
+    )
+    receipt_bytes = _make_receipt(
+        receipt_signing_sk or witness_sk,
+        record_digest=commit_digest,
+        jd_digest=jd.joint_decision_digest,
+        activation_id=payload.activation_id,
+        activation_sequence=payload.activation_sequence,
+        config_version=payload.config_version,
+    )
+    ack_payload = _ack_envelope_payload(receipt_bytes, record_digest=commit_digest)
+    ack_frame, _ = _assemble_frame(
+        sequence=FIRST_SEQUENCE + 1,
+        frame_type=FRAME_TYPE_WITNESS_ACK,
+        previous_digest=commit_digest,
+        payload=ack_payload,
+        writer_sk=writer_sk,
+    )
+    return (
+        commit_frame + ack_frame,
+        commit_digest,
+        receipt_bytes,
+        ack_payload,
+        commit_frame,
+        ack_frame,
+    )
+
+
+class _WitnessAckBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._configure()
+
+    def _configure(self, **trust_root_kwargs) -> None:
+        (
+            self.anchor,
+            self.trust_root,
+            self.writer_sk,
+            self.witness_sk,
+        ) = _make_trust_root(**trust_root_kwargs)
+        (
+            self.ccj_bytes,
+            self.commit_record_digest,
+            self.receipt_bytes,
+            self.ack_payload,
+            self.commit_frame,
+            self.ack_frame,
+        ) = _build_valid_ack_chain(
+            self.anchor, self.trust_root, self.writer_sk, self.witness_sk
+        )
+
+    def verify(self, **overrides) -> iam_pipeline.WitnessAckValidationResult:
+        params = {
+            "ccj_bytes": self.ccj_bytes,
+            "target_ack_sequence": FIRST_SEQUENCE + 1,
+            "anchor": self.anchor,
+            "trust_root": self.trust_root,
+            "current_time": NOW,
+            "current_epoch": EPOCH,
+        }
+        params.update(overrides)
+        return verify_witness_ack_candidate(**params)
+
+    def rebuild_ccj(self, ack_payload: bytes) -> bytes:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 1,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=self.commit_record_digest,
+            payload=ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        return self.commit_frame + frame
+
+    @staticmethod
+    def stage(result: iam_pipeline.WitnessAckValidationResult, name: str):
+        for item in result.stages:
+            if item.stage == name:
+                return item
+        raise AssertionError("missing stage: %s" % name)
+
+    def assert_no_candidate(self, result: iam_pipeline.WitnessAckValidationResult) -> None:
+        self.assertIsNone(result.candidate)
+        self.assertIsNot(result.status, WitnessAckValidationStatus.VALID)
+
+
+class TestWitnessAckCandidateHappyPath(_WitnessAckBase):
+    def test_real_chain_returns_candidate(self) -> None:
+        result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.VALID)
+        candidate = result.candidate
+        self.assertIsInstance(candidate, VerifiedWitnessAckCandidate)
+        assert candidate is not None
+        self.assertEqual(candidate.target_ack_sequence, FIRST_SEQUENCE + 1)
+        self.assertEqual(candidate.envelope.receipt_bytes, self.receipt_bytes)
+        self.assertEqual(
+            candidate.envelope.mirror_confirmed_record_digest,
+            self.commit_record_digest,
+        )
+        self.assertEqual(
+            candidate.receipt_evidence.verification.receipt.witness_id, "wid-1"
+        )
+        self.assertEqual(
+            candidate.anchor_selection.dependency_sequence, FIRST_SEQUENCE + 1
+        )
+        self.assertEqual(candidate.anchor_selection.selection_state, "SELECTED")
+        self.assertEqual(candidate.anchor_selection.anchor.commit_sequence, 1)
+        self.assertEqual(
+            candidate.receipt_binding.commit_record_digest, self.commit_record_digest
+        )
+
+    def test_all_nine_steps_are_valid(self) -> None:
+        result = self.verify()
+        for name in (
+            STAGE_CCJ_PARSE,
+            STAGE_WRITER_SIGNATURES,
+            ACK_STAGE_DECODE,
+            STAGE_TRUST_ROOT_SNAPSHOT,
+            ACK_STAGE_WITNESS_KEY_RESOLUTION,
+            STAGE_RECEIPT_VERIFICATION,
+            STAGE_COMMIT_VALIDATION,
+            STAGE_COMMIT_PREFIX,
+            STAGE_COMMIT_INDEX,
+            STAGE_ANCHOR_SELECTION,
+            STAGE_RECEIPT_BINDING,
+            ACK_STAGE_DIGEST_MIRROR,
+            ACK_STAGE_WITNESS_ID_MIRROR,
+            ACK_STAGE_COUNTER_MIRROR,
+        ):
+            with self.subTest(stage=name):
+                self.assertIs(self.stage(result, name).status, PipelineStatus.VALID)
+
+    def test_candidate_requires_no_counter_or_authorization_fact(self) -> None:
+        result = self.verify()
+        assert result.candidate is not None
+        self.assertFalse(hasattr(result.candidate, "counter_advanced"))
+        self.assertFalse(hasattr(result.candidate, "authorized"))
+
+
+class TestWitnessAckCcjAndWriter(_WitnessAckBase):
+    def test_payload_digest_error_is_invalid(self) -> None:
+        bad = bytearray(self.ccj_bytes)
+        bad[HEADER_SIZE] ^= 0x01
+        result = self.verify(ccj_bytes=bytes(bad))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, STAGE_CCJ_PARSE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_previous_digest_error_is_invalid(self) -> None:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 1,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=bytes(32),
+            payload=self.ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        result = self.verify(ccj_bytes=self.commit_frame + frame)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, STAGE_CCJ_PARSE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_sequence_gap_is_invalid(self) -> None:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 2,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=self.commit_record_digest,
+            payload=self.ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        result = self.verify(ccj_bytes=self.commit_frame + frame)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_writer_signature_invalid(self) -> None:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 1,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=self.commit_record_digest,
+            payload=self.ack_payload,
+            writer_sk=self.writer_sk,
+            tamper_signature=True,
+        )
+        result = self.verify(ccj_bytes=self.commit_frame + frame)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(
+            self.stage(result, STAGE_WRITER_SIGNATURES).status, PipelineStatus.INVALID
+        )
+        self.assert_no_candidate(result)
+
+
+class TestWitnessAckEnvelopeFailures(_WitnessAckBase):
+    def test_unknown_envelope_version_is_invalid(self) -> None:
+        payload = _ack_envelope_payload(
+            self.receipt_bytes,
+            record_digest=self.commit_record_digest,
+            version=2,
+        )
+        result = self.verify(ccj_bytes=self.rebuild_ccj(payload))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, ACK_STAGE_DECODE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_truncated_envelope_is_invalid(self) -> None:
+        result = self.verify(ccj_bytes=self.rebuild_ccj(self.ack_payload[:-1]))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, ACK_STAGE_DECODE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_unknown_mirror_tag_is_invalid(self) -> None:
+        mirrors = (
+            _tlv(23, b"ext-1")
+            + _tlv(21, (1001).to_bytes(8, "big"))
+            + _tlv(22, self.commit_record_digest)
+        )
+        payload = (
+            (1).to_bytes(2, "big")
+            + len(self.receipt_bytes).to_bytes(4, "big")
+            + self.receipt_bytes
+            + mirrors
+        )
+        result = self.verify(ccj_bytes=self.rebuild_ccj(payload))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, ACK_STAGE_DECODE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+
+class TestWitnessAckTrustAndSignature(_WitnessAckBase):
+    def test_identity_not_found_maps_to_unknown(self) -> None:
+        self._configure(external_witness_id="ext-other")
+        result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.UNKNOWN)
+        self.assertIs(
+            self.stage(result, ACK_STAGE_WITNESS_KEY_RESOLUTION).status,
+            PipelineStatus.UNKNOWN,
+        )
+        self.assert_no_candidate(result)
+
+    def test_key_not_found_maps_to_unknown(self) -> None:
+        self._configure(witness_keys_key_id="wk-other")
+        result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.UNKNOWN)
+        self.assert_no_candidate(result)
+
+    def test_key_purpose_error_maps_to_invalid(self) -> None:
+        # Real-path unreachable: Trust Root validation only admits
+        # key_purpose == "witness_receipt", so the resolver-level purpose
+        # error is exercised through the frozen taxonomy (same convention as
+        # the existing pipeline taxonomy-only tests).  It must never authorize.
+        from online_budget.iam_witness_key_resolution import WitnessKeyPurposeError
+
+        exc = WitnessKeyPurposeError("bad purpose")
+        self.assertIs(
+            iam_pipeline._receipt_verification_status(exc), PipelineStatus.INVALID
+        )
+        self.assertEqual(
+            iam_pipeline._ack_receipt_stage(exc), ACK_STAGE_WITNESS_KEY_RESOLUTION
+        )
+
+    def test_receipt_signature_invalid(self) -> None:
+        other_sk = Ed25519PrivateKey.generate()
+        ccj, _, _, _, _, _ = _build_valid_ack_chain(
+            self.anchor,
+            self.trust_root,
+            self.writer_sk,
+            self.witness_sk,
+            receipt_signing_sk=other_sk,
+        )
+        result = self.verify(ccj_bytes=ccj)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(
+            self.stage(result, STAGE_RECEIPT_VERIFICATION).status,
+            PipelineStatus.INVALID,
+        )
+        self.assert_no_candidate(result)
+
+
+class TestWitnessAckAnchorFailures(_WitnessAckBase):
+    def test_missing_prior_commit_maps_to_unknown(self) -> None:
+        ack_only, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=bytes(32),
+            payload=self.ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        result = self.verify(ccj_bytes=ack_only, target_ack_sequence=FIRST_SEQUENCE)
+        self.assertIs(result.status, WitnessAckValidationStatus.UNKNOWN)
+        anchor_stage = self.stage(result, STAGE_ANCHOR_SELECTION)
+        self.assertEqual(anchor_stage.raw_status, "MISSING")
+        self.assert_no_candidate(result)
+
+    def test_future_commit_cannot_be_anchor(self) -> None:
+        # ACK at sequence 1, COMMIT only at sequence 2 -> FUTURE, BLOCKED.
+        ack_frame, ack_digest = _assemble_frame(
+            sequence=FIRST_SEQUENCE,
+            frame_type=FRAME_TYPE_WITNESS_ACK,
+            previous_digest=bytes(32),
+            payload=self.ack_payload,
+            writer_sk=self.writer_sk,
+        )
+        future_commit, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 1,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=ack_digest,
+            payload=_COMMIT_PAYLOAD,
+            writer_sk=self.writer_sk,
+        )
+        result = self.verify(
+            ccj_bytes=ack_frame + future_commit,
+            target_ack_sequence=FIRST_SEQUENCE,
+        )
+        self.assertIs(result.status, WitnessAckValidationStatus.BLOCKED)
+        anchor_stage = self.stage(result, STAGE_ANCHOR_SELECTION)
+        self.assertEqual(anchor_stage.raw_status, "FUTURE")
+        self.assert_no_candidate(result)
+
+    def test_invalid_prior_commit_is_invalid(self) -> None:
+        # A properly signed Trust Root whose decider key does not match the
+        # JointDecision makes the prior COMMIT deterministically INVALID.
+        # Frames are signed by the variant root's own writer key; only the
+        # JointDecision digest is derived under the original root.
+        wrong_decider = Ed25519PrivateKey.generate()
+        anchor, trust_root, writer_sk, witness_sk = _make_trust_root(
+            decider_public_key_b64=_pk_b64(wrong_decider)
+        )
+        ccj, _, _, _, _, _ = _build_valid_ack_chain(
+            anchor,
+            trust_root,
+            writer_sk,
+            witness_sk,
+            jd_trust_root=(self.anchor, self.trust_root),
+        )
+        result = self.verify(
+            ccj_bytes=ccj, anchor=anchor, trust_root=trust_root
+        )
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        anchor_stage = self.stage(result, STAGE_ANCHOR_SELECTION)
+        self.assertEqual(anchor_stage.raw_status, "PREFIX_INVALID")
+        self.assert_no_candidate(result)
+
+    def test_ambiguous_anchor_is_blocked(self) -> None:
+        selection = AnchorSelection(
+            invariant_violation=False,
+            prefix_status=PrefixStatus.PREFIX_VALID,
+            prefix_error_sources=(),
+            unknown=False,
+            unknown_code=None,
+            status=AnchorSelectionStatus.AMBIGUOUS,
+            anchor=None,
+            dependency_sequence=FIRST_SEQUENCE + 2,
+            candidate_sequences=(1, 2),
+            candidate_count=2,
+        )
+        with patch.object(
+            iam_commit_anchor, "select_validated_commit_anchor", return_value=selection
+        ):
+            result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.BLOCKED)
+        self.assertEqual(
+            self.stage(result, STAGE_ANCHOR_SELECTION).raw_status, "AMBIGUOUS"
+        )
+        self.assert_no_candidate(result)
+
+    def test_internal_invariant_violation_is_blocked(self) -> None:
+        selection = AnchorSelection(
+            invariant_violation=True,
+            prefix_status=PrefixStatus.PREFIX_VALID,
+            prefix_error_sources=(),
+            unknown=False,
+            unknown_code=None,
+            status=AnchorSelectionStatus.MISSING,
+            anchor=None,
+            dependency_sequence=FIRST_SEQUENCE + 1,
+            candidate_sequences=(),
+            candidate_count=0,
+        )
+        with patch.object(
+            iam_commit_anchor, "select_validated_commit_anchor", return_value=selection
+        ):
+            result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.BLOCKED)
+        self.assertEqual(
+            self.stage(result, STAGE_ANCHOR_SELECTION).raw_status,
+            "INVARIANT_VIOLATION",
+        )
+        self.assert_no_candidate(result)
+
+
+class TestWitnessAckMirrorFailures(_WitnessAckBase):
+    def test_digest_mirror_mismatch_is_invalid(self) -> None:
+        tampered = bytearray(self.commit_record_digest)
+        tampered[0] ^= 0x01
+        payload = _ack_envelope_payload(
+            self.receipt_bytes, record_digest=bytes(tampered)
+        )
+        result = self.verify(ccj_bytes=self.rebuild_ccj(payload))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(
+            self.stage(result, ACK_STAGE_DIGEST_MIRROR).status, PipelineStatus.INVALID
+        )
+        self.assert_no_candidate(result)
+
+    def test_witness_id_mirror_mismatch_is_invalid(self) -> None:
+        payload = _ack_envelope_payload(
+            self.receipt_bytes,
+            record_digest=self.commit_record_digest,
+            external_witness_id=b"ext-2",
+        )
+        result = self.verify(ccj_bytes=self.rebuild_ccj(payload))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(
+            self.stage(result, ACK_STAGE_WITNESS_ID_MIRROR).status,
+            PipelineStatus.INVALID,
+        )
+        self.assert_no_candidate(result)
+
+    def test_counter_mirror_mismatch_is_invalid(self) -> None:
+        payload = _ack_envelope_payload(
+            self.receipt_bytes,
+            record_digest=self.commit_record_digest,
+            witness_counter=1002,
+        )
+        result = self.verify(ccj_bytes=self.rebuild_ccj(payload))
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(
+            self.stage(result, ACK_STAGE_COUNTER_MIRROR).status, PipelineStatus.INVALID
+        )
+        self.assert_no_candidate(result)
+
+
+class TestWitnessAckInputBoundary(_WitnessAckBase):
+    def test_receipt_bytes_cannot_be_injected(self) -> None:
+        with self.assertRaises(TypeError):
+            verify_witness_ack_candidate(
+                self.ccj_bytes,
+                target_ack_sequence=FIRST_SEQUENCE + 1,
+                anchor=self.anchor,
+                trust_root=self.trust_root,
+                current_time=NOW,
+                current_epoch=EPOCH,
+                receipt_bytes=self.receipt_bytes,
+            )
+
+    def test_target_sequence_must_be_non_negative_int(self) -> None:
+        for value in ("2", -1, True):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.verify(target_ack_sequence=value)
+
+    def test_target_sequence_not_found_is_invalid(self) -> None:
+        result = self.verify(target_ack_sequence=99)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, ACK_STAGE_DECODE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_target_frame_not_witness_ack_is_invalid(self) -> None:
+        result = self.verify(target_ack_sequence=FIRST_SEQUENCE)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertIs(self.stage(result, ACK_STAGE_DECODE).status, PipelineStatus.INVALID)
+        self.assert_no_candidate(result)
+
+    def test_legacy_pipeline_entry_stays_blocked(self) -> None:
+        legacy = verify_iam_pipeline(
+            self.ccj_bytes,
+            anchor=self.anchor,
+            trust_root=self.trust_root,
+            current_time=NOW,
+            current_epoch=EPOCH,
+            dependency_sequence=FIRST_SEQUENCE + 1,
+        )
+        self.assertIsNot(legacy.status, PipelineStatus.VALID)
+        self.assertIs(
+            self.stage_legacy(legacy, STAGE_WITNESS_ACK_EXTRACTION).status, BLOCKED
+        )
+
+    @staticmethod
+    def stage_legacy(result, name):
+        for item in result.stages:
+            if item.stage == name:
+                return item
+        raise AssertionError("missing stage: %s" % name)
 
 
 class _PipelineBase(unittest.TestCase):
