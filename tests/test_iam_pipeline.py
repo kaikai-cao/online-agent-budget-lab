@@ -347,7 +347,7 @@ def _build_valid_ack_chain(
     receipt_signing_sk: Ed25519PrivateKey | None = None,
     jd_trust_root=None,
 ):
-    """Build (ccj, commit_digest, receipt_bytes, ack_payload, frame1, frame2).
+    """Build (ccj, commit_digest, receipt_bytes, ack_payload, f1, f2, ack_digest).
 
     ``jd_trust_root`` lets a caller derive the JointDecision digest under a
     different (correct-signer) Trust Root while the CCJ frames are signed by
@@ -386,7 +386,7 @@ def _build_valid_ack_chain(
         config_version=payload.config_version,
     )
     ack_payload = _ack_envelope_payload(receipt_bytes, record_digest=commit_digest)
-    ack_frame, _ = _assemble_frame(
+    ack_frame, ack_digest = _assemble_frame(
         sequence=FIRST_SEQUENCE + 1,
         frame_type=FRAME_TYPE_WITNESS_ACK,
         previous_digest=commit_digest,
@@ -400,6 +400,7 @@ def _build_valid_ack_chain(
         ack_payload,
         commit_frame,
         ack_frame,
+        ack_digest,
     )
 
 
@@ -421,6 +422,7 @@ class _WitnessAckBase(unittest.TestCase):
             self.ack_payload,
             self.commit_frame,
             self.ack_frame,
+            self.ack_record_digest,
         ) = _build_valid_ack_chain(
             self.anchor, self.trust_root, self.writer_sk, self.witness_sk
         )
@@ -633,7 +635,7 @@ class TestWitnessAckTrustAndSignature(_WitnessAckBase):
 
     def test_receipt_signature_invalid(self) -> None:
         other_sk = Ed25519PrivateKey.generate()
-        ccj, _, _, _, _, _ = _build_valid_ack_chain(
+        ccj, _, _, _, _, _, _ = _build_valid_ack_chain(
             self.anchor,
             self.trust_root,
             self.writer_sk,
@@ -698,7 +700,7 @@ class TestWitnessAckAnchorFailures(_WitnessAckBase):
         anchor, trust_root, writer_sk, witness_sk = _make_trust_root(
             decider_public_key_b64=_pk_b64(wrong_decider)
         )
-        ccj, _, _, _, _, _ = _build_valid_ack_chain(
+        ccj, _, _, _, _, _, _ = _build_valid_ack_chain(
             anchor,
             trust_root,
             writer_sk,
@@ -709,8 +711,12 @@ class TestWitnessAckAnchorFailures(_WitnessAckBase):
             ccj_bytes=ccj, anchor=anchor, trust_root=trust_root
         )
         self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
-        anchor_stage = self.stage(result, STAGE_ANCHOR_SELECTION)
-        self.assertEqual(anchor_stage.raw_status, "PREFIX_INVALID")
+        self.assertIs(
+            self.stage(result, STAGE_COMMIT_VALIDATION).status,
+            PipelineStatus.INVALID,
+        )
+        # The prior prefix fails first; the anchor stage is never reached.
+        self.assertIsNone(self.stage(result, STAGE_ANCHOR_SELECTION).status)
         self.assert_no_candidate(result)
 
     def test_ambiguous_anchor_is_blocked(self) -> None:
@@ -801,6 +807,142 @@ class TestWitnessAckMirrorFailures(_WitnessAckBase):
             self.stage(result, ACK_STAGE_COUNTER_MIRROR).status, PipelineStatus.INVALID
         )
         self.assert_no_candidate(result)
+
+
+class TestWitnessAckCommitPrefixScope(_WitnessAckBase):
+    """I1.1-B-R1: prior/future COMMIT isolation and final-status consistency."""
+
+    def _append_future_commit(self, *, payload: bytes) -> bytes:
+        frame, _ = _assemble_frame(
+            sequence=FIRST_SEQUENCE + 2,
+            frame_type=FRAME_TYPE_COMMIT,
+            previous_digest=self.ack_record_digest,
+            payload=payload,
+            writer_sk=self.writer_sk,
+        )
+        return self.ccj_bytes + frame
+
+    def test_invalid_future_commit_does_not_degrade_valid_ack(self) -> None:  # T1
+        # Real CCJ + real Writer signature + real Receipt; the future COMMIT is
+        # genuinely writer-signed but carries an undecodable COMMIT payload, so
+        # its own commit validation is deterministically INVALID.
+        result = self.verify(ccj_bytes=self._append_future_commit(payload=b""))
+
+        self.assertIs(result.status, WitnessAckValidationStatus.VALID)
+        self.assertIsNotNone(result.candidate)
+        self.assertIs(
+            self.stage(result, STAGE_COMMIT_VALIDATION).status, PipelineStatus.VALID
+        )
+        self.assertEqual(len(result.future_commit_outcomes), 1)
+        self.assertIs(
+            result.future_commit_outcomes[0].status,
+            iam_commit_validation.CommitValidationStatus.INVALID,
+        )
+        self.assertEqual(
+            [outcome.source_sequence for outcome in result.commit_outcomes],
+            [FIRST_SEQUENCE],
+        )
+        self.assertEqual(
+            result.anchor_selection.anchor.commit_sequence, FIRST_SEQUENCE
+        )
+
+    def test_valid_future_commit_is_diagnostic_only(self) -> None:  # T2
+        result = self.verify(
+            ccj_bytes=self._append_future_commit(payload=_COMMIT_PAYLOAD)
+        )
+        self.assertIs(result.status, WitnessAckValidationStatus.VALID)
+        self.assertIsNotNone(result.candidate)
+        self.assertEqual(len(result.future_commit_outcomes), 1)
+        self.assertIs(
+            result.future_commit_outcomes[0].status,
+            iam_commit_validation.CommitValidationStatus.VALID,
+        )
+        self.assertEqual(
+            [outcome.source_sequence for outcome in result.commit_outcomes],
+            [FIRST_SEQUENCE],
+        )
+        # The future COMMIT never becomes the anchor.
+        self.assertEqual(
+            result.anchor_selection.anchor.commit_sequence, FIRST_SEQUENCE
+        )
+
+    def test_prior_unknown_blocks_candidate(self) -> None:  # T5
+        fake = iam_commit_validation.CommitValidationOutcome(
+            status=iam_commit_validation.CommitValidationStatus.UNKNOWN,
+            source_sequence=FIRST_SEQUENCE,
+            fact=None,
+            code="TRUST_ROOT_SNAPSHOT_MISSING",
+            diagnostic_code=None,
+        )
+        with patch.object(
+            iam_commit_validation, "validate_commit_frame", return_value=fake
+        ):
+            result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.UNKNOWN)
+        self.assertIs(
+            self.stage(result, STAGE_COMMIT_VALIDATION).status, PipelineStatus.UNKNOWN
+        )
+        self.assert_no_candidate(result)
+
+    def test_invalid_prior_not_masked_by_valid_future_commit(self) -> None:  # T4
+        ccj = self._append_future_commit(payload=_COMMIT_PAYLOAD)
+        real_validate = iam_commit_validation.validate_commit_frame
+        invalid_prior = iam_commit_validation.CommitValidationOutcome(
+            status=iam_commit_validation.CommitValidationStatus.INVALID,
+            source_sequence=FIRST_SEQUENCE,
+            fact=None,
+            code="PAYLOAD_SEMANTIC",
+            diagnostic_code=None,
+        )
+
+        def side_effect(frame, snapshot):
+            if frame.sequence == FIRST_SEQUENCE:
+                return invalid_prior
+            return real_validate(frame, snapshot)
+
+        with patch.object(
+            iam_commit_validation, "validate_commit_frame", side_effect=side_effect
+        ):
+            result = self.verify(ccj_bytes=ccj)
+        self.assertIs(result.status, WitnessAckValidationStatus.INVALID)
+        self.assertEqual(
+            self.stage(result, STAGE_COMMIT_VALIDATION).raw_status, "INVALID"
+        )
+        self.assertEqual(len(result.commit_outcomes), 1)
+        self.assert_no_candidate(result)
+
+    def test_required_stage_failure_never_returns_valid(self) -> None:  # T7
+        tampered = bytearray(self.ccj_bytes)
+        tampered[HEADER_SIZE] ^= 0x01
+        vectors = (
+            self.verify(ccj_bytes=bytes(tampered)),
+            self.verify(ccj_bytes=self.rebuild_ccj(self.ack_payload[:-1])),
+            self.verify(target_ack_sequence=99),
+            self.verify(target_ack_sequence=FIRST_SEQUENCE),
+        )
+        for result in vectors:
+            with self.subTest(status=result.status):
+                self.assertIsNot(result.status, WitnessAckValidationStatus.VALID)
+                self.assertIsNone(result.candidate)
+
+    def test_valid_result_requires_all_required_stages_valid(self) -> None:  # T8
+        result = self.verify()
+        self.assertIs(result.status, WitnessAckValidationStatus.VALID)
+        self.assertIsNotNone(result.candidate)
+        executed = [stage for stage in result.stages if stage.status is not None]
+        self.assertTrue(executed)
+        for stage in executed:
+            self.assertIs(stage.status, PipelineStatus.VALID, msg=stage.stage)
+
+    def test_non_valid_result_never_carries_candidate(self) -> None:  # T9
+        results = (
+            self.verify(ccj_bytes=self.rebuild_ccj(self.ack_payload[:-1])),
+            self.verify(target_ack_sequence=99),
+            self.verify(target_ack_sequence=FIRST_SEQUENCE),
+        )
+        for result in results:
+            self.assertIsNone(result.candidate)
+            self.assertIsNot(result.status, WitnessAckValidationStatus.VALID)
 
 
 class TestWitnessAckInputBoundary(_WitnessAckBase):

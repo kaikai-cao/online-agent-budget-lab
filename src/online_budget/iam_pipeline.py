@@ -914,6 +914,7 @@ class WitnessAckValidationResult:
     envelope: iam_witness_ack_payload.WitnessAckEnvelopeV1 | None = None
     receipt_evidence: iam_witness_key_resolution.WitnessReceiptTrustRootVerificationResult | None = None
     commit_outcomes: tuple[iam_commit_validation.CommitValidationOutcome, ...] = ()
+    future_commit_outcomes: tuple[iam_commit_validation.CommitValidationOutcome, ...] = ()
     prefix_facts: tuple[iam_commit_prefix.CommitPrefixFact, ...] = ()
     commit_index: iam_commit_index.PrefixAwareValidatedCommitIndex | None = None
     anchor_selection: iam_commit_anchor.AnchorSelection | None = None
@@ -982,6 +983,10 @@ def verify_witness_ack_candidate(
     real ACK sequence as the dependency sequence, so only COMMIT frames with
     ``commit_sequence < target_ack_sequence`` can become the anchor; future
     COMMIT frames never do and never retroactively change prior validity.
+    Required stages (including ``COMMIT_VALIDATION``) are aggregated ONLY
+    from COMMIT frames before the target ACK; future COMMIT frames are
+    validated as non-fatal diagnostics and cannot mask or degrade the current
+    ACK's prefix state.
 
     ``VALID`` (and only ``VALID``) returns a candidate.  Deterministic
     mismatches are ``INVALID``; insufficient identity/key/anchor evidence is
@@ -1212,16 +1217,29 @@ def verify_witness_ack_candidate(
         )
     )
 
-    # Step 6: COMMIT validation / prefix / index / anchor selection.  The real
-    # ACK sequence is the selector dependency, so the window is strictly
+    # Step 6: COMMIT validation / prefix / index / anchor selection.
+    #
+    # R1 boundary: a COMMIT frame is "prior" when strictly before the target
+    # ACK and "future" when strictly after it; the ACK frame itself is never
+    # COMMIT.  Prior COMMIT outcomes alone define the required
+    # COMMIT_VALIDATION stage for this ACK.  Future COMMIT outcomes are kept
+    # as diagnostics; the selector still sees the full history so that
+    # "only future COMMIT" yields FUTURE (BLOCKED) instead of MISSING, while
+    # prefix propagation stays forward-only and the selector window remains
     # commit_sequence < target_ack_sequence.
-    commit_frames = [
+    all_commit_frames = [
         frame for frame in prefix.frames if frame.frame_type == iam_ccj.FRAME_TYPE_COMMIT
     ]
-    collected: list[iam_commit_validation.CommitValidationOutcome] = []
+
+    prior_outcomes: list[iam_commit_validation.CommitValidationOutcome] = []
+    future_commit_outcomes: list[iam_commit_validation.CommitValidationOutcome] = []
     try:
-        for frame in commit_frames:
-            collected.append(iam_commit_validation.validate_commit_frame(frame, snapshot))
+        for frame in all_commit_frames:
+            outcome = iam_commit_validation.validate_commit_frame(frame, snapshot)
+            if frame.sequence < target_ack_sequence:
+                prior_outcomes.append(outcome)
+            else:
+                future_commit_outcomes.append(outcome)
     except Exception as exc:
         stages.append(
             _outcome(
@@ -1243,12 +1261,33 @@ def verify_witness_ack_candidate(
             envelope=envelope,
             receipt_evidence=receipt_evidence,
         )
-    commit_outcomes = tuple(collected)
-    stages.append(_commit_aggregate(commit_outcomes))
+    commit_outcomes = tuple(prior_outcomes)
+    commit_stage = _commit_aggregate(commit_outcomes)
+    stages.append(commit_stage)
+
+    # R3: a non-VALID prior prefix fails the whole verification here.  It can
+    # never be masked by later VALID stages or by future COMMIT frames.
+    prior_status = _ack_status_from_pipeline(commit_stage.status)
+    if prior_status is not WitnessAckValidationStatus.VALID:
+        return _ack_finalize(
+            prior_status,
+            target_ack_sequence,
+            stages,
+            ccj_prefix=prefix,
+            writer_verification=writer,
+            trust_root_snapshot=snapshot,
+            envelope=envelope,
+            receipt_evidence=receipt_evidence,
+            commit_outcomes=commit_outcomes,
+        )
+
+    # Full forward-only history feeds prefix/index (future entries only inform
+    # FUTURE); prior outcomes stay the required-stage evidence.
+    history_outcomes = commit_outcomes + tuple(future_commit_outcomes)
 
     try:
         prefix_facts = iam_commit_prefix.validate_commit_prefixes(
-            commit_outcomes, trust_root=snapshot.trust_root
+            history_outcomes, trust_root=snapshot.trust_root
         )
     except Exception as exc:
         stages.append(
@@ -1283,7 +1322,7 @@ def verify_witness_ack_candidate(
 
     try:
         commit_index = iam_commit_index.build_prefix_aware_commit_index(
-            commit_outcomes, prefix_facts
+            history_outcomes, prefix_facts
         )
     except Exception as exc:
         stages.append(
@@ -1531,6 +1570,7 @@ def verify_witness_ack_candidate(
         envelope=envelope,
         receipt_evidence=receipt_evidence,
         commit_outcomes=commit_outcomes,
+        future_commit_outcomes=tuple(future_commit_outcomes),
         prefix_facts=prefix_facts,
         commit_index=commit_index,
         anchor_selection=selection,
