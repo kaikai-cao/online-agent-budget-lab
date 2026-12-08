@@ -1,7 +1,7 @@
-# I1.3-B-DESIGN-001-R3.1 — Runtime ↔ ZKP Binding Contract（R3.1 定点修订稿）
+# I1.3-B-DESIGN-001-R3.2 — Runtime ↔ ZKP Binding Contract（R3.2 定稿候选）
 
-- 状态：R3.1 定点修订稿，待独立审查；未实现、未修改任何电路、源码或测试
-- 当前基线提交：`29cf9a0099e05f662aca2fdfde3c7c9566e742c5`
+- 状态：R3.2 定点修订稿，待独立审查；未实现、未修改任何电路、源码或测试
+- 当前基线提交：`cac737e3ff06167bd3a643d13c7689ac87fe91ed`
 - 原固定父提交：`20052debf32bac62f2456c9ae29254e7df2fa902`
 - Publish root HEAD：`84fbb342910015acfdc2d293c4f6b5e37a3995a2`
 
@@ -11,6 +11,7 @@
 |---|---|
 | R2 → R3 | 补全 call_commit 与四个子承诺的 TLV/DST 编码；幂等键改为 `UNIQUE(operation_id)`；`amount == requested_cost` 强制；新增 Resource 映射契约；Checklist 扩至 29 项 |
 | R3 → R3.1 | ① `RuntimeBindingRecordV1` 独立 TLV 与签名输入、公钥选择、撤销/epoch 规则；② 幂等状态机（PENDING→…→SUCCEEDED/FAILED/RECONCILIATION_REQUIRED）与崩溃矩阵、外部副作用边界；③ 修正 `selected_edge_id` 保证边界（仅 Host，电路无成员约束）；④ 新增 C1 CanonicalFr(LE) ↔ Runtime Fr(BE) 转换规范；⑤ 统一文档版本为 R3.1 |
+| R3.1 → R3.2 | ① 修正 SIG_DOMAIN 长度为 24 字节；② 幂等重试按状态分流（中间态不再返回虚构最终结果，恢复时重新检查信任状态）；③ 区分 PENDING 提交前/后崩溃；④ 明确 `RELEASED` 为预留记录状态与预算释放事务边界；⑤ 区分确定性失败与副作用不确定 |
 
 本文件的约定分类：
 
@@ -520,7 +521,7 @@ signature      = Ed25519.Sign(sk_binding,
                     "OA-RT-BINDING-RECORD-v1\0" ‖ unsigned_bytes)
 ```
 
-- 域分隔含末尾 NUL，固定 28 字节；
+- 签名域分隔：ASCII/UTF-8 字节，含末尾 NUL，**固定 24 字节**（`OA-RT-BINDING-RECORD-v1\0`）；
 - 签名验证方必须用相同规则重算 `unsigned_bytes`，不得按"反转字节/重新排序"等方式猜测；
 - Python / Rust 必须产出完全相同的字节串（见 §9.7.4）。
 
@@ -654,7 +655,7 @@ Frontend（意图）
 | 情况 | 事务行为 | 返回 |
 |---|---|---|
 | `operation_id` 不存在 | 在事务内创建幂等记录/状态预留，再进入验证与预算消费 | 正常流程 |
-| 已存在且 `call_commit` 相同 | 不消费预算、不执行工具；读取原结果 | 原结果（幂等成功） |
+| 已存在且 `call_commit` 相同 | 不消费预算、不执行工具；**按 §13.5.1a 状态分流** | 终态返回结果；中间态返回 `IN_PROGRESS` / `RECOVERY_REQUIRED` 或按安全恢复继续 |
 | 已存在但 `call_commit` 不同 | 拒绝；不覆盖原记录、不新建、不消费、不执行 | `IDEMPOTENCY_CONFLICT` |
 | 并发同 `operation_id` | `BEGIN IMMEDIATE` 串行化；后获写锁者读到已存在记录并走上面两条分类 | 按分类 |
 
@@ -663,21 +664,42 @@ Frontend（意图）
 - 使用 SQLite `BEGIN IMMEDIATE`（与 `execution_store.py:54-76` 一致）获取写锁，保证"检查并插入"
   原子；唯一键冲突不解析异常文本，回滚后在新事务中回读权威记录再分类。
 - 预算消费必须在幂等记录提交**之后**（或同一事务内）执行，禁止"先消费后记录"。
-- 进程崩溃：未提交事务整体回滚，无记录、无消费；已提交但未返回响应时，重试命中同一
-  `operation_id` 且 `call_commit` 相同 → 返回原结果。
+- 进程崩溃：未提交事务整体回滚（无记录、无消费）；事务提交后崩溃则保留已提交状态，不得声称自动回滚。
 - `CRASH_RECOVERY_STATUS = IMPLEMENTATION_REQUIRED`（本阶段仅设计）。
 
-#### 13.5.1 幂等状态机
+#### 13.5.1a 重试按状态分流
+
+| 已有状态 | 重试处理 | 是否重新执行工具 |
+|---|---|---|
+| `PENDING` | 恢复验证流程；重新检查当前信任状态（Root/撤销/有效期） | 否，直至后续阶段 |
+| `PROOF_VERIFIED` | **重新检查**证明有效期、Root 当前状态、撤销、快照一致性；必要时重新验证证明 | 否，直至预算预留 |
+| `BUDGET_RESERVED` | 核对原预留凭证与预留状态；只允许幂等恢复或安全释放 | 不得重复预留 |
+| `EXECUTING` | 不确定时转入 `RECONCILIATION_REQUIRED` | 禁止盲目重试 |
+| `SUCCEEDED` | 返回持久化结果 | 否 |
+| `FAILED` | 返回持久化失败结果 | 否 |
+| `RECONCILIATION_REQUIRED` | 进入人工/对账流程 | 不自动执行 |
+
+规则：
+
+1. 只有终态 `SUCCEEDED` / `FAILED` 可以直接返回最终结果。
+2. 中间态**不得**伪装成已有最终结果。
+3. 中间态响应必须明确：`IN_PROGRESS`、`RECOVERY_REQUIRED`，或按安全恢复结果继续。
+4. 不同状态恢复不得重复消费预算或重复执行外部工具。
+5. Root 撤销、过期、版本回滚、证明过期等条件必须在**每次恢复时重新检查**，不能因为曾经进入
+   `PROOF_VERIFIED` 就永久跳过。
+6. 以上全部为设计契约，实现标记 `IMPLEMENTATION_REQUIRED`。
+
+#### 13.5.1b 幂等状态机
 
 | 状态 | 进入条件 | 持久化时机 | 允许的下一状态 | 重试 | 失败 |
 |---|---|---|---|---|---|
 | `PENDING` | 新 `operation_id` 首次到达 | 事务内插入 | `PROOF_VERIFIED` / `FAILED` | 复用该记录 | 标记 `FAILED(reason)` |
 | `PROOF_VERIFIED` | 三证明 + Root Trust + Host 重算通过 | 状态更新提交 | `BUDGET_RESERVED` / `FAILED` | 不重复验证（可复用结果） | `FAILED` |
-| `BUDGET_RESERVED` | 预算预留成功（含预留凭证） | 与预留同一事务 | `EXECUTING` / `RELEASED` | 不重复预留 | 释放预留后 `FAILED` |
-| `EXECUTING` | 工具调用已发起 | 发起**前**写入 | `SUCCEEDED` / `FAILED` / `RECONCILIATION_REQUIRED` | **禁止盲目重试** | 见 §13.5.2 |
+| `BUDGET_RESERVED` | 预算预留成功（含预留凭证） | 与预留同一事务 | `EXECUTING` / `FAILED`（仅在预留记录完成幂等释放后） | 核对预留凭证，不得重复预留 | 见 §13.5.4 |
+| `EXECUTING` | 工具调用已发起 | 发起**前**写入 | `SUCCEEDED` / `FAILED` / `RECONCILIATION_REQUIRED` | **禁止盲目重试** | 见 §13.5.2 / §13.5.5 |
 | `SUCCEEDED` | 工具返回且结果已持久化 | 结果与状态同事务 | 终态 | 返回既有结果 | 不适用 |
-| `FAILED` | 确定性失败（验证/授权/预算/工具明确失败） | 失败时 | 终态 | 返回原失败 | 不适用 |
-| `RECONCILIATION_REQUIRED` | 无法判定外部副作用是否发生 | 检测到不确定时 | 人工/对账后 → `SUCCEEDED`/`FAILED` | 需人工核对 | 不自动重试 |
+| `FAILED` | 确定性失败（验证/授权/预算明确失败，或可证明无外部副作用） | 失败时 | 终态 | 返回原失败 | 不适用 |
+| `RECONCILIATION_REQUIRED` | 无法判定外部副作用是否发生（超时/中断/响应丢失） | 检测到不确定时 | 人工/对账后 → `SUCCEEDED`/`FAILED` | 需人工核对 | 不自动重试 |
 
 约束：终态（`SUCCEEDED`/`FAILED`）不可回退；`RECONCILIATION_REQUIRED` 只能由人工或对账任务
 关闭；任何状态变更都必须带 `call_commit` 并拒绝不同 `call_commit` 的改写。
@@ -686,7 +708,8 @@ Frontend（意图）
 
 | # | 崩溃点 | 数据库最终状态 | 预算 | 工具副作用 | 允许自动恢复 | 重试返回 |
 |---|---|---|---|---|---|---|
-| 1 | 创建 `PENDING` 后 | 回滚 → 无记录 | 未消费 | 无 | 是（重新开始） | 重新执行 |
+| 1a | `PENDING` 插入事务**提交前**崩溃 | 回滚 → 无记录 | 无 | 无 | 是（重新开始） | 重新创建记录 |
+| 1b | `PENDING` 插入事务**提交后**崩溃 | 保留 `PENDING` | 无 | 无 | 是（按 PENDING 恢复） | 恢复验证流程（不返回最终结果） |
 | 2 | 验证后、预算预留前 | `PROOF_VERIFIED` 或回滚 | 未消费 | 无 | 是 | 继续预留 |
 | 3 | 预算预留后、执行前 | `BUDGET_RESERVED` | 已预留未消费 | 无 | 是（可释放或继续） | 继续执行 |
 | 4 | 工具执行期间 | `EXECUTING` | 已预留 | **不确定** | **否** | `RECONCILIATION_REQUIRED` |
@@ -702,6 +725,31 @@ Frontend（意图）
 - 明确区分五层：本地数据库事务 / 预算预留与释放 / 工具执行 / 外部副作用 / 最终结果持久化。
 - 本设计**不声称**实现 exactly-once execution；仅承诺"本地状态不重复推进 + 不确定时人工对账"。
 - 所有状态转换与恢复逻辑：`IMPLEMENTATION_REQUIRED`（本阶段不改 ExecutionStore/Runtime/Schema）。
+
+#### 13.5.4 预算释放语义（`RELEASED` 是预留记录状态，不是 Execution 状态）
+
+1. `RELEASED` **不是**独立 Execution 状态；它是预算预留记录的状态。
+2. 预算账本与 Execution 状态**同一 SQLite 数据库事务**时：释放与状态更新必须原子提交；确定性
+   失败且尚未执行工具时，可在同一事务内释放预留并转入 `FAILED`。
+3. 两者位于**不同数据库或外部系统**时：不得宣称跨库原子性；必须使用可恢复的释放凭证/对账机制；
+   释放状态不确定 → fail closed 进入 `RECONCILIATION_REQUIRED`，不得直接允许重试执行。
+4. 释放请求本身必须幂等，不得重复增加可用预算。
+5. 释放失败时不得把操作标记为普通 `FAILED` 并假定预算已归还。
+6. 全部标记 `IMPLEMENTATION_REQUIRED`。
+
+#### 13.5.5 确定性失败 vs 副作用不确定
+
+| 情形 | 结果 |
+|---|---|
+| 可证明工具未产生外部副作用 | `FAILED` |
+| 工具明确成功且结果已持久化 | `SUCCEEDED` |
+| 工具超时、连接中断、响应丢失等无法判断副作用 | `RECONCILIATION_REQUIRED` |
+| 已确认副作用发生但结果未持久化 | 对账恢复结果；**不得**简单标记 `FAILED` |
+| 工具具备外部幂等键 | 后续实现可利用该能力恢复，但本设计**不声称** exactly-once |
+
+```text
+EXACTLY_ONCE_CLAIM = NOT_CLAIMED
+```
 
 ### 13.6 amount 强制一致
 
@@ -847,7 +895,7 @@ Runtime BE bytes (32)
 
 ---
 
-## 16. I1.3-C 实现检查表（41 项）
+## 16. I1.3-C 实现检查表（43 项）
 
 | # | 项目 | 状态 |
 |---|---|---|
@@ -892,6 +940,8 @@ Runtime BE bytes (32)
 | 39 | ResourceEdgeRoot Trust | `ALREADY_EXISTS`（C1 `verifier_adapter.rs:24-140`） |
 | 40 | C1 CanonicalFr(LE) ↔ Runtime Fr(BE) 转换 | `IMPLEMENTATION_REQUIRED` |
 | 41 | Fr 非规范编码拒绝（`≥r`） | `IMPLEMENTATION_REQUIRED` |
+| 42 | 预算释放幂等（`RELEASED` 为预留记录状态，非 Execution 状态） | `IMPLEMENTATION_REQUIRED` |
+| 43 | `PENDING` 提交前/后崩溃边界 | `IMPLEMENTATION_REQUIRED` |
 
 ---
 
@@ -945,3 +995,8 @@ Runtime BE bytes (32)
   `ROOT_TRUST_VERIFIED` 与 `CREDENTIAL_SCOPE_RESOURCE_MEMBERSHIP` 分开表述。
 - R3.1：C1 `CanonicalFr` 为 little-endian（`identity.rs:101, 140`），与 Runtime BE 的转换必须
   "先解析数值再按目标规范序列化"，两侧均拒绝 `≥ r`。
+- R3.2：SIG_DOMAIN 为 24 字节（含 NUL）；签名输入仍排除 tag `0x0C`。
+- R3.2：幂等重试按状态分流；只有 `SUCCEEDED`/`FAILED` 返回最终结果，中间态返回
+  `IN_PROGRESS`/`RECOVERY_REQUIRED`，且恢复时重新检查 Root/撤销/有效期。
+- R3.2：`RELEASED` 明确为预算预留记录状态，不是 Execution 状态；跨库释放不宣称原子性。
+- R3.2：确定性失败与副作用不确定分开；`EXACTLY_ONCE_CLAIM = NOT_CLAIMED`。
