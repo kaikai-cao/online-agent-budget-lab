@@ -331,32 +331,59 @@ e1_runtime.py（E1.4 跨层编排）
 ```
 [G1 前置核对]  (D2 四项批准映射到接口；COMMIT v1 授权需求确认)
    │
-   ├─> [G2 WITNESS_ACK decoder]  ← 依赖 G1 的域分派决策
-   │        │  (frame 域查表 → envelope v1 → Receipt 提取 → 3 mirrors)
-   │        ▼
-   ├─> [G3 stateless 九步]  ← 依赖 G2 + 现有 Stage B–E
-   │        │  (第 6 步接线；第 7–9 步新增)
-   │        ▼
-   ├─> [G4-A persistence infrastructure]  ← 仅 schema/事务接口/恢复需求/并发测试设计
-   │        │  (不得接受 Receipt、不得推进 counter)
-   │        ▼
-   └─> [G4-B counter/duplicate 集成]  ← 依赖 G3 稳定输出契约 + 已批准状态转换语义
-            │
-            ▼
-        [G5 E2E golden]  ← 依赖 G3 + G4-B
-            │
-            ├─> [G6 Agent IAM 集成]  ← 依赖 G5 + 预算层（已有）
-            │
-            └─> [G7 ZKP 集成]  ← 依赖 G6 + ZKP 选型/公开输入定义
+   ├──────────────────────────────┬──────────────────────────────┐
+   ▼                              ▼                              │
+[G2 WITNESS_ACK decoder]     [G4-A persistence infra]            │
+   │  依赖 G1 域分派决策          │  仅 schema / 事务接口 /        │
+   │  (域查表 → envelope v1       │  持久化抽象 / 恢复需求 /       │
+   │   → Receipt 提取 → 3 mirrors)│  并发测试设计                  │
+   ▼                              │  不得接受 Receipt / 推进 counter│
+[G3 stateless 九步]               │                              │
+   │  依赖 G2 + 现有 Stage B–E    │                              │
+   │  (第 6 步接线；第 7–9 步新增) │                              │
+   │                              │                              │
+   └──────────────┬───────────────┘                              │
+                  ▼                                              │
+        [G4-B counter/duplicate 状态集成]                         │
+          ← 依赖 G3 稳定输出契约 + G4-A 基础设施交付               │
+          ← 依赖已批准状态转换规则 / 原子事务 / 冲突与恢复语义      │
+                  │                                              │
+                  ▼                                              │
+            [G5 E2E golden]  ← 依赖 G3 + G4-B                     │
+                  │                                              │
+                  ├─> [G6 Agent IAM 集成]  ← 依赖 G5 + 预算层（已有）
+                  │
+                  └─> [G7 ZKP 集成]  ← 依赖 G6 + ZKP 选型/公开输入定义
 ```
+
+**依赖关系（与上图一致）：**
+
+| 边 | 含义 |
+|---|---|
+| `G1 → G2` | G2 依赖 G1 的域分派决策 |
+| `G1 → G4-A` | **G4-A 不依赖 G3 完成即可启动**，只需 G1 的接口边界 |
+| `G2 → G3` | G3 依赖 decoder + 现有 Stage B–E |
+| `G3 → G4-B` | G4-B 依赖 G3 的稳定 stateless 输出契约 |
+| `G4-A → G4-B` | G4-B 依赖 G4-A 的 schema / 事务接口交付 |
+| `G4-B → G5` | **G5 依赖 G3 + G4-B**（G4-A 单独不构成 G5 的充分前置） |
+| `G5 → G6 → G7` | 保留原有依赖 |
 
 **串行/并行判断：**
 
-- 必须串行：G1 → G2 → G3 → G4-B → G5。
-- **G4-A（持久化基础设施准备）可与 G2 / G3 的准备工作并行**：允许提前研究 SQLite schema、事务接口、持久化抽象、崩溃恢复需求、并发测试设计与 duplicate-index 存储草案；但**不得**实现 Receipt 接受逻辑、不得推进 counter、不得在校验结果不完整时写入 `ACCEPTED`、不得自行确定协议未批准的状态语义。
-- **G4-B（counter / duplicate 状态集成）必须等待**：G3 stateless 验证的稳定输出接口、完整验证成功状态、Receipt identity / duplicate 语义依据、counter 状态转换规则、原子事务边界、冲突与恢复语义全部就位后才能实施。
-- 因此"数据库基础设施准备"与"状态接受逻辑"不得混为同一阶段，也不得用 G4-A 的进度暗示 counter 已可用。
-- **G4-A 完成不代表 counter / duplicate index 已实现**：它只交付 schema 草案、事务接口与恢复需求；对外的状态接受能力仍取决于 G4-B 是否通过其前置条件。
+- **串行主链**：`G1 → G2 → G3 → G4-B → G5`。
+- **并行分支**：G4-A 可在 **G1 之后**启动，与 G2 / G3 的准备工作并行；它不等 G3 完成。
+- **汇合点**：G4-B 同时依赖 **G3 + G4-A**；**G4-B 不能仅因 G4-A 完成就启动**。
+- G4-A 允许内容：SQLite schema 草案、事务接口、持久化抽象、崩溃恢复需求、并发测试设计、duplicate-index 存储结构草案。
+- G4-A 禁止内容：Receipt 接受逻辑、counter 推进、写入 `ACCEPTED`、在协议语义未确定时自行决定状态转换。
+- G4-A 只交付持久化基础设施准备，**不代表 counter / duplicate index 已实现**；对外状态接受能力仍取决于 G4-B 是否通过其前置条件。
+- **G4-B 必须同时满足以下六项前置**（不得删减）：
+  1. G3 stateless 验证的稳定输出接口；
+  2. 完整验证成功状态；
+  3. Receipt identity / duplicate 语义依据；
+  4. **已批准**的 counter 状态转换规则；
+  5. 原子事务边界；
+  6. 冲突与恢复语义。
+- 本文件不批准任何尚未批准的协议状态转换规则；第 4 项若缺失，G4-B 保持 `BLOCKED`。
 - 必须等待额外协议授权：G1 中 COMMIT v1 映射仍 `PROPOSED`；G7 的 ZKP 生产授权决策未建立。
 - 不可跳过的安全依赖：G3 不得绕过 G2；G4-B 不得在校验通过前写状态；G5 不得使用伪 golden。
 
@@ -371,9 +398,9 @@ e1_runtime.py（E1.4 跨层编排）
 | **G1** | 协议→接口映射核对 | 无（只读） | 映射表（4 项批准 → 代码常量/函数） | 文档核对 | 把 `APPROVED` 误当 `IMPLEMENTED` | 每项有落点或明确"未实现" | 仅新文档 | 改源码 | 完成后暂停 |
 | **G2** | WITNESS_ACK v1 decoder | G1；D2-AUTH-001 | `decode_witness_ack_v1()` + 域查表 + fail-closed | 正例/负例/未知版本/未知 tag | 域选错 → 摘要验证失效 | 长度按 §12.1 公式逐字段校验（不得以固定总长作验收） | `iam_ccj.py`、新 `iam_witness_ack*.py` | 改 Receipt v2 | 版本/域表审查 |
 | **G3** | 九步 stateless 接线 | G2；Stage B–E | 第 6 步接线 + 第 7–9 步比较 | 每步正负例；mirror 篡改 | 跳过第 5 步 | 9 步全绿 + 负例 | `iam_pipeline.py`、新模块 | 改九步顺序 | 逐步审查 |
-| **G4-A** | 持久化基础设施准备 | 可与 G2/G3 并行（接口先定） | SQLite schema、事务接口、持久化抽象、恢复需求、并发测试设计 | schema 单测、事务接口契约 | 误把基础设施当作已可接受 Receipt | 不含任何接受逻辑、无 counter 写入 | 新持久化模块（仅骨架） | 接受 Receipt / 推进 counter | 边界审查 |
-| **G4-B** | counter + duplicate 状态集成 | G3 稳定输出契约 + 已批准状态转换语义 | 状态机落地 + 原子事务 + 恢复 | 并发/崩溃/未知提交 | 并发重复 ADVANCE | Case A/B/C 全通过 | 新持久化模块 | 改协议语义 | 事务审查 |
-| **G5** | E2E golden | G3 + G4-B | 真实 CCJ 流正负例 | 全链路 | 伪 golden | 可复现、可独立重算 | `tests/`、fixtures | 用 mock 替代真实签名 | 独立重算 |
+| **G4-A** | 持久化基础设施准备 | **G1 之后即可启动**；可与 G2/G3 准备工作并行，不等 G3 | SQLite schema 草案、事务接口、持久化抽象、恢复需求、并发测试设计、duplicate-index 存储结构草案 | schema 单测、事务接口契约 | 误把基础设施当作已可接受 Receipt | 不含 Receipt 接受逻辑、无 counter 推进、无 `ACCEPTED` 写入 | 新持久化模块（仅骨架） | 接受 Receipt / 推进 counter / 写 ACCEPTED | 边界审查 |
+| **G4-B** | counter + duplicate 状态集成 | **G3 稳定输出契约 + G4-A 基础设施交付**；并满足六项：完整验证成功状态、Receipt identity / duplicate 语义依据、**已批准** counter 状态转换规则、原子事务边界、冲突与恢复语义 | 状态机落地 + 原子事务 + 恢复 | 并发/崩溃/未知提交 | 并发重复 ADVANCE；G4-A 完成即误认为可接受 | Case A/B/C 全通过；六项前置逐项留证 | 新持久化模块 | 改协议语义 / 未获批准即实现状态转换 | 事务审查 |
+| **G5** | E2E golden | **G3 + G4-B**（G4-A 单独不构成充分前置） | 真实 CCJ 流正负例 | 全链路 | 伪 golden | 可复现、可独立重算 | `tests/`、fixtures | 用 mock 替代真实签名 | 独立重算 |
 | **G6** | Agent IAM 集成 | G5 + 预算层 | 一次真实请求走完 IAM | 集成 | 绕过 IAM | 每次决策有可验证记录 | coordinator/web/agent | 改协议 | 链路审查 |
 | **G7** | ZKP 集成 | G6 + 授权 | public inputs 绑定 + verifier | circuit + 集成 | 装饰性 ZKP | 证明覆盖声明的 IAM 属性 | Rust + Python 适配 | 无授权上生产 | 证明系统评审 |
 
