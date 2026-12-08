@@ -9,19 +9,24 @@ import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
+
+from online_budget.executor import ToolExecutionDenied
+from online_budget.tool_binding import arguments_digest
 
 from .errors import (
     BadRequest,
     Conflict,
     DuplicateId,
+    ExecutionDenied,
     IdempotencyConflict,
     InvalidReference,
     MethodNotAllowed,
     NotFound,
     NotImplemented,
     PayloadTooLarge,
+    RuntimeProfileRejected,
     ServiceNotReady,
     Unauthorized,
     UnsupportedMediaType,
@@ -65,6 +70,7 @@ class GatewayConfig:
     app_dir: Path = field(default_factory=lambda: Path(__file__).with_name("app"))
     proof_cli_config: Any = None
     proof_runner: Any = None
+    runtime_service: Any = None
 
 
 class WebGateway:
@@ -87,6 +93,7 @@ class WebGateway:
                 self.proof_runner = None
         else:
             self.proof_runner = None
+        self.runtime_service = config.runtime_service
 
 
 class WebGatewayServer(ThreadingHTTPServer):
@@ -215,6 +222,89 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         validate_proof_verify_request(payload)
         outcome = verify_with_runner(self.server.gateway.proof_runner, payload, request_id)
         self._send_json(200, outcome)
+
+    # ---------- Task execution ----------
+
+    def _authorize_task(self, task_id: str, request_id: str) -> None:
+        service = self.server.gateway.runtime_service
+        if service is None:
+            raise NotImplemented("runtime execution service is not configured")
+        canonical_id = require_uuid(task_id, "id")
+        body = self._read_json(BadRequest)
+        if not isinstance(body, Mapping) or set(body) != {"arguments", "proof_bundle"}:
+            raise BadRequest("authorize body must contain exactly arguments and proof_bundle")
+        arguments = body["arguments"]
+        proof_bundle = body["proof_bundle"]
+        if not isinstance(arguments, Mapping) or not isinstance(proof_bundle, Mapping):
+            raise BadRequest("arguments and proof_bundle must be JSON objects")
+        with self.server.gateway.store.connection() as connection:
+            task = self.server.gateway.store.get_task(connection, canonical_id)
+        if task is None:
+            raise NotFound("task not found")
+        supplied_digest = arguments_digest(dict(arguments))
+        if supplied_digest.startswith("sha256:"):
+            supplied_digest = supplied_digest[7:]
+        if supplied_digest != task["arguments_digest"]:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": "arguments digest does not match the stored task"},
+            )
+            raise BadRequest("arguments do not match the stored task arguments_digest")
+
+        from .runtime_execution import RuntimeProfileError
+
+        try:
+            outcome = service.execute(task=task, arguments=arguments, proof_bundle=proof_bundle)
+        except ToolExecutionDenied as exc:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": str(exc)},
+            )
+            raise ExecutionDenied(str(exc)) from None
+        except RuntimeProfileError as exc:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": str(exc)},
+            )
+            raise RuntimeProfileRejected(str(exc)) from None
+
+        self._record_execution_audit(
+            request_id=request_id, task=task, result="EXECUTED",
+            details={
+                "agent_id": outcome["agent_id"],
+                "root_id": outcome["root_id"],
+                "tool_name": outcome["tool_name"],
+                "gate_decision": "ALLOW",
+            },
+        )
+        self._send_json(200, {
+            "ok": True,
+            "task_id": canonical_id,
+            "operation_id": outcome["operation_id"],
+            "agent_id": outcome["agent_id"],
+            "root_id": outcome["root_id"],
+            "tool_name": outcome["tool_name"],
+            "status": "EXECUTED",
+            "result": outcome["result"],
+        })
+
+    def _record_execution_audit(self, *, request_id: str, task: Mapping[str, Any],
+                                result: str, details: Mapping[str, Any]) -> None:
+        with self.server.gateway.store.connection() as connection:
+            self.server.gateway.store.insert_audit(
+                connection,
+                actor=self.server.gateway.config.actor_id,
+                request_id=request_id,
+                operation="AUTHORIZE_TASK",
+                entity_id=str(task["id"]),
+                result=result,
+                details={
+                    "task_id": str(task["id"]),
+                    "assigned_agent_id": task.get("assigned_agent_id"),
+                    "tool_name": task.get("op"),
+                    **dict(details),
+                },
+            )
 
     def _idempotency_key(self) -> str:
         key = self.headers.get("Idempotency-Key", "")
@@ -509,9 +599,8 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             self._send_json(201, self._create_task(self._read_json(), request_id))
             return
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "authorize":
-            require_uuid(parts[1], "id")
-            self.close_connection = True
-            raise NotImplemented("task authorization is not implemented in Web-1A")
+            self._authorize_task(parts[1], request_id)
+            return
         if parts == ["proofs", "verify"]:
             self._verify_proof(request_id)
             return

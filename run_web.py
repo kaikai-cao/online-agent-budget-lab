@@ -9,6 +9,11 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from web.proof_service import load_proof_runner_from_env  # noqa: E402
+from web.runtime_execution import (  # noqa: E402
+    RuntimeExecutionService,
+    RuntimeProfileError,
+    load_runtime_profiles,
+)
 from web.server import DEFAULT_ROOT_TASK_COMMITMENT, GatewayConfig, WebGateway, serve  # noqa: E402
 
 
@@ -27,6 +32,22 @@ def main(argv: list[str] | None = None) -> int:
     if not db_path.is_absolute():
         db_path = ROOT / db_path
     proof_runner = load_proof_runner_from_env(os.environ, ROOT)
+    try:
+        profiles = load_runtime_profiles(os.environ, ROOT)
+    except RuntimeProfileError as exc:
+        print(f"Runtime Profile configuration is invalid: {exc}", file=sys.stderr)
+        return 2
+    runtime_service = None
+    if profiles:
+        if proof_runner is None:
+            print(
+                "WEB_RUNTIME_PROFILES requires the official proof CLI configuration",
+                file=sys.stderr,
+            )
+            return 2
+        runtime_service = RuntimeExecutionService(
+            profiles=profiles, verifier=proof_runner
+        )
     config = GatewayConfig(
         token=token,
         actor_id=os.environ.get("WEB_GATEWAY_ACTOR_ID", "local-web-operator"),
@@ -34,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         root_task_commitment=os.environ.get("WEB_ROOT_TASK_COMMITMENT", DEFAULT_ROOT_TASK_COMMITMENT),
         app_dir=ROOT / "web" / "app",
         proof_runner=proof_runner,
+        runtime_service=runtime_service,
     )
     gateway = WebGateway(config)
     print(f"Web-1A gateway listening on http://{args.host}:{args.port}")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -115,6 +116,7 @@ class RuntimeProofGate:
     resource_id: str
     requested_cost: int
     vk_set_id: str
+    trusted_root_id: str | None = None
 
     def __post_init__(self) -> None:
         if not callable(getattr(self.verifier, "verify", None)):
@@ -124,6 +126,13 @@ class RuntimeProofGate:
         _canonical_cost_bytes(self.requested_cost)
         if not isinstance(self.vk_set_id, str) or not self.vk_set_id:
             raise ValueError("vk_set_id must be a non-empty string")
+        if self.trusted_root_id is not None:
+            if not isinstance(self.trusted_root_id, str) or not self.trusted_root_id:
+                raise ValueError("trusted_root_id must be a non-empty string")
+            try:
+                uuid.UUID(self.trusted_root_id)
+            except (ValueError, AttributeError, TypeError):
+                raise ValueError("trusted_root_id must be a UUID") from None
 
     def enforce(
         self,
@@ -143,6 +152,7 @@ class RuntimeProofGate:
             raise ToolExecutionDenied(
                 "Runtime Proof Gate rejected: authorization request id is unavailable"
             )
+        self._check_root_id(payload)
         if payload.get("vk_set_id") != self.vk_set_id:
             raise ToolExecutionDenied(
                 "Runtime Proof Gate rejected: vk_set_id is not the pinned Runtime VK set"
@@ -183,6 +193,32 @@ class RuntimeProofGate:
                 f"Runtime Proof Gate rejected: proof verification outcome {outcome}"
             )
 
+    def _check_root_id(self, payload: Mapping[str, Any]) -> None:
+        """Bind the proof bundle to the server-configured Runtime Root ID.
+
+        The check runs before the proof runtime is invoked, so a mismatched
+        Root can never reach the official Rust CLI, the Coordinator or the
+        Executor. PI13 itself is still verified by that CLI.
+        """
+
+        if self.trusted_root_id is None:
+            return
+        supplied = payload.get("resource_edge_root_id")
+        if not isinstance(supplied, str) or not supplied:
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: proof bundle resource_edge_root_id is missing"
+            )
+        try:
+            canonical = str(uuid.UUID(supplied))
+        except (ValueError, AttributeError, TypeError):
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: proof bundle resource_edge_root_id is not a UUID"
+            ) from None
+        if canonical != str(uuid.UUID(self.trusted_root_id)):
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: proof bundle resource_edge_root_id does not match trusted Runtime Root"
+            )
+
 
 class AgentToolRuntime:
     """Minimal Planner -> Gateway/Coordinator -> trusted local Executor path.
@@ -211,6 +247,13 @@ class AgentToolRuntime:
             if proof_gate.requested_cost != allocation_admission.amount:
                 raise ValueError(
                     "proof_gate.requested_cost must equal allocation_admission.amount"
+                )
+            if (
+                proof_gate.trusted_root_id is not None
+                and allocation_admission.resource_root_id != proof_gate.trusted_root_id
+            ):
+                raise ValueError(
+                    "allocation_admission.resource_root_id must equal proof_gate.trusted_root_id"
                 )
         self.gateway_adapter = gateway_adapter
         self.executor = executor

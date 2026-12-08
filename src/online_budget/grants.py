@@ -281,6 +281,49 @@ def validate_execution_grant_v2(value: Mapping[str, Any], issuer_public_key: Ed2
     return {**unsigned, "signature_b64": value["signature_b64"]}
 
 
+def issue_execution_grant_v2(
+    issuer_private_key: Ed25519PrivateKey,
+    *,
+    issuer_id: str,
+    grant_id: str,
+    lease_id: str,
+    subject_id: str,
+    audience: str,
+    context_digest: str,
+    issued_at: int,
+    expires_at: int,
+    quota_limit: int,
+    nonce: str,
+    allowed_tools: Sequence[ToolPermission],
+    parent_authorization_digest: str,
+    parent_authorization_nonce: str,
+    operation_id: str,
+) -> dict[str, Any]:
+    """Issue the frozen E4.8.3 Execution Grant v2 without a new schema."""
+    unsigned = {
+        "version": 2,
+        "issuer_id": issuer_id,
+        "grant_id": grant_id,
+        "lease_id": lease_id,
+        "subject_id": subject_id,
+        "audience": audience,
+        "context_digest": context_digest,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "quota_limit": quota_limit,
+        "nonce": nonce,
+        "allowed_tools": sorted(
+            (p.as_dict() for p in allowed_tools), key=lambda item: item["tool_name"]
+        ),
+        "parent_authorization_digest": parent_authorization_digest,
+        "parent_authorization_nonce": parent_authorization_nonce,
+        "operation_id": operation_id,
+    }
+    signature = issuer_private_key.sign(canonical_json_bytes(unsigned))
+    grant = {**unsigned, "signature_b64": b64encode(signature)}
+    return validate_execution_grant_v2(grant, issuer_private_key.public_key())
+
+
 def execution_grant_digest(value: Mapping[str, Any]) -> str:
     unsigned = {k: v for k, v in value.items() if k != "signature_b64"}
     return digest(unsigned)

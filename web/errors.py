@@ -70,3 +70,13 @@ class NotImplemented(WebError):
 class ServiceNotReady(WebError):
     code = "SERVICE_NOT_READY"
     http_status = 501
+
+
+class ExecutionDenied(WebError):
+    code = "EXECUTION_DENIED"
+    http_status = 403
+
+
+class RuntimeProfileRejected(WebError):
+    code = "RUNTIME_PROFILE_REJECTED"
+    http_status = 409

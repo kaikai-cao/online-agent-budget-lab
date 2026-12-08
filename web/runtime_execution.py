@@ -1,0 +1,340 @@
+"""Server-side Runtime Profile management and Web execution service.
+
+Profiles are trusted deployment configuration. They are never sourced from the
+Web Agent CRUD tables or from an authorization request body. A profile selects
+the Gateway/Coordinator endpoints, the Execution Grant issuer, the local
+Executor identity and the canonical Resource Root ID used for both the budget
+admission and the proof bundle.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+from online_budget.adapter import OnlineBudgetExecutionAdapter
+from online_budget.agent_runtime import (
+    AgentToolRuntime,
+    RuntimeAllocationAdmission,
+    RuntimeProofGate,
+)
+from online_budget.client import OnlineBudgetClient
+from online_budget.executor import LocalToolRegistry, TrustedToolExecutor
+from online_budget.grants import (
+    OnlineLeaseGrant,
+    ToolPermission,
+    issue_execution_grant_v2,
+    validate_online_grant,
+)
+
+ENV_RUNTIME_PROFILES = "WEB_RUNTIME_PROFILES"
+
+_PROFILE_KEYS = {
+    "agent_id",
+    "subject_id",
+    "executor_id",
+    "root_id",
+    "scope_id",
+    "resource_id",
+    "vk_set_id",
+    "requested_cost",
+    "allowed_tools",
+    "coordinator_url",
+    "coordinator_id",
+    "coordinator_key_id",
+    "global_budget_id",
+    "gateway_id",
+    "gateway_private_key_hex",
+    "coordinator_public_key_hex",
+    "issuer_public_key_hex",
+    "issuer_private_key_hex",
+    "executor_private_key_hex",
+    "lease_grant",
+    "execution_grant",
+    "database_dir",
+}
+
+
+class RuntimeProfileError(ValueError):
+    """Raised when server-side Runtime Profile configuration is unusable."""
+
+
+def _hex_key(value: Any, field: str) -> bytes:
+    if not isinstance(value, str) or len(value) != 64:
+        raise RuntimeProfileError(f"{field} must be a 32-byte lowercase hex key")
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        raise RuntimeProfileError(f"{field} must be a 32-byte lowercase hex key") from None
+
+
+@dataclass(frozen=True)
+class RuntimeProfile:
+    agent_id: str
+    subject_id: str
+    executor_id: str
+    root_id: str
+    scope_id: str
+    resource_id: str
+    vk_set_id: str
+    requested_cost: int
+    allowed_tools: tuple[str, ...]
+    coordinator_url: str
+    coordinator_id: str
+    coordinator_key_id: str
+    global_budget_id: str
+    gateway_id: str
+    gateway_private_key: Ed25519PrivateKey
+    coordinator_public_key: Ed25519PublicKey
+    issuer_public_key: Ed25519PublicKey
+    issuer_private_key: Ed25519PrivateKey
+    executor_private_key: Ed25519PrivateKey
+    lease: OnlineLeaseGrant
+    execution_grant_template: Mapping[str, Any]
+    database_dir: Path
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, Any], *, base_dir: Path) -> "RuntimeProfile":
+        if not isinstance(value, Mapping) or set(value) != _PROFILE_KEYS:
+            raise RuntimeProfileError("runtime profile fields do not match schema")
+        for name in (
+            "agent_id", "subject_id", "executor_id", "root_id", "scope_id",
+            "resource_id", "vk_set_id", "coordinator_url", "coordinator_id",
+            "coordinator_key_id", "global_budget_id", "gateway_id",
+        ):
+            item = value.get(name)
+            if not isinstance(item, str) or not item.strip():
+                raise RuntimeProfileError(f"{name} must be a non-empty string")
+        cost = value.get("requested_cost")
+        if isinstance(cost, bool) or not isinstance(cost, int) or cost <= 0:
+            raise RuntimeProfileError("requested_cost must be a positive integer")
+        allowed = value.get("allowed_tools")
+        if (
+            not isinstance(allowed, list)
+            or not allowed
+            or any(not isinstance(item, str) or not item.strip() for item in allowed)
+        ):
+            raise RuntimeProfileError("allowed_tools must be a non-empty string list")
+        lease_value = value.get("lease_grant")
+        if not isinstance(lease_value, Mapping):
+            raise RuntimeProfileError("lease_grant must be an object")
+        template = value.get("execution_grant")
+        if not isinstance(template, Mapping):
+            raise RuntimeProfileError("execution_grant must be an object")
+        database_dir = Path(str(value["database_dir"]))
+        if not database_dir.is_absolute():
+            database_dir = base_dir / database_dir
+        profile = cls(
+            agent_id=str(value["agent_id"]),
+            subject_id=str(value["subject_id"]),
+            executor_id=str(value["executor_id"]),
+            root_id=str(value["root_id"]),
+            scope_id=str(value["scope_id"]),
+            resource_id=str(value["resource_id"]),
+            vk_set_id=str(value["vk_set_id"]),
+            requested_cost=cost,
+            allowed_tools=tuple(allowed),
+            coordinator_url=str(value["coordinator_url"]),
+            coordinator_id=str(value["coordinator_id"]),
+            coordinator_key_id=str(value["coordinator_key_id"]),
+            global_budget_id=str(value["global_budget_id"]),
+            gateway_id=str(value["gateway_id"]),
+            gateway_private_key=Ed25519PrivateKey.from_private_bytes(
+                _hex_key(value["gateway_private_key_hex"], "gateway_private_key_hex")
+            ),
+            coordinator_public_key=Ed25519PublicKey.from_public_bytes(
+                _hex_key(value["coordinator_public_key_hex"], "coordinator_public_key_hex")
+            ),
+            issuer_public_key=Ed25519PublicKey.from_public_bytes(
+                _hex_key(value["issuer_public_key_hex"], "issuer_public_key_hex")
+            ),
+            issuer_private_key=Ed25519PrivateKey.from_private_bytes(
+                _hex_key(value["issuer_private_key_hex"], "issuer_private_key_hex")
+            ),
+            executor_private_key=Ed25519PrivateKey.from_private_bytes(
+                _hex_key(value["executor_private_key_hex"], "executor_private_key_hex")
+            ),
+            lease=OnlineLeaseGrant.from_dict(lease_value),
+            execution_grant_template=dict(template),
+            database_dir=database_dir,
+        )
+        validate_online_grant(profile.lease)
+        if profile.lease.subject_id != profile.subject_id:
+            raise RuntimeProfileError("lease subject_id must equal profile subject_id")
+        if profile.lease.coordinator_audience != profile.coordinator_id:
+            raise RuntimeProfileError("lease audience must equal coordinator_id")
+        if profile.gateway_id not in profile.lease.allowed_gateway_ids:
+            raise RuntimeProfileError("gateway_id is not allowed by the Online Lease Grant")
+        lease_tools = {permission.tool_name for permission in profile.lease.allowed_tools}
+        if not set(profile.allowed_tools).issubset(lease_tools):
+            raise RuntimeProfileError("allowed_tools exceed the Online Lease Grant")
+        return profile
+
+    def execution_grant(self, operation_id: str, *, registry: LocalToolRegistry) -> dict[str, Any]:
+        template = self.execution_grant_template
+        permissions = [
+            ToolPermission(name, registry.schema_hash(name)) for name in self.allowed_tools
+        ]
+        return issue_execution_grant_v2(
+            self.issuer_private_key,
+            issuer_id=str(template["issuer_id"]),
+            grant_id=str(template["grant_id"]),
+            lease_id=self.lease.lease_id,
+            subject_id=self.subject_id,
+            audience=self.gateway_id,
+            context_digest=str(template["context_digest"]),
+            issued_at=int(template["issued_at"]),
+            expires_at=int(template["expires_at"]),
+            quota_limit=int(template["quota_limit"]),
+            nonce=str(template["nonce"]),
+            allowed_tools=permissions,
+            parent_authorization_digest=str(template["parent_authorization_digest"]),
+            parent_authorization_nonce=str(template["parent_authorization_nonce"]),
+            operation_id=operation_id,
+        )
+
+
+def load_runtime_profiles(env: Mapping[str, str], root: Path) -> dict[str, RuntimeProfile]:
+    """Load profiles keyed by Web Agent ID. Returns {} when not configured."""
+
+    raw = str(env.get(ENV_RUNTIME_PROFILES, "")).strip()
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeProfileError(f"cannot read runtime profiles: {exc}") from None
+    if not isinstance(payload, list):
+        raise RuntimeProfileError("runtime profiles file must contain a JSON list")
+    profiles: dict[str, RuntimeProfile] = {}
+    for item in payload:
+        profile = RuntimeProfile.from_dict(item, base_dir=path.parent)
+        if profile.agent_id in profiles:
+            raise RuntimeProfileError("duplicate runtime profile agent_id")
+        profiles[profile.agent_id] = profile
+    return profiles
+
+
+class RuntimeExecutionService:
+    """Builds one real AgentToolRuntime per profile and executes Web tasks."""
+
+    def __init__(self, *, profiles: Mapping[str, RuntimeProfile], verifier: Any):
+        if not callable(getattr(verifier, "verify", None)):
+            raise RuntimeProfileError("runtime execution requires the official proof runner")
+        self.profiles = dict(profiles)
+        self.verifier = verifier
+        self.registry = LocalToolRegistry()
+        self._clients: dict[str, tuple[Any, OnlineBudgetExecutionAdapter, TrustedToolExecutor]] = {}
+
+    def profile_for(self, agent_id: str) -> RuntimeProfile:
+        profile = self.profiles.get(agent_id)
+        if profile is None:
+            raise RuntimeProfileError("no Runtime Profile is configured for this Agent")
+        return profile
+
+    def _components(self, profile: RuntimeProfile):
+        cached = self._clients.get(profile.agent_id)
+        if cached is not None:
+            return cached
+        profile.database_dir.mkdir(parents=True, exist_ok=True)
+        client = OnlineBudgetClient(
+            base_url=profile.coordinator_url,
+            gateway_id=profile.gateway_id,
+            gateway_private_key=profile.gateway_private_key,
+            coordinator_public_key=profile.coordinator_public_key,
+            coordinator_id=profile.coordinator_id,
+            coordinator_key_id=profile.coordinator_key_id,
+            trusted_coordinator_keys={
+                profile.coordinator_key_id: profile.coordinator_public_key
+            },
+            global_budget_id=profile.global_budget_id,
+        )
+        adapter = OnlineBudgetExecutionAdapter(
+            client=client,
+            issuer_public_key=profile.issuer_public_key,
+            global_budget_id=profile.global_budget_id,
+            global_quota_limit=profile.lease.quota_limit,
+            coordinator_id=profile.coordinator_id,
+            receipt_cache_path=profile.database_dir / f"gateway-{profile.agent_id}.sqlite3",
+        )
+        executor = TrustedToolExecutor(
+            executor_id=profile.executor_id,
+            issuer_public_key=profile.issuer_public_key,
+            coordinator_public_key=profile.coordinator_public_key,
+            executor_private_key=profile.executor_private_key,
+            database_path=profile.database_dir / f"executor-{profile.agent_id}.sqlite3",
+            registry=self.registry,
+        )
+        cached = (client, adapter, executor)
+        self._clients[profile.agent_id] = cached
+        return cached
+
+    def execute(
+        self,
+        *,
+        task: Mapping[str, Any],
+        arguments: Mapping[str, Any],
+        proof_bundle: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        agent_id = task.get("assigned_agent_id")
+        profile = self.profile_for(str(agent_id))
+        tool_name = task.get("op")
+        if tool_name not in profile.allowed_tools:
+            raise RuntimeProfileError("task tool is not allowed by the Runtime Profile")
+        if task.get("resource") != profile.resource_id:
+            raise RuntimeProfileError("task resource does not match the Runtime Profile")
+        if task.get("requested_cost") != profile.requested_cost:
+            raise RuntimeProfileError("task requested_cost does not match the Runtime Profile")
+        operation_id = str(task["id"])
+        execution_grant = profile.execution_grant(operation_id, registry=self.registry)
+        _, adapter, executor = self._components(profile)
+        adapter.bind_lease(execution_grant, profile.lease)
+        gate = RuntimeProofGate(
+            verifier=self.verifier,
+            resource_id=profile.resource_id,
+            requested_cost=profile.requested_cost,
+            vk_set_id=profile.vk_set_id,
+            trusted_root_id=profile.root_id,
+        )
+        runtime = AgentToolRuntime(
+            gateway_adapter=adapter,
+            executor=executor,
+            online_lease_grant=profile.lease,
+            execution_grant=execution_grant,
+            executor_id=profile.executor_id,
+            allocation_admission=RuntimeAllocationAdmission(
+                resource_root_id=profile.root_id,
+                scope_id=profile.scope_id,
+                amount=profile.requested_cost,
+            ),
+            proof_gate=gate,
+        )
+        result = runtime.run_tool_call(
+            tool_name=str(tool_name), arguments=arguments, proof_bundle=proof_bundle
+        )
+        return {
+            "operation_id": operation_id,
+            "agent_id": profile.agent_id,
+            "root_id": profile.root_id,
+            "tool_name": tool_name,
+            "result": result,
+        }
+
+
+__all__ = [
+    "ENV_RUNTIME_PROFILES",
+    "RuntimeExecutionService",
+    "RuntimeProfile",
+    "RuntimeProfileError",
+    "load_runtime_profiles",
+]

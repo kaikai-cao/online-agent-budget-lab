@@ -139,7 +139,7 @@ def build_payload(
     return {
         "authorization_request_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "vk_set_id": vk_set_id,
-        "resource_edge_root_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb",
+        "resource_edge_root_id": "bbbbbbbb-bbbb-4bbb-8bbb-" + "b" * 12,
         "o2_proof": "ZmFrZS1vMi1wcm9vZg==",
         "r_auth_proof": "ZmFrZS1yLWF1dGgtcHJvb2Y=",
         "b318_proof": "ZmFrZS1iMzE4LXByb29m",
@@ -490,6 +490,81 @@ class RuntimeProofGateTests(unittest.TestCase):
             runtime.run_tool_call(tool_name=TOOL_NAME, arguments=ARGUMENTS)
         self.assertEqual(len(verifier.calls), 1)
         self.assertEqual(len(executor.executed), 1)
+
+
+class RuntimeRootIdGateTests(unittest.TestCase):
+    """PAPER-M1.1: trusted Runtime Root ID is checked before the proof CLI."""
+
+    ROOT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    OTHER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+    def _runtime(self, verifier, *, trusted_root=ROOT, allocation_admission=None):
+        gate = RuntimeProofGate(
+            verifier=verifier,
+            resource_id=RESOURCE_ID,
+            requested_cost=REQUESTED_COST,
+            vk_set_id=VK_SET_ID,
+            trusted_root_id=trusted_root,
+        )
+        runtime = AgentToolRuntime(
+            gateway_adapter=FakeGateway(),
+            executor=FakeExecutor(),
+            online_lease_grant=FakeLease(),
+            execution_grant=EXECUTION_GRANT,
+            executor_id="executor-1",
+            allocation_admission=allocation_admission,
+            proof_gate=gate,
+        )
+        return runtime, runtime.gateway_adapter, runtime.executor
+
+    def test_matching_root_reaches_verifier(self):
+        verifier = FakeVerifier()
+        runtime, gateway, executor = self._runtime(verifier)
+        runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        self.assertEqual(len(verifier.calls), 1)
+        self.assertEqual(len(gateway.allocations), 0)
+        self.assertEqual(len(gateway.consumed), 1)
+        self.assertEqual(len(executor.executed), 1)
+
+    def test_proof_root_mismatch_rejected_before_verifier_and_budget(self):
+        verifier = FakeVerifier()
+        runtime, gateway, executor = self._runtime(verifier)
+        payload = build_payload()
+        payload["resource_edge_root_id"] = self.OTHER
+        with self.assertRaises(ToolExecutionDenied):
+            runtime.run_tool_call(
+                tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=payload
+            )
+        self.assertEqual(verifier.calls, [])
+        self.assertEqual(gateway.consumed, [])
+        self.assertEqual(executor.prepared, [])
+        self.assertEqual(executor.executed, [])
+
+    def test_missing_invalid_and_non_uuid_root_are_rejected(self):
+        for value in (None, "", "not-a-uuid"):
+            with self.subTest(value=value):
+                verifier = FakeVerifier()
+                runtime, _, _ = self._runtime(verifier)
+                payload = build_payload()
+                if value is None:
+                    payload.pop("resource_edge_root_id")
+                else:
+                    payload["resource_edge_root_id"] = value
+                with self.assertRaises(ToolExecutionDenied):
+                    runtime.run_tool_call(
+                        tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=payload
+                    )
+                self.assertEqual(verifier.calls, [])
+
+    def test_allocation_root_must_equal_gate_root(self):
+        verifier = FakeVerifier()
+        admission = RuntimeAllocationAdmission(
+            resource_root_id=self.OTHER, scope_id="scope-1", amount=REQUESTED_COST
+        )
+        with self.assertRaises(ValueError):
+            self._runtime(verifier, allocation_admission=admission)
 
 
 if __name__ == "__main__":

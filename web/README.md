@@ -29,7 +29,7 @@ python .\run_web.py --host 127.0.0.1 --port 8080
 - `POST /delegations`、`GET /delegations`、`GET /delegations/{id}`：Delegation 创建、列表与按 ID 查询。
 - `POST /tasks`、`GET /tasks`、`GET /tasks/{id}`：Task 创建、列表与按 ID 查询。
 - `GET /audit`：审计事件列表。
-- `POST /tasks/{id}/authorize`：固定返回 `501 NOT_IMPLEMENTED`。
+- `POST /tasks/{id}/authorize`：执行真实授权链 `Root ID check -> Runtime Proof Gate -> 官方 Rust Proof CLI -> Coordinator 预算准入 -> Executor`，成功后写入 `audit_events`。请求体只允许 `arguments` 和 `proof_bundle`；Agent 身份、Root ID、成本、Grant 与 Gate 配置全部来自服务端 Runtime Profile（`WEB_RUNTIME_PROFILES`）。未配置 Runtime Service 时返回 `501 NOT_IMPLEMENTED`；证明或 Root 不一致返回 `403 EXECUTION_DENIED`，且不消费预算、不执行工具。
 - `/proofs/*`、`/resources/*`、`/allocations/*`、`/executions/*`、`/journal*`、`/v1/*`：固定返回 `501 SERVICE_NOT_READY`；`/v1/*` 属于独立 D9 Coordinator 服务。
 
 列表端点 `GET /agents`、`GET /delegations`、`GET /tasks` 是 Web-1A 为 Dashboard 提供的附加读取端点，不改变 C.0 OpenAPI 中已有字段语义。`GET /agents/{id}` 同样是为满足 by-id 验收而添加的附加端点。
@@ -37,6 +37,10 @@ python .\run_web.py --host 127.0.0.1 --port 8080
 所有写操作要求 `Idempotency-Key` 请求头；`X-Request-ID` 可选，缺省由服务端生成。错误响应包含稳定 `code` 与 `request_id`。
 
 幂等隔离范围是服务端可信 `actor_id` + operation + `Idempotency-Key`；请求指纹覆盖 `actor + operation + payload`。`actor_id` 只来自 `WEB_GATEWAY_ACTOR_ID` 环境变量，不接受请求体、查询参数或前端字段。不同 actor 可以使用相同 operation 与 key；同一 actor 使用相同 operation、key 与 payload 重放返回首次创建结果；同一 actor 使用相同 operation、key 但不同 payload 返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
+
+## Runtime Profile
+
+`WEB_RUNTIME_PROFILES` 指向服务端 JSON 文件（列表），每项绑定：Web Agent ID、Execution Grant subject、Executor ID、规范 Root ID、Scope ID、Resource ID、VK Set ID、成本、允许工具、Coordinator/Gateway 连接、Lease Grant、Execution Grant 模板、各类 Ed25519 密钥与数据库目录。Profile 只在服务端启动时加载，禁止写入 Agent CRUD 记录，也不接受请求方提供身份、Root、Scope、成本或 Grant。配置了 Profiles 但缺少官方 Proof CLI 配置时服务拒绝启动。
 
 ## Delegation 与 Task 的证明边界
 
