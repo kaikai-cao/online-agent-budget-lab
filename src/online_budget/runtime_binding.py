@@ -104,6 +104,17 @@ class RuntimeBindingRecordV1:
     schema_version: int = 1
 
     def __post_init__(self) -> None:
+        # Deep immutability: copy mutable buffers so external mutations cannot
+        # change the frozen record (TLV layout and signature stay untouched).
+        for field_name in (
+            "call_commit",
+            "proof_bundle_digest",
+            "allocation_binding_commit",
+            "signature",
+        ):
+            value = getattr(self, field_name)
+            if isinstance(value, bytearray):
+                object.__setattr__(self, field_name, bytes(value))
         _validate_schema_version(self.schema_version)
         _validate_operation_id(self.operation_id)
         _validate_fr(self.call_commit, "call_commit")

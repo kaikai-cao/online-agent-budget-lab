@@ -245,5 +245,72 @@ class MalformedInputTests(unittest.TestCase):
         self._assert_code(broken, "INVALID_UTF8_FIELD")
 
 
+class DeepImmutabilityTests(unittest.TestCase):
+    def test_bytearray_fields_are_copied_to_bytes(self) -> None:
+        record = _make_record(
+            call_commit=bytearray(_fr(0x1234567890ABCDEF)),
+            proof_bundle_digest=bytearray(bytes(range(32))),
+            allocation_binding_commit=bytearray(_fr(0x0FEDCBA987654321)),
+            signature=bytearray(SIGNATURE_LENGTH),
+        )
+        for field in (
+            "call_commit",
+            "proof_bundle_digest",
+            "allocation_binding_commit",
+            "signature",
+        ):
+            with self.subTest(field=field):
+                self.assertIs(type(getattr(record, field)), bytes)
+
+    def test_mutating_external_buffer_does_not_change_record(self) -> None:
+        call_commit = bytearray(_fr(0x1234))
+        digest = bytearray(bytes(range(32)))
+        allocation = bytearray(_fr(0x5678))
+        signature = bytearray(SIGNATURE_LENGTH)
+        record = _make_record(
+            call_commit=call_commit,
+            proof_bundle_digest=digest,
+            allocation_binding_commit=allocation,
+            signature=signature,
+        )
+        encoded_before = encode_runtime_binding_record(record)
+
+        call_commit[0] ^= 0xFF
+        digest[0] ^= 0xFF
+        allocation[0] ^= 0xFF
+        signature[0] ^= 0xFF
+
+        self.assertEqual(record.call_commit, _fr(0x1234))
+        self.assertEqual(record.proof_bundle_digest, bytes(range(32)))
+        self.assertEqual(record.allocation_binding_commit, _fr(0x5678))
+        self.assertEqual(record.signature, bytes(SIGNATURE_LENGTH))
+        self.assertEqual(encode_runtime_binding_record(record), encoded_before)
+
+    def test_signed_record_from_bytearray_verifies(self) -> None:
+        record = sign_runtime_binding_record(
+            _make_record(
+                call_commit=bytearray(_fr(0x1234)),
+                proof_bundle_digest=bytearray(bytes(range(32))),
+                allocation_binding_commit=bytearray(_fr(0x5678)),
+            ),
+            _SIGNING_KEY,
+        )
+        self.assertTrue(verify_runtime_binding_record(record, _PUBLIC_KEY))
+        decoded = decode_runtime_binding_record(
+            encode_runtime_binding_record(record)
+        )
+        self.assertTrue(verify_runtime_binding_record(decoded, _PUBLIC_KEY))
+
+    def test_bytearray_signature_tampering_still_detected(self) -> None:
+        record = sign_runtime_binding_record(_make_record(), _SIGNING_KEY)
+        broken = bytearray(record.signature)
+        broken[0] ^= 0x01
+        self.assertFalse(
+            verify_runtime_binding_record(
+                dataclasses.replace(record, signature=broken), _PUBLIC_KEY
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
