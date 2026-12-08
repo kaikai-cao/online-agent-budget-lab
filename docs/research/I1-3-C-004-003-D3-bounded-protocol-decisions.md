@@ -4,7 +4,15 @@
 > 不修改冻结契约、电路、Public Inputs 或 VK。所有结论按证据强度分级标注：
 > `VERIFIED`（本次独立复核的源码/冻结契约直接支持）、`REPORTED`（此前任务报告或任务包
 > 给定事实，尚未独立复核）、`PROPOSED`（本次提出的协议方案）、`UNRESOLVED`（缺少证据
-> 或决策）。**PROPOSED 不得被读作 VERIFIED。**
+> 或决策）、`IMPLEMENTATION_REQUIRED`（决策已定但代码中尚不存在）。
+> **PROPOSED 不得被读作 VERIFIED。**
+>
+> **版本**：D3 首轮（parent `dd1cf4c…`，commit `a537d3d…`）→ **D3-R1**（parent
+> `a537d3d…`，分支 `i1-3-c-impl-004-003-d3-r1-protocol-clarifications`）。R1 仅处理四项
+> 有界澄清：① O3 Snapshot 绑定 `lease_id`；② O3 版本锚点作用域（request-level 与
+> state-level 分离）；③ O3 Snapshot 读取一致性与 nonce 签名语义；④ O10 `scope_id` 不属于
+> Scope 内容承诺、Runtime 与 C1 共享规范化 Scope 数据。全部修正记录在 §12 Revision Notes。
+> 原始 O9 / AUTH-C2-REG / Cross-field / Lifecycle 决策未重新设计。
 
 ---
 
@@ -20,7 +28,7 @@
 | Publish Root | `D:/Research/_publish/online-agent-budget-lab` @ `84fbb342910015acfdc2d293c4f6b5e37a3995a2` |
 | 授权变更 | 仅新增本文件 `docs/research/I1-3-C-004-003-D3-bounded-protocol-decisions.md` |
 
-最终状态：**`PARTIALLY_DECIDED_WITH_EXPLICIT_BLOCKERS`**。
+最终状态：**`PARTIALLY_DECIDED_WITH_EXPLICIT_BLOCKERS`**（D3 首轮结论，保留历史记录）。
 
 理由：四项阻塞的**决策方向均已收敛到可独立审查程度**（权威来源、职责边界、失败语义、
 当前性协议、幂等一致性均有明确方案），但 `DST_RESOURCE` 名称（O9）、Snapshot 签发主体与
@@ -28,6 +36,10 @@
 （AUTH-C2-REG）四类关键信息仍缺冻结证据。按任务 §0「不得为了达到 READY 而强行填补
 证据缺口」与 §10「如果 Registry/信任根仍未确定，明确标为阻塞项」，不宣布
 `DECISIONS_READY_FOR_INDEPENDENT_REVIEW`。
+
+> **D3-R1 更新**：本节基线为 D3 首轮（parent `dd1cf4c…`）的记录，保留不改。R1
+> （parent `a537d3d…`）只做四项有界澄清，当前状态见 §8 与 §12（目标
+> `READY_FOR_INDEPENDENT_REVIEW`）。四项修正未填补上述证据缺口，未改变首轮结论。
 
 ---
 
@@ -194,8 +206,9 @@ O9_DECISION:
 | `config_snapshot_id` | 是（作为绑定字段） | 配置发布链 | 配置变更时变 | 与 Grant/intent 的 `config_snapshot_id` 相等检查 | **≠ 状态版本**：仅标识配置集合，不随每次消费变化 |
 | `global_used_count` | 是 | Coordinator `budget_meta` | commit 时 +1 | 对账/签名覆盖 | 计数本身不含 RESERVED 占用 |
 | `global_reserved_amount` | 是 | Coordinator 汇总 `RESERVED` reservation | reserve +，commit/release − | 签名覆盖 | 必须与 capacity 检查口径一致 |
-| `lease_used_count` | 是 | Coordinator `leases.used_count` | commit 时 +1 | 签名覆盖 | 按 lease 维度对账 |
-| `lease_reserved_amount` | 是 | Coordinator 按 lease 汇总 RESERVED | 同上 | 签名覆盖 | 同上 |
+| **`lease_id`** | **是（R1 新增）** | **Coordinator `leases.lease_id`（`TEXT PRIMARY KEY`，`coordinator.py:149`），reservation 签名收据 payload 亦含 `lease_id`（`:1099`）；与已验证 Grant 的 `lease_id`（`grants.py:34,245`）同源比对** | **不随消费变；随 Grant 注册确定** | **进入 canonical encoding 与签名覆盖；Runtime 与已验证 Grant 的 `lease_id` 精确比较（§4.2a）** | **缺失/不匹配/未知 Lease → fail closed 拒绝；一个 Snapshot 只代表一个 Lease** |
+| `lease_used_count` | 是 | Coordinator `leases.used_count`（`:156`） | commit 时 +1（`:1248-1249`） | 签名覆盖 | 按 lease 维度对账 |
+| `lease_reserved_amount` | 是（字段名按现状保留） | Coordinator 按 lease 的 `RESERVED` 占用 | reserve +，commit/release − | 签名覆盖 | **口径澄清（VERIFIED）**：源码 Lease 维度 RESERVED 占用为 `COUNT(*)` 计数（`coordinator.py:1067-1071`，单位 = quota unit 个数），**非金额**；Scope 维度才是 `SUM(amount)` 金额（`:1084-1089`）。字段名 `lease_reserved_amount` 沿用 D3 命名但语义为「预留计数」。不得把两口径混用或当作同单位 |
 | `scope_allocated` | 是 | Coordinator `allocation_scopes.allocated` | commit 时 +amount | 签名覆盖 | 已消费口径 |
 | `scope_reserved_amount` | 是 | Coordinator 按 scope 汇总 RESERVED `amount` | reserve +，commit/release − | 签名覆盖 | 源码 `coordinator.py:783-788` 口径 |
 | `next_global_sequence` | 是（诊断/绑定） | Coordinator `budget_meta` | 每次分配 +1 | 签名覆盖 | 不是 snapshot_version；不可单独作新鲜度 |
@@ -203,8 +216,43 @@ O9_DECISION:
 | `issued_at` | 是 | Coordinator 签发器 | 每次签发 | `now >= issued_at` | 仅配合 expiry 使用 |
 | `expires_at` | 是 | Coordinator 签发器 | 每次签发 | `now < expires_at` | 只排除过期，不证明当前 |
 
+**字段数（R1 修订）**：上表共 **14 字段**（R1 新增 `lease_id`；原 13 字段保留）。逐字段计数：
+`snapshot_schema_version`、`snapshot_version`、`config_snapshot_id`、`global_used_count`、
+`global_reserved_amount`、`lease_id`、`lease_used_count`、`lease_reserved_amount`、
+`scope_allocated`、`scope_reserved_amount`、`next_global_sequence`、`scope_id`、
+`issued_at`、`expires_at`。
+
 实现标记：`IMPLEMENTATION_REQUIRED`。不得把「计数器拼接」直接称为已认证 Snapshot；
 必须经 B3 canonical encoding + B4 签名 + B5 当前性协议后才具备认证语义。
+
+### 4.2a B2-L Lease 身份绑定与单 Lease 范围（R1 新增，PROPOSED）
+
+D3 首轮 Snapshot 含 `lease_used_count`/`lease_reserved_amount` 却未标识其所属 Lease，无法与
+本次已验证 Grant 形成绑定。R1 修订如下：
+
+1. **`lease_id` 可信来源（VERIFIED 字段、PROPOSED 绑定规则）**：Coordinator `leases` 表
+   主键 `lease_id`（`coordinator.py:149`）；reservation 记录亦带 `lease_id`（`:228`）且签名
+   收据 payload 含 `lease_id`（`:1099`）；Grant v2 含 `lease_id`（`grants.py:34,245-251`）并
+   进入 `grant_digest` 签名内容。三个来源必须由**同一已验证 Grant** 贯通，Snapshot 的
+   `lease_id` 由 Coordinator 从该 Grant 注册的 Lease 状态产生，**不得**取自客户端请求参数。
+2. **进入 canonical encoding 与 commitment（PROPOSED）**：`lease_id` 作为 UTF-8 原始字节
+   TLV 字段进入 B3 `canonical_snapshot_encoding`（固定 tag 顺序，位于 `global_reserved_amount`
+   之后、`lease_used_count` 之前），因此进入 `allocation_state_root_commit` 与 B4 签名覆盖。
+3. **Runtime 比较规则（PROPOSED）**：Runtime 从**已验证 Grant v2**（含签名，验签通过）取
+   `grant.lease_id`，与 Snapshot 的 `lease_id` 做**精确字符串相等**比较（不 NFC/NFD 归一化，
+   对齐契约 §9.2 ID 类编码）；相等才接受，随后 `lease_used_count`/`lease_reserved_amount`
+   才被视为属于本次授权 Lease。
+4. **拒绝语义（PROPOSED，fail closed）**：`SNAPSHOT_LEASE_MISMATCH`（Snapshot.lease_id ≠
+   Grant.lease_id）、`SNAPSHOT_LEASE_MISSING`（字段缺失或空）、`LEASE_UNKNOWN`（Coordinator
+   回读该 lease 不存在或 `state != ACTIVE`，对齐 `coordinator.py:1044-1061` 的
+   `LeaseNotRegistered`/`LeaseInactive`）→ 均拒绝进入 reserve，转 `RECONCILIATION_REQUIRED`。
+5. **多 Lease 范围（PROPOSED）**：本 Snapshot **恰好代表一个 Lease**
+   （`Snapshot represents exactly one Lease`）。一个 Snapshot 的 Lease 计数只对应其唯一
+   `lease_id`。聚合多个 Lease 需另立多 Lease Snapshot schema，**不得**在当前单 Lease schema
+   中隐式混用（否则 `lease_used_count`/`lease_reserved_amount` 语义不明）。
+6. **未决（UNRESOLVED）**：Coordinator 当前**没有** Snapshot 签发 API，也**没有**以指定
+   `lease_id` 导出单 Lease 计数的一致性读取路径；§4.2a 的比较与拒绝规则为协议决策，
+   对应能力标记 `IMPLEMENTATION_REQUIRED`。
 
 ### 4.2 B2 Reservation 状态语义（VERIFIED，与现有 Coordinator 一致）
 
@@ -229,9 +277,9 @@ allocation_state_root_commit =
 ```
 
 - `canonical_snapshot_encoding`：TLV `tag(u8) ‖ len(u16BE) ‖ value`，tag 严格升序、未知/重复/缺失/尾随字节拒绝（对齐契约 §9.2 规则）。
-- 字段顺序：B1 表顺序（`schema_version` → `snapshot_version` → `config_snapshot_id` → 计数/金额 → `scope_id` → `issued_at` → `expires_at`）。
-- 整数宽度/字节序：`u8` schema；`u64BE` 版本/计数/金额/时间；ID 类 UTF-8 原始字节（不 NFC/NFD，契约 §9.2）。
-- `snapshot_version` **进入**承诺（否则相同计数不同版本碰撞）；`config_snapshot_id` **进入**承诺（否则配置变化不改变承诺）。
+- 字段顺序（R1 修订为 14 字段）：B1 表顺序（`schema_version` → `snapshot_version` → `config_snapshot_id` → `global_used_count` → `global_reserved_amount` → **`lease_id`** → `lease_used_count` → `lease_reserved_amount` → `scope_allocated` → `scope_reserved_amount` → `next_global_sequence` → `scope_id` → `issued_at` → `expires_at`）。TLV tag 严格升序，固定 tag 值域由实现冻结（不复用任何既有协议 tag 空间）。
+- 整数宽度/字节序：`u8` schema；`u64BE` 版本/计数/金额/时间；ID 类（含 `lease_id`/`scope_id`/`config_snapshot_id`）UTF-8 原始字节（不 NFC/NFD，契约 §9.2）。
+- `snapshot_version` **进入**承诺（否则相同计数不同版本碰撞）；`config_snapshot_id` **进入**承诺（否则配置变化不改变承诺）；**`lease_id` 进入承诺**（R1，否则不同 Lease 的相同计数产生语义碰撞）。
 - 语义碰撞防护：相同计数器但不同 `scope_id`/`config_snapshot_id`/`snapshot_version` 产生不同承诺；三态占用（RESERVED/CONSUMED）分别进入独立字段，避免「预留与已消费互换但计数相同」的碰撞。
 - Fr 编码：32B 大端，`< r` 拒绝（契约 §5.2/§9.5）。
 - 跨语言固定向量：**必需且 `NOT_YET_COMPUTED`**；不得直接复用测试中的 `allocation-state-001`。
@@ -243,37 +291,106 @@ allocation_state_root_commit =
 - 密钥身份来源：`coordinator_snapshot_key_id` + `key_epoch`，由可信配置发布。
 - 公钥分发/轮换/信任根：**`UNRESOLVED`（阻塞）**。任务 §4.5 明确「如果 Registry/信任根仍未确定，明确标为阻塞项」。当前源码无 Coordinator Snapshot Key Registry，无独立信任根；与 PublisherKeyRegistry（C1）、Binding Key Registry（AUTH-C2-REG）均不同。冻结前不得宣称 Snapshot 可验证。
 
-### 4.5 B5 当前性与抗重放（强制审查项，推荐方案 PROPOSED）
+### 4.5 B5 当前性与抗重放（强制审查项，R1 重写）
 
 **问题**：仅靠 `snapshot_version >= last_seen_version` 不足——Runtime 可能尚未见过更新版本，
-攻击者仍可重放一个签名有效但已过时的 Snapshot。
+攻击者仍可重放一个签名有效但已过时的 Snapshot。D3 首轮把 `accepted_snapshot_version` 写在
+`Lifecycle(operation_id)` 内，只能在单 operation 内维护锚点；不同 operation 之间（A 见过 v100、
+B 首次见到 v80）仍可跨 operation 回滚。R1 把问题拆为**两个独立机制**：
+
+#### B5-R. Request-level Replay Protection（防跨请求复用响应）
+
+- 目标：证明「本次签名响应对应本次请求」，不证明全局状态当前。
+- challenge 由 **Runtime** 用 CSPRNG 生成（≥128 bit 熵，建议 32B `snapshot_challenge_nonce`），
+  **一次性**使用（每请求新 nonce，用后即弃，不跨 operation 复用）。
+- nonce 与 `operation_id` 强绑定：Coordinator 签 `(nonce ‖ operation_id ‖ lease_id ‖
+  canonical_snapshot_bytes)`；nonce 覆盖进签名，且**一个 nonce 只能属于一个 operation_id**——
+  Runtime 校验响应 nonce == 本次请求抛出值，且响应 operation_id == 本次 operation_id，
+  任一不等 → `SNAPSHOT_NONCE_MISMATCH` / `SNAPSHOT_OPERATION_MISMATCH` 拒绝。
+- 旧 Snapshot 的签名不含本次 nonce → 验证失败，无法跨请求重放。
+- 状态：**PROPOSED**（实现标记 `IMPLEMENTATION_REQUIRED`）。
+
+#### B5-S. State-level Rollback Protection（防跨 operation 版本回退）
 
 机制比较：
 
-| 机制 | 可否单独证明当前 | 局限 |
+| 机制 | 可否防跨 operation 回滚 | 局限 |
 |---|---|---|
-| 1. Runtime 本地单调版本锚点 | 否 | 防回滚但不防「未见过的高版本旧快照」重放 |
-| 2. Coordinator 在线读取当前 Snapshot | 部分 | 缩短窗口，但超时/缓存仍可能返回非当前值 |
-| 3. Runtime challenge nonce + Coordinator 签名响应 | **是（在 Coordinator 在线且诚实前提下）** | 依赖 Coordinator 可达；nonce 必须绑定本次 operation_id |
-| 4. Snapshot expiry / `issued_at` | 否 | 只排除过期，不区分「未过期但已被更新版本取代」 |
-| 5. 组合 1+2+3+4 | 推荐 | 各机制互补，无单点假设 |
+| 1. Runtime 全局单调版本锚点（单实例） | 是（单实例内） | 多实例各自维护、互不知晓；实例重启后持久化失败则失效 |
+| 2. 按 Coordinator + Lease 维护锚点 | 是（按 Lease 维度） | 需可信持久化；与单 Lease Snapshot 语义契合 |
+| 3. 按 Coordinator + Lease + Scope 维护锚点 | 是（更细粒度） | 粒度更细但存储/同步成本更高；Scope 变更需额外处理 |
+| 4. 多 Runtime 实例共享持久化锚点 | 是（跨实例） | 需要共享存储与并发单调更新能力；当前架构无此组件 |
 
-**推荐（机制 5 组合，PROPOSED）**：以机制 3 为核心、机制 1 为本地锚点、机制 2 为新鲜度来源、
-机制 4 为有效期上限。
+**R1 推荐（PROPOSED）**：**按 (coordinator_id, lease_id) 维护全局单调版本锚点**，锚点存放于
+**Coordinator 权威侧的可信持久化状态**（而非 Runtime 本地 Lifecycle 表），由 Coordinator 在
+签发 Snapshot 时以 `BEGIN IMMEDIATE` 串行事务完成「读当前锚点 → 比较/更新 → 签名」。
+选择理由：① Snapshot 是单 Lease 的（§4.2a），`(coordinator_id, lease_id)` 与其授权边界一致；
+② 锚点放 Coordinator 权威侧天然解决多 Runtime 实例互不知晓的问题（所有实例读同一锚点）；
+③ `scope_id` **不**参与锚点索引——Scope 是 Lease 内的资源子集，版本由 Lease 级 Snapshot
+整体推进，按 Scope 拆分会使同一 Snapshot 产生多个锚点、引入不一致。
+④ Coordinator 的 `BEGIN IMMEDIATE` 串行化写事务（`coordinator.py:260,1010,1139` 等）已提供
+在同一 SQLite 库内做单调锚点更新的事务原语（`IMPLEMENTATION_REQUIRED`：当前无锚点字段）。
 
-- challenge 由谁生成：**Runtime**，CSPRNG 生成 32B `snapshot_challenge_nonce`。
-- 如何绑定 `operation_id`：Coordinator 对 `(nonce ‖ operation_id ‖ canonical_snapshot_bytes)` 签名；
-  `operation_id` 进入签名覆盖字段，故 nonce 不可跨请求复用。
-- Snapshot 签名覆盖字段：B1 全部字段 + `nonce` + `operation_id`（即 B3 承诺前像再拼接二者后签名）。
-- 防跨请求重放：Runtime 只接受 nonce 与本次请求抛出值精确相等的签名响应；旧 Snapshot 的签名
-  不含本次 nonce → 验证失败。
-- 持久化已接受版本：Runtime 在 Lifecycle 表记录 `accepted_snapshot_version`（单调不减），
-  与 `operation_id` 关联；后续请求 `version < 锚点` 拒绝（机制 1）。
-- Coordinator 不可达：**fail closed**，不消费预算、不执行工具，转 `RECONCILIATION_REQUIRED`。
-- 历史 Snapshot：签名有效但 nonce 不匹配或 version 回退 → 拒绝；符合当前性的历史快照只能
-  在其签发有效期内且 nonce 命中时接受。
-- 诚实边界：本方案在「Coordinator 在线且签名密钥未被攻陷」前提下提供当前性；**不声称**
-  密码学可证明的全局当前性，亦不声称跨库原子性或 exactly-once。
+必须回答的八项（R1）：
+1. **唯一作用域**：`(coordinator_id, lease_id)`；`coordinator_id` 来自 `budget_meta`（`:131`），
+   `lease_id` 来自已验证 Grant。
+2. **`lease_id` 参与锚点索引**：是（唯一 Lease 维度）。
+3. **`scope_id` 参与锚点索引**：否（理由见上）。
+4. **不同 operation 共享已接受版本**：通过同一 `(coordinator_id, lease_id)` 锚点；Runtime 在
+   验签后把 Snapshot `snapshot_version` 与该锚点比较，`< 锚点` → `SNAPSHOT_VERSION_ROLLBACK` 拒绝。
+5. **多 Runtime 实例**：因锚点存放于共享的 Coordinator 权威侧、由串行事务更新，各实例读到同一
+   单调值；**不**依赖各实例本地 Lifecycle 表。
+6. **本地持久化失败 fail closed**：Coordinator 锚点持久化失败（写事务异常）→ 回滚、不签发、
+   Runtime 收不到有效响应 → fail closed 转 `RECONCILIATION_REQUIRED`。
+7. **Coordinator / 共享锚点不可用**：fail closed，不消费预算、不执行工具。
+8. **锚点更新与 Lifecycle 状态更新是否同一事务**：**不需要同一事务**。锚点在 Coordinator DB
+   随 Snapshot 签发更新；Lifecycle 在 Runtime/Executor Execution Store，两者分属三库边界
+   （§4.6），**不假设跨库原子事务**。一致性由「nonce 请求绑定 + 锚点单调 + 签名」保证，
+   不声称跨库原子性。
+
+**未决（UNRESOLVED / 部署前提）**：多 Runtime 实例共享锚点的方案要求所有实例信任**同一个**
+Coordinator 权威库并可达；若部署为多 Coordinator 分片且无共享锚点存储，则跨实例防回滚
+`SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED`，须另立共享单调存储（如独立共识/单调计数器服务）。
+当前架构无此组件，记为部署前提与未解决风险，不猜测。
+
+#### B5-C. Snapshot 读取一致性与 nonce 签名语义（R1 新增，强制审查项）
+
+Nonce 绑定只证明响应对应本次请求，**不能自动证明 Snapshot 来自一致、最新的权威状态**。
+读取一致性分析（基于 SQLite 实际行为，VERIFIED）：
+
+- Coordinator 连接为 `sqlite3.connect(..., isolation_level=None)`（autocommit，
+  `coordinator.py:110`），WAL 模式（`:127`），`PRAGMA synchronous=FULL`（`:114`），
+  `busy_timeout=30000`/`timeout=30.0`（`:110,112`）。写路径用 `BEGIN IMMEDIATE` 串行化
+  （`:260,292,326,350,383,455,527,681,1010,1139` 等），即在事务开始时即获取 RESERVED 锁，
+  期间其它写者阻塞；读路径部分用 `BEGIN`（deferred，`get_lease_for_gateway :434`，
+  读事务 `:876`）。
+- **R1 推荐读取协议（PROPOSED）**：Snapshot 签发必须在**单个 `BEGIN IMMEDIATE` 写事务**内完成
+  全部字段读取（复用现有串行化原语），即：
+  - 读取开始点：`BEGIN IMMEDIATE` 成功获取写锁的时刻；
+  - 读取结束点：同一事务内完成所有 SELECT + 锚点比较/更新 + 签名后在 `con.commit()` 前；
+  - 一致性保证：事务持有写锁期间，并发 `reserve/commit/release` 的写事务被阻塞，所有字段
+    （global/lease/scope/reservation 计数、anchor）来自同一数据库快照，不允许拼接不一致读取；
+  - 并发状态变化：被写锁串行化，读取期间不会有其它写者改变状态；WAL 下读事务看到事务开始
+    时的一致快照；
+  - `snapshot_version` 与读取状态对应：同一事务内从锚点单调 +1 生成，与本次读取的字段集合
+    一一对应（字段与版本同事务签发）；
+  - 禁止使用缓存/异步快照填充任何字段（Coordinator 缓存不得用于当前性响应）。
+- **签名覆盖范围（PROPOSED）**：`SnapshotResponse = { canonical_snapshot_bytes,
+  snapshot_challenge_nonce, operation_id, lease_id, snapshot_version, coordinator_signature }`；
+  `coordinator_signature = Ed25519_sign(SK_snapshot, "SNAPSHOT_RESPONSE_V1" ‖ nonce ‖
+  operation_id ‖ lease_id ‖ snapshot_version ‖ canonical_snapshot_bytes)`。签名覆盖 B1 全部
+  14 字段（经 canonical_snapshot_bytes）+ nonce + operation_id + lease_id + version 显式重复
+  绑定（防字段替换）。验证：验签 + nonce 精确匹配 + operation_id 匹配 + lease_id 与 Grant
+  匹配 + version ≥ 锚点 + `now ∈ [issued_at, expires_at)`，任一失败 fail closed。
+- **错误语义（PROPOSED）**：`SNAPSHOT_FETCH_TIMEOUT` / `SNAPSHOT_DB_READ_FAILED` /
+  `SNAPSHOT_SIGNATURE_INVALID` / `SNAPSHOT_NONCE_MISMATCH` / `SNAPSHOT_OPERATION_MISMATCH` /
+  `SNAPSHOT_LEASE_MISMATCH` / `SNAPSHOT_VERSION_ROLLBACK` / `SNAPSHOT_EXPIRED` → 均 fail closed，
+  转 `RECONCILIATION_REQUIRED`，与具体错误码分离，不吞并。
+- **诚实边界（强制）**：本方案在「Coordinator 在线、签名密钥未攻陷、读取在 `BEGIN IMMEDIATE`
+  事务内一致、锚点持久化成功」前提下提供**请求绑定 + 一致读取 + 单调防回滚**；
+  **不声称**密码学可证明的全局当前性、跨库原子性或 exactly-once。若无法证明读取一致性或
+  当前性（例如改用缓存/异步读取），则 `SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED`，不得把
+  Snapshot 用于当前预算授权。
 
 ### 4.6 B6 三库边界与失败窗口（保持现有边界，PROPOSED 处理策略）
 
@@ -294,22 +411,37 @@ allocation_state_root_commit =
 
 ```
 O3_DECISION:
-  snapshot_schema: 13 字段最小可认证 Snapshot（B1 表）；snapshot_version ≠ global_sequence，
+  snapshot_schema: 14 字段最小可认证 Snapshot（B1 表，R1 新增 lease_id）；单 Lease 范围
+                   （Snapshot represents exactly one Lease）；snapshot_version ≠ global_sequence，
                    config_snapshot_id ≠ 状态版本；不得把计数器拼接称为已认证 Snapshot（PROPOSED）
+  lease_binding: lease_id 来自 Coordinator leases.lease_id + 已验证 Grant.lease_id 同源比对；
+                 进入 canonical encoding/commitment/签名；Runtime 精确字符串比较；
+                 mismatch/missing/unknown → fail closed（PROPOSED；能力 IMPLEMENTATION_REQUIRED）
   reservation_semantics: RESERVED +预留/−0；CONSUMED −预留/+消费；RELEASED −预留/+0（VERIFIED）；
+                         Lease 维度 RESERVED 为 COUNT(*)、Scope 维度为 SUM(amount)（VERIFIED，口径不混用）；
                          超时状态未知 → RECONCILIATION_REQUIRED，不自动释放/commit
-  commitment_preimage: TLV 严格升序 + u64BE + UTF-8 原始字节；snapshot_version 与 config_snapshot_id
-                       均进入承诺；32B 大端 Fr < r（PROPOSED）；跨语言固定向量 NOT_YET_COMPUTED
+  commitment_preimage: TLV 严格升序 + u64BE + UTF-8 原始字节（含 lease_id）；snapshot_version、
+                       config_snapshot_id、lease_id 均进入承诺；32B 大端 Fr < r（PROPOSED）；
+                       跨语言固定向量 NOT_YET_COMPUTED
   DST: DST_ALLOCATION_STATE（PROPOSED 名称占位）；长度/名称待冻结；不得复用 allocation-state-001
   signer: 独立 Coordinator Snapshot Signing Key + key_epoch（PROPOSED）；禁止复用 Publisher/Binding Key
   trust_root: UNRESOLVED — 无 Registry、无信任根；冻结前 Snapshot 不可验证（阻塞）
-  freshness_protocol: 推荐 1+2+3+4 组合；核心为 Runtime CSPRNG nonce + Coordinator 签名响应，
-                      nonce 与 operation_id 绑定；Coordinator 不可达 fail closed（PROPOSED）
-  replay_protection: nonce 精确匹配 + 本地单调 accepted_snapshot_version 锚点 + expiry（PROPOSED）；
+  freshness_request_level: Runtime CSPRNG 一次性 nonce（≥128bit）→ Coordinator 签
+                           (nonce‖operation_id‖lease_id‖canonical_snapshot_bytes)；
+                           nonce/operation 精确匹配防跨请求重放（PROPOSED）
+  freshness_state_level: 单调锚点作用域 = (coordinator_id, lease_id)，存放 Coordinator 权威侧、
+                         BEGIN IMMEDIATE 串行更新；scope_id 不参与锚点索引；多实例共享同一权威锚点；
+                         跨分片无共享锚点 → SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED（PROPOSED + 部署前提）
+  read_consistency: 单 BEGIN IMMEDIATE 写事务内读全部字段 + 比较/更新锚点 + 签名，字段来自同一
+                    DB 快照；禁止缓存/异步快照填充；snapshot_version 与读取状态同事务签发（PROPOSED）
+  signature_scope: Ed25519 签 "SNAPSHOT_RESPONSE_V1"‖nonce‖operation_id‖lease_id‖version‖
+                   canonical_snapshot_bytes；验签+nonce+operation+lease+version≥锚点+expiry（PROPOSED）
+  replay_protection: 请求级 nonce 匹配 + 状态级 (coordinator_id,lease_id) 单调锚点 + expiry（PROPOSED）；
                      不声称密码学可证明的全局当前性
   runtime_failure_policy: 所有不确定窗口转 RECONCILIATION_REQUIRED；禁止盲目重试；不引入 exactly-once
-  cross_database_recovery: 三库边界不变；以 Coordinator 权威状态回读分类，不假设跨库原子事务
-  remaining_blockers: Signer/信任根/Registry；DST 冻结；跨语言固定向量；Trusted Call Context（见 O10）
+  cross_database_recovery: 三库边界不变；锚点更新与 Lifecycle 更新不同事务，不假设跨库原子事务
+  remaining_blockers: Signer/信任根/Registry；DST 冻结；跨语言固定向量；Trusted Call Context（见 O10）；
+                      多 Runtime 实例共享锚点的部署前提（SNAPSHOT_CURRENTNESS）
 ```
 
 ---
@@ -320,9 +452,16 @@ O3_DECISION:
 
 | 对象 | 语义 | 不得混用 |
 |---|---|---|
-| `scope_id` | 受信引用键（字符串），定位 Root 下 Scope 记录 | 不是承诺；不能由客户端值生成 `scope_commit` |
-| `scope` | 终端 Scope 内容：`resource_active[bool]` + `resource_ids[Scalar]` + `blinding`，Poseidon 承诺（C1 `native.rs:77-95,399-425`） | 不是 id，不是 Grant v2 字段 |
-| `scope_commit` | 契约 §9 AllocationBindingCommit tag `0x04` 的 32B 大端 Fr 槽位 | 不等于 C1 Poseidon `scope_commit_native` |
+| `scope_id` | 受信**引用键/查找标识**（lookup/reference identifier），定位 Root 下 Scope 记录 | **不是 Scope 内容，不进入 `DST_SCOPE` 承诺前像（R1 明确）**；不能由客户端值生成 `scope_commit` |
+| `scope` | 终端 Scope **授权内容**：C1 实际为 6 字段（见 §5.4，R1 修正），Poseidon 承诺（C1 `native.rs:77-84,399-425`） | 不是 id，不是 Grant v2 字段 |
+| `scope_commit` | 契约 §9 AllocationBindingCommit tag `0x04` 的 32B 大端 Fr 槽位，对**授权内容**的承诺 | 不等于 C1 Poseidon `scope_commit_native` |
+
+**R1 边界原则（PROPOSED）**：`scope_id = lookup/reference identifier`、
+`scope = authorization content`、`scope_commit = commitment to authorization content`。
+`scope_id` **MUST NOT be included in scope content commitment**——它不进入 `DST_SCOPE` 前像。
+`scope_id` 仍用于：① Root Scope 查找；② 请求与受信配置/Grant 的精确匹配；③ 多义/缺失拒绝；
+④ 请求与受信配置一致性检查（契约 §14.2）。把这些职责混入内容承诺会造成「同一内容不同 id
+得到不同承诺」或「id 相同内容不同却承诺相同」两类语义错误。
 
 ### 5.2 C2 Scope 权威来源（PROPOSED）
 
@@ -350,14 +489,79 @@ Runtime Binding scope_commit = Fr(DST_SCOPE, canonical_scope_encoding)  —— H
   是否对应同一 Scope 内容，而非要求两个承诺值相等。
 - `DST_SCOPE`：`UNRESOLVED`（名称/长度待冻结；契约 §9.4 未列独立 scope DST）。
 
-### 5.4 C4 Scope Canonical Encoding（PROPOSED，不改 C1 电路）
+### 5.4 C4 Scope Canonical Encoding（R1 重写，不改 C1 电路）
 
-- Runtime 侧：TLV 严格升序；`resource_active` 以 bitset（每资源 1 bit，`u8` 对齐）编码；
-  `resource_ids` 按 Fr 大端排序后编码，重复项拒绝；`blinding` 32B 大端 Fr；字段缺失 → 拒绝，
-  不填充默认值；字符串（scope_id）UTF-8 原始字节（不做 NFC/NFD）。
-- C1 侧：`Scope{resource_active, resource_ids, blinding}` 与 `scope_commit_native` 的 Poseidon
-  布局为**已冻结电路语义**，本决策**不改变**它。
-- 两套编码必须共享同一份规范化 Scope 数据源（同一 exporter），否则双承诺无法关联（C3）。
+#### 5.4.1 C1 Scope 实际语义（本次独立复核，VERIFIED）
+
+源码 `experiments/p2_5_1_b3_3_1_auth_scope_chain/src/native.rs` 显示 C1 Scope **不是 3 字段**：
+D3 首轮记录的 `Scope{resource_active, resource_ids, blinding}` 不完整。实际结构（`:77-84`）：
+
+```
+Scope {
+  op_bits:         [bool; OP_UNIVERSE=2],        // :20
+  target_bits:     [bool; TARGET_UNIVERSE=3],    // :21
+  role_bits:       [bool; ROLE_UNIVERSE=2],      // :22
+  resource_active: [bool; MAX_RESOURCE_SET_CAPACITY=8],  // :19
+  resource_ids:    [Scalar; 8],
+  blinding:        Scalar,
+}
+```
+
+`scope_commit_native` 的 Poseidon 输入顺序（`:399-425`，已冻结电路语义）：
+
+```
+poseidon(DOMAIN_SCOPE, SCHEMA,
+         op_set_commit, target_set_commit, resource_set_commit, role_set_commit, blinding)
+其中各 set_commit = poseidon(domain, SCHEMA, bool_mask(bits))（op/target/role）
+resource_set_commit = 累加 8 槽位的 poseidon 链（见下）
+```
+
+关键核实结果：
+
+| 核实项 | C1 实际行为（VERIFIED） | 证据 |
+|---|---|---|
+| `resource_active` 索引语义 | 8 槽位**按原始索引** `for i in 0..8` 迭代，每槽 `resource_active[i]` 与 `resource_ids[i]` 都进入 Poseidon 链 | `native.rs:383-390` |
+| `resource_ids` 输入顺序 | **按索引顺序**，无排序：`scope_for_depth` 中 `resource_active[i]=true; resource_ids[i]=*id` 按输入枚举顺序填入前 N 槽 | `native.rs:810-813` |
+| 是否要求排序 | **不要求、不执行排序**（顺序即语义） | `native.rs:383-390,810-813` |
+| 是否允许重复项 | 电路层无去重/重复检查；两个 active 槽可携带相同 `resource_id`（语义上为两次占用） | `native.rs:383-390`（无 dedup 逻辑） |
+| 无效/未激活槽位 | `resource_active[i]=false` 的槽位仍进入 Poseidon 链（值 0/未用 id），`resource_count` 另行统计 active 数进入 final | `native.rs:383-396` |
+| bitset ↔ 资源数组对应 | `bool_mask`：`value += 1<<i`（低位在 i=0），op/target/role bitset 各有固定 universe 大小；`resource_active` 是独立的 8 位布尔数组（非单 bitset） | `native.rs:360-366,77-84` |
+| `blinding` Fr 编码 | `Scalar`（arkworks Fr），由 `nonce()` 生成；进入最终 Poseidon 输入 | `native.rs:83,814,423` |
+| Poseidon 输入顺序 | 见上（DOMAIN_SCOPE → SCHEMA → op → target → resource → role → blinding）；resource 链为 INIT → 8×(STEP:acc,active,id) → FINAL(acc,count,capacity) | `native.rs:377-425` |
+
+#### 5.4.2 Runtime 规范化规则（R1，PROPOSED / 部分 UNRESOLVED）
+
+- `scope_id` **不进入** `DST_SCOPE` 前像（§5.1 R1 原则）；它只作为查找/匹配键。
+- Runtime canonical encoding 必须表达与 C1 **相同的 6 字段内容**：`op_bits`、`target_bits`、
+  `role_bits`、`resource_active`、`resource_ids`、`blinding`。D3 首轮「3 字段 + 按 Fr 排序去重
+  `resource_ids`」的提议**与 C1 冻结语义冲突**——C1 是按原始索引顺序、不排序、不去重、未激活
+  槽位也进入承诺。R1 **撤销**该排序去重提议，改为：
+  - `resource_active`：**按原始索引**的 8 位布尔序列（i=0..7），位 i 对应 `resource_ids[i]`；
+    未使用槽位保留 `active=false` 与其槽位原值（不得省略、不得重排）；
+  - `resource_ids`：按原始索引顺序编码 8 个槽位，32B 大端 Fr，`< r` 校验；**不排序、不去重**
+    （排序会改变 C1 输入语义）；
+  - `op_bits`/`target_bits`/`role_bits`：按 C1 universe 大小（2/3/2）的固定顺序布尔序列；
+  - `blinding`：32B 大端 Fr，`< r`，非规范编码拒绝；
+  - 字段缺失 → 拒绝，不填充默认值；ID 类字符串 UTF-8 原始字节（不做 NFC/NFD）。
+- **`SCOPE_CANONICAL_ORDER = UNRESOLVED`**：当前**无法证明** Runtime 的 TLV 字段顺序与 C1 的
+  Poseidon 输入顺序「等价」（二者是不同承诺体系：XMD/hash-to-field vs Poseidon，本就不要求
+  承诺值相等；此处 UNRESOLVED 指的是「两份编码是否对应同一份规范化 Scope 数据」的字节级
+  映射）。必须建立共享 exporter 与跨语言固定向量后才能确认；在此之前不得声称排序后即可等价。
+- **不得**为方便 Runtime 编码而擅自改变 C1 的 Poseidon 输入语义（任务 §7 特别约束）。
+- 两套编码必须共享**同一份规范化 Scope 数据源**（同一 exporter），否则双承诺无法关联（C3）。
+
+#### 5.4.3 双承诺关系（R1，PROPOSED）
+
+```
+C1:      Poseidon(6-field Scope)                  —— 电路约束侧
+Runtime: hash_to_field(canonical_scope_encoding_without_scope_id, DST_SCOPE)  —— Host/Runtime 绑定侧
+```
+
+- 两种承诺职责不同、数值不要求相等；不得假设 Poseidon == XMD。
+- 前提：**同一份已验证的规范化 Scope 数据**（6 字段，经 O9 Root 验证 + §5.2 权威源）
+  分别喂给 C1 Poseidon 与 Runtime XMD。当前**没有共享 exporter** → 标记
+  `IMPLEMENTATION_REQUIRED`，**不得声称已完成跨语言等价性验证**。
+- `DST_SCOPE`：`UNRESOLVED`（名称/长度待冻结；契约 §9.4 未列独立 scope DST）。
 
 ### 5.5 C5 Grant v2 是否扩展（PROPOSED）
 
@@ -372,15 +576,21 @@ Runtime Binding scope_commit = Fr(DST_SCOPE, canonical_scope_encoding)  —— H
 O10_DECISION:
   scope_authoritative_source: 已验证 Root 中的 Scope 内容为唯一内容权威；部署配置提供引用键；
                               Trusted Call Context Provider UNRESOLVED（阻塞）；不得用客户端 scope_id 生成承诺
-  scope_id_semantics: 受信引用键，非承诺；在 Root scope 列表精确匹配，多义/缺失拒绝（VERIFIED 契约 §14.2）
-  scope_canonical_encoding: Runtime TLV + bitset + 排序去重 resource_ids + 32B 大端 blinding（PROPOSED）；
-                            C1 Poseidon 布局冻结不变；两套编码共享同一规范化数据源
-  circuit_commitment: C1 Poseidon scope_commit_native，电路约束侧（VERIFIED）
-  runtime_commitment: Fr(DST_SCOPE, canonical_scope_encoding)，32B 大端 Fr，Host 绑定侧（PROPOSED）
-  relationship: 同一规范化 Scope 数据的两种不同承诺，职责分离；数值不相等，不假设 Poseidon==XMD（PROPOSED）
+  scope_id_semantics: 受信 lookup/reference identifier，非 Scope 内容，MUST NOT 进入 DST_SCOPE
+                      内容承诺前像（R1）；用于 Root 查找/精确匹配/多义缺失拒绝/配置一致性（VERIFIED 契约 §14.2）
+  c1_scope_actual: 6 字段 op_bits[2]/target_bits[3]/role_bits[2]/resource_active[8]/resource_ids[8]/
+                   blinding（VERIFIED，R1 修正 D3 首轮的 3 字段记录）；resource 按原始索引顺序、
+                   不排序不去重、未激活槽位也进承诺；bool_mask 低位在前（native.rs:360-425）
+  scope_canonical_encoding: Runtime TLV 按原始索引表达同 6 字段（R1 撤销"排序去重"提议）；
+                            32B 大端 Fr、< r；scope_id 不进前像（PROPOSED）；
+                            SCOPE_CANONICAL_ORDER = UNRESOLVED（跨语言字节映射未证）
+  circuit_commitment: C1 Poseidon scope_commit_native，电路约束侧（VERIFIED）；不改 C1 输入语义
+  runtime_commitment: Fr(DST_SCOPE, canonical_scope_encoding_without_scope_id)，32B 大端 Fr，Host 绑定侧（PROPOSED）
+  relationship: 同一规范化 Scope 数据的两种不同承诺，职责分离；数值不相等，不假设 Poseidon==XMD；
+                共享 exporter 当前不存在 → IMPLEMENTATION_REQUIRED（PROPOSED）
   grant_extension_required: 否 — 推荐方案 A，不扩展 Grant v2
   remaining_blockers: Trusted Call Context Provider；DST_SCOPE 冻结；跨语言固定向量；
-                      Runtime↔C1 同 Scope 数据源的 exporter
+                      Runtime↔C1 同 Scope 数据源 exporter；SCOPE_CANONICAL_ORDER 字节级映射
 ```
 
 ---
@@ -505,12 +715,17 @@ RuntimeAllocationAdmission.amount == terminal_requested_cost == allocation_bindi
 | 决策 | 权威来源 | 规范化是否确定 | 验证方式是否确定 | 后续是否可实现 | 综合标注 |
 |---|---|---|---|---|---|
 | O9 | VERIFIED（C1 `VerifiedRootRecord.resource_edge_root`） | 前像结构 PROPOSED；DST UNRESOLVED | C1 验证 VERIFIED；桥接 PROPOSED | 需 DST 冻结 + bridge + 向量 | PROPOSED（部分 UNRESOLVED） |
-| O3 | VERIFIED 计数/三态；Snapshot 签发主体 PROPOSED | schema/编码 PROPOSED；DST UNRESOLVED | 签名/当前性 PROPOSED；信任根 UNRESOLVED | 需 signer/信任根/freshness 实现 | PROPOSED（部分 UNRESOLVED） |
-| O10 | VERIFIED Root Scope 权威 + Grant 无内容；Provider UNRESOLVED | 编码 PROPOSED；DST_SCOPE UNRESOLVED | 双承诺 PROPOSED；同数据源 exporter 未建 | 需 Provider + exporter + 向量 | PROPOSED（部分 UNRESOLVED） |
+| O3 | VERIFIED 计数/三态/lease_id 字段；Snapshot 签发主体 PROPOSED | 14 字段 schema/编码 PROPOSED；DST UNRESOLVED | 签名/当前性/读取一致性 PROPOSED；信任根 UNRESOLVED；多实例锚点 DEPLOYMENT_PRECONDITION | 需 signer/信任根/共享锚点/freshness 实现 | PROPOSED（部分 UNRESOLVED） |
+| O10 | VERIFIED Root Scope 权威 + Grant 无内容 + C1 六字段语义；Provider UNRESOLVED | scope_id 不进承诺 PROPOSED；编码字节映射 UNRESOLVED；DST_SCOPE UNRESOLVED | 双承诺 PROPOSED；同数据源 exporter 未建 | 需 Provider + exporter + 向量 + 字节映射 | PROPOSED（部分 UNRESOLVED） |
 | AUTH-C2-REG | UNRESOLVED（无 Registry/信任根） | record PROPOSED | 错误语义 VERIFIED 契约；Registry 验证 UNRESOLVED | 需 Registry + 信任根 + 密钥治理 | UNRESOLVED（方案 PROPOSED） |
 | Lifecycle | VERIFIED 契约状态机/幂等 | 状态字段 VERIFIED；`lifecycle_id` 持久化 IMPLEMENTATION_REQUIRED | call_commit 比较 VERIFIED；Producer 未建 | 需 call_commit Producer + 持久化 | VERIFIED 契约 / PROPOSED 实现 |
 
-**最终状态：`PARTIALLY_DECIDED_WITH_EXPLICIT_BLOCKERS`**（见 §0 理由）。
+**D3 首轮状态**：`PARTIALLY_DECIDED_WITH_EXPLICIT_BLOCKERS`（见 §0 理由，保留历史记录）。
+
+**D3-R1 状态**：`READY_FOR_INDEPENDENT_REVIEW`——四项边界（§12）已给出明确结论或具体阻塞，
+O9/AUTH-C2-REG/Cross-field/Lifecycle 原决策未变；等待独立审查，不自动进入实现。
+仍存在的证据阻塞（信任根/Registry/DST/向量/共享锚点/exporter）按 §9 显式列出，
+不把 PROPOSED 写成 VERIFIED。
 
 ### 8.1 后续实现依赖图
 
@@ -523,13 +738,15 @@ RuntimeAllocationAdmission.amount == terminal_requested_cost == allocation_bindi
              (DST_RESOURCE + bridge + 向量)             (AUTH-C2-REG 的信任模型输入)          │
                     │                                        │                              │
                     │                            [B] O3 Certified Allocation Snapshot        │
-                    │                                (schema + 签名 + freshness)              │
+                    │                    (14 字段 schema + lease_id 绑定 + 单事务读取一致性    │
+                    │                     + 请求级 nonce + (coordinator_id,lease_id) 共享锚点) │
                     │                                        │                              │
                     └──────────────┬─────────────────────────┘                              │
                                    │                                                        │
                                    ▼                                                        │
                         [C] O10 Scope Resolution                                             │
-                        (需 Trusted Call Context Provider — 阻塞)                             │
+                        (scope_id 不进承诺；C1 六字段按原始索引；需 Trusted Call Context       │
+                         Provider + 共享 exporter — 阻塞；SCOPE_CANONICAL_ORDER UNRESOLVED)    │
                                    │                                                        │
                                    ▼                                                        │
                    [D] AUTH-C2-REG（Registry + 信任根）◀── [B0] 信任模型（可并行准备）        │
@@ -577,6 +794,10 @@ RuntimeAllocationAdmission.amount == terminal_requested_cost == allocation_bindi
 | BLK-06 | Binding Key Registry 与信任根未实现 | AUTH-C2-REG、D | 冻结 Registry 发布/轮换/密钥治理 |
 | BLK-07 | 跨语言固定向量 `NOT_YET_COMPUTED` | O9/O3/O10、F/G | 生成 RFC 9380 XMD 参考向量与 Rust/Python 双向比对 |
 | BLK-08 | `call_commit` Producer 与 Lifecycle 持久化未实现 | G、H、I | 在保留 `UNIQUE(operation_id)` 下实现 Producer 与状态机 |
+| BLK-09（R1） | 单 Lease Snapshot 签发 API 与按 `lease_id` 一致性读取路径不存在；`lease_id` 与 Grant 比对能力 `IMPLEMENTATION_REQUIRED` | O3（§4.2a） | 冻结 Snapshot 签发接口与 `lease_id` 精确比较/拒绝语义 |
+| BLK-10（R1） | 状态级单调锚点 `(coordinator_id, lease_id)` 存储不存在；多 Runtime 实例共享锚点的部署前提未满足 | O3（§4.5 B5-S） | 确定共享锚点存储与其串行单调更新；无共享锚点则 `SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED` |
+| BLK-11（R1） | Snapshot 读取一致性（`BEGIN IMMEDIATE` 单事务读取 + 签名）未实现；Coordinator 缓存当前性策略未定 | O3（§4.5 B5-C） | 冻结「禁止缓存/异步快照用于当前性」并实现单事务读取 |
+| BLK-12（R1） | `SCOPE_CANONICAL_ORDER = UNRESOLVED`：C1 六字段 Poseidon 输入与 Runtime XMD 编码的字节级映射未证；共享 exporter 不存在 | O10（§5.4） | 建立 C1↔Runtime 共享 Scope exporter 与跨语言固定向量；不得排序去重改变 C1 语义 |
 
 ---
 
@@ -604,3 +825,21 @@ RuntimeAllocationAdmission.amount == terminal_requested_cost == allocation_bindi
 | Publish Root HEAD 未变化 | REPORTED：仍为 `84fbb34…` |
 | 新 worktree 提交后 clean | 待提交后核验 |
 | 文档级任务，不执行代码测试 | `TESTS: DOCUMENT_ONLY` |
+
+---
+
+## 12. D3-R1 Revision Notes（四项有界修正）
+
+> 本轮基于 D3 首轮独立审查，只处理四项边界问题；不重新设计 O9 / AUTH-C2-REG /
+> Cross-field / Lifecycle，不进入 D4 或任何实现。所有修正保留准确证据标签。
+
+| # | 修正项 | D3 首轮问题 | R1 修订 | 章节 | 证据标签 |
+|---|---|---|---|---|---|
+| 1 | O3 Snapshot 绑定 `lease_id` | 有 `lease_used_count`/`lease_reserved_amount` 但无所属 Lease 标识，无法与已验证 Grant 绑定 | Snapshot 增至 **14 字段**，新增 `lease_id`（Coordinator `leases.lease_id` + Grant `lease_id` 同源）；进入 canonical encoding/commitment/签名；Runtime 与 Grant 精确比对，mismatch/missing/unknown → fail closed；单 Lease 范围 | §4.1、§4.2a、§4.3 | 字段 VERIFIED；绑定规则 PROPOSED；能力 IMPLEMENTATION_REQUIRED |
+| 2 | O3 版本锚点作用域 | `accepted_snapshot_version` 仅存 `Lifecycle(operation_id)`，无法防跨 operation 回滚 | 拆为 **request-level**（一次性 nonce + operation_id 签名防跨请求重放）与 **state-level**（单调锚点作用域 `(coordinator_id, lease_id)`，存 Coordinator 权威侧、串行更新、多实例共享；`scope_id` 不参与索引）；锚点与 Lifecycle 不同事务，不假设跨库原子性 | §4.5 B5-R / B5-S | PROPOSED + 部署前提；无共享锚点则 `SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED` |
+| 3 | O3 读取一致性与 nonce 签名 | nonce 绑定只证明请求匹配，未规定一致读取状态 | 新增单 `BEGIN IMMEDIATE` 写事务内读全部字段 + 比较/更新锚点 + 签名（字段来自同一 DB 快照）；禁缓存/异步快照用于当前性；明确签名覆盖 `nonce‖operation_id‖lease_id‖version‖canonical_snapshot_bytes` 与错误语义；不夸大当前性 | §4.5 B5-C | SQLite 行为 VERIFIED；协议 PROPOSED；当前性前提明确 |
+| 4 | O10 `scope_id` 边界与共享规范化 | 首轮把 `scope_id` 既当引用键又写入内容承诺前像；且 Scope 误记为 3 字段、"排序去重"与 C1 冲突 | `scope_id` **不进入** `DST_SCOPE` 内容承诺（只做查找/匹配）；核实 C1 实际 **6 字段**与按原始索引、不排序、不去重、未激活槽位进承诺的 Poseidon 语义；撤销"排序去重"提议；双承诺共享同一规范化数据前提明确；`SCOPE_CANONICAL_ORDER = UNRESOLVED` | §5.1、§5.4.1–5.4.3 | C1 语义 VERIFIED；规范化规则 PROPOSED；字节映射 UNRESOLVED |
+
+**R1 最终状态**：四项边界均已给出明确结论或具体阻塞，无一项把 PROPOSED 写成 VERIFIED；
+`SCOPE_CANONICAL_ORDER` 与 `SNAPSHOT_CURRENTNESS`（无共享锚点时）显式标记 UNRESOLVED。
+目标状态 `READY_FOR_INDEPENDENT_REVIEW`（等待独立审查，不自动进入实现）。
