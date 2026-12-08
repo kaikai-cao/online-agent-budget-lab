@@ -1,7 +1,7 @@
-# I1.3-B-DESIGN-001-R3.2 — Runtime ↔ ZKP Binding Contract（R3.2 定稿候选）
+# I1.3-B-DESIGN-001-R3.2.1 — Runtime ↔ ZKP Binding Contract（R3.2.1 状态机一致性修订）
 
-- 状态：R3.2 定点修订稿，待独立审查；未实现、未修改任何电路、源码或测试
-- 当前基线提交：`cac737e3ff06167bd3a643d13c7689ac87fe91ed`
+- 状态：R3.2.1 定点修订稿，待独立审查；未实现、未修改任何电路、源码或测试
+- 当前基线提交：`dc93cc3caa510c35e8e564fec10879ff0905540a`
 - 原固定父提交：`20052debf32bac62f2456c9ae29254e7df2fa902`
 - Publish root HEAD：`84fbb342910015acfdc2d293c4f6b5e37a3995a2`
 
@@ -12,6 +12,7 @@
 | R2 → R3 | 补全 call_commit 与四个子承诺的 TLV/DST 编码；幂等键改为 `UNIQUE(operation_id)`；`amount == requested_cost` 强制；新增 Resource 映射契约；Checklist 扩至 29 项 |
 | R3 → R3.1 | ① `RuntimeBindingRecordV1` 独立 TLV 与签名输入、公钥选择、撤销/epoch 规则；② 幂等状态机（PENDING→…→SUCCEEDED/FAILED/RECONCILIATION_REQUIRED）与崩溃矩阵、外部副作用边界；③ 修正 `selected_edge_id` 保证边界（仅 Host，电路无成员约束）；④ 新增 C1 CanonicalFr(LE) ↔ Runtime Fr(BE) 转换规范；⑤ 统一文档版本为 R3.1 |
 | R3.1 → R3.2 | ① 修正 SIG_DOMAIN 长度为 24 字节；② 幂等重试按状态分流（中间态不再返回虚构最终结果，恢复时重新检查信任状态）；③ 区分 PENDING 提交前/后崩溃；④ 明确 `RELEASED` 为预留记录状态与预算释放事务边界；⑤ 区分确定性失败与副作用不确定 |
+| R3.2 → R3.2.1 | ① 统一 `PROOF_VERIFIED` 重试规则（复用结果仅限当前信任成立，每次恢复重查 Root/撤销/有效期/快照）；② `BUDGET_RESERVED` 增加 `RECONCILIATION_REQUIRED` 迁移，并限定 `FAILED` 仅在释放确认且无副作用时；③ §13.5.4 明确 `RECONCILIATION_REQUIRED` 同时覆盖释放与副作用不确定 |
 
 本文件的约定分类：
 
@@ -694,8 +695,8 @@ Frontend（意图）
 | 状态 | 进入条件 | 持久化时机 | 允许的下一状态 | 重试 | 失败 |
 |---|---|---|---|---|---|
 | `PENDING` | 新 `operation_id` 首次到达 | 事务内插入 | `PROOF_VERIFIED` / `FAILED` | 复用该记录 | 标记 `FAILED(reason)` |
-| `PROOF_VERIFIED` | 三证明 + Root Trust + Host 重算通过 | 状态更新提交 | `BUDGET_RESERVED` / `FAILED` | 不重复验证（可复用结果） | `FAILED` |
-| `BUDGET_RESERVED` | 预算预留成功（含预留凭证） | 与预留同一事务 | `EXECUTING` / `FAILED`（仅在预留记录完成幂等释放后） | 核对预留凭证，不得重复预留 | 见 §13.5.4 |
+| `PROOF_VERIFIED` | 三证明 + Root Trust + Host 重算通过 | 状态更新提交 | `BUDGET_RESERVED` / `FAILED` | 复用验证结果仅限当前信任条件仍成立；每次恢复重新检查 Root/撤销/有效期/快照，必要时重新验证 | `FAILED` |
+| `BUDGET_RESERVED` | 预算预留成功（含预留凭证） | 与预留同一事务 | `EXECUTING` / `FAILED`（仅在释放已确认完成且无执行/无外部副作用时）/ `RECONCILIATION_REQUIRED`（释放结果不确定、跨库无法确认或对账未完成） | 核对预留凭证，不得重复预留 | 见 §13.5.4 |
 | `EXECUTING` | 工具调用已发起 | 发起**前**写入 | `SUCCEEDED` / `FAILED` / `RECONCILIATION_REQUIRED` | **禁止盲目重试** | 见 §13.5.2 / §13.5.5 |
 | `SUCCEEDED` | 工具返回且结果已持久化 | 结果与状态同事务 | 终态 | 返回既有结果 | 不适用 |
 | `FAILED` | 确定性失败（验证/授权/预算明确失败，或可证明无外部副作用） | 失败时 | 终态 | 返回原失败 | 不适用 |
@@ -735,7 +736,9 @@ Frontend（意图）
    释放状态不确定 → fail closed 进入 `RECONCILIATION_REQUIRED`，不得直接允许重试执行。
 4. 释放请求本身必须幂等，不得重复增加可用预算。
 5. 释放失败时不得把操作标记为普通 `FAILED` 并假定预算已归还。
-6. 全部标记 `IMPLEMENTATION_REQUIRED`。
+6. `RECONCILIATION_REQUIRED` 同时覆盖**预算释放不确定性**与**工具外部副作用不确定性**；预算释放
+   未确认完成前，不得将操作标记为普通 `FAILED`，也不得重新执行工具。
+7. 全部标记 `IMPLEMENTATION_REQUIRED`。
 
 #### 13.5.5 确定性失败 vs 副作用不确定
 
@@ -1000,3 +1003,5 @@ Runtime BE bytes (32)
   `IN_PROGRESS`/`RECOVERY_REQUIRED`，且恢复时重新检查 Root/撤销/有效期。
 - R3.2：`RELEASED` 明确为预算预留记录状态，不是 Execution 状态；跨库释放不宣称原子性。
 - R3.2：确定性失败与副作用不确定分开；`EXACTLY_ONCE_CLAIM = NOT_CLAIMED`。
+- R3.2.1：`PROOF_VERIFIED` 与 `BUDGET_RESERVED` 的重试/迁移在 §13.5.1a 与 §13.5.1b 中语义一致；
+  复用历史验证结果不得绕过当前信任检查；释放不确定时进入 `RECONCILIATION_REQUIRED`。
