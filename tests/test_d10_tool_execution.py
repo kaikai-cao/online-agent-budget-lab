@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -14,7 +15,9 @@ from online_budget import (
     OnlineBudgetExecutionAdapter, ToolPermission, issue_online_lease_grant,
 )
 from online_budget.canonical import b64encode, canonical_json_bytes, digest
-from online_budget.agent_runtime import AgentToolRuntime
+from online_budget.agent_runtime import (
+    AgentToolRuntime, RuntimeProofGate, terminal_arguments_commit,
+)
 from online_budget.executor import LocalToolRegistry, ToolExecutionDenied, TrustedToolExecutor
 from online_budget.executor_authorization import (
     executor_admission_digest, issue_executor_authorization,
@@ -24,10 +27,48 @@ from online_budget.execution_receipts import (
     sign_execution_receipt, verify_execution_receipt,
 )
 from online_budget.receipts import sign_budget_receipt
+from online_budget.runtime_commitments import (
+    terminal_exec_agent_commit, terminal_resource_commit,
+)
 from online_budget.tool_binding import (
     CANONICALIZATION_VERSION, ToolCallBinding, arguments_digest,
     build_tool_call_binding, snapshot_arguments,
 )
+
+
+class _ValidProofVerifier:
+    def verify(self, payload, request_id):
+        return types.SimpleNamespace(outcome="VALID")
+
+
+def _proof_gate(requested_cost: int) -> RuntimeProofGate:
+    return RuntimeProofGate(
+        verifier=_ValidProofVerifier(),
+        resource_id="resource-001",
+        requested_cost=requested_cost,
+        vk_set_id="vk-main-rauth17-v1",
+    )
+
+
+def _proof_bundle(arguments, requested_cost: int, subject_id: str = "agent-d10") -> dict:
+    return {
+        "authorization_request_id": "req-rauth-1",
+        "vk_set_id": "vk-main-rauth17-v1",
+        "resource_edge_root_id": "resource-edge-root-1",
+        "o2_proof": "ZmFrZQ==",
+        "r_auth_proof": "ZmFrZQ==",
+        "b318_proof": "ZmFrZQ==",
+        "o2_public_inputs": {"approval_tag": "0" * 64},
+        "b318_public_inputs": {"expected_allocation_state_commit": "0" * 64},
+        "r_auth_public_inputs": {
+            "terminal_arguments_commit": terminal_arguments_commit(
+                arguments_digest(arguments)
+            ).hex(),
+            "terminal_requested_cost": requested_cost.to_bytes(32, "big").hex(),
+            "terminal_exec_agent_commit": terminal_exec_agent_commit(subject_id).hex(),
+            "terminal_resource_commit": terminal_resource_commit("resource-001").hex(),
+        },
+    }
 
 
 class D10ToolExecutionTests(unittest.TestCase):
@@ -253,8 +294,12 @@ class D10ToolExecutionTests(unittest.TestCase):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
+            proof_gate=_proof_gate(2),
         )
-        receipt = runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+        receipt = runtime.run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+        )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
 
     def test_unauthorized_registered_tool_is_rejected_before_budget_consumption(self):
@@ -266,15 +311,20 @@ class D10ToolExecutionTests(unittest.TestCase):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="other_tool", arguments={"value": "x"})
+            runtime.run_tool_call(
+                tool_name="other_tool", arguments={"value": "x"},
+                proof_bundle=_proof_bundle({"value": "x"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
     def test_runtime_dispatch_uses_snapshot_even_if_planner_arguments_change_during_admission(self):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
+            proof_gate=_proof_gate(2),
         )
         planner_arguments = {"invoice_id": "INV-SNAPSHOT"}
         original_consume = self.adapter.consume_for_grant
@@ -284,7 +334,10 @@ class D10ToolExecutionTests(unittest.TestCase):
             return original_consume(*args, **kwargs)
 
         self.adapter.consume_for_grant = mutate_after_binding
-        receipt = runtime.run_tool_call(tool_name="invoice_review", arguments=planner_arguments)
+        receipt = runtime.run_tool_call(
+            tool_name="invoice_review", arguments=planner_arguments,
+            proof_bundle=_proof_bundle(planner_arguments, 2),
+        )
         self.assertEqual(receipt["payload"]["result"]["invoice_id"], "INV-SNAPSHOT")
         self.assertEqual(planner_arguments["invoice_id"], "INV-MUTATED")
 
@@ -337,8 +390,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
-        receipt = runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-D104"})
+        receipt = runtime.run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-D104"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 2),
+        )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         coordinator_receipt = self.adapter.coordinator_receipt_for_operation(self.execution["operation_id"])
         expected_digest = executor_admission_digest(
@@ -354,9 +411,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-D104"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-D104"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
     def test_d104_wrong_tool_binding_is_denied_before_budget_consumption(self):
@@ -370,9 +431,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="other_tool", arguments={"value": "x"})
+            runtime.run_tool_call(
+                tool_name="other_tool", arguments={"value": "x"},
+                proof_bundle=_proof_bundle({"value": "x"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
     def test_d104_executor_rechecks_authorization_at_dispatch_boundary(self):
@@ -408,9 +473,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-EXPIRED-AUTH"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-EXPIRED-AUTH"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-EXPIRED-AUTH"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
     def test_d104_tampered_authorization_signature_is_denied_before_budget_consumption(self):
@@ -421,9 +490,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=tampered,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-TAMPERED-AUTH"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-TAMPERED-AUTH"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-TAMPERED-AUTH"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
     def test_d104_authorization_for_another_executor_id_is_denied_before_budget_consumption(self):
@@ -440,9 +513,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-WRONG-EXECUTOR"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-WRONG-EXECUTOR"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-WRONG-EXECUTOR"}, 2),
+            )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
 
@@ -454,11 +531,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             online_lease_grant=self.lease,
             execution_grant=self.execution,
             executor_id=self.EXECUTOR_ID,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaisesRegex(ToolExecutionDenied, "required"):
             runtime.run_tool_call(
                 tool_name="invoice_review",
                 arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -530,8 +609,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
-        receipt = runtime.run_tool_call(tool_name="invoice_review", arguments=args)
+        receipt = runtime.run_tool_call(
+            tool_name="invoice_review", arguments=args,
+            proof_bundle=_proof_bundle(args, 2),
+        )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         self.assertEqual(receipt["payload"]["result"]["invoice_id"], "INV-100")
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 1)
@@ -544,10 +627,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
-                tool_name="invoice_review", arguments={"invoice_id": "INV-999"}
+                tool_name="invoice_review", arguments={"invoice_id": "INV-999"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-999"}, 2),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -564,10 +649,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
-                tool_name="invoice_review", arguments={"invoice_id": "INV-100"}
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -580,10 +667,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
-                tool_name="invoice_review", arguments={"invoice_id": "INV-100"}
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -595,10 +684,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
-                tool_name="invoice_review", arguments={"invoice_id": "INV-100"}
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -611,9 +702,11 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
+            proof_gate=_proof_gate(2),
         )
         receipt = runtime.run_tool_call(
-            tool_name="invoice_review", arguments={"invoice_id": "INV-100"}
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
         )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 1)

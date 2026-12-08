@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,10 @@ from online_budget import (
     CoordinatorHTTPServer, OnlineBudgetClient, OnlineBudgetCoordinator,
     OnlineBudgetExecutionAdapter, ToolPermission, issue_online_lease_grant,
 )
-from online_budget.agent_runtime import AgentToolRuntime, RuntimeAllocationAdmission
+from online_budget.agent_runtime import (
+    AgentToolRuntime, RuntimeAllocationAdmission, RuntimeProofGate,
+    terminal_arguments_commit,
+)
 from online_budget.allocation_authority import authority_from_mapping
 from online_budget.canonical import b64encode, canonical_json_bytes, digest
 from online_budget.client import CoordinatorUnavailable
@@ -25,6 +29,45 @@ from online_budget.executor import (
     LocalToolRegistry, ToolExecutionDenied, TrustedToolExecutor,
 )
 from online_budget.receipts import BudgetReceipt, verify_budget_receipt
+from online_budget.runtime_commitments import (
+    terminal_exec_agent_commit, terminal_resource_commit,
+)
+from online_budget.tool_binding import arguments_digest
+
+
+class _ValidProofVerifier:
+    def verify(self, payload, request_id):
+        return types.SimpleNamespace(outcome="VALID")
+
+
+def _proof_gate(requested_cost: int) -> RuntimeProofGate:
+    return RuntimeProofGate(
+        verifier=_ValidProofVerifier(),
+        resource_id="resource-001",
+        requested_cost=requested_cost,
+        vk_set_id="vk-main-rauth17-v1",
+    )
+
+
+def _proof_bundle(arguments, requested_cost: int, subject_id: str = "agent-b12") -> dict:
+    return {
+        "authorization_request_id": "req-rauth-1",
+        "vk_set_id": "vk-main-rauth17-v1",
+        "resource_edge_root_id": "resource-edge-root-1",
+        "o2_proof": "ZmFrZQ==",
+        "r_auth_proof": "ZmFrZQ==",
+        "b318_proof": "ZmFrZQ==",
+        "o2_public_inputs": {"approval_tag": "0" * 64},
+        "b318_public_inputs": {"expected_allocation_state_commit": "0" * 64},
+        "r_auth_public_inputs": {
+            "terminal_arguments_commit": terminal_arguments_commit(
+                arguments_digest(arguments)
+            ).hex(),
+            "terminal_requested_cost": requested_cost.to_bytes(32, "big").hex(),
+            "terminal_exec_agent_commit": terminal_exec_agent_commit(subject_id).hex(),
+            "terminal_resource_commit": terminal_resource_commit("resource-001").hex(),
+        },
+    }
 
 
 def _authority_config(*, capacity: int = 10):
@@ -138,13 +181,15 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         )
 
     def make_runtime(self, *, execution=None, executor=None, allocation=None):
+        admission = self.allocation() if allocation is None else allocation
         return AgentToolRuntime(
             gateway_adapter=self.adapter,
             executor=executor or self.executor,
             online_lease_grant=self.lease,
             execution_grant=execution or self.execution,
             executor_id=self.EXECUTOR_ID,
-            allocation_admission=self.allocation() if allocation is None else allocation,
+            allocation_admission=admission,
+            proof_gate=_proof_gate(admission.amount),
         )
 
     def instrument_allocation_posts(self):
@@ -175,7 +220,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         posts = self.instrument_allocation_posts()
         runtime = self.make_runtime()
 
-        result = runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+        result = runtime.run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+        )
 
         self.assertEqual(result["payload"]["status"], "SUCCEEDED")
         self.assertEqual(self.registry.dispatch_count, 1)
@@ -216,7 +264,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         runtime = self.make_runtime(executor=executor)
 
         with self.assertRaises(ToolExecutionDenied):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+            )
 
         self.assertEqual(posts, [])
         self.assertEqual(self.registry.dispatch_count, 0)
@@ -229,7 +280,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         runtime = self.make_runtime(allocation=self.allocation(amount=11))
 
         with self.assertRaises(AllocationCapacityExceeded):
-            runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 11),
+            )
 
         self.assertEqual(len(posts), 1)
         self.assertEqual(self.registry.dispatch_count, 0)
@@ -243,8 +297,14 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         runtime = self.make_runtime()
         args = {"invoice_id": "INV-100"}
 
-        first = runtime.run_tool_call(tool_name="invoice_review", arguments=args)
-        second = runtime.run_tool_call(tool_name="invoice_review", arguments=args)
+        first = runtime.run_tool_call(
+            tool_name="invoice_review", arguments=args,
+            proof_bundle=_proof_bundle(args, 2),
+        )
+        second = runtime.run_tool_call(
+            tool_name="invoice_review", arguments=args,
+            proof_bundle=_proof_bundle(args, 2),
+        )
 
         self.assertEqual(first, second)
         self.assertEqual(len(posts), 1)
@@ -268,7 +328,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         self.adapter.client._post = tracked
         self.addCleanup(setattr, self.adapter.client, "_post", original)
 
-        self.make_runtime().run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+        self.make_runtime().run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+        )
         for allocation in (
             self.allocation(amount=3),
             self.allocation(scope_id="scope-2"),
@@ -277,6 +340,9 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
             with self.assertRaises(OperationBindingConflict):
                 self.make_runtime(allocation=allocation).run_tool_call(
                     tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                    proof_bundle=_proof_bundle(
+                        {"invoice_id": "INV-100"}, allocation.amount,
+                    ),
                 )
 
         fresh_adapter = OnlineBudgetExecutionAdapter(
@@ -306,6 +372,7 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         with self.assertRaises(OperationBindingConflict):
             self.make_runtime(execution=plain_execution).run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
             )
 
         self.assertEqual(posts, [])
@@ -313,7 +380,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         self.assertEqual(self.rows(self.root / "coordinator.sqlite3", "allocation_intents"), [])
 
     def test_f_tampered_cached_receipt_is_rejected_before_dispatch(self):
-        self.make_runtime().run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+        self.make_runtime().run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+        )
         con = sqlite3.connect(self.root / "gateway-cache.sqlite3")
         try:
             con.execute(
@@ -325,7 +395,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
             con.close()
 
         with self.assertRaises(GrantRejected):
-            self.make_runtime().run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+            self.make_runtime().run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+            )
 
         self.assertEqual(self.registry.dispatch_count, 1)
 
@@ -343,7 +416,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         self.adapter.client._post = lose_response
         try:
             with self.assertRaises(CoordinatorUnavailable):
-                runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+                runtime.run_tool_call(
+                    tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+                    proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+                )
         finally:
             self.adapter.client._post = tracked
 
@@ -352,7 +428,10 @@ class B12AgentAllocationAdmissionTests(unittest.TestCase):
         self.assertEqual(len(self.rows(self.root / "coordinator.sqlite3", "allocation_intents")), 1)
         self.assertEqual(len(self.rows(self.root / "coordinator.sqlite3", "operations")), 1)
 
-        result = runtime.run_tool_call(tool_name="invoice_review", arguments={"invoice_id": "INV-100"})
+        result = runtime.run_tool_call(
+            tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+        )
 
         self.assertEqual(result["payload"]["status"], "SUCCEEDED")
         self.assertEqual(len(posts), 2)

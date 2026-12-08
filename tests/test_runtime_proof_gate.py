@@ -21,6 +21,7 @@ if str(SRC) not in sys.path:
 
 from online_budget.agent_runtime import (  # noqa: E402
     AgentToolRuntime,
+    RuntimeAllocationAdmission,
     RuntimeProofGate,
     terminal_arguments_commit,
 )
@@ -84,13 +85,35 @@ class FakeGateway:
         self.client = types.SimpleNamespace(gateway_id="gateway-1")
         self.coordinator_id = "coordinator-1"
         self.consumed: list[str] = []
+        self.allocations: list[dict] = []
         self.receipt = object()
 
     def consume_for_grant(self, execution_grant, *, operation_id, request_digest) -> None:
         self.consumed.append(operation_id)
 
+    def consume_with_allocation(
+        self,
+        execution_grant,
+        *,
+        operation_id,
+        request_digest,
+        resource_root_id,
+        scope_id,
+        amount,
+    ) -> None:
+        self.allocations.append(
+            {
+                "operation_id": operation_id,
+                "resource_root_id": resource_root_id,
+                "scope_id": scope_id,
+                "amount": amount,
+            }
+        )
+
     def coordinator_receipt_for_operation(self, operation_id):
-        return self.receipt if self.consumed else None
+        if self.consumed or self.allocations:
+            return self.receipt
+        return None
 
 
 class FakeVerifier:
@@ -134,13 +157,15 @@ def build_payload(
 
 
 class RuntimeProofGateTests(unittest.TestCase):
-    def make_runtime(self, verifier: FakeVerifier):
+    def make_runtime(
+        self, verifier: FakeVerifier, allocation_admission=None, requested_cost=REQUESTED_COST
+    ):
         gateway = FakeGateway()
         executor = FakeExecutor()
         gate = RuntimeProofGate(
             verifier=verifier,
             resource_id=RESOURCE_ID,
-            requested_cost=REQUESTED_COST,
+            requested_cost=requested_cost,
             vk_set_id=VK_SET_ID,
         )
         runtime = AgentToolRuntime(
@@ -149,6 +174,7 @@ class RuntimeProofGateTests(unittest.TestCase):
             online_lease_grant=FakeLease(),
             execution_grant=EXECUTION_GRANT,
             executor_id="executor-1",
+            allocation_admission=allocation_admission,
             proof_gate=gate,
         )
         return runtime, gateway, executor
@@ -314,6 +340,114 @@ class RuntimeProofGateTests(unittest.TestCase):
             runtime, gateway, executor, build_payload()
         )
         self.assertEqual(verifier.calls, [])
+
+
+    def test_runtime_without_proof_gate_cannot_be_created(self) -> None:
+        gateway = FakeGateway()
+        executor = FakeExecutor()
+        with self.assertRaises(TypeError):
+            AgentToolRuntime(
+                gateway_adapter=gateway,
+                executor=executor,
+                online_lease_grant=FakeLease(),
+                execution_grant=EXECUTION_GRANT,
+                executor_id="executor-1",
+            )
+        with self.assertRaises(ValueError):
+            AgentToolRuntime(
+                gateway_adapter=gateway,
+                executor=executor,
+                online_lease_grant=FakeLease(),
+                execution_grant=EXECUTION_GRANT,
+                executor_id="executor-1",
+                proof_gate=None,
+            )
+
+    def test_requested_cost_must_equal_allocation_amount(self) -> None:
+        allocation = RuntimeAllocationAdmission(
+            resource_root_id="root-1", scope_id="scope-1", amount=REQUESTED_COST
+        )
+        verifier = FakeVerifier("VALID")
+        runtime, gateway, executor = self.make_runtime(
+            verifier, allocation_admission=allocation
+        )
+        result = runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        self.assertEqual(result["payload"]["status"], "SUCCEEDED")
+        self.assertEqual(
+            gateway.allocations,
+            [
+                {
+                    "operation_id": OPERATION_ID,
+                    "resource_root_id": "root-1",
+                    "scope_id": "scope-1",
+                    "amount": REQUESTED_COST,
+                }
+            ],
+        )
+        self.assertEqual(gateway.consumed, [])
+        self.assertEqual(len(executor.executed), 1)
+
+    def test_mismatched_requested_cost_blocks_runtime_creation(self) -> None:
+        allocation = RuntimeAllocationAdmission(
+            resource_root_id="root-1", scope_id="scope-1", amount=REQUESTED_COST
+        )
+        verifier = FakeVerifier("VALID")
+        gateway = FakeGateway()
+        executor = FakeExecutor()
+        with self.assertRaises(ValueError):
+            AgentToolRuntime(
+                gateway_adapter=gateway,
+                executor=executor,
+                online_lease_grant=FakeLease(),
+                execution_grant=EXECUTION_GRANT,
+                executor_id="executor-1",
+                allocation_admission=allocation,
+                proof_gate=RuntimeProofGate(
+                    verifier=verifier,
+                    resource_id=RESOURCE_ID,
+                    requested_cost=REQUESTED_COST + 1,
+                    vk_set_id=VK_SET_ID,
+                ),
+            )
+        self.assertEqual(verifier.calls, [])
+        self.assertEqual(gateway.consumed, [])
+        self.assertEqual(gateway.allocations, [])
+        self.assertEqual(executor.prepared, [])
+        self.assertEqual(executor.executed, [])
+
+    def test_invalid_allocation_amount_is_rejected(self) -> None:
+        for amount in (0, -1, True, "2", None):
+            with self.subTest(amount=repr(amount)):
+                with self.assertRaises(ValueError):
+                    RuntimeAllocationAdmission(
+                        resource_root_id="root-1", scope_id="scope-1", amount=amount
+                    )
+
+    def test_gate_runs_for_every_successful_tool_call(self) -> None:
+        verifier = FakeVerifier("VALID")
+        runtime, gateway, executor = self.make_runtime(verifier)
+        runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        self.assertEqual(len(verifier.calls), 2)
+        self.assertEqual(len(executor.prepared), 2)
+        self.assertEqual(len(executor.executed), 2)
+
+    def test_second_call_without_bundle_is_rejected(self) -> None:
+        verifier = FakeVerifier("VALID")
+        runtime, gateway, executor = self.make_runtime(verifier)
+        runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        with self.assertRaises(ToolExecutionDenied):
+            runtime.run_tool_call(tool_name=TOOL_NAME, arguments=ARGUMENTS)
+        self.assertEqual(len(verifier.calls), 1)
+        self.assertEqual(len(executor.executed), 1)
 
 
 if __name__ == "__main__":

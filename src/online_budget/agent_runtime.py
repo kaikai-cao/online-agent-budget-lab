@@ -74,7 +74,7 @@ def terminal_arguments_commit(arguments_digest: str) -> bytes:
 def _canonical_cost_bytes(requested_cost: int) -> bytes:
     if isinstance(requested_cost, bool) or not isinstance(requested_cost, int):
         raise ValueError("requested_cost must be an integer")
-    if not 0 <= requested_cost < FR_MODULUS:
+    if not 0 < requested_cost < FR_MODULUS:
         raise ValueError("requested_cost is outside the canonical Fr range")
     return requested_cost.to_bytes(32, "big")
 
@@ -96,6 +96,7 @@ def _decode_canonical_fr_hex(value: Any, field: str) -> bytes:
     return raw
 
 
+@dataclass(frozen=True)
 class RuntimeProofGate:
     """Fail-closed Proof Gate executed before budget admission and dispatch.
 
@@ -104,27 +105,25 @@ class RuntimeProofGate:
     14..17, and only then delegates proof verification to the existing proof
     runtime adapter (``verify(payload, request_id) -> result.outcome``, as
     exposed by ``web.proof_cli.ProofCliRunner``).
+
+    ``requested_cost`` is the trusted per-call cost. When the Runtime is
+    configured with ``RuntimeAllocationAdmission``, it must equal the trusted
+    ``amount``; the value never comes from a Proof Bundle or frontend field.
     """
 
-    def __init__(
-        self,
-        *,
-        verifier: Any,
-        resource_id: str,
-        requested_cost: int,
-        vk_set_id: str,
-    ) -> None:
-        if not callable(getattr(verifier, "verify", None)):
+    verifier: Any
+    resource_id: str
+    requested_cost: int
+    vk_set_id: str
+
+    def __post_init__(self) -> None:
+        if not callable(getattr(self.verifier, "verify", None)):
             raise ValueError("verifier must expose verify(payload, request_id)")
-        if not isinstance(resource_id, str) or not resource_id:
+        if not isinstance(self.resource_id, str) or not self.resource_id:
             raise ValueError("resource_id must be a non-empty string")
-        _canonical_cost_bytes(requested_cost)
-        if not isinstance(vk_set_id, str) or not vk_set_id:
+        _canonical_cost_bytes(self.requested_cost)
+        if not isinstance(self.vk_set_id, str) or not self.vk_set_id:
             raise ValueError("vk_set_id must be a non-empty string")
-        self.verifier = verifier
-        self.resource_id = resource_id
-        self.requested_cost = requested_cost
-        self.vk_set_id = vk_set_id
 
     def enforce(
         self,
@@ -194,9 +193,18 @@ class AgentToolRuntime:
 
     def __init__(self, *, gateway_adapter: OnlineBudgetExecutionAdapter, executor: TrustedToolExecutor,
                  online_lease_grant: OnlineLeaseGrant, execution_grant: Mapping[str, Any], executor_id: str,
-                 executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None,
                  allocation_admission: RuntimeAllocationAdmission | None = None,
-                 proof_gate: RuntimeProofGate | None = None) -> None:
+                 executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None,
+                 proof_gate: RuntimeProofGate) -> None:
+        if not isinstance(proof_gate, RuntimeProofGate):
+            raise ValueError("proof_gate is mandatory for AgentToolRuntime")
+        if allocation_admission is not None:
+            if not isinstance(allocation_admission, RuntimeAllocationAdmission):
+                raise ValueError("allocation_admission must be RuntimeAllocationAdmission")
+            if proof_gate.requested_cost != allocation_admission.amount:
+                raise ValueError(
+                    "proof_gate.requested_cost must equal allocation_admission.amount"
+                )
         self.gateway_adapter = gateway_adapter
         self.executor = executor
         self.online_lease_grant = online_lease_grant
@@ -232,20 +240,20 @@ class AgentToolRuntime:
             executor_id=self.executor_id,
         )
         admission_digest = binding.binding_digest
-        # I1.3-C-004-002: the Proof Gate runs on trusted runtime context before
-        # any executor authorization, budget admission or tool dispatch.
-        if self.proof_gate is not None:
-            subject_id = self.execution_grant.get("subject_id")
-            if not isinstance(subject_id, str) or not subject_id:
-                raise ToolExecutionDenied(
-                    "Runtime Proof Gate rejected: Agent identity cannot be confirmed"
-                )
-            self.proof_gate.enforce(
-                payload=proof_bundle,
-                request_id=operation_id,
-                subject_id=subject_id,
-                arguments_digest=binding.arguments_digest,
+        # I1.3-C-004-002-R1: the Proof Gate is mandatory and runs on trusted
+        # runtime context before any executor authorization, budget admission
+        # or tool dispatch. There is no bypass path.
+        subject_id = self.execution_grant.get("subject_id")
+        if not isinstance(subject_id, str) or not subject_id:
+            raise ToolExecutionDenied(
+                "Runtime Proof Gate rejected: Agent identity cannot be confirmed"
             )
+        self.proof_gate.enforce(
+            payload=proof_bundle,
+            request_id=operation_id,
+            subject_id=subject_id,
+            arguments_digest=binding.arguments_digest,
+        )
         if self.executor_authorization is not None:
             try:
                 # D10.6: verify against this exact binding's argument digest and
