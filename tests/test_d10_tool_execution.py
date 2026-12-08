@@ -294,11 +294,11 @@ class D10ToolExecutionTests(unittest.TestCase):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         receipt = runtime.run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
         )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
 
@@ -311,12 +311,12 @@ class D10ToolExecutionTests(unittest.TestCase):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="other_tool", arguments={"value": "x"},
-                proof_bundle=_proof_bundle({"value": "x"}, 2),
+                proof_bundle=_proof_bundle({"value": "x"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -324,7 +324,7 @@ class D10ToolExecutionTests(unittest.TestCase):
         runtime = AgentToolRuntime(
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         planner_arguments = {"invoice_id": "INV-SNAPSHOT"}
         original_consume = self.adapter.consume_for_grant
@@ -336,7 +336,7 @@ class D10ToolExecutionTests(unittest.TestCase):
         self.adapter.consume_for_grant = mutate_after_binding
         receipt = runtime.run_tool_call(
             tool_name="invoice_review", arguments=planner_arguments,
-            proof_bundle=_proof_bundle(planner_arguments, 2),
+            proof_bundle=_proof_bundle(planner_arguments, 1),
         )
         self.assertEqual(receipt["payload"]["result"]["invoice_id"], "INV-SNAPSHOT")
         self.assertEqual(planner_arguments["invoice_id"], "INV-MUTATED")
@@ -390,11 +390,11 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         receipt = runtime.run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-D104"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 2),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 1),
         )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         coordinator_receipt = self.adapter.coordinator_receipt_for_operation(self.execution["operation_id"])
@@ -411,12 +411,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-D104"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-D104"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -431,12 +431,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="other_tool", arguments={"value": "x"},
-                proof_bundle=_proof_bundle({"value": "x"}, 2),
+                proof_bundle=_proof_bundle({"value": "x"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -473,12 +473,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-EXPIRED-AUTH"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-EXPIRED-AUTH"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-EXPIRED-AUTH"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -490,12 +490,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=tampered,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-TAMPERED-AUTH"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-TAMPERED-AUTH"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-TAMPERED-AUTH"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -513,12 +513,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-WRONG-EXECUTOR"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-WRONG-EXECUTOR"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-WRONG-EXECUTOR"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -531,13 +531,13 @@ class D10ToolExecutionTests(unittest.TestCase):
             online_lease_grant=self.lease,
             execution_grant=self.execution,
             executor_id=self.EXECUTOR_ID,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaisesRegex(ToolExecutionDenied, "required"):
             runtime.run_tool_call(
                 tool_name="invoice_review",
                 arguments={"invoice_id": "INV-100"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -609,11 +609,11 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         receipt = runtime.run_tool_call(
             tool_name="invoice_review", arguments=args,
-            proof_bundle=_proof_bundle(args, 2),
+            proof_bundle=_proof_bundle(args, 1),
         )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         self.assertEqual(receipt["payload"]["result"]["invoice_id"], "INV-100")
@@ -627,12 +627,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-999"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-999"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-999"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -649,12 +649,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -667,12 +667,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -684,12 +684,12 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
             )
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 0)
 
@@ -702,11 +702,11 @@ class D10ToolExecutionTests(unittest.TestCase):
             gateway_adapter=self.adapter, executor=self.executor, online_lease_grant=self.lease,
             execution_grant=self.execution, executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         receipt = runtime.run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-100"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 2),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-100"}, 1),
         )
         self.assertEqual(receipt["payload"]["status"], "SUCCEEDED")
         self.assertEqual(self.coordinator.assert_invariants()["global_used_count"], 1)

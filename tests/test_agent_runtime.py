@@ -288,7 +288,7 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=execution,
             executor_id=self.EXECUTOR_ID,
             executor_authorization=authorization,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         return {
             "lease": lease,
@@ -341,11 +341,11 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
 
         receipt_a = agent_a["runtime"].run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
         )
         receipt_b = agent_b["runtime"].run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-B"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-B"}, 2, "agent-b"),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-B"}, 1, "agent-b"),
         )
 
         self.assertEqual(receipt_a["payload"]["status"], "SUCCEEDED")
@@ -380,11 +380,11 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
 
         receipt_a = agent_a["runtime"].run_tool_call(
             tool_name="invoice_review", arguments=arguments,
-            proof_bundle=_proof_bundle(arguments, 2),
+            proof_bundle=_proof_bundle(arguments, 1),
         )
         receipt_b = agent_b["runtime"].run_tool_call(
             tool_name="invoice_review", arguments=arguments,
-            proof_bundle=_proof_bundle(arguments, 2, "agent-b"),
+            proof_bundle=_proof_bundle(arguments, 1, "agent-b"),
         )
 
         self.assertEqual(receipt_a["payload"]["status"], "SUCCEEDED")
@@ -416,12 +416,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_a["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=agent_b["authorization"],
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -436,12 +436,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_b["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=agent_a["authorization"],
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2, "agent-b"),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1, "agent-b"),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -456,12 +456,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_b["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=agent_a["authorization"],
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2, "agent-b"),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1, "agent-b"),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -477,12 +477,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             online_lease_grant=agent_a["lease"],
             execution_grant=agent_a["execution"],
             executor_id=self.EXECUTOR_ID,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="ledger_write", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -501,12 +501,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_a["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=tampered,
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -516,7 +516,7 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
         with self.assertRaises(ToolExecutionDenied):
             agent_a["runtime"].run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -532,12 +532,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_b["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=agent_a["authorization"],
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             runtime.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2, "agent-b"),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1, "agent-b"),
             )
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
@@ -550,7 +550,7 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
 
         agent_a["runtime"].run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1),
         )
         self.assertEqual(self._used(), 1)
         usage_after_a = self._lease_usage()
@@ -559,7 +559,7 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
 
         agent_b["runtime"].run_tool_call(
             tool_name="invoice_review", arguments={"invoice_id": "INV-B"},
-            proof_bundle=_proof_bundle({"invoice_id": "INV-B"}, 2, "agent-b"),
+            proof_bundle=_proof_bundle({"invoice_id": "INV-B"}, 1, "agent-b"),
         )
         usage = self._lease_usage()
         self.assertEqual(usage[f"lease-{self.AGENT_A}"], 1)
@@ -582,12 +582,12 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
             execution_grant=agent_b["execution"],
             executor_id=self.EXECUTOR_ID,
             executor_authorization=agent_a["authorization"],
-            proof_gate=_proof_gate(2),
+            proof_gate=_proof_gate(1),
         )
         with self.assertRaises(ToolExecutionDenied):
             replay.run_tool_call(
                 tool_name="invoice_review", arguments={"invoice_id": "INV-A"},
-                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 2, "agent-b"),
+                proof_bundle=_proof_bundle({"invoice_id": "INV-A"}, 1, "agent-b"),
             )
         self.assertEqual(self._used(), 2)
         self.assertEqual(self._lease_usage()[f"lease-{self.AGENT_B}"], 1)

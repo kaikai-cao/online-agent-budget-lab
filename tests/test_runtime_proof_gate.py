@@ -35,7 +35,7 @@ from online_budget.tool_binding import arguments_digest  # noqa: E402
 VK_SET_ID = "vk-main-rauth17-v1"
 SUBJECT_ID = "agent-b12"
 RESOURCE_ID = "resource-001"
-REQUESTED_COST = 2
+REQUESTED_COST = 1
 TOOL_NAME = "invoice_review"
 ARGUMENTS = {"invoice_id": "INV-100"}
 OPERATION_ID = "op-1"
@@ -364,15 +364,20 @@ class RuntimeProofGateTests(unittest.TestCase):
             )
 
     def test_requested_cost_must_equal_allocation_amount(self) -> None:
+        allocation_amount = 2
         allocation = RuntimeAllocationAdmission(
-            resource_root_id="root-1", scope_id="scope-1", amount=REQUESTED_COST
+            resource_root_id="root-1", scope_id="scope-1", amount=allocation_amount
         )
         verifier = FakeVerifier("VALID")
         runtime, gateway, executor = self.make_runtime(
-            verifier, allocation_admission=allocation
+            verifier,
+            allocation_admission=allocation,
+            requested_cost=allocation_amount,
         )
         result = runtime.run_tool_call(
-            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+            tool_name=TOOL_NAME,
+            arguments=ARGUMENTS,
+            proof_bundle=build_payload(requested_cost=allocation_amount),
         )
         self.assertEqual(result["payload"]["status"], "SUCCEEDED")
         self.assertEqual(
@@ -382,7 +387,7 @@ class RuntimeProofGateTests(unittest.TestCase):
                     "operation_id": OPERATION_ID,
                     "resource_root_id": "root-1",
                     "scope_id": "scope-1",
-                    "amount": REQUESTED_COST,
+                    "amount": allocation_amount,
                 }
             ],
         )
@@ -416,6 +421,43 @@ class RuntimeProofGateTests(unittest.TestCase):
         self.assertEqual(gateway.allocations, [])
         self.assertEqual(executor.prepared, [])
         self.assertEqual(executor.executed, [])
+
+    def test_plain_budget_requires_unit_cost(self) -> None:
+        verifier = FakeVerifier("VALID")
+        runtime, gateway, executor = self.make_runtime(verifier)
+        result = runtime.run_tool_call(
+            tool_name=TOOL_NAME, arguments=ARGUMENTS, proof_bundle=build_payload()
+        )
+        self.assertEqual(result["payload"]["status"], "SUCCEEDED")
+        self.assertEqual(gateway.consumed, [OPERATION_ID])
+        self.assertEqual(gateway.allocations, [])
+        self.assertEqual(len(executor.executed), 1)
+
+    def test_plain_budget_rejects_non_unit_cost(self) -> None:
+        for cost in (2, 0, -1, True, "1", None):
+            with self.subTest(cost=repr(cost)):
+                verifier = FakeVerifier("VALID")
+                gateway = FakeGateway()
+                executor = FakeExecutor()
+                with self.assertRaises(ValueError):
+                    AgentToolRuntime(
+                        gateway_adapter=gateway,
+                        executor=executor,
+                        online_lease_grant=FakeLease(),
+                        execution_grant=EXECUTION_GRANT,
+                        executor_id="executor-1",
+                        proof_gate=RuntimeProofGate(
+                            verifier=verifier,
+                            resource_id=RESOURCE_ID,
+                            requested_cost=cost,
+                            vk_set_id=VK_SET_ID,
+                        ),
+                    )
+                self.assertEqual(verifier.calls, [])
+                self.assertEqual(gateway.consumed, [])
+                self.assertEqual(gateway.allocations, [])
+                self.assertEqual(executor.prepared, [])
+                self.assertEqual(executor.executed, [])
 
     def test_invalid_allocation_amount_is_rejected(self) -> None:
         for amount in (0, -1, True, "2", None):

@@ -198,7 +198,14 @@ class AgentToolRuntime:
                  proof_gate: RuntimeProofGate) -> None:
         if not isinstance(proof_gate, RuntimeProofGate):
             raise ValueError("proof_gate is mandatory for AgentToolRuntime")
-        if allocation_admission is not None:
+        if allocation_admission is None:
+            # Plain budget path: consume_for_grant() is a single-operation
+            # count, so the trusted per-call cost is exactly one unit.
+            if proof_gate.requested_cost != 1:
+                raise ValueError(
+                    "proof_gate.requested_cost must be 1 without allocation_admission"
+                )
+        else:
             if not isinstance(allocation_admission, RuntimeAllocationAdmission):
                 raise ValueError("allocation_admission must be RuntimeAllocationAdmission")
             if proof_gate.requested_cost != allocation_admission.amount:
