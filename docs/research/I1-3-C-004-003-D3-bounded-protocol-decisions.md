@@ -325,23 +325,41 @@ B 首次见到 v80）仍可跨 operation 回滚。R1 把问题拆为**两个独�
 **Coordinator 权威侧的可信持久化状态**（而非 Runtime 本地 Lifecycle 表），由 Coordinator 在
 签发 Snapshot 时以 `BEGIN IMMEDIATE` 串行事务完成「读当前锚点 → 比较/更新 → 签名」。
 选择理由：① Snapshot 是单 Lease 的（§4.2a），`(coordinator_id, lease_id)` 与其授权边界一致；
-② 锚点放 Coordinator 权威侧天然解决多 Runtime 实例互不知晓的问题（所有实例读同一锚点）；
+② 锚点放 Coordinator 权威侧天然解决多 Runtime 实例互不知晓的问题（所有实例收到的响应都由
+同一权威锚点约束；**Runtime 不读取也不验证该内部锚点**）；
 ③ `scope_id` **不**参与锚点索引——Scope 是 Lease 内的资源子集，版本由 Lease 级 Snapshot
 整体推进，按 Scope 拆分会使同一 Snapshot 产生多个锚点、引入不一致。
 ④ Coordinator 的 `BEGIN IMMEDIATE` 串行化写事务（`coordinator.py:260,1010,1139` 等）已提供
 在同一 SQLite 库内做单调锚点更新的事务原语（`IMPLEMENTATION_REQUIRED`：当前无锚点字段）。
+
+**职责边界（R1-FINAL 统一，PROPOSED）——锚点比较/更新是 Coordinator 的内部职责**：
+
+| 主体 | 职责 |
+|---|---|
+| **Coordinator** | ① 在权威状态存储中读取当前单调锚点；② 比较待签发 Snapshot 版本与锚点；③ 按既定协议执行单调更新；④ 确保更新与 Snapshot 状态读取遵守 §4.5 B5-C 的事务边界；⑤ 只签发符合锚点约束的 Snapshot 响应 |
+| **Runtime** | ① 验证 Coordinator 签名；② 验证 nonce / operation_id / lease_id 与本次请求匹配；③ 验证 Snapshot 有效期及既定字段一致性；④ 拒绝签名无效、请求绑定不匹配、过期或其他协议校验失败的响应 |
+
+**Runtime 不得声称能够独立读取或验证 Coordinator 内部未暴露的锚点**。若未来需要 Runtime 独立
+比较锚点，必须另行定义经过认证的锚点读取接口及其信任机制——这**不属于**本任务范围，也不得
+借本轮澄清引入。request-level nonce replay protection 与 state-level anchor rollback protection
+**仍然分离**，不合并；`operation_id` 不作为新的状态锚点索引；单调锚点**不**自动提供跨数据库
+原子性。
 
 必须回答的八项（R1）：
 1. **唯一作用域**：`(coordinator_id, lease_id)`；`coordinator_id` 来自 `budget_meta`（`:131`），
    `lease_id` 来自已验证 Grant。
 2. **`lease_id` 参与锚点索引**：是（唯一 Lease 维度）。
 3. **`scope_id` 参与锚点索引**：否（理由见上）。
-4. **不同 operation 共享已接受版本**：通过同一 `(coordinator_id, lease_id)` 锚点；Runtime 在
-   验签后把 Snapshot `snapshot_version` 与该锚点比较，`< 锚点` → `SNAPSHOT_VERSION_ROLLBACK` 拒绝。
-5. **多 Runtime 实例**：因锚点存放于共享的 Coordinator 权威侧、由串行事务更新，各实例读到同一
-   单调值；**不**依赖各实例本地 Lifecycle 表。
-6. **本地持久化失败 fail closed**：Coordinator 锚点持久化失败（写事务异常）→ 回滚、不签发、
-   Runtime 收不到有效响应 → fail closed 转 `RECONCILIATION_REQUIRED`。
+4. **不同 operation 共享已接受版本**：通过同一 `(coordinator_id, lease_id)` 锚点；**由
+   Coordinator 在签发前**把待签发 Snapshot `snapshot_version` 与该锚点比较，`< 锚点` →
+   拒绝签发（`SNAPSHOT_VERSION_ROLLBACK` 在 Coordinator 侧触发，签名响应不释放）。Runtime
+   只验签与请求绑定，**不读取该内部锚点**。
+5. **多 Runtime 实例**：因锚点存放于共享的 Coordinator 权威侧、由 Coordinator 串行事务更新，
+   各实例收到的签名响应都由同一单调锚点约束；**不**依赖各实例本地 Lifecycle 表，各实例
+   **不**读取或维护锚点副本。
+6. **本地持久化失败 fail closed**：Coordinator 锚点持久化失败（写事务异常 / COMMIT 失败）→
+   回滚、丢弃待释放响应（见 §4.5 B5-C）、不签发；Runtime 收不到有效响应 → fail closed 转
+   `RECONCILIATION_REQUIRED`。
 7. **Coordinator / 共享锚点不可用**：fail closed，不消费预算、不执行工具。
 8. **锚点更新与 Lifecycle 状态更新是否同一事务**：**不需要同一事务**。锚点在 Coordinator DB
    随 Snapshot 签发更新；Lifecycle 在 Runtime/Executor Execution Store，两者分属三库边界
@@ -380,12 +398,55 @@ Nonce 绑定只证明响应对应本次请求，**不能自动证明 Snapshot �
   `coordinator_signature = Ed25519_sign(SK_snapshot, "SNAPSHOT_RESPONSE_V1" ‖ nonce ‖
   operation_id ‖ lease_id ‖ snapshot_version ‖ canonical_snapshot_bytes)`。签名覆盖 B1 全部
   14 字段（经 canonical_snapshot_bytes）+ nonce + operation_id + lease_id + version 显式重复
-  绑定（防字段替换）。验证：验签 + nonce 精确匹配 + operation_id 匹配 + lease_id 与 Grant
-  匹配 + version ≥ 锚点 + `now ∈ [issued_at, expires_at)`，任一失败 fail closed。
+  绑定（防字段替换）。**Runtime 验证范围**：验签 + nonce 精确匹配 + operation_id 匹配 +
+  lease_id 与 Grant 匹配 + `now ∈ [issued_at, expires_at)` + 既定字段一致性，任一失败 fail closed。
+  **锚点单调比较由 Coordinator 在签发前完成（§4.5 B5-S），不属于 Runtime 验证范围**；Runtime
+  不读取未暴露的 Coordinator 内部锚点，也不声称仅凭签名即可证明 Snapshot 在全局范围内绝对最新。
 - **错误语义（PROPOSED）**：`SNAPSHOT_FETCH_TIMEOUT` / `SNAPSHOT_DB_READ_FAILED` /
   `SNAPSHOT_SIGNATURE_INVALID` / `SNAPSHOT_NONCE_MISMATCH` / `SNAPSHOT_OPERATION_MISMATCH` /
   `SNAPSHOT_LEASE_MISMATCH` / `SNAPSHOT_VERSION_ROLLBACK` / `SNAPSHOT_EXPIRED` → 均 fail closed，
   转 `RECONCILIATION_REQUIRED`，与具体错误码分离，不吞并。
+
+**事务提交与签名响应释放（R1-FINAL 新增，PROPOSED）**：签名计算可在事务内完成，但签名响应的
+「释放」严格晚于 `COMMIT` 成功。执行序列：
+
+```
+BEGIN IMMEDIATE
+    read authoritative snapshot fields        # 读权威 Snapshot 字段
+    validate lease and request binding         # 校验 lease 与请求绑定
+    read and compare monotonic anchor          # 读并比较单调锚点（Coordinator 内部职责，§4.5 B5-S）
+    update monotonic anchor                    # 单调更新锚点
+    construct canonical snapshot response      # 构造 canonical 响应
+    compute response signature                 # 计算响应签名（内部结果，未释放）
+COMMIT                                         # 提交成功是释放签名响应的前置条件
+
+Only after successful COMMIT:
+    release signed response to Runtime          # 仅提交成功后才释放
+```
+
+具体约束（PROPOSED）：
+1. 签名可以在数据库事务内部计算。
+2. 在事务提交成功前，签名响应必须保持为**未释放的内部结果**（不返回、不缓存为成功、不对外可见）。
+3. `COMMIT` 成功后，才允许将签名响应返回给 Runtime。
+4. 若读取、校验、锚点更新、签名计算或事务提交任一失败，必须**丢弃本次待释放响应**。
+5. 提交失败或提交结果不确定时，不得把签名响应作为成功结果返回。
+6. 不得通过回滚后继续使用此前计算的签名响应（回滚即作废，签名不跨事务复用）。
+
+必须区分的失败情形（均 fail closed、不释放签名响应）：
+
+| 失败情形 | 处理 |
+|---|---|
+| 事务开始失败（`BEGIN IMMEDIATE` 未获得写锁） | 不进入读取；不释放响应；转 `RECONCILIATION_REQUIRED` |
+| 权威 Snapshot 读取失败 | 回滚；丢弃响应；`SNAPSHOT_DB_READ_FAILED` |
+| 锚点比较失败（版本 `< 锚点`） | 回滚；丢弃响应；`SNAPSHOT_VERSION_ROLLBACK` |
+| 锚点更新失败 | 回滚；丢弃响应；转 `RECONCILIATION_REQUIRED` |
+| 签名计算失败 | 回滚；丢弃响应；转 `RECONCILIATION_REQUIRED` |
+| `COMMIT` 明确失败 | 回滚；丢弃响应；不释放；转 `RECONCILIATION_REQUIRED` |
+| `COMMIT` 结果不确定 | **fail closed**；不得视为成功、不得释放响应；转 `RECONCILIATION_REQUIRED` |
+
+本任务不新增恢复协议或重试机制。该机制**不**解决 Coordinator 与 Runtime Lifecycle 数据库之间的
+跨库原子性（三库边界见 §4.6）；不声称 exactly-once。
+
 - **诚实边界（强制）**：本方案在「Coordinator 在线、签名密钥未攻陷、读取在 `BEGIN IMMEDIATE`
   事务内一致、锚点持久化成功」前提下提供**请求绑定 + 一致读取 + 单调防回滚**；
   **不声称**密码学可证明的全局当前性、跨库原子性或 exactly-once。若无法证明读取一致性或
@@ -431,11 +492,15 @@ O3_DECISION:
                            nonce/operation 精确匹配防跨请求重放（PROPOSED）
   freshness_state_level: 单调锚点作用域 = (coordinator_id, lease_id)，存放 Coordinator 权威侧、
                          BEGIN IMMEDIATE 串行更新；scope_id 不参与锚点索引；多实例共享同一权威锚点；
-                         跨分片无共享锚点 → SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED（PROPOSED + 部署前提）
+                         锚点读/比较/更新/签发均为 Coordinator 内部职责，Runtime 只读签名+请求绑定、
+                         不读内部锚点；跨分片无共享锚点 → SNAPSHOT_CURRENTNESS = NOT_ESTABLISHED
+                         （PROPOSED + 部署前提）
   read_consistency: 单 BEGIN IMMEDIATE 写事务内读全部字段 + 比较/更新锚点 + 签名，字段来自同一
-                    DB 快照；禁止缓存/异步快照填充；snapshot_version 与读取状态同事务签发（PROPOSED）
+                    DB 快照；禁止缓存/异步快照填充；snapshot_version 与读取状态同事务签发；
+                    签名响应仅在 COMMIT 成功后释放，提交失败/不确定均 fail closed 丢弃（PROPOSED）
   signature_scope: Ed25519 签 "SNAPSHOT_RESPONSE_V1"‖nonce‖operation_id‖lease_id‖version‖
-                   canonical_snapshot_bytes；验签+nonce+operation+lease+version≥锚点+expiry（PROPOSED）
+                   canonical_snapshot_bytes；Runtime 验签+nonce+operation+lease+expiry，
+                   锚点比较由 Coordinator 签发前完成（PROPOSED）
   replay_protection: 请求级 nonce 匹配 + 状态级 (coordinator_id,lease_id) 单调锚点 + expiry（PROPOSED）；
                      不声称密码学可证明的全局当前性
   runtime_failure_policy: 所有不确定窗口转 RECONCILIATION_REQUIRED；禁止盲目重试；不引入 exactly-once
