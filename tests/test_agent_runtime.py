@@ -395,6 +395,27 @@ class MultiAgentRuntimeAuthorizationTests(unittest.TestCase):
         self.assertEqual(self._used(), 0)
         self.assertEqual(self.dispatches, [])
 
+    def test_agent_a_with_agent_b_execution_grant_is_denied_before_budget(self):
+        agent_a = self._agent_a()
+        agent_b = self._agent_b()
+        runtime = AgentToolRuntime(
+            gateway_adapter=agent_a["adapter"],
+            executor=self.executor,
+            online_lease_grant=agent_a["lease"],
+            execution_grant=agent_b["execution"],
+            executor_id=self.EXECUTOR_ID,
+            executor_authorization=agent_a["authorization"],
+        )
+        with self.assertRaises(ToolExecutionDenied):
+            runtime.run_tool_call(
+                tool_name="invoice_review", arguments={"invoice_id": "INV-A"}
+            )
+        self.assertEqual(self._used(), 0)
+        self.assertEqual(self.dispatches, [])
+        usage = self._lease_usage()
+        self.assertEqual(usage[f"lease-{self.AGENT_A}"], 0)
+        self.assertEqual(usage[f"lease-{self.AGENT_B}"], 0)
+
     def test_agent_a_requesting_unauthorized_tool_is_denied_before_dispatch(self):
         agent_a = self._agent_a()
         runtime = AgentToolRuntime(
