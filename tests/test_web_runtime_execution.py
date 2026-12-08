@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import threading
 import unittest
@@ -17,11 +18,17 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from online_budget.agent_runtime import terminal_arguments_commit, terminal_exec_agent_commit, terminal_resource_commit
 from online_budget.coordinator import OnlineBudgetCoordinator
-from online_budget.executor import ToolExecutionDenied
+from online_budget.executor import LocalToolRegistry, ToolExecutionDenied
 from online_budget.grants import ToolPermission, issue_online_lease_grant
 from online_budget.http_api import CoordinatorHTTPServer
 from online_budget.tool_binding import arguments_digest
-from web.runtime_execution import RuntimeExecutionService, RuntimeProfile, RuntimeProfileError
+from web.runtime_execution import (
+    ENV_RUNTIME_PROFILES,
+    RuntimeExecutionService,
+    RuntimeProfile,
+    RuntimeProfileError,
+    load_runtime_profiles,
+)
 
 
 class _Verifier:
@@ -321,6 +328,200 @@ class RuntimeExecutionServiceTests(unittest.TestCase):
                     trusted_root_id=profile.root_id,
                 ),
             )
+
+
+class ProfileFailClosedTests(unittest.TestCase):
+    """PAPER-M1.1.1: invalid profiles fail at load, not at request time."""
+
+    def setUp(self) -> None:
+        self.tmp = TemporaryDirectory(prefix="m111-profile-", ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.issuer = Ed25519PrivateKey.generate()
+        self.other_issuer = Ed25519PrivateKey.generate()
+        self.gateway_key = Ed25519PrivateKey.generate()
+        self.now = 1_800_000_000
+
+    def _lease(self):
+        lease = issue_online_lease_grant(
+            self.issuer,
+            issuer_id="issuer-m111",
+            grant_id="grant-m111",
+            lease_id="lease-m111",
+            nonce="lease-nonce-m111",
+            global_budget_id="budget-m111",
+            quota_limit=5,
+            issued_at=0,
+            expires_at=4_102_444_800,
+            coordinator_audience="coordinator-m111",
+            allowed_gateway_ids=("gateway-m111",),
+            subject_id="agent-m111",
+            context_digest="sha256:" + hashlib.sha256(b"ctx").hexdigest(),
+            allowed_tools=(ToolPermission("invoice_review", LocalToolRegistry().schema_hash("invoice_review")),),
+        )
+        return lease
+
+    def _value(self, *, lease=None) -> dict:
+        lease = lease or self._lease()
+        return {
+            "agent_id": "agent-m111",
+            "subject_id": "agent-m111",
+            "executor_id": "executor-m111",
+            "root_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "scope_id": "scope-m111",
+            "resource_id": "resource-m111",
+            "vk_set_id": "vk-m111",
+            "requested_cost": 1,
+            "allowed_tools": ["invoice_review"],
+            "coordinator_url": "http://127.0.0.1:1",
+            "coordinator_id": "coordinator-m111",
+            "coordinator_key_id": "coord-key-m111",
+            "global_budget_id": "budget-m111",
+            "gateway_id": "gateway-m111",
+            "gateway_private_key_hex": _hex_private(self.gateway_key),
+            "coordinator_public_key_hex": _hex_public(Ed25519PrivateKey.generate().public_key()),
+            "issuer_public_key_hex": _hex_public(self.issuer.public_key()),
+            "issuer_private_key_hex": _hex_private(self.issuer),
+            "executor_private_key_hex": _hex_private(Ed25519PrivateKey.generate()),
+            "lease_grant": lease.as_dict(),
+            "execution_grant": {
+                "issuer_id": lease.issuer_id,
+                "grant_id": lease.grant_id,
+                "context_digest": lease.context_digest,
+                "issued_at": 0,
+                "expires_at": lease.expires_at,
+                "quota_limit": lease.quota_limit,
+                "nonce": lease.nonce,
+                "parent_authorization_digest": hashlib.sha256(b"parent").hexdigest(),
+                "parent_authorization_nonce": "parent-nonce-m111",
+            },
+            "database_dir": str(self.root / "runtime"),
+        }
+
+    def _load(self, value: dict) -> RuntimeProfile:
+        return RuntimeProfile.from_dict(value, base_dir=self.root)
+
+    def test_root_uuid_is_validated_at_load(self) -> None:
+        for root_id in (None, "", "not-a-uuid", "00000000-0000-0000-0000-00000000000g"):
+            with self.subTest(root_id=root_id):
+                value = self._value()
+                if root_id is None:
+                    value.pop("root_id")
+                else:
+                    value["root_id"] = root_id
+                with self.assertRaises(RuntimeProfileError):
+                    self._load(value)
+
+    def test_root_uuid_case_is_accepted_without_rewriting(self) -> None:
+        value = self._value()
+        value["root_id"] = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+        profile = self._load(value)
+        self.assertEqual(profile.root_id, value["root_id"])
+
+    def test_valid_profile_loads(self) -> None:
+        profile = self._load(self._value())
+        self.assertEqual(profile.root_id, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+        self.assertEqual(profile.allowed_tools, ("invoice_review",))
+
+    def test_grant_template_missing_or_extra_fields_are_rejected(self) -> None:
+        for field in (
+            "issuer_id", "grant_id", "context_digest", "issued_at", "expires_at",
+            "quota_limit", "nonce", "parent_authorization_digest",
+            "parent_authorization_nonce",
+        ):
+            with self.subTest(missing=field):
+                value = self._value()
+                value["execution_grant"].pop(field)
+                with self.assertRaises(RuntimeProfileError):
+                    self._load(value)
+        value = self._value()
+        value["execution_grant"]["unexpected"] = "x"
+        with self.assertRaises(RuntimeProfileError):
+            self._load(value)
+
+    def test_grant_template_type_and_range_errors_are_rejected(self) -> None:
+        cases = {
+            "issuer_id": "",
+            "grant_id": "",
+            "context_digest": "sha256:xyz",
+            "issued_at": -1,
+            "expires_at": "tomorrow",
+            "quota_limit": 0,
+            "nonce": "",
+            "parent_authorization_digest": "not-hex",
+            "parent_authorization_nonce": 5,
+        }
+        for field, bad in cases.items():
+            with self.subTest(field=field):
+                value = self._value()
+                value["execution_grant"][field] = bad
+                with self.assertRaises(RuntimeProfileError):
+                    self._load(value)
+
+    def test_grant_template_must_match_lease(self) -> None:
+        for field, bad in {
+            "issuer_id": "other-issuer",
+            "grant_id": "other-grant",
+            "context_digest": "sha256:" + hashlib.sha256(b"other").hexdigest(),
+            "quota_limit": 4,
+            "nonce": "other-nonce",
+            "expires_at": 4_102_444_801,
+        }.items():
+            with self.subTest(field=field):
+                value = self._value()
+                value["execution_grant"][field] = bad
+                with self.assertRaises(RuntimeProfileError):
+                    self._load(value)
+
+    def test_issuer_key_pair_mismatch_is_rejected(self) -> None:
+        value = self._value()
+        value["issuer_public_key_hex"] = _hex_public(self.other_issuer.public_key())
+        with self.assertRaises(RuntimeProfileError):
+            self._load(value)
+
+    def test_loaded_profile_issues_and_revalidates_grant(self) -> None:
+        profile = self._load(self._value())
+        grant = profile.execution_grant(
+            str(uuid.uuid4()), registry=LocalToolRegistry()
+        )
+        self.assertEqual(grant["issuer_id"], "issuer-m111")
+        self.assertEqual(grant["lease_id"], "lease-m111")
+        self.assertEqual(grant["subject_id"], "agent-m111")
+        self.assertEqual(grant["audience"], "gateway-m111")
+        self.assertEqual(grant["allowed_tools"][0]["tool_name"], "invoice_review")
+        self.assertIn("operation_id", grant)
+        self.assertIn("signature_b64", grant)
+
+    def test_profile_file_failures_are_load_failures(self) -> None:
+        env = {ENV_RUNTIME_PROFILES: str(self.root / "missing.json")}
+        with self.assertRaises(RuntimeProfileError):
+            load_runtime_profiles(env, self.root)
+        bad = self.root / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        with self.assertRaises(RuntimeProfileError):
+            load_runtime_profiles({ENV_RUNTIME_PROFILES: str(bad)}, self.root)
+        invalid = self.root / "invalid.json"
+        value = self._value()
+        value["root_id"] = "invalid"
+        invalid.write_text(json.dumps([value]), encoding="utf-8")
+        with self.assertRaises(RuntimeProfileError):
+            load_runtime_profiles({ENV_RUNTIME_PROFILES: str(invalid)}, self.root)
+
+    def test_valid_profile_file_loads_and_duplicate_agent_is_rejected(self) -> None:
+        path = self.root / "profiles.json"
+        path.write_text(json.dumps([self._value()]), encoding="utf-8")
+        profiles = load_runtime_profiles({ENV_RUNTIME_PROFILES: str(path)}, self.root)
+        self.assertEqual(set(profiles), {"agent-m111"})
+        path.write_text(json.dumps([self._value(), self._value()]), encoding="utf-8")
+        with self.assertRaises(RuntimeProfileError):
+            load_runtime_profiles({ENV_RUNTIME_PROFILES: str(path)}, self.root)
+
+    def test_load_failure_touches_neither_executor_nor_coordinator(self) -> None:
+        value = self._value()
+        value["root_id"] = "not-a-uuid"
+        with self.assertRaises(RuntimeProfileError):
+            self._load(value)
+        self.assertFalse((self.root / "runtime").exists())
 
 
 if __name__ == "__main__":

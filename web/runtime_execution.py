@@ -10,6 +10,8 @@ admission and the proof bundle.
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -35,6 +37,24 @@ from online_budget.grants import (
 )
 
 ENV_RUNTIME_PROFILES = "WEB_RUNTIME_PROFILES"
+
+_SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# Fields of the Execution Grant that are fixed by deployment configuration.
+# lease_id, subject_id, audience, allowed_tools, operation_id and signature_b64
+# are generated per call by issue_execution_grant_v2().
+_TEMPLATE_STATIC_FIELDS = {
+    "issuer_id",
+    "grant_id",
+    "context_digest",
+    "issued_at",
+    "expires_at",
+    "quota_limit",
+    "nonce",
+    "parent_authorization_digest",
+    "parent_authorization_nonce",
+}
 
 _PROFILE_KEYS = {
     "agent_id",
@@ -73,6 +93,89 @@ def _hex_key(value: Any, field: str) -> bytes:
         return bytes.fromhex(value)
     except ValueError:
         raise RuntimeProfileError(f"{field} must be a 32-byte lowercase hex key") from None
+
+
+def _require_text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeProfileError(f"{field} must be a non-empty string")
+    return value
+
+
+def _require_u64(value: Any, field: str, *, minimum: int = 0) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise RuntimeProfileError(f"{field} must be an integer >= {minimum}")
+    if value >= 2**64:
+        raise RuntimeProfileError(f"{field} must fit in an unsigned 64-bit integer")
+    return value
+
+
+def _require_sha256(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _SHA256_RE.match(value):
+        raise RuntimeProfileError(f"{field} must be a sha256:<64 lowercase hex> digest")
+    return value
+
+
+def _require_hex64(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _HEX64_RE.match(value):
+        raise RuntimeProfileError(f"{field} must be a 64-character lowercase hex digest")
+    return value
+
+
+def _raw_public(key: Ed25519PublicKey) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+
+
+def _validate_execution_grant_template(profile: "RuntimeProfile") -> None:
+    template = profile.execution_grant_template
+    if set(template) != _TEMPLATE_STATIC_FIELDS:
+        missing = sorted(_TEMPLATE_STATIC_FIELDS - set(template))
+        extra = sorted(set(template) - _TEMPLATE_STATIC_FIELDS)
+        raise RuntimeProfileError(
+            "execution_grant template fields are invalid "
+            f"(missing={missing}, unexpected={extra})"
+        )
+    lease = profile.lease
+    if _require_text(template["issuer_id"], "execution_grant.issuer_id") != lease.issuer_id:
+        raise RuntimeProfileError("execution_grant.issuer_id must equal the lease issuer_id")
+    if _require_text(template["grant_id"], "execution_grant.grant_id") != lease.grant_id:
+        raise RuntimeProfileError("execution_grant.grant_id must equal the lease grant_id")
+    context_digest = _require_sha256(
+        template["context_digest"], "execution_grant.context_digest"
+    )
+    if context_digest != lease.context_digest:
+        raise RuntimeProfileError("execution_grant.context_digest must equal the lease context_digest")
+    issued_at = _require_u64(template["issued_at"], "execution_grant.issued_at")
+    expires_at = _require_u64(template["expires_at"], "execution_grant.expires_at")
+    if expires_at <= issued_at:
+        raise RuntimeProfileError("execution_grant.expires_at must be after issued_at")
+    if issued_at < lease.issued_at or expires_at > lease.expires_at:
+        raise RuntimeProfileError(
+            "execution_grant validity window must be within the Online Lease Grant window"
+        )
+    quota_limit = _require_u64(template["quota_limit"], "execution_grant.quota_limit", minimum=1)
+    if quota_limit != lease.quota_limit:
+        raise RuntimeProfileError("execution_grant.quota_limit must equal the lease quota_limit")
+    if _require_text(template["nonce"], "execution_grant.nonce") != lease.nonce:
+        raise RuntimeProfileError("execution_grant.nonce must equal the lease nonce")
+    _require_hex64(
+        template["parent_authorization_digest"],
+        "execution_grant.parent_authorization_digest",
+    )
+    _require_text(
+        template["parent_authorization_nonce"],
+        "execution_grant.parent_authorization_nonce",
+    )
+    if _raw_public(profile.issuer_private_key.public_key()) != _raw_public(
+        profile.issuer_public_key
+    ):
+        raise RuntimeProfileError(
+            "issuer_private_key_hex does not match issuer_public_key_hex"
+        )
 
 
 @dataclass(frozen=True)
@@ -175,6 +278,11 @@ class RuntimeProfile:
         lease_tools = {permission.tool_name for permission in profile.lease.allowed_tools}
         if not set(profile.allowed_tools).issubset(lease_tools):
             raise RuntimeProfileError("allowed_tools exceed the Online Lease Grant")
+        try:
+            uuid.UUID(profile.root_id)
+        except (ValueError, AttributeError, TypeError):
+            raise RuntimeProfileError("root_id must be a UUID") from None
+        _validate_execution_grant_template(profile)
         return profile
 
     def execution_grant(self, operation_id: str, *, registry: LocalToolRegistry) -> dict[str, Any]:
