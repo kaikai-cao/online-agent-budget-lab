@@ -21,13 +21,12 @@ stored as 8-byte big-endian BLOBs and compared via ``int.from_bytes`` exactly.
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from online_budget.iam_pipeline import (
     VerifiedWitnessAckCandidate,
@@ -38,7 +37,6 @@ from online_budget.iam_pipeline import (
 MAX_WITNESS_COUNTER = (1 << 64) - 1
 _ACK_DIGEST_LEN = 32
 _COUNTER_LEN = 8
-_TRUST_ROOT_BINDING_DOMAIN = b"IAM2-TRUST-ROOT-SNAPSHOT-BINDING-v1\x00"
 
 _COUNTER_STATE_ACTIVE = "ACTIVE"
 _COUNTER_STATE_EXHAUSTED = "EXHAUSTED"
@@ -97,6 +95,7 @@ class WitnessAckAcceptanceRecord:
     trust_root_snapshot_digest: bytes
     commit_record_digest: bytes
     anchor_commit_sequence: int
+    counter_gap: int
     accepted_at: int
 
 
@@ -161,45 +160,25 @@ def compute_ack_record_digest(
     return hashlib.sha256(material).digest()
 
 
-def _plain(value: Any) -> Any:
-    """Convert frozen Trust-Root structures into deterministic JSON values."""
+def _trust_root_snapshot_digest(snapshot: Any) -> bytes:
+    """Read the verifier-produced ``trust_root_digest`` from a snapshot.
 
-    if isinstance(value, Mapping):
-        return {str(key): _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    if isinstance(value, bytes):
-        return {"bytes_hex": value.hex()}
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    return str(value)
-
-
-def derive_trust_root_snapshot_digest(snapshot: Any) -> bytes:
-    """Derive a storage-layer binding digest from a verified snapshot.
-
-    ``VerifiedTrustRootSnapshot`` exposes no first-class digest field, so the
-    binding digest is computed from the recursive ``trust_root`` mapping plus
-    ``current_time`` / ``current_epoch``.  This is a storage identifier, not a
-    protocol field, and it is never accepted from callers.
+    ``VerifiedTrustRootSnapshot`` has no first-class digest field, but its
+    embedded ``verification.trust_root`` is the verifier's own evidence and
+    carries ``trust_root_digest`` (domain-separated raw32).  That value is the
+    only trusted digest source; it is never derived locally and never accepted
+    from callers.  Missing/unusable evidence fails closed (UNKNOWN).
     """
 
-    trust_root = getattr(snapshot, "trust_root", None)
-    current_time = getattr(snapshot, "current_time", None)
-    current_epoch = getattr(snapshot, "current_epoch", None)
-    if trust_root is None or type(current_time) is not int or type(current_epoch) is not int:
-        raise ValueError("verified trust root snapshot is not usable")
-    canonical = json.dumps(
-        {
-            "trust_root": _plain(trust_root),
-            "current_time": current_time,
-            "current_epoch": current_epoch,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
-    return hashlib.sha256(_TRUST_ROOT_BINDING_DOMAIN + canonical).digest()
+    try:
+        digest = snapshot.verification.trust_root.trust_root_digest
+    except AttributeError as exc:
+        raise ValueError(
+            "verified trust root snapshot carries no trust_root_digest"
+        ) from exc
+    if type(digest) is not bytes or len(digest) != _ACK_DIGEST_LEN:
+        raise ValueError("trust_root_digest must be exact 32-byte bytes")
+    return digest
 
 
 # --- internal gate context -----------------------------------------------------
@@ -251,6 +230,7 @@ _SCHEMA_STATEMENTS = (
             CHECK(length(commit_record_digest) = 32),
         anchor_commit_sequence BLOB NOT NULL
             CHECK(length(anchor_commit_sequence) = 8),
+        counter_gap BLOB NOT NULL CHECK(length(counter_gap) = 8),
         accepted_at INTEGER NOT NULL,
         UNIQUE(witness_id, witness_counter)
     )
@@ -261,8 +241,8 @@ _INSERT_ACCEPTANCE = """
 INSERT INTO witness_ack_acceptances (
     ack_record_digest, witness_id, witness_counter, target_ack_sequence,
     receipt_digest, receipt_bytes, witness_key_id, trust_root_snapshot_digest,
-    commit_record_digest, anchor_commit_sequence, accepted_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    commit_record_digest, anchor_commit_sequence, counter_gap, accepted_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 _INSERT_COUNTER = """
@@ -285,8 +265,15 @@ SELECT last_counter, last_ack_digest, state, last_acceptance_at
 _SELECT_BY_DIGEST = """
 SELECT ack_record_digest, witness_id, witness_counter, target_ack_sequence,
        receipt_digest, receipt_bytes, witness_key_id, trust_root_snapshot_digest,
-       commit_record_digest, anchor_commit_sequence, accepted_at
+       commit_record_digest, anchor_commit_sequence, counter_gap, accepted_at
   FROM witness_ack_acceptances WHERE ack_record_digest = ?
+"""
+
+_SELECT_BY_WITNESS_COUNTER = """
+SELECT ack_record_digest, witness_id, witness_counter, target_ack_sequence,
+       receipt_digest, receipt_bytes, witness_key_id, trust_root_snapshot_digest,
+       commit_record_digest, anchor_commit_sequence, counter_gap, accepted_at
+  FROM witness_ack_acceptances WHERE witness_id = ? AND witness_counter = ?
 """
 
 
@@ -438,7 +425,7 @@ class WitnessAckAcceptanceStore:
             )
 
         try:
-            trust_digest = derive_trust_root_snapshot_digest(
+            trust_digest = _trust_root_snapshot_digest(
                 validation_result.trust_root_snapshot
             )
         except ValueError:
@@ -556,16 +543,34 @@ class WitnessAckAcceptanceStore:
                     detail="ack_record_digest is bound to different ACK fields",
                 )
 
+            historical = self._read_historical(conn, ctx)
+
             if counter_row is None:
+                if historical is not None:
+                    if self._matches(historical, ctx):
+                        self._commit(conn)
+                        committed = True
+                        return _result(
+                            WitnessAckAcceptanceStatus.EXACT_DUPLICATE,
+                            detail="identical ACK already accepted (counter row absent)",
+                            acceptance=historical,
+                            retryable=True,
+                        )
+                    conn.execute("ROLLBACK")
+                    return _result(
+                        WitnessAckAcceptanceStatus.CONFLICT,
+                        reason=WitnessAckRejectionReason.COUNTER_CONFLICT,
+                        detail="counter is already occupied by a different ACK",
+                    )
                 accepted_at = int(time.time())
-                self._insert_acceptance(conn, ctx, accepted_at)
+                self._insert_acceptance(conn, ctx, 0, accepted_at)
                 self._insert_counter(conn, ctx, accepted_at)
                 self._commit(conn)
                 committed = True
                 return _result(
                     WitnessAckAcceptanceStatus.ACCEPTED,
                     counter_state=self._counter_after_accept(ctx, accepted_at),
-                    acceptance=self._record_from_context(ctx, accepted_at),
+                    acceptance=self._record_from_context(ctx, 0, accepted_at),
                 )
 
             last_counter = decode_u64(counter_row[0])
@@ -583,7 +588,19 @@ class WitnessAckAcceptanceStore:
                     counter_state=current,
                 )
 
-            if ctx.counter == last_counter:
+            # A historical entry for this exact counter decides duplicate vs
+            # conflict, regardless of whether C equals or is below last_counter.
+            if historical is not None:
+                if self._matches(historical, ctx):
+                    self._commit(conn)
+                    committed = True
+                    return _result(
+                        WitnessAckAcceptanceStatus.EXACT_DUPLICATE,
+                        detail="identical ACK already accepted",
+                        counter_state=current,
+                        acceptance=historical,
+                        retryable=True,
+                    )
                 conn.execute("ROLLBACK")
                 return _result(
                     WitnessAckAcceptanceStatus.CONFLICT,
@@ -592,7 +609,7 @@ class WitnessAckAcceptanceStore:
                     counter_state=current,
                 )
 
-            if ctx.counter < last_counter:
+            if ctx.counter <= last_counter:
                 conn.execute("ROLLBACK")
                 return _result(
                     WitnessAckAcceptanceStatus.REJECTED,
@@ -602,14 +619,15 @@ class WitnessAckAcceptanceStore:
                 )
 
             accepted_at = int(time.time())
-            self._insert_acceptance(conn, ctx, accepted_at)
+            gap = ctx.counter - last_counter - 1
+            self._insert_acceptance(conn, ctx, gap, accepted_at)
             self._update_counter(conn, ctx, counter_row[0], accepted_at)
             self._commit(conn)
             committed = True
             return _result(
                 WitnessAckAcceptanceStatus.ACCEPTED,
                 counter_state=self._counter_after_accept(ctx, accepted_at),
-                acceptance=self._record_from_context(ctx, accepted_at),
+                acceptance=self._record_from_context(ctx, gap, accepted_at),
             )
         except sqlite3.Error:
             if not committed:
@@ -633,7 +651,11 @@ class WitnessAckAcceptanceStore:
             conn.close()
 
     def _insert_acceptance(
-        self, conn: sqlite3.Connection, ctx: _AcceptanceContext, accepted_at: int
+        self,
+        conn: sqlite3.Connection,
+        ctx: _AcceptanceContext,
+        gap: int,
+        accepted_at: int,
     ) -> None:
         cursor = conn.execute(
             _INSERT_ACCEPTANCE,
@@ -648,11 +670,22 @@ class WitnessAckAcceptanceStore:
                 ctx.trust_root_snapshot_digest,
                 ctx.commit_record_digest,
                 encode_u64(ctx.anchor_commit_sequence),
+                encode_u64(gap),
                 accepted_at,
             ),
         )
         if cursor.rowcount != 1:
             raise _RowCountError("acceptance INSERT did not affect exactly one row")
+
+    @staticmethod
+    def _read_historical(
+        conn: sqlite3.Connection, ctx: _AcceptanceContext
+    ) -> WitnessAckAcceptanceRecord | None:
+        row = conn.execute(
+            _SELECT_BY_WITNESS_COUNTER,
+            (ctx.witness_id, encode_u64(ctx.counter)),
+        ).fetchone()
+        return None if row is None else _record_from_row(row)
 
     def _insert_counter(
         self, conn: sqlite3.Connection, ctx: _AcceptanceContext, accepted_at: int
@@ -703,13 +736,20 @@ class WitnessAckAcceptanceStore:
 
     @staticmethod
     def _matches(record: WitnessAckAcceptanceRecord, ctx: _AcceptanceContext) -> bool:
+        """Full persisted-binding comparison; digest equality is not enough."""
+
         return (
-            record.witness_id == ctx.witness_id
+            record.ack_record_digest == ctx.ack_record_digest
+            and record.witness_id == ctx.witness_id
             and record.witness_counter == ctx.counter
             and record.target_ack_sequence == ctx.target_ack_sequence
             and record.receipt_digest == ctx.receipt_digest
             and record.receipt_bytes == ctx.receipt_bytes
+            and record.witness_key_id == ctx.witness_key_id
+            and record.trust_root_snapshot_digest
+            == ctx.trust_root_snapshot_digest
             and record.commit_record_digest == ctx.commit_record_digest
+            and record.anchor_commit_sequence == ctx.anchor_commit_sequence
         )
 
     @staticmethod
@@ -726,7 +766,7 @@ class WitnessAckAcceptanceStore:
 
     @staticmethod
     def _record_from_context(
-        ctx: _AcceptanceContext, accepted_at: int
+        ctx: _AcceptanceContext, gap: int, accepted_at: int
     ) -> WitnessAckAcceptanceRecord:
         return WitnessAckAcceptanceRecord(
             ack_record_digest=ctx.ack_record_digest,
@@ -739,6 +779,7 @@ class WitnessAckAcceptanceStore:
             trust_root_snapshot_digest=ctx.trust_root_snapshot_digest,
             commit_record_digest=ctx.commit_record_digest,
             anchor_commit_sequence=ctx.anchor_commit_sequence,
+            counter_gap=gap,
             accepted_at=accepted_at,
         )
 
@@ -788,7 +829,8 @@ def _record_from_row(row: tuple[Any, ...]) -> WitnessAckAcceptanceRecord:
         trust_root_snapshot_digest=bytes(row[7]),
         commit_record_digest=bytes(row[8]),
         anchor_commit_sequence=decode_u64(row[9]),
-        accepted_at=int(row[10]),
+        counter_gap=decode_u64(row[10]),
+        accepted_at=int(row[11]),
     )
 
 
@@ -802,6 +844,5 @@ __all__ = [
     "WitnessCounterState",
     "compute_ack_record_digest",
     "decode_u64",
-    "derive_trust_root_snapshot_digest",
     "encode_u64",
 ]

@@ -30,9 +30,9 @@ from online_budget.iam_witness_ack_acceptance import (
     WitnessAckRejectionReason,
     compute_ack_record_digest,
     decode_u64,
-    derive_trust_root_snapshot_digest,
     encode_u64,
 )
+from online_budget import iam_witness_ack_acceptance as acceptance_module
 
 DEFAULT_WITNESS_ID = "witness-1"
 DEFAULT_KEY_ID = "key-1"
@@ -41,6 +41,7 @@ DEFAULT_TARGET = 2
 DEFAULT_COMMIT_DIGEST = b"\x11" * 32
 DEFAULT_RECEIPT_BYTES = b"witness-receipt-v2-bytes"
 DEFAULT_ANCHOR_SEQUENCE = 1
+DEFAULT_SNAPSHOT_DIGEST = b"\x33" * 32
 
 
 def make_result(
@@ -58,6 +59,8 @@ def make_result(
     receipt_bytes: bytes = DEFAULT_RECEIPT_BYTES,
     anchor_sequence: int = DEFAULT_ANCHOR_SEQUENCE,
     with_snapshot: bool = True,
+    snapshot_digest: bytes = DEFAULT_SNAPSHOT_DIGEST,
+    with_snapshot_digest: bool = True,
 ) -> WitnessAckValidationResult:
     receipt = SimpleNamespace(
         witness_id=witness_id,
@@ -104,6 +107,13 @@ def make_result(
                     }
                 ],
             },
+            verification=SimpleNamespace(
+                trust_root=(
+                    SimpleNamespace(trust_root_digest=snapshot_digest)
+                    if with_snapshot_digest
+                    else SimpleNamespace()
+                )
+            ),
             current_time=1000,
             current_epoch=7,
         )
@@ -164,6 +174,49 @@ class _StoreTestCase(unittest.TestCase):
             conn.execute("COMMIT")
         finally:
             conn.close()
+
+    def seed_acceptance(self, *, result=None, **overrides) -> None:
+        """Insert one acceptance row directly to simulate persisted history."""
+
+        result = result or make_result()
+        values = {
+            "ack_record_digest": digest_for(result),
+            "witness_id": DEFAULT_WITNESS_ID,
+            "witness_counter": encode_u64(DEFAULT_COUNTER),
+            "target_ack_sequence": encode_u64(DEFAULT_TARGET),
+            "receipt_digest": hashlib.sha256(DEFAULT_RECEIPT_BYTES).digest(),
+            "receipt_bytes": DEFAULT_RECEIPT_BYTES,
+            "witness_key_id": DEFAULT_KEY_ID,
+            "trust_root_snapshot_digest": DEFAULT_SNAPSHOT_DIGEST,
+            "commit_record_digest": DEFAULT_COMMIT_DIGEST,
+            "anchor_commit_sequence": encode_u64(DEFAULT_ANCHOR_SEQUENCE),
+            "counter_gap": encode_u64(0),
+            "accepted_at": 1,
+        }
+        values.update(overrides)
+        columns = ", ".join(values)
+        placeholders = ", ".join("?" for _ in values)
+        conn = sqlite3.connect(str(self.db_path), isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                f"INSERT INTO witness_ack_acceptances ({columns}) "
+                f"VALUES ({placeholders})",
+                tuple(values.values()),
+            )
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
+
+    def stored_row(self, ack_digest: bytes):
+        return self.scalar(
+            "SELECT witness_id, witness_counter, target_ack_sequence, "
+            "receipt_digest, receipt_bytes, witness_key_id, "
+            "trust_root_snapshot_digest, commit_record_digest, "
+            "anchor_commit_sequence, counter_gap "
+            "FROM witness_ack_acceptances WHERE ack_record_digest = ?",
+            (ack_digest,),
+        )
 
 
 class TestValidationGate(_StoreTestCase):
@@ -313,23 +366,10 @@ class TestDuplicateConflict(_StoreTestCase):
 
     def test_digest_bound_to_other_identity_is_ack_replay_conflict(self) -> None:
         target = make_result()
-        digest = digest_for(target)
-        receipt_digest = hashlib.sha256(DEFAULT_RECEIPT_BYTES).digest()
-        trust_digest_hex = (b"\x22" * 32).hex()
-        self.execute_sql(
-            "INSERT INTO witness_ack_acceptances ("
-            "ack_record_digest, witness_id, witness_counter, target_ack_sequence,"
-            "receipt_digest, receipt_bytes, witness_key_id,"
-            "trust_root_snapshot_digest, commit_record_digest,"
-            "anchor_commit_sequence, accepted_at) VALUES ("
-            f"x'{digest.hex()}', 'witness-other', "
-            f"x'{encode_u64(DEFAULT_COUNTER).hex()}', "
-            f"x'{encode_u64(DEFAULT_TARGET + 9).hex()}', "
-            f"x'{receipt_digest.hex()}', "
-            f"x'{DEFAULT_RECEIPT_BYTES.hex()}', 'key-1', "
-            f"x'{trust_digest_hex}', "
-            f"x'{DEFAULT_COMMIT_DIGEST.hex()}', "
-            f"x'{encode_u64(1).hex()}', 1)"
+        self.seed_acceptance(
+            result=target,
+            witness_id="witness-other",
+            target_ack_sequence=encode_u64(DEFAULT_TARGET + 9),
         )
         result = self.store.accept(target)
         self.assertIs(result.status, WitnessAckAcceptanceStatus.CONFLICT)
@@ -437,13 +477,16 @@ class TestAtomicityRecovery(_StoreTestCase):
             original_record,
         )
 
-    def test_snapshot_digest_is_deterministic_and_content_bound(self) -> None:
-        snapshot = make_result().trust_root_snapshot
-        digest = derive_trust_root_snapshot_digest(snapshot)
-        self.assertEqual(len(digest), 32)
-        self.assertEqual(digest, derive_trust_root_snapshot_digest(snapshot))
-        other = make_result(witness_id="witness-2").trust_root_snapshot
-        self.assertNotEqual(digest, derive_trust_root_snapshot_digest(other))
+    def test_accepted_record_uses_verifier_snapshot_digest(self) -> None:
+        accepted = self.store.accept(
+            make_result(snapshot_digest=b"\x44" * 32)
+        )
+        self.assertIs(accepted.status, WitnessAckAcceptanceStatus.ACCEPTED)
+        self.assertEqual(
+            accepted.acceptance.trust_root_snapshot_digest, b"\x44" * 32
+        )
+        stored = self.stored_row(accepted.acceptance.ack_record_digest)
+        self.assertEqual(stored[6], b"\x44" * 32)
 
 
 class TestConcurrency(_StoreTestCase):
@@ -542,6 +585,191 @@ class TestConcurrency(_StoreTestCase):
                 WitnessAckAcceptanceStatus.EXACT_DUPLICATE,
                 WitnessAckAcceptanceStatus.EXACT_DUPLICATE,
             ],
+        )
+        self.assertEqual(self.count("witness_ack_acceptances"), 1)
+
+
+class TestTrustRootDigest(_StoreTestCase):
+    def test_missing_snapshot_digest_is_unknown_and_never_writes(self) -> None:
+        result = self.store.accept(make_result(with_snapshot_digest=False))
+        self.assertIs(result.status, WitnessAckAcceptanceStatus.UNKNOWN)
+        self.assertIs(
+            result.reason,
+            WitnessAckRejectionReason.TRUST_ROOT_SNAPSHOT_DIGEST_UNAVAILABLE,
+        )
+        self.assertIsNone(result.acceptance)
+        self.assertIsNone(self.store.get_counter(DEFAULT_WITNESS_ID))
+        self.assertEqual(self.count("witness_ack_acceptances"), 0)
+        self.assertEqual(self.count("witness_counters"), 0)
+
+        retried = self.store.accept(make_result(with_snapshot_digest=False))
+        self.assertIs(retried.status, WitnessAckAcceptanceStatus.UNKNOWN)
+        self.assertEqual(self.count("witness_ack_acceptances"), 0)
+
+    def test_missing_snapshot_object_is_unknown(self) -> None:
+        result = self.store.accept(make_result(with_snapshot=False))
+        self.assertIs(result.status, WitnessAckAcceptanceStatus.UNKNOWN)
+        self.assertEqual(self.count("witness_counters"), 0)
+
+    def test_digest_cannot_be_injected_through_accept(self) -> None:
+        with self.assertRaises(TypeError):
+            self.store.accept(
+                make_result(), trust_root_snapshot_digest=b"\x00" * 32
+            )
+
+    def test_local_derivation_helper_is_not_exposed(self) -> None:
+        self.assertFalse(
+            hasattr(acceptance_module, "derive_trust_root_snapshot_digest")
+        )
+
+
+class TestFullBinding(_StoreTestCase):
+    def test_each_binding_field_mismatch_is_ack_replay_conflict(self) -> None:
+        overrides = {
+            "witness_id": "witness-other",
+            "witness_counter": encode_u64(DEFAULT_COUNTER + 1),
+            "target_ack_sequence": encode_u64(DEFAULT_TARGET + 1),
+            "receipt_digest": b"\x55" * 32,
+            "receipt_bytes": b"other-receipt-bytes",
+            "witness_key_id": "key-other",
+            "trust_root_snapshot_digest": b"\x66" * 32,
+            "commit_record_digest": b"\x77" * 32,
+            "anchor_commit_sequence": encode_u64(DEFAULT_ANCHOR_SEQUENCE + 1),
+        }
+        for field, value in overrides.items():
+            with self.subTest(field=field):
+                db_path = self._tmpdir / f"binding-{field}.sqlite3"
+                store = WitnessAckAcceptanceStore(db_path)
+                digest = digest_for(make_result())
+                conn = sqlite3.connect(str(db_path), isolation_level=None)
+                try:
+                    values = {
+                        "ack_record_digest": digest,
+                        "witness_id": DEFAULT_WITNESS_ID,
+                        "witness_counter": encode_u64(DEFAULT_COUNTER),
+                        "target_ack_sequence": encode_u64(DEFAULT_TARGET),
+                        "receipt_digest": hashlib.sha256(
+                            DEFAULT_RECEIPT_BYTES
+                        ).digest(),
+                        "receipt_bytes": DEFAULT_RECEIPT_BYTES,
+                        "witness_key_id": DEFAULT_KEY_ID,
+                        "trust_root_snapshot_digest": DEFAULT_SNAPSHOT_DIGEST,
+                        "commit_record_digest": DEFAULT_COMMIT_DIGEST,
+                        "anchor_commit_sequence": encode_u64(
+                            DEFAULT_ANCHOR_SEQUENCE
+                        ),
+                        "counter_gap": encode_u64(0),
+                        "accepted_at": 1,
+                    }
+                    values[field] = value
+                    columns = ", ".join(values)
+                    placeholders = ", ".join("?" for _ in values)
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute(
+                        f"INSERT INTO witness_ack_acceptances ({columns}) "
+                        f"VALUES ({placeholders})",
+                        tuple(values.values()),
+                    )
+                    conn.execute("COMMIT")
+                    before = conn.execute(
+                        "SELECT * FROM witness_ack_acceptances"
+                    ).fetchall()
+                finally:
+                    conn.close()
+
+                result = store.accept(make_result())
+                self.assertIs(result.status, WitnessAckAcceptanceStatus.CONFLICT)
+                self.assertIs(
+                    result.reason, WitnessAckRejectionReason.ACK_REPLAY_CONFLICT
+                )
+                self.assertIsNone(result.acceptance)
+
+                conn = sqlite3.connect(str(db_path))
+                try:
+                    after = conn.execute(
+                        "SELECT * FROM witness_ack_acceptances"
+                    ).fetchall()
+                    counters = conn.execute(
+                        "SELECT COUNT(*) FROM witness_counters"
+                    ).fetchone()[0]
+                finally:
+                    conn.close()
+                self.assertEqual(after, before)
+                self.assertEqual(counters, 0)
+
+
+class TestHistoricalCounter(_StoreTestCase):
+    def test_earlier_counter_different_ack_is_counter_conflict(self) -> None:
+        self.store.accept(make_result(counter=5, receipt_bytes=b"r5"))
+        self.store.accept(make_result(counter=10, receipt_bytes=b"r10"))
+        result = self.store.accept(make_result(counter=5, receipt_bytes=b"r5-other"))
+        self.assertIs(result.status, WitnessAckAcceptanceStatus.CONFLICT)
+        self.assertIs(result.reason, WitnessAckRejectionReason.COUNTER_CONFLICT)
+        self.assertEqual(self.count("witness_ack_acceptances"), 2)
+        self.assertEqual(self.store.get_counter(DEFAULT_WITNESS_ID).last_counter, 10)
+
+    def test_equal_last_counter_different_ack_is_counter_conflict(self) -> None:
+        self.store.accept(make_result(counter=10, receipt_bytes=b"r10"))
+        result = self.store.accept(make_result(counter=10, receipt_bytes=b"r10-b"))
+        self.assertIs(result.status, WitnessAckAcceptanceStatus.CONFLICT)
+        self.assertIs(result.reason, WitnessAckRejectionReason.COUNTER_CONFLICT)
+
+    def test_never_accepted_smaller_counter_is_rollback(self) -> None:
+        self.store.accept(make_result(counter=10))
+        result = self.store.accept(make_result(counter=8, receipt_bytes=b"r8"))
+        self.assertIs(result.status, WitnessAckAcceptanceStatus.REJECTED)
+        self.assertIs(result.reason, WitnessAckRejectionReason.COUNTER_ROLLBACK)
+        self.assertEqual(self.count("witness_ack_acceptances"), 1)
+
+    def test_two_witnesses_share_counter_independently(self) -> None:
+        first = self.store.accept(make_result(witness_id="witness-1", counter=5))
+        second = self.store.accept(make_result(witness_id="witness-2", counter=5))
+        self.assertIs(first.status, WitnessAckAcceptanceStatus.ACCEPTED)
+        self.assertIs(second.status, WitnessAckAcceptanceStatus.ACCEPTED)
+        self.assertEqual(self.count("witness_ack_acceptances"), 2)
+        self.assertEqual(self.count("witness_counters"), 2)
+        self.assertEqual(self.store.get_counter("witness-1").last_counter, 5)
+        self.assertEqual(self.store.get_counter("witness-2").last_counter, 5)
+
+
+class TestGapAudit(_StoreTestCase):
+    def test_init_gap_is_zero_and_stored_as_u64_blob(self) -> None:
+        accepted = self.store.accept(make_result(counter=0))
+        self.assertEqual(accepted.acceptance.counter_gap, 0)
+        stored = self.stored_row(accepted.acceptance.ack_record_digest)
+        self.assertIsInstance(stored[9], bytes)
+        self.assertEqual(len(stored[9]), 8)
+        self.assertEqual(decode_u64(stored[9]), 0)
+
+    def test_advance_gap_matches_counter_difference(self) -> None:
+        self.store.accept(make_result(counter=10, receipt_bytes=b"r10"))
+        accepted = self.store.accept(
+            make_result(counter=15, receipt_bytes=b"r15")
+        )
+        self.assertEqual(accepted.acceptance.counter_gap, 4)
+        stored = self.stored_row(accepted.acceptance.ack_record_digest)
+        self.assertEqual(decode_u64(stored[9]), 4)
+
+    def test_zero_to_max_gap_is_representable(self) -> None:
+        self.store.accept(make_result(counter=0, receipt_bytes=b"r0"))
+        accepted = self.store.accept(
+            make_result(counter=MAX_WITNESS_COUNTER, receipt_bytes=b"rmax")
+        )
+        self.assertEqual(accepted.acceptance.counter_gap, MAX_WITNESS_COUNTER - 1)
+        stored = self.stored_row(accepted.acceptance.ack_record_digest)
+        self.assertEqual(
+            decode_u64(stored[9]), MAX_WITNESS_COUNTER - 1
+        )
+        self.assertEqual(self.store.get_counter(DEFAULT_WITNESS_ID).state, "EXHAUSTED")
+
+    def test_duplicate_does_not_record_new_gap(self) -> None:
+        accepted = self.store.accept(make_result(counter=5))
+        duplicate = self.store.accept(make_result(counter=5))
+        self.assertIs(duplicate.status, WitnessAckAcceptanceStatus.EXACT_DUPLICATE)
+        self.assertEqual(duplicate.acceptance.counter_gap, 0)
+        self.assertEqual(
+            duplicate.acceptance.ack_record_digest,
+            accepted.acceptance.ack_record_digest,
         )
         self.assertEqual(self.count("witness_ack_acceptances"), 1)
 
