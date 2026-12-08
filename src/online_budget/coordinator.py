@@ -571,10 +571,17 @@ class OnlineBudgetCoordinator:
                     raise LeaseInactive("Lease has expired")
                 if gateway_id not in json.loads(lease["allowed_gateway_ids_json"]):
                     raise GatewayNotAuthorized("Gateway is not allowed by registered Lease")
-                if int(lease["used_count"]) >= int(lease["quota_limit"]):
+                reserved_lease = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE lease_id=? AND reservation_state='RESERVED'",
+                    (lease["lease_id"],),
+                ).fetchone()["n"])
+                if int(lease["used_count"]) + reserved_lease >= int(lease["quota_limit"]):
                     raise LeaseCapExceeded("Lease quota cap is exhausted")
                 global_used = int(meta["global_used_count"])
-                if global_used >= int(meta["global_quota_limit"]):
+                reserved_global = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE reservation_state='RESERVED'"
+                ).fetchone()["n"])
+                if global_used + reserved_global >= int(meta["global_quota_limit"]):
                     raise GlobalBudgetExceeded("global budget is exhausted")
                 sequence = int(meta["next_global_sequence"])
                 next_lease_used = int(lease["used_count"]) + 1
@@ -757,16 +764,28 @@ class OnlineBudgetCoordinator:
                     raise LeaseInactive("Lease has expired")
                 if gateway_id not in json.loads(lease["allowed_gateway_ids_json"]):
                     raise GatewayNotAuthorized("Gateway is not allowed by registered Lease")
-                if int(lease["used_count"]) >= int(lease["quota_limit"]):
+                reserved_lease = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE lease_id=? AND reservation_state='RESERVED'",
+                    (lease["lease_id"],),
+                ).fetchone()["n"])
+                if int(lease["used_count"]) + reserved_lease >= int(lease["quota_limit"]):
                     raise LeaseCapExceeded("Lease quota cap is exhausted")
                 global_used = int(meta["global_used_count"])
-                if global_used >= int(meta["global_quota_limit"]):
+                reserved_global = int(con.execute(
+                    "SELECT COUNT(*) AS n FROM reservations WHERE reservation_state='RESERVED'"
+                ).fetchone()["n"])
+                if global_used + reserved_global >= int(meta["global_quota_limit"]):
                     raise GlobalBudgetExceeded("global budget is exhausted")
 
                 scope_row = con.execute("SELECT * FROM allocation_scopes WHERE scope_id=?", (scope_id,)).fetchone()
                 if scope_row is None or scope_row["config_snapshot_id"] != auth.config_snapshot_id:
                     raise AllocationAuthorityUnavailable("scope capacity snapshot is unavailable or stale")
-                if int(scope_row["allocated"]) + amount > int(scope_row["capacity"]):
+                reserved_amount = int(con.execute(
+                    "SELECT COALESCE(SUM(amount),0) AS n FROM reservations "
+                    "WHERE scope_id=? AND reservation_state='RESERVED'",
+                    (scope_id,),
+                ).fetchone()["n"])
+                if int(scope_row["allocated"]) + reserved_amount + amount > int(scope_row["capacity"]):
                     raise AllocationCapacityExceeded("scope allocation capacity is exhausted")
 
                 sequence = int(meta["next_global_sequence"])
@@ -1006,6 +1025,11 @@ class OnlineBudgetCoordinator:
                     if actual != binding:
                         raise ReservationBindingConflict(
                             "operation_id is already bound to a different reservation binding"
+                        )
+                    if existing["reservation_state"] != "RESERVED":
+                        raise ReservationStateConflict(
+                            "operation_id already has a terminal reservation with state "
+                            + str(existing["reservation_state"])
                         )
                     receipt = self._stored_reservation_receipt(con, existing["reservation_id"], "RESERVED")
                     con.commit()

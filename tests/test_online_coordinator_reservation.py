@@ -310,14 +310,10 @@ class ReservationProtocolTests(unittest.TestCase):
         first = self.reserve(lease, "op-idem")
         second = self.reserve(lease, "op-idem")
         self.assertEqual(first.receipt_digest, second.receipt_digest)
+        self.assertEqual(second.payload["reservation_state"], "RESERVED")
         self.assertEqual(len(self.rows("reservations")), 1)
-        self.commit(lease, first)
-        third = self.reserve(lease, "op-idem")
-        self.assertEqual(third.receipt_digest, first.receipt_digest)
-        self.assertEqual(third.payload["reservation_state"], "RESERVED")
-        found = self.lookup(operation_id="op-idem")
-        self.assertEqual(found["reservation_state"], "CONSUMED")
-        self.assert_ledger_clean(used=1, operations=1, reservations=1)
+        self.assertEqual(len(self.rows("reservation_receipts")), 1)
+        self.assert_ledger_clean(used=0, operations=0, reservations=1)
 
     def test_same_operation_with_different_binding_conflicts(self):
         lease_a = self.make_lease("lease-A")
@@ -800,6 +796,126 @@ class ReservationProtocolTests(unittest.TestCase):
         found = adapter.lookup_reserved(operation_id="op-adapter-release")
         self.assertEqual(found["reservation_state"], "RELEASED")
         self.assert_ledger_clean(used=1, operations=1, reservations=2)
+
+    # --- R1: old APIs must not consume reserved capacity -----------------
+    def test_old_consume_cannot_take_last_global_unit_reserved(self):
+        self.restart(global_limit=1, db_name="r1-global.sqlite3")
+        lease = self.make_lease("lease-1", quota=5)
+        self.register(lease)
+        self.reserve(lease, "op-held")
+        with self.assertRaises(GlobalBudgetExceeded):
+            self.coordinator.consume(
+                "gateway-A", lease, self.make_execution(lease, "op-old"),
+                operation_id="op-old", request_digest=digest({"op": "op-old"}),
+            )
+        self.assertEqual(self.rows("operations"), [])
+        self.assert_ledger_clean(used=0, operations=0, reservations=1)
+
+    def test_old_consume_cannot_take_last_lease_unit_reserved(self):
+        lease = self.make_lease("lease-1", quota=1)
+        self.register(lease)
+        self.reserve(lease, "op-held")
+        with self.assertRaises(LeaseCapExceeded):
+            self.coordinator.consume(
+                "gateway-A", lease, self.make_execution(lease, "op-old"),
+                operation_id="op-old", request_digest=digest({"op": "op-old"}),
+            )
+        self.assertEqual(self.rows("operations"), [])
+        self.assert_ledger_clean(used=0, operations=0, reservations=1)
+
+    def test_old_allocation_consume_cannot_take_reserved_capacity(self):
+        self.authority = authority_from_mapping(_authority_config(capacity=2))
+        self.restart(db_name="r1-alloc.sqlite3")
+        lease = self.make_lease("lease-1", quota=10)
+        self.register(lease)
+        self.reserve(lease, "op-held", allocation={
+            "resource_root_id": "root-1", "scope_id": "scope-1", "amount": 2,
+        })
+        with self.assertRaises(AllocationCapacityExceeded):
+            self.coordinator.consume_with_allocation(
+                "gateway-A", lease, self.make_execution(lease, "op-old"),
+                operation_id="op-old", request_digest=digest({"op": "op-old"}),
+                resource_root_id="root-1", scope_id="scope-1", amount=1,
+            )
+        self.assertEqual(self.rows("operations"), [])
+        self.assertEqual(self.rows("allocation_intents"), [])
+        self.assert_ledger_clean(used=0, operations=0, reservations=1)
+
+    def test_old_consume_still_uses_unreserved_remaining_capacity(self):
+        self.restart(global_limit=3, db_name="r1-remaining.sqlite3")
+        lease = self.make_lease("lease-1", quota=3)
+        self.register(lease)
+        self.reserve(lease, "op-held")
+        for index in (1, 2):
+            operation_id = f"op-c{index}"
+            self.coordinator.consume(
+                "gateway-A", lease, self.make_execution(lease, operation_id),
+                operation_id=operation_id, request_digest=digest({"op": operation_id}),
+            )
+        with self.assertRaises(LeaseCapExceeded):
+            self.coordinator.consume(
+                "gateway-A", lease, self.make_execution(lease, "op-c3"),
+                operation_id="op-c3", request_digest=digest({"op": "op-c3"}),
+            )
+        self.assert_ledger_clean(used=2, operations=2, reservations=1)
+
+    def test_concurrent_old_consume_and_reserve_share_one_capacity_unit(self):
+        self.restart(global_limit=1, db_name="r1-conc.sqlite3")
+        lease = self.make_lease("lease-1", quota=5)
+        self.register(lease)
+
+        def do_reserve():
+            try:
+                self.reserve(lease, "op-race-reserve")
+                return "reserved"
+            except GlobalBudgetExceeded:
+                return "reserve_rejected"
+
+        def do_consume():
+            try:
+                self.coordinator.consume(
+                    "gateway-A", lease, self.make_execution(lease, "op-race-consume"),
+                    operation_id="op-race-consume",
+                    request_digest=digest({"op": "op-race-consume"}),
+                )
+                return "consumed"
+            except GlobalBudgetExceeded:
+                return "consume_rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(do_reserve), pool.submit(do_consume)]
+            outcomes = [future.result(timeout=10) for future in futures]
+        self.assertIn(sorted(outcomes), [
+            ["consume_rejected", "reserved"],
+            ["consumed", "reserve_rejected"],
+        ])
+        state = self.coordinator.assert_invariants()
+        self.assertEqual(state["global_used_count"] + state["reservation_count"], 1)
+        self.assertEqual(state["operation_count"], state["global_used_count"])
+
+    def test_reserve_after_commit_is_rejected_without_reserved_credential(self):
+        lease = self.make_lease("lease-1")
+        self.register(lease)
+        reserved = self.reserve(lease, "op-terminal-commit")
+        self.commit(lease, reserved)
+        with self.assertRaises(ReservationStateConflict):
+            self.reserve(lease, "op-terminal-commit")
+        self.assertEqual(len(self.rows("reservation_receipts")), 2)
+        found = self.lookup(operation_id="op-terminal-commit")
+        self.assertEqual(found["reservation_state"], "CONSUMED")
+        self.assert_ledger_clean(used=1, operations=1, reservations=1)
+
+    def test_reserve_after_release_is_rejected_without_reserved_credential(self):
+        lease = self.make_lease("lease-1")
+        self.register(lease)
+        reserved = self.reserve(lease, "op-terminal-release")
+        self.release(lease, reserved)
+        with self.assertRaises(ReservationStateConflict):
+            self.reserve(lease, "op-terminal-release")
+        self.assertEqual(len(self.rows("reservation_receipts")), 2)
+        found = self.lookup(operation_id="op-terminal-release")
+        self.assertEqual(found["reservation_state"], "RELEASED")
+        self.assert_ledger_clean(used=0, operations=0, reservations=1)
 
 
 if __name__ == "__main__":
