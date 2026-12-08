@@ -11,6 +11,10 @@ path = "src/lib.rs"
 name = "p2-5-1-proof-verify-cli"
 path = "src/main.rs"
 
+[[bin]]
+name = "p2-5-1-root-projection-cli"
+path = "src/bin/root_projection_cli.rs"
+
 [workspace]
 
 [dependencies]

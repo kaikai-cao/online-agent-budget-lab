@@ -11,6 +11,7 @@ pub mod anchor_store;
 pub(crate) mod clock;
 pub mod freshness;
 pub mod identity;
+pub mod projection;
 pub mod publisher_registry;
 pub mod record;
 pub mod signature;
