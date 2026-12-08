@@ -30,6 +30,7 @@ from online_budget.agent_runtime import (
 from online_budget.client import OnlineBudgetClient
 from online_budget.executor import LocalToolRegistry, TrustedToolExecutor
 from online_budget.grants import (
+    GrantError,
     OnlineLeaseGrant,
     ToolPermission,
     issue_execution_grant_v2,
@@ -42,8 +43,10 @@ _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # Fields of the Execution Grant that are fixed by deployment configuration.
-# lease_id, subject_id, audience, allowed_tools, operation_id and signature_b64
-# are generated per call by issue_execution_grant_v2().
+# lease_id comes from the validated Online Lease, subject_id/audience come from
+# the trusted Runtime Profile, allowed_tools are built from the Profile and the
+# tool schema at issuance time, operation_id is supplied by the caller for the
+# current Task, and signature_b64 is produced by the issuing function.
 _TEMPLATE_STATIC_FIELDS = {
     "issuer_id",
     "grant_id",
@@ -234,6 +237,12 @@ class RuntimeProfile:
         database_dir = Path(str(value["database_dir"]))
         if not database_dir.is_absolute():
             database_dir = base_dir / database_dir
+        try:
+            lease = OnlineLeaseGrant.from_dict(lease_value)
+        except GrantError as exc:
+            raise RuntimeProfileError(
+                f"invalid Online Lease Grant configuration: {exc}"
+            ) from exc
         profile = cls(
             agent_id=str(value["agent_id"]),
             subject_id=str(value["subject_id"]),
@@ -264,11 +273,16 @@ class RuntimeProfile:
             executor_private_key=Ed25519PrivateKey.from_private_bytes(
                 _hex_key(value["executor_private_key_hex"], "executor_private_key_hex")
             ),
-            lease=OnlineLeaseGrant.from_dict(lease_value),
+            lease=lease,
             execution_grant_template=dict(template),
             database_dir=database_dir,
         )
-        validate_online_grant(profile.lease)
+        try:
+            validate_online_grant(profile.lease)
+        except GrantError as exc:
+            raise RuntimeProfileError(
+                f"invalid Online Lease Grant configuration: {exc}"
+            ) from exc
         if profile.lease.subject_id != profile.subject_id:
             raise RuntimeProfileError("lease subject_id must equal profile subject_id")
         if profile.lease.coordinator_audience != profile.coordinator_id:

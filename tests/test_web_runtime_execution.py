@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from online_budget.agent_runtime import terminal_arguments_commit, terminal_exec_agent_commit, terminal_resource_commit
 from online_budget.coordinator import OnlineBudgetCoordinator
 from online_budget.executor import LocalToolRegistry, ToolExecutionDenied
-from online_budget.grants import ToolPermission, issue_online_lease_grant
+from online_budget.grants import GrantError, ToolPermission, issue_online_lease_grant
 from online_budget.http_api import CoordinatorHTTPServer
 from online_budget.tool_binding import arguments_digest
 from web.runtime_execution import (
@@ -522,6 +522,56 @@ class ProfileFailClosedTests(unittest.TestCase):
         with self.assertRaises(RuntimeProfileError):
             self._load(value)
         self.assertFalse((self.root / "runtime").exists())
+
+    # PAPER-M1.1.1-R1: Lease errors must cross the Profile boundary as
+    # RuntimeProfileError while preserving the original GrantError as __cause__.
+
+    def test_lease_missing_required_field_is_normalized(self) -> None:
+        value = self._value()
+        value["lease_grant"].pop("quota_limit")
+        with self.assertRaises(RuntimeProfileError) as caught:
+            self._load(value)
+        self.assertIsInstance(caught.exception.__cause__, GrantError)
+
+    def test_lease_malformed_structure_is_normalized(self) -> None:
+        for mutate in (
+            lambda lease: lease.__setitem__("allowed_tools", {"tool_name": "x"}),
+            lambda lease: lease.__setitem__("allowed_tools", [1]),
+            lambda lease: lease.__setitem__("allowed_gateway_ids", "gateway-m111"),
+        ):
+            with self.subTest(mutate=mutate):
+                value = self._value()
+                mutate(value["lease_grant"])
+                with self.assertRaises(RuntimeProfileError) as caught:
+                    self._load(value)
+                self.assertIsInstance(caught.exception.__cause__, GrantError)
+
+    def test_lease_semantic_validation_failure_is_normalized(self) -> None:
+        value = self._value()
+        value["lease_grant"]["quota_limit"] = 0
+        with self.assertRaises(RuntimeProfileError) as caught:
+            self._load(value)
+        self.assertIsInstance(caught.exception.__cause__, GrantError)
+        self.assertIn("quota_limit", str(caught.exception.__cause__))
+
+    def test_load_runtime_profiles_rejects_invalid_lease_without_side_effects(self) -> None:
+        value = self._value()
+        value["lease_grant"]["issued_at"] = value["lease_grant"]["expires_at"]
+        path = self.root / "invalid-lease.json"
+        path.write_text(json.dumps([value]), encoding="utf-8")
+        with self.assertRaises(RuntimeProfileError) as caught:
+            load_runtime_profiles({ENV_RUNTIME_PROFILES: str(path)}, self.root)
+        self.assertIsInstance(caught.exception.__cause__, GrantError)
+        self.assertFalse((self.root / "runtime").exists())
+
+    def test_valid_profile_still_issues_and_revalidates_grant_v2(self) -> None:
+        profile = self._load(self._value())
+        grant = profile.execution_grant(str(uuid.uuid4()), registry=LocalToolRegistry())
+        from online_budget.grants import validate_execution_grant_v2
+
+        validated = validate_execution_grant_v2(grant, self.issuer.public_key())
+        self.assertEqual(validated["lease_id"], profile.lease.lease_id)
+        self.assertEqual(validated["operation_id"], grant["operation_id"])
 
 
 if __name__ == "__main__":
