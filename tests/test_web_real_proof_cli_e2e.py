@@ -98,6 +98,30 @@ def _run_cargo(label: str, args: list[str], env: dict[str, str] | None = None) -
     return proc.stdout
 
 
+def _exporter_command() -> list[str]:
+    return [
+        "test",
+        "--manifest-path",
+        str(MANIFEST),
+        "--test",
+        "runtime_aligned_fixture_export",
+        "--",
+        "--ignored",
+        "--exact",
+        EXPORT_TEST,
+    ]
+
+
+def _snapshot(root: Path) -> list[tuple[str, bytes | None]]:
+    """Recursively snapshot relative paths, directory markers and file bytes."""
+
+    entries: list[tuple[str, bytes | None]] = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        entries.append((relative, path.read_bytes() if path.is_file() else None))
+    return entries
+
+
 @unittest.skipUnless(
     os.environ.get(ENABLE_ENV) == "1",
     f"set {ENABLE_ENV}=1 to build and verify the real runtime-aligned fixture",
@@ -121,21 +145,7 @@ class RuntimeAlignedRealProofFixtureTests(unittest.TestCase):
 
         fixture_env = dict(os.environ)
         fixture_env["P2_5_1_RUNTIME_FIXTURE_DIR"] = str(cls.temp_root)
-        _run_cargo(
-            "fixture-export",
-            [
-                "test",
-                "--manifest-path",
-                str(MANIFEST),
-                "--test",
-                "runtime_aligned_fixture_export",
-                "--",
-                "--ignored",
-                "--exact",
-                EXPORT_TEST,
-            ],
-            env=fixture_env,
-        )
+        _run_cargo("fixture-export", _exporter_command(), env=fixture_env)
 
         cls.request = json.loads(
             (cls.temp_root / "request.json").read_text(encoding="utf-8")
@@ -220,6 +230,58 @@ class RuntimeAlignedRealProofFixtureTests(unittest.TestCase):
         )
         result = runner.verify(self.request, str(uuid.uuid4()))
         self.assertEqual(result.outcome, "VALID")
+
+    # --- PAPER-M1.2-F1-R1: overwrite protection -------------------------------
+
+    def test_export_creates_missing_target_directory(self) -> None:
+        # The class-level export above already covers an existing empty
+        # directory; this case covers a target whose parents do not exist.
+        target = self.temp_root / "fresh" / "nested" / "fixture"
+        self.assertFalse(target.exists())
+        env = dict(os.environ)
+        env["P2_5_1_RUNTIME_FIXTURE_DIR"] = str(target)
+        _run_cargo("fixture-export-missing-dir", _exporter_command(), env=env)
+        for name in ("request.json", "runtime_bindings.json", "signer_public_key_hex.txt"):
+            self.assertTrue((target / name).is_file(), f"missing {name}")
+        self.assertTrue((target / "config" / "manifest.json").is_file())
+        for name in ("o2.bin", "r_auth.bin", "b318.bin"):
+            self.assertTrue((target / "config" / "vk" / name).is_file())
+        exported = json.loads((target / "request.json").read_text(encoding="utf-8"))
+        for field in PROOF_FIELDS:
+            self.assertTrue(base64.b64decode(exported[field], validate=True))
+
+    def test_export_rejects_pre_existing_files_without_changes(self) -> None:
+        scenarios = {
+            "request.json": b'{"request": "keep"}\n',
+            "runtime_bindings.json": b'{"bindings": "keep"}\n',
+            "config/vk/o2.bin": b"vk-keep",
+            "config/manifest.json": b'{"manifest": "keep"}\n',
+        }
+        for name, payload in scenarios.items():
+            with self.subTest(preexisting=name):
+                target = self.temp_root / "reject" / name.replace("/", "_")
+                target.mkdir(parents=True)
+                preexisting = target / name
+                preexisting.parent.mkdir(parents=True, exist_ok=True)
+                preexisting.write_bytes(payload)
+                before = _snapshot(target)
+                env = dict(os.environ)
+                env["P2_5_1_RUNTIME_FIXTURE_DIR"] = str(target)
+                proc = subprocess.run(
+                    ["cargo", *_exporter_command()],
+                    cwd=str(ROOT),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                self.assertNotEqual(
+                    proc.returncode, 0, "exporter must fail on a non-empty target"
+                )
+                self.assertIn("not empty", proc.stdout + proc.stderr)
+                # No write happened: same entries, same bytes, no new files.
+                self.assertEqual(_snapshot(target), before)
+                self.assertEqual(preexisting.read_bytes(), payload)
 
 
 if __name__ == "__main__":

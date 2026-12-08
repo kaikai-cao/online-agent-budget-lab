@@ -17,7 +17,7 @@ mod common_config;
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ark_ff::{BigInteger, PrimeField};
 use common::{build_fixture_from_witness, runtime_aligned_witness, wire_request};
@@ -54,17 +54,62 @@ fn runtime_be_hex(value: Scalar) -> String {
     text
 }
 
+/// Reject any pre-existing content before the exporter writes anything.
+///
+/// * missing directory: create it, then continue;
+/// * existing empty directory: continue;
+/// * existing non-empty directory: panic, leaving every entry untouched;
+/// * existing regular file: panic, leaving the file untouched.
+///
+/// Nothing is ever deleted or overwritten.
+fn prepare_empty_export_dir(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            assert!(
+                metadata.is_dir(),
+                "fixture export path exists and is not a directory: {}",
+                path.display()
+            );
+            let mut entries = fs::read_dir(path).unwrap_or_else(|err| {
+                panic!(
+                    "cannot read fixture export directory {}: {err}",
+                    path.display()
+                )
+            });
+            assert!(
+                entries.next().is_none(),
+                "fixture export directory is not empty: {}",
+                path.display()
+            );
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path).unwrap_or_else(|err| {
+                panic!(
+                    "cannot create fixture export directory {}: {err}",
+                    path.display()
+                )
+            });
+        }
+        Err(err) => panic!(
+            "cannot inspect fixture export directory {}: {err}",
+            path.display()
+        ),
+    }
+}
+
 #[test]
 #[ignore = "manual runtime-aligned fixture export for PAPER-M1.2-F1"]
 fn export_runtime_aligned_fixture() {
     let raw = env::var("P2_5_1_RUNTIME_FIXTURE_DIR")
         .expect("P2_5_1_RUNTIME_FIXTURE_DIR must name an exclusive scratch directory");
     let root = PathBuf::from(raw);
+    // The overwrite guard runs before `create_dir_all` and every `fs::write`.
+    prepare_empty_export_dir(&root);
+    export_into(&root);
+}
+
+fn export_into(root: &Path) {
     let config_dir = root.join("config");
-    assert!(
-        !config_dir.join("manifest.json").exists(),
-        "fixture directory already contains an exported manifest"
-    );
     fs::create_dir_all(&config_dir).expect("create fixture config directory");
 
     let witness = runtime_aligned_witness(
@@ -155,4 +200,139 @@ fn export_runtime_aligned_fixture() {
     assert!(!request.r_auth_proof.is_empty());
     assert!(!request.b318_proof.is_empty());
     assert_eq!(cfg.signer_hex.len(), 64);
+}
+
+/// PAPER-M1.2-F1-R1: overwrite-protection tests for `prepare_empty_export_dir`.
+///
+/// These run in the normal (non-ignored) test pass and do not generate proofs.
+#[cfg(test)]
+mod guard_tests {
+    use std::fs;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "p2-5-1-f1-r1-{label}-{}-{nanos}-{unique}",
+            std::process::id()
+        ))
+    }
+
+    /// Recursively snapshot relative paths, directory markers and file bytes.
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
+            let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+                .expect("read directory")
+                .map(|entry| entry.expect("directory entry").path())
+                .collect();
+            entries.sort();
+            for path in entries {
+                let relative = path.strip_prefix(base).expect("relative path").to_path_buf();
+                if path.is_dir() {
+                    out.push((relative, None));
+                    walk(base, &path, out);
+                } else {
+                    out.push((relative, Some(fs::read(&path).expect("read file"))));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    fn assert_guard_rejects(root: &Path) {
+        let before = snapshot(root);
+        let outcome = catch_unwind(AssertUnwindSafe(|| super::prepare_empty_export_dir(root)));
+        assert!(outcome.is_err(), "guard must reject pre-existing content");
+        let after = snapshot(root);
+        assert_eq!(before, after, "guard must not modify existing content");
+    }
+
+    #[test]
+    fn missing_directory_is_created() {
+        let root = temp_root("missing");
+        assert!(!root.exists());
+        super::prepare_empty_export_dir(&root);
+        assert!(root.is_dir());
+        assert_eq!(fs::read_dir(&root).expect("read dir").count(), 0);
+    }
+
+    #[test]
+    fn empty_directory_is_accepted() {
+        let root = temp_root("empty");
+        fs::create_dir_all(&root).expect("create empty dir");
+        super::prepare_empty_export_dir(&root);
+        assert_eq!(snapshot(&root), Vec::new());
+    }
+
+    #[test]
+    fn regular_file_target_is_rejected() {
+        let root = temp_root("file");
+        fs::create_dir_all(root.parent().expect("parent")).expect("create parent");
+        fs::write(&root, b"keep-me").expect("write file target");
+        let outcome = catch_unwind(AssertUnwindSafe(|| super::prepare_empty_export_dir(&root)));
+        assert!(outcome.is_err(), "guard must reject a regular file target");
+        assert_eq!(fs::read(&root).expect("read file"), b"keep-me");
+    }
+
+    #[test]
+    fn existing_request_json_is_rejected() {
+        let root = temp_root("request");
+        fs::create_dir_all(&root).expect("create dir");
+        fs::write(root.join("request.json"), b"request-keep").expect("write request");
+        assert_guard_rejects(&root);
+        assert_eq!(
+            fs::read(root.join("request.json")).expect("read request"),
+            b"request-keep"
+        );
+    }
+
+    #[test]
+    fn existing_runtime_bindings_json_is_rejected() {
+        let root = temp_root("bindings");
+        fs::create_dir_all(&root).expect("create dir");
+        fs::write(root.join("runtime_bindings.json"), b"bindings-keep")
+            .expect("write bindings");
+        assert_guard_rejects(&root);
+        assert_eq!(
+            fs::read(root.join("runtime_bindings.json")).expect("read bindings"),
+            b"bindings-keep"
+        );
+    }
+
+    #[test]
+    fn existing_vk_file_is_rejected() {
+        let root = temp_root("vk");
+        fs::create_dir_all(root.join("config").join("vk")).expect("create vk dir");
+        fs::write(root.join("config").join("vk").join("o2.bin"), b"vk-keep")
+            .expect("write vk");
+        assert_guard_rejects(&root);
+        assert_eq!(
+            fs::read(root.join("config").join("vk").join("o2.bin")).expect("read vk"),
+            b"vk-keep"
+        );
+    }
+
+    #[test]
+    fn existing_manifest_is_rejected() {
+        let root = temp_root("manifest");
+        fs::create_dir_all(root.join("config")).expect("create config dir");
+        fs::write(root.join("config").join("manifest.json"), b"manifest-keep")
+            .expect("write manifest");
+        assert_guard_rejects(&root);
+        assert_eq!(
+            fs::read(root.join("config").join("manifest.json")).expect("read manifest"),
+            b"manifest-keep"
+        );
+    }
 }

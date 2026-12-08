@@ -225,3 +225,114 @@ Rust 侧全部 adapter 测试目标编译通过（`cargo test --no-run`），包
 ```text
 PAPER_M1_2_F1 = READY_FOR_INDEPENDENT_REVIEW
 ```
+
+---
+
+# R1 修正记录 — Fixture Exporter 覆盖保护
+
+Parent：`c6e2115a1388ea4f92cc2e04e41b5b05e1aa7c47`
+分支：`i1-3-paper-m1-2-f1-r1-export-no-overwrite`
+Worktree：`D:/Research/online-agent-budget-lab-paper-m1-2-f1-r1-export-no-overwrite`
+
+## R1.1 Phase 0（VERIFIED / 一项 REPORTED）
+
+| 检查 | 结果 | 状态 |
+|---|---|---|
+| Parent `c6e2115a…7c47` 存在且为预期提交 | 一致 | VERIFIED |
+| 目标分支本地不存在 | `rev-parse` 非零退出 | VERIFIED |
+| 目标 worktree 路径不存在 | `Test-Path = False` | VERIFIED |
+| Publish Root `84fbb342…a3995a2` clean | HEAD 与 status 一致 | VERIFIED |
+| 原 F1 worktree clean | `git status` 无输出，HEAD `c6e2115` | VERIFIED |
+| 目标分支远端不存在 | 首次 `ls-remote` 与重试均因 `Connection was reset` 失败 | REPORTED（推送前重新确认，若已存在则停止且不强推） |
+
+未执行任何清理、重置或覆盖性 Git 操作。
+
+## R1.2 变更（仅白名单）
+
+| 文件 | 变更 |
+|---|---|
+| `experiments/p2_5_1_web_proof_adapter/tests/runtime_aligned_fixture_export.rs` | 新增 `prepare_empty_export_dir()`；导出主体移入 `export_into()`；新增 `guard_tests`（7 个非 ignored 测试） |
+| `tests/test_web_real_proof_cli_e2e.py` | 新增“目录不存在仍可导出”与 4 种“已存在文件拒绝且零写入”真实导出器测试 |
+| `docs/research/PAPER_M1_2_F1_RUNTIME_ALIGNED_FIXTURES_REPORT.md` | 本节 R1 记录 |
+
+覆盖保护语义（在 `create_dir_all` 与所有 `fs::write` 之前执行）：
+
+- 目录不存在 → 创建后继续；
+- 目录存在且为空 → 继续；
+- 目录存在且非空 → 立即 panic，不删除、不修改任何条目；
+- 路径存在但不是目录（普通文件）→ 立即 panic，文件字节不变。
+
+证明生成逻辑、四项绑定断言、跨语言 BE 校验与 manifest 导出均未改变。
+
+## R1.3 测试（VERIFIED）
+
+Rust 覆盖保护测试：
+
+```text
+running 8 tests
+test export_runtime_aligned_fixture ... ignored, manual runtime-aligned fixture export for PAPER-M1.2-F1
+test guard_tests::empty_directory_is_accepted ... ok
+test guard_tests::missing_directory_is_created ... ok
+test guard_tests::regular_file_target_is_rejected ... ok
+test guard_tests::existing_runtime_bindings_json_is_rejected ... ok
+test guard_tests::existing_request_json_is_rejected ... ok
+test guard_tests::existing_manifest_is_rejected ... ok
+test guard_tests::existing_vk_file_is_rejected ... ok
+
+test result: ok. 7 passed; 0 failed; 1 ignored
+```
+
+opt-in 真实导出器测试（`P2_5_1_RUNTIME_FIXTURE_E2E=1`）：
+
+```text
+test_export_creates_missing_target_directory ... ok
+test_export_rejects_pre_existing_files_without_changes ... ok
+test_exported_proofs_are_present_and_non_empty ... ok
+test_official_rust_cli_returns_valid ... ok
+test_root_and_vk_set_match_trusted_configuration ... ok
+test_runtime_terminal_bindings_match_byte_for_byte ... ok
+test_wire_fields_encode_the_same_field_values ... ok
+
+Ran 7 tests in 97.353s
+
+OK
+```
+
+场景覆盖：
+
+| 场景 | 测试 | 结果 |
+|---|---|---|
+| 目标目录不存在 | `missing_directory_is_created` + `test_export_creates_missing_target_directory`（真实导出 + 三证明） | VERIFIED |
+| 目标目录为空 | `empty_directory_is_accepted` + `setUpClass` 真实导出 | VERIFIED |
+| 已有 `request.json` | `existing_request_json_is_rejected` + 真实导出器 subTest | VERIFIED |
+| 已有 `runtime_bindings.json` | `existing_runtime_bindings_json_is_rejected` + subTest | VERIFIED |
+| 已有 `config/vk/o2.bin` | `existing_vk_file_is_rejected` + subTest | VERIFIED |
+| 已有 `config/manifest.json` | `existing_manifest_is_rejected` + subTest | VERIFIED |
+
+拒绝测试均断言：导出器非零退出、原有文件字节完全不变、目录快照（路径 + 目录 + 字节）完全一致、
+没有产生任何新文件。
+
+## R1.4 回归（VERIFIED）
+
+```text
+E2E_PATH_1: HTTP 200 / VALID / default launcher / real Rust CLI
+E2E_PATH_2: HTTP 400 / MALFORMED_REQUEST / non-canonical Fr
+E2E_RESULT: PASS
+
+Ran 1623 tests in 94.946s
+
+OK (skipped=71)
+```
+
+原 F1 跨语言绑定（四项 BE 逐字节相等）、Root/VK 一致性与真实 CLI `VALID` 均继续通过。
+LE/BE 编码边界问题保持原状，未在本阶段处理。
+
+## R1.5 Git
+
+- 仅白名单 3 个文件；单次提交并推送；未使用 `git add -A`、reset、clean、rebase、force push。
+- `git diff --check` 与暂存区检查通过。
+- 构建产物未入库；worktree clean；Publish Root 未变化。
+
+```text
+PAPER_M1_2_F1_R1 = READY_FOR_INDEPENDENT_REVIEW
+```
