@@ -24,6 +24,7 @@ import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,70 @@ def _signed_wire(envelope: ParentDelegation) -> tuple[bytes, str]:
     wire = encode_parent_delegation_wire(envelope, signature)
     decoded = decode_parent_delegation_wire(wire)
     return wire, parent_delegation_digest(decoded.signed_message)
+
+
+def _canonical_sha256(value: Any) -> str:
+    body = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _budget_receipt(operation_id: str, **overrides: Any) -> dict[str, Any]:
+    payload = {
+        "receipt_version": 1,
+        "coordinator_id": "coord-t3",
+        "coordinator_key_id": "coord-key-t3",
+        "global_budget_id": "budget-t3",
+        "global_sequence": 1,
+        "gateway_id": "gw-t3",
+        "lease_id": "lease-t3",
+        "global_lease_grant_digest": "sha256:" + "a1" * 32,
+        "execution_grant_digest": "sha256:" + "a2" * 32,
+        "operation_id": operation_id,
+        "request_digest": "sha256:" + "a3" * 32,
+        "lease_used_count": 1,
+        "global_used_count": 1,
+        "committed_at": 1_700_000_000,
+    }
+    payload.update(overrides)
+    receipt: dict[str, Any] = {"payload": payload, "signature_b64": "c2lnbmF0dXJl"}
+    receipt.update({k: v for k, v in overrides.items() if k in ("payload", "signature_b64")})
+    return receipt
+
+
+def _lookup_evidence_record(
+    *, authorization_id: str, operation_id: str, receipt: dict[str, Any] | None,
+    digest_mismatch: bool = False, receipt_digest_mismatch: bool = False,
+    evidence_kind: str = "LOOKUP_RECEIPT", verification: str = "VERIFIED",
+    effect_status: str = "CONFIRMED_APPLIED",
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "event": "RESTART_BUDGET_LOOKUP",
+        "task_id": operation_id,
+        "found": receipt is not None,
+        "error": None,
+        "budget_receipt": receipt,
+        "budget_receipt_digest": (
+            _canonical_sha256(receipt) if receipt is not None else None
+        ),
+        "verification_result": verification,
+    }
+    if receipt_digest_mismatch:
+        payload["budget_receipt_digest"] = "00" * 32
+    digest = _canonical_sha256(payload)
+    if digest_mismatch:
+        digest = "ff" * 32
+    return {
+        "evidence_id": str(uuid.uuid4()),
+        "authorization_id": authorization_id,
+        "effect_type": "BUDGET",
+        "effect_status": effect_status,
+        "evidence_kind": evidence_kind,
+        "lookup_operation_id": operation_id,
+        "evidence_payload": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        "evidence_digest": digest,
+        "observed_at": "2026-01-01T00:00:00Z",
+        "verification_status": verification,
+    }
 
 
 class _StoreBase(unittest.TestCase):
@@ -377,10 +442,10 @@ class StateMachineAndEvidenceTests(_StoreBase):
                 connection, task_id=task["id"], expected_state="RECEIVED",
                 expected_version=4, new_state="GATE_PASSED")
             self.assertFalse(ok)
-            ok = self.store.transition_authorization(
-                connection, task_id=task["id"], expected_state="WRONG",
-                expected_version=5, new_state="GATE_PASSED")
-            self.assertFalse(ok)
+            with self.assertRaises(ValueError):
+                self.store.transition_authorization(
+                    connection, task_id=task["id"], expected_state="WRONG",
+                    expected_version=5, new_state="GATE_PASSED")
 
     def test_evidence_append_only_update_delete_rejected(self) -> None:
         task = self._seed_task()
@@ -407,7 +472,11 @@ class StateMachineAndEvidenceTests(_StoreBase):
         with self.store.connection(immediate=True) as connection:
             ok = self.store.transition_authorization(
                 connection, task_id=task["id"], expected_state="RECEIVED",
-                expected_version=1, new_state="BUDGET_SUBMITTING",
+                expected_version=1, new_state="GATE_PASSED")
+            self.assertTrue(ok)
+            ok = self.store.transition_authorization(
+                connection, task_id=task["id"], expected_state="GATE_PASSED",
+                expected_version=2, new_state="BUDGET_SUBMITTING",
                 budget_effect_status="INTENT_RECORDED")
             self.assertTrue(ok)
             self.store.append_effect_evidence(connection, record={
@@ -477,12 +546,204 @@ class StateMachineAndEvidenceTests(_StoreBase):
                 )
 
 
+class StateTransitionGraphTests(_StoreBase):
+    """PAPER-PC-1A-T3-R1 R2: graph enforced by Python and SQLite."""
+
+    ILLEGAL_EDGES = (
+        ("UNKNOWN", "GATE_PASSED"),
+        ("UNKNOWN", "RECEIVED"),
+        ("FAILED_TERMINAL", "RECEIVED"),
+        ("COMPLETED", "RECEIVED"),
+        ("DISPATCH_SUBMITTING", "FAILED_RETRYABLE"),
+        ("DISPATCHED", "BUDGET_CONSUMED"),
+        ("BUDGET_SUBMITTING", "RECEIVED"),
+        ("RECEIVED", "BUDGET_SUBMITTING"),
+    )
+
+    def test_python_store_rejects_illegal_edges(self) -> None:
+        for old, new in self.ILLEGAL_EDGES:
+            with self.subTest(old=old, new=new):
+                task = self._seed_task()
+                self._seed_attempt(task["id"], state=old, version=7)
+                with self.assertRaises(ValueError):
+                    with self.store.connection(immediate=True) as connection:
+                        self.store.transition_authorization(
+                            connection, task_id=task["id"], expected_state=old,
+                            expected_version=7, new_state=new,
+                        )
+                with self.store.connection() as connection:
+                    self.assertEqual(
+                        self.store.get_authorization_attempt(connection, task["id"])["state"],
+                        old,
+                    )
+
+    def test_safe_retry_is_the_only_attempt_no_increment(self) -> None:
+        task = self._seed_task()
+        self._seed_attempt(task["id"], state="FAILED_RETRYABLE",
+                           version=4, attempt_no=9)
+        with self.store.connection(immediate=True) as connection:
+            ok = self.store.transition_authorization(
+                connection, task_id=task["id"], expected_state="FAILED_RETRYABLE",
+                expected_version=4, new_state="RECEIVED", increment_attempt_no=True,
+            )
+            self.assertTrue(ok)
+            loaded = self.store.get_authorization_attempt(connection, task["id"])
+        self.assertEqual(loaded["state"], "RECEIVED")
+        self.assertEqual(loaded["attempt_no"], 10)
+        self.assertEqual(loaded["state_version"], 5)
+
+    def test_normal_transition_never_increments_attempt_no(self) -> None:
+        task = self._seed_task()
+        self._seed_attempt(task["id"], attempt_no=3)
+        with self.store.connection(immediate=True) as connection:
+            self.assertTrue(self.store.transition_authorization(
+                connection, task_id=task["id"], expected_state="RECEIVED",
+                expected_version=1, new_state="GATE_PASSED",
+            ))
+        with self.store.connection() as connection:
+            self.assertEqual(
+                self.store.get_authorization_attempt(connection, task["id"])["attempt_no"], 3)
+
+    def test_direct_sql_illegal_edge_is_rejected_by_trigger(self) -> None:
+        for old, new in self.ILLEGAL_EDGES:
+            with self.subTest(old=old, new=new):
+                task = self._seed_task()
+                self._seed_attempt(task["id"], state=old, version=7)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    with self.store.connection(immediate=True) as connection:
+                        connection.execute(
+                            "UPDATE authorization_attempts SET state=?, state_version=8 "
+                            "WHERE task_id=?", (new, task["id"]),
+                        )
+
+    def test_trigger_survives_reopen_and_reinitialization(self) -> None:
+        task = self._seed_task()
+        attempt = self._seed_attempt(task["id"], state="COMPLETED", version=8)
+        self.store.initialize()
+        self.store.initialize()
+        with self.guard_sqlite() as connection:
+            rows = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' "
+                "AND name='authorization_attempt_state_update_valid'"
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("FAILED_RETRYABLE", rows[0][0])
+        self.assertIn("invalid authorization attempt transition", rows[0][0])
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts SET state='RECEIVED' WHERE task_id=?",
+                    (task["id"],),
+                )
+        with self.store.connection() as connection:
+            self.assertEqual(
+                self.store.get_authorization_attempt(connection, task["id"])["authorization_id"],
+                attempt["authorization_id"],
+            )
+
+    def guard_sqlite(self):
+        @contextmanager
+        def opened():
+            connection = sqlite3.connect(str(self.db))
+            try:
+                yield connection
+            finally:
+                connection.close()
+        return opened()
+
+
+class PersistenceConfigurationTests(_StoreBase):
+    """PAPER-PC-1A-T3-R1 R3: real SQLite PRAGMA values."""
+
+    def _pragmas(self, *, immediate: bool = False) -> dict[str, Any]:
+        with self.store.connection(immediate=immediate) as connection:
+            return {
+                "journal_mode": str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower(),
+                "synchronous": int(connection.execute("PRAGMA synchronous").fetchone()[0]),
+                "foreign_keys": int(connection.execute("PRAGMA foreign_keys").fetchone()[0]),
+                "busy_timeout": int(connection.execute("PRAGMA busy_timeout").fetchone()[0]),
+            }
+
+    def test_fresh_database_uses_wal_full_and_expected_connection_pragmas(self) -> None:
+        actual = self._pragmas()
+        self.assertEqual(actual, {
+            "journal_mode": "wal", "synchronous": 2,
+            "foreign_keys": 1, "busy_timeout": 30000,
+        })
+
+    def test_immediate_connection_also_uses_full(self) -> None:
+        actual = self._pragmas(immediate=True)
+        self.assertEqual(actual["synchronous"], 2)
+        self.assertEqual(actual["foreign_keys"], 1)
+        self.assertEqual(actual["busy_timeout"], 30000)
+
+    def test_existing_database_migration_restores_wal_and_preserves_rows(self) -> None:
+        task = self._seed_task()
+        raw = sqlite3.connect(str(self.db))
+        try:
+            raw.execute("PRAGMA journal_mode=DELETE")
+        finally:
+            raw.close()
+        self.store.initialize()
+        self.assertEqual(self._pragmas()["journal_mode"], "wal")
+        with self.store.connection() as connection:
+            self.assertIsNotNone(self.store.get_task(connection, task["id"]))
+
+    def test_wal_configuration_failure_aborts_initialize(self) -> None:
+        from unittest.mock import patch
+        failing = Path(self.tmp) / "failing.sqlite3"
+        store = WebStore(failing)
+        with patch.object(WebStore, "_configure_journal_mode", return_value="delete"):
+            with self.assertRaises(RuntimeError):
+                store.initialize()
+        self.assertTrue(failing.exists())
+
+
+class DispatchIntentMonotonicityTests(_StoreBase):
+    """PAPER-PC-1A-T3-R1 R4: history is append-only and retry-safe."""
+
+    def _seed_dispatch_intent(self, task_id: str, authorization_id: str) -> None:
+        with self.store.connection(immediate=True) as connection:
+            self.store.append_effect_evidence(connection, record={
+                "evidence_id": str(uuid.uuid4()),
+                "authorization_id": authorization_id,
+                "effect_type": "DISPATCH", "effect_status": "INTENT_RECORDED",
+                "evidence_kind": "DIAGNOSTIC", "lookup_operation_id": task_id,
+                "evidence_payload": '{"event":"DISPATCH_INTENT_COMMITTED"}',
+                "evidence_digest": "sha256:" + "55" * 32,
+                "observed_at": "2026-01-01T00:00:00Z",
+                "verification_status": "VERIFIED",
+            })
+
+    def test_direct_sql_cannot_reset_dispatch_effect_after_intent(self) -> None:
+        task = self._seed_task()
+        attempt = self._seed_attempt(
+            task["id"], state="FAILED_RETRYABLE", version=2,
+            dispatch="UNKNOWN",
+        )
+        self._seed_dispatch_intent(task["id"], attempt["authorization_id"])
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts SET dispatch_effect_status='NOT_ATTEMPTED' "
+                    "WHERE task_id=?", (task["id"],),
+                )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts SET state='RECEIVED', "
+                    "dispatch_effect_status='NOT_ATTEMPTED' WHERE task_id=?", (task["id"],),
+                )
+
+
 class _FakeAdapter:
     """Minimal adapter recording the exact consume boundary."""
 
-    def __init__(self, events: list[str], fail_consume: bool = False) -> None:
+    def __init__(self, events: list[str], fail_consume: bool = False,
+                 receipt_cache: bool = True) -> None:
         self.events = events
         self.fail_consume = fail_consume
+        self.receipt_cache = receipt_cache
         self.gateway_id = "gw-t3"
         self.issuer_public_key = object()
         self.coordinator_id = "coord-t3"
@@ -505,6 +766,8 @@ class _FakeAdapter:
         )
 
     def coordinator_receipt_for_operation(self, operation_id):
+        if not self.receipt_cache:
+            return None
         return {"payload": {"operation_id": operation_id}, "receipt_digest": "aa" * 32}
 
 
@@ -696,8 +959,10 @@ class _FakeRuntimeService:
     def __init__(self, *, events: list[str], lookup_found: bool = True,
                  fail_consume: bool = False, fail_dispatch: bool = False,
                  lookup_error: BaseException | None = None,
-                 lookup_operation_id: str | None = None) -> None:
+                 lookup_operation_id: str | None = None,
+                 receipt_cache: bool = True) -> None:
         self.events = events
+        self.receipt_cache = receipt_cache
         self.lookup_found = lookup_found
         self.fail_consume = fail_consume
         self.fail_dispatch = fail_dispatch
@@ -710,7 +975,10 @@ class _FakeRuntimeService:
 
     def prepare_task(self, *, task):
         from web.runtime_execution import PreparedTask
-        adapter = _FakeAdapter(self.events, fail_consume=self.fail_consume)
+        adapter = _FakeAdapter(
+            self.events, fail_consume=self.fail_consume,
+            receipt_cache=self.receipt_cache,
+        )
         real_consume = adapter.consume_for_grant
 
         def counted_consume(*args, **kwargs):
@@ -1105,6 +1373,143 @@ class HttpAuthorizationTests(_StoreBase):
         self.assertEqual(self.service.dispatch_calls, 1)
         self.assertNotIn("COORDINATOR_CONSUME_REQUEST", self.events)
 
+    def _seed_budget_consumed_with_receipt(self, *, receipt=None, **evidence_kwargs):
+        from web.runtime_execution import authorization_payload_digest as apd
+        task = self._create_http_task()
+        bundle = LifecycleHookOrderTests._proof_bundle(self.ARGUMENTS)
+        with self.gateway.store.connection() as connection:
+            stored = self.gateway.store.get_task(connection, task["id"])
+        digest = apd(task=stored, arguments=self.ARGUMENTS, proof_bundle=bundle,
+                     delegation_id=None, credential_digest=None)
+        attempt = self._seed_attempt(
+            task["id"], state="BUDGET_CONSUMED", payload_digest=digest,
+            budget="CONFIRMED_APPLIED", version=3,
+        )
+        payload_receipt = receipt if receipt is not None else _budget_receipt(task["id"])
+        with self.gateway.store.connection(immediate=True) as connection:
+            self.gateway.store.append_effect_evidence(
+                connection, record=_lookup_evidence_record(
+                    authorization_id=attempt["authorization_id"],
+                    operation_id=task["id"], receipt=payload_receipt,
+                    **evidence_kwargs,
+                ),
+            )
+        self.service.receipt_cache = False
+        return task, bundle, attempt
+
+    def test_r1_evidence_receipt_resumes_dispatch_when_adapter_cache_missing(self) -> None:
+        task, _, attempt = self._seed_budget_consumed_with_receipt()
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["state"], "COMPLETED")
+        self.assertEqual(body["budget_receipt_source"], "WEB_EVIDENCE")
+        self.assertEqual(body["authorization_id"], attempt["authorization_id"])
+        self.assertEqual(body["operation_id"], task["id"])
+        self.assertEqual(body["attempt_no"], 1)
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 1)
+        self.assertNotIn("COORDINATOR_CONSUME_REQUEST", self.events)
+        with self.gateway.store.connection() as connection:
+            loaded = self.gateway.store.get_authorization_attempt(connection, task["id"])
+            evidence = self.gateway.store.list_effect_evidence(
+                connection, attempt["authorization_id"])
+        self.assertEqual(loaded["state"], "COMPLETED")
+        self.assertTrue(any(
+            e["evidence_kind"] == "DIAGNOSTIC"
+            and "BUDGET_RECEIPT_RECOVERED_FROM_WEB_EVIDENCE" in e["evidence_payload"]
+            for e in evidence
+        ))
+
+    def test_r1_evidence_digest_mismatch_fails_closed(self) -> None:
+        task, _, attempt = self._seed_budget_consumed_with_receipt(digest_mismatch=True)
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "BUDGET_RECEIPT_EVIDENCE_INVALID")
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 0)
+        with self.gateway.store.connection() as connection:
+            loaded = self.gateway.store.get_authorization_attempt(connection, task["id"])
+        self.assertEqual(loaded["state"], "BUDGET_CONSUMED")
+        self.assertEqual(loaded["authorization_id"], attempt["authorization_id"])
+
+    def test_r1_receipt_operation_id_mismatch_fails_closed(self) -> None:
+        task, _, _ = self._seed_budget_consumed_with_receipt(
+            receipt=_budget_receipt(str(uuid.uuid4())))
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "BUDGET_RECEIPT_EVIDENCE_INVALID")
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 0)
+
+    def test_r1_weak_evidence_never_resumes_dispatch(self) -> None:
+        task, _, _ = self._seed_budget_consumed_with_receipt(
+            receipt=None, evidence_kind="LOOKUP_NOT_FOUND",
+            verification="NOT_VERIFIED", effect_status="INTENT_RECORDED",
+        )
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "BUDGET_RECEIPT_EVIDENCE_INVALID")
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 0)
+
+    def test_r4_historical_dispatch_intent_blocks_safe_retry(self) -> None:
+        from web.runtime_execution import authorization_payload_digest as apd
+        task = self._create_http_task()
+        bundle = LifecycleHookOrderTests._proof_bundle(self.ARGUMENTS)
+        with self.gateway.store.connection() as connection:
+            stored = self.gateway.store.get_task(connection, task["id"])
+        digest = apd(task=stored, arguments=self.ARGUMENTS, proof_bundle=bundle,
+                     delegation_id=None, credential_digest=None)
+        attempt = self._seed_attempt(
+            task["id"], state="FAILED_RETRYABLE", payload_digest=digest,
+            version=2, dispatch="NOT_ATTEMPTED",
+        )
+        with self.gateway.store.connection(immediate=True) as connection:
+            self.gateway.store.append_effect_evidence(connection, record={
+                "evidence_id": str(uuid.uuid4()),
+                "authorization_id": attempt["authorization_id"],
+                "effect_type": "DISPATCH", "effect_status": "INTENT_RECORDED",
+                "evidence_kind": "DIAGNOSTIC", "lookup_operation_id": task["id"],
+                "evidence_payload": '{"event":"DISPATCH_INTENT_COMMITTED"}',
+                "evidence_digest": "sha256:" + "66" * 32,
+                "observed_at": "2026-01-01T00:00:00Z",
+                "verification_status": "VERIFIED",
+            })
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "RETRY_NOT_SAFE")
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 0)
+
+    def test_r4_unknown_with_dispatch_intent_never_redispatches(self) -> None:
+        from web.runtime_execution import authorization_payload_digest as apd
+        task = self._create_http_task()
+        bundle = LifecycleHookOrderTests._proof_bundle(self.ARGUMENTS)
+        with self.gateway.store.connection() as connection:
+            stored = self.gateway.store.get_task(connection, task["id"])
+        digest = apd(task=stored, arguments=self.ARGUMENTS, proof_bundle=bundle,
+                     delegation_id=None, credential_digest=None)
+        attempt = self._seed_attempt(
+            task["id"], state="UNKNOWN", payload_digest=digest,
+            version=3, budget="CONFIRMED_APPLIED", dispatch="UNKNOWN",
+        )
+        with self.gateway.store.connection(immediate=True) as connection:
+            self.gateway.store.append_effect_evidence(connection, record={
+                "evidence_id": str(uuid.uuid4()),
+                "authorization_id": attempt["authorization_id"],
+                "effect_type": "DISPATCH", "effect_status": "INTENT_RECORDED",
+                "evidence_kind": "DIAGNOSTIC", "lookup_operation_id": task["id"],
+                "evidence_payload": '{"event":"DISPATCH_INTENT_COMMITTED"}',
+                "evidence_digest": "sha256:" + "77" * 32,
+                "observed_at": "2026-01-01T00:00:00Z",
+                "verification_status": "VERIFIED",
+            })
+        status, body = self._authorize(task["id"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "AUTHORIZATION_IN_TERMINAL_STATE")
+        self.assertEqual(self.service.consume_calls, 0)
+        self.assertEqual(self.service.dispatch_calls, 0)
+
     def test_credential_transport_rejects_malformed_inputs_and_child_mismatch(self) -> None:
         from online_budget.tool_binding import arguments_digest
 
@@ -1402,11 +1807,23 @@ class RecoveryAndLookupTests(_StoreBase):
         self.assertEqual(loaded["dispatch_effect_status"], "CONFIRMED_APPLIED")
 
 
+_R1_E2E_ENABLED = (
+    os.environ.get(REAL_E2E_ENV) == "1"
+    or os.environ.get("P2_5_1_WEB_AUTH_E2E") == "1"
+)
+
+
 @unittest.skipUnless(
-    os.environ.get(REAL_E2E_ENV) == "1",
-    f"set {REAL_E2E_ENV}=1 to run the real T3 authorization state-machine E2E",
+    _R1_E2E_ENABLED,
+    f"set P2_5_1_WEB_AUTH_E2E=1 or {REAL_E2E_ENV}=1 "
+    "to run the real T3 authorization state-machine E2E",
 )
 class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
+    # The frozen real-stack base is gated by P2_5_1_RUNTIME_HTTP_E2E. R1 adds
+    # the task-specified P2_5_1_WEB_AUTH_E2E alias without editing that file.
+    if os.environ.get("P2_5_1_WEB_AUTH_E2E") == "1":
+        __unittest_skip__ = False
+        __unittest_skip_why__ = None
     """§16.7 real Web/Runtime/Coordinator/Executor/CLI end-to-end paths.
 
     Reuses the frozen real-stack harness from test_web_runtime_http_e2e.py and
@@ -1519,6 +1936,64 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(status, 409, body)
         self.assertEqual(self._budget_used(), 0)
         self.assertEqual(self.dispatch_calls, [])
+
+    def test_r1_real_http_evidence_receipt_resume_without_adapter_cache(self) -> None:
+        """Real Coordinator consume, lost local cache, Web Evidence recovery."""
+        from online_budget.agent_runtime import RuntimeLifecycleHooks
+        from web.runtime_execution import AuthorizationEffectDenied
+
+        context = self._bootstrap()
+        with self.gateway.store.connection() as connection:
+            stored_task = self.gateway.store.get_task(connection, context["task"]["id"])
+        prepared = self.runtime_service.prepare_task(task=stored_task)
+        self.runtime_service.bind_lease(prepared)
+
+        def stop_before_dispatch() -> None:
+            raise AuthorizationEffectDenied("controlled crash before dispatch")
+
+        crash_hooks = RuntimeLifecycleHooks(
+            on_gate_passed=lambda: None,
+            before_budget_request=lambda: None,
+            on_budget_applied=lambda receipt: None,
+            before_dispatch=stop_before_dispatch,
+            after_dispatch=lambda result: None,
+        )
+        with self.assertRaises(AuthorizationEffectDenied):
+            self.runtime_service.execute_prepared(
+                prepared, arguments=REAL_ARGUMENTS, proof_bundle=context["request"],
+                lifecycle=crash_hooks,
+            )
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, [])
+
+        # Simulate Adapter Receipt Cache loss before Web restart.
+        with sqlite3.connect(str(prepared.adapter.receipt_cache_path)) as cache:
+            cache.execute(
+                "DELETE FROM coordinator_receipts WHERE operation_id=?",
+                (context["task"]["id"],),
+            )
+        self.assertIsNone(
+            prepared.adapter.coordinator_receipt_for_operation(context["task"]["id"]))
+
+        self._seed_attempt(
+            context, state="BUDGET_SUBMITTING", version=2,
+            budget="INTENT_RECORDED", dispatch="NOT_ATTEMPTED",
+        )
+        self._restart_gateway()
+        with self.gateway.store.connection() as connection:
+            recovered = self.gateway.store.get_authorization_attempt(
+                connection, context["task"]["id"])
+            evidence = self.gateway.store.list_effect_evidence(
+                connection, recovered["authorization_id"])
+        self.assertEqual(recovered["state"], "BUDGET_CONSUMED")
+        self.assertTrue(any(e["evidence_kind"] == "LOOKUP_RECEIPT" for e in evidence))
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["state"], "COMPLETED")
+        self.assertEqual(body["budget_receipt_source"], "WEB_EVIDENCE")
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
 
     def test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch(self) -> None:
         context = self._bootstrap()

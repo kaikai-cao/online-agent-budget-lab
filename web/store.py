@@ -91,6 +91,69 @@ _IDEMPOTENCY_TABLE_STATEMENT = """CREATE TABLE IF NOT EXISTS idempotency_records
 _IDEMPOTENCY_INDEX_STATEMENT = """CREATE INDEX IF NOT EXISTS idx_idempotency_actor_created
     ON idempotency_records(actor, created_at)"""
 
+# Per-effect status set (protocol §9.5.4).
+EFFECT_STATUSES = frozenset({
+    "NOT_ATTEMPTED", "INTENT_RECORDED", "CONFIRMED_APPLIED",
+    "CONFIRMED_NOT_APPLIED", "UNKNOWN",
+})
+
+# PAPER-PC-1A-T3-R1: frozen R4.2.2 §9.5.3 transition graph. Both the Python
+# Store API and a database trigger enforce exactly this edge set.
+AUTHORIZATION_TRANSITIONS = {
+    "RECEIVED": frozenset({
+        "GATE_PASSED", "FAILED_RETRYABLE", "FAILED_TERMINAL", "UNKNOWN",
+    }),
+    "GATE_PASSED": frozenset({
+        "BUDGET_SUBMITTING", "FAILED_RETRYABLE", "FAILED_TERMINAL", "UNKNOWN",
+    }),
+    "BUDGET_SUBMITTING": frozenset({"BUDGET_CONSUMED", "FAILED_TERMINAL", "UNKNOWN"}),
+    "BUDGET_CONSUMED": frozenset({"DISPATCH_SUBMITTING", "UNKNOWN"}),
+    "DISPATCH_SUBMITTING": frozenset({"DISPATCHED", "FAILED_TERMINAL", "UNKNOWN"}),
+    "DISPATCHED": frozenset({"COMPLETED", "UNKNOWN"}),
+    "FAILED_RETRYABLE": frozenset({"RECEIVED"}),
+    "COMPLETED": frozenset(),
+    "FAILED_TERMINAL": frozenset(),
+    "UNKNOWN": frozenset(),
+}
+
+
+def _sql_string_list(values: frozenset[str] | tuple[str, ...]) -> str:
+    return ", ".join(f"'{value}'" for value in sorted(values))
+
+
+_AUTHORIZATION_TRANSITION_SQL = " OR ".join(
+    f"(OLD.state = '{old}' AND NEW.state IN ({_sql_string_list(targets)}))"
+    if targets else f"(OLD.state = '{old}' AND 0)"
+    for old, targets in AUTHORIZATION_TRANSITIONS.items()
+)
+
+_AUTHORIZATION_STATE_UPDATE_TRIGGER = f"""CREATE TRIGGER authorization_attempt_state_update_valid
+    BEFORE UPDATE ON authorization_attempts
+    WHEN NEW.state NOT IN ({_sql_string_list(AUTHORIZATION_TRANSITIONS.keys())})
+      OR NEW.budget_effect_status NOT IN ({_sql_string_list(EFFECT_STATUSES)})
+      OR NEW.dispatch_effect_status NOT IN ({_sql_string_list(EFFECT_STATUSES)})
+      OR NOT ({_AUTHORIZATION_TRANSITION_SQL})
+      OR (NEW.attempt_no != OLD.attempt_no
+          AND NOT (OLD.state = 'FAILED_RETRYABLE'
+                   AND NEW.state = 'RECEIVED'
+                   AND NEW.attempt_no = OLD.attempt_no + 1)) BEGIN
+        SELECT RAISE(ABORT, 'invalid authorization attempt transition');
+    END"""
+
+_AUTHORIZATION_DISPATCH_INTENT_TRIGGER = """CREATE TRIGGER authorization_dispatch_intent_monotonic
+    BEFORE UPDATE ON authorization_attempts
+    WHEN EXISTS (
+        SELECT 1 FROM authorization_effect_evidence e
+        WHERE e.authorization_id = OLD.authorization_id
+          AND e.effect_type = 'DISPATCH'
+          AND e.effect_status = 'INTENT_RECORDED'
+    )
+    AND ((NEW.dispatch_effect_status = 'NOT_ATTEMPTED'
+          AND OLD.dispatch_effect_status != 'NOT_ATTEMPTED')
+         OR (OLD.state = 'FAILED_RETRYABLE' AND NEW.state = 'RECEIVED')) BEGIN
+        SELECT RAISE(ABORT, 'dispatch intent history is monotonic');
+    END"""
+
 # PAPER-PC-1A-T3: Web authorization state machine schema. These statements are
 # additive only; migration never drops or rebuilds an existing table.
 _AUTHORIZATION_SCHEMA_STATEMENTS = (
@@ -176,20 +239,6 @@ _AUTHORIZATION_SCHEMA_STATEMENTS = (
         'CONFIRMED_NOT_APPLIED','UNKNOWN') BEGIN
         SELECT RAISE(ABORT, 'invalid authorization attempt state or effect status');
     END""",
-    """CREATE TRIGGER IF NOT EXISTS authorization_attempt_state_update_valid
-    BEFORE UPDATE ON authorization_attempts
-    WHEN NEW.state NOT IN (
-        'RECEIVED','GATE_PASSED','BUDGET_SUBMITTING','BUDGET_CONSUMED',
-        'DISPATCH_SUBMITTING','DISPATCHED','COMPLETED','FAILED_RETRYABLE',
-        'FAILED_TERMINAL','UNKNOWN')
-      OR NEW.budget_effect_status NOT IN (
-        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
-        'CONFIRMED_NOT_APPLIED','UNKNOWN')
-      OR NEW.dispatch_effect_status NOT IN (
-        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
-        'CONFIRMED_NOT_APPLIED','UNKNOWN') BEGIN
-        SELECT RAISE(ABORT, 'invalid authorization attempt state or effect status');
-    END""",
     """CREATE TRIGGER IF NOT EXISTS authorization_effect_no_downgrade
     BEFORE UPDATE ON authorization_attempts
     WHEN (OLD.budget_effect_status = 'CONFIRMED_APPLIED'
@@ -214,12 +263,6 @@ AUTHORIZATION_STATES = frozenset({
     "RECEIVED", "GATE_PASSED", "BUDGET_SUBMITTING", "BUDGET_CONSUMED",
     "DISPATCH_SUBMITTING", "DISPATCHED", "COMPLETED", "FAILED_RETRYABLE",
     "FAILED_TERMINAL", "UNKNOWN",
-})
-
-# Per-effect status set (protocol §9.5.4).
-EFFECT_STATUSES = frozenset({
-    "NOT_ATTEMPTED", "INTENT_RECORDED", "CONFIRMED_APPLIED",
-    "CONFIRMED_NOT_APPLIED", "UNKNOWN",
 })
 
 EVIDENCE_KINDS = frozenset({
@@ -259,6 +302,11 @@ class WebStore:
         try:
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA busy_timeout = 30000")
+            # R3: durability is configured and verified BEFORE any transaction.
+            connection.execute("PRAGMA synchronous = FULL")
+            row = connection.execute("PRAGMA synchronous").fetchone()
+            if row is None or int(row[0]) != 2:
+                raise RuntimeError(f"synchronous FULL verification failed: {row!r}")
             if immediate:
                 connection.execute("BEGIN IMMEDIATE")
             yield connection
@@ -268,6 +316,14 @@ class WebStore:
             raise
         finally:
             connection.close()
+
+    @staticmethod
+    def _configure_journal_mode(connection: sqlite3.Connection) -> str:
+        """Set WAL before a transaction and verify the actual SQLite result."""
+        row = connection.execute("PRAGMA journal_mode = WAL").fetchone()
+        if row is None or str(row[0]).lower() != "wal":
+            raise RuntimeError(f"journal_mode WAL verification failed: {row!r}")
+        return "wal"
 
     @staticmethod
     def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
@@ -358,8 +414,26 @@ class WebStore:
             connection.execute("ALTER TABLE tasks ADD COLUMN delegation_id TEXT NULL")
         for statement in _AUTHORIZATION_SCHEMA_STATEMENTS:
             connection.execute(statement)
+        # R2/R4: replace only trigger definitions. The T3 trigger was created
+        # with CREATE TRIGGER IF NOT EXISTS, so an existing database would keep
+        # the old permissive edge check unless it is explicitly replaced.
+        connection.execute("DROP TRIGGER IF EXISTS authorization_attempt_state_update_valid")
+        connection.execute(_AUTHORIZATION_STATE_UPDATE_TRIGGER)
+        connection.execute("DROP TRIGGER IF EXISTS authorization_dispatch_intent_monotonic")
+        connection.execute(_AUTHORIZATION_DISPATCH_INTENT_TRIGGER)
 
     def initialize(self) -> None:
+        # R3: journal_mode must be changed outside a transaction. Use a short
+        # standalone connection for the WAL setting, verify it, then run the
+        # schema migration in its own BEGIN IMMEDIATE transaction.
+        bootstrap = sqlite3.connect(str(self.db_path), timeout=30)
+        try:
+            bootstrap.execute("PRAGMA foreign_keys = ON")
+            bootstrap.execute("PRAGMA busy_timeout = 30000")
+            if self._configure_journal_mode(bootstrap) != "wal":
+                raise RuntimeError("journal_mode WAL verification failed")
+        finally:
+            bootstrap.close()
         with self.connection(immediate=True) as connection:
             self._ensure_schema(connection)
 
@@ -680,17 +754,28 @@ class WebStore:
         dispatch_effect_status: str | None = None,
         response_json: str | None = None, last_error_code: str | None = None,
         error_code_sentinel: str = "\x00__UNSET__",
+        increment_attempt_no: bool = False,
     ) -> bool:
-        """Compare-and-swap a state transition. Returns True iff exactly one row changed.
+        """Compare-and-swap one legal state edge. Returns True iff one row changed.
 
         ``response_json``/``last_error_code`` are only updated when the caller
         passes a value other than ``error_code_sentinel``; passing None clears
         the field, which is required for terminal error normalization.
+        ``increment_attempt_no`` is accepted only for the explicit safe-retry
+        edge FAILED_RETRYABLE -> RECEIVED and is applied in the same UPDATE.
         """
-        if new_state not in AUTHORIZATION_STATES:
-            raise ValueError("invalid target state")
+        if expected_state not in AUTHORIZATION_STATES or new_state not in AUTHORIZATION_STATES:
+            raise ValueError("invalid authorization state")
+        if new_state not in AUTHORIZATION_TRANSITIONS[expected_state]:
+            raise ValueError(
+                f"invalid authorization transition: {expected_state}->{new_state}"
+            )
         assignments = ["state=?", "state_version=state_version+1", "updated_at=?"]
         values: list[Any] = [new_state, utc_now()]
+        if increment_attempt_no:
+            if expected_state != "FAILED_RETRYABLE" or new_state != "RECEIVED":
+                raise ValueError("attempt_no may only advance on a safe retry")
+            assignments.append("attempt_no=attempt_no+1")
         if budget_effect_status is not None:
             if budget_effect_status not in EFFECT_STATUSES:
                 raise ValueError("invalid budget_effect_status")

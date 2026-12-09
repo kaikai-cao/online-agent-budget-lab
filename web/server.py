@@ -74,6 +74,17 @@ _RETRYABLE_STATES = frozenset({"RECEIVED", "GATE_PASSED"})
 _IN_FLIGHT_STATES = frozenset({"BUDGET_SUBMITTING", "DISPATCH_SUBMITTING"})
 _TERMINAL_STATES = frozenset({"COMPLETED", "FAILED_TERMINAL", "UNKNOWN"})
 
+# PAPER-PC-1A-T3-R1: minimum structure of a Coordinator BudgetReceipt that may
+# be recovered from Web Evidence. The Executor still performs full signature
+# and binding verification after this sanity check.
+_BUDGET_RECEIPT_ENVELOPE_FIELDS = frozenset({"payload", "signature_b64"})
+_BUDGET_RECEIPT_PAYLOAD_FIELDS = frozenset({
+    "receipt_version", "coordinator_id", "coordinator_key_id", "global_budget_id",
+    "global_sequence", "gateway_id", "lease_id", "global_lease_grant_digest",
+    "execution_grant_digest", "operation_id", "request_digest", "lease_used_count",
+    "global_used_count", "committed_at",
+})
+
 
 class _AuthorizationConflict(Exception):
     """Maps to HTTP 409 with an explicit state in the response body."""
@@ -152,6 +163,83 @@ class AuthorizationCoordinator:
     def _evidence_digest(payload: dict[str, Any]) -> str:
         body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return sha256_hex(body.encode("utf-8"))
+
+    @staticmethod
+    def _budget_receipt_shape_valid(receipt: Any, operation_id: str) -> bool:
+        if not isinstance(receipt, Mapping) or set(receipt) != _BUDGET_RECEIPT_ENVELOPE_FIELDS:
+            return False
+        payload = receipt.get("payload")
+        if not isinstance(payload, Mapping):
+            return False
+        if set(payload) != _BUDGET_RECEIPT_PAYLOAD_FIELDS:
+            return False
+        signature = receipt.get("signature_b64")
+        if not isinstance(signature, str) or not signature:
+            return False
+        if payload.get("operation_id") != operation_id:
+            return False
+        if payload.get("receipt_version") != 1:
+            return False
+        for name in ("coordinator_id", "coordinator_key_id", "global_budget_id",
+                     "gateway_id", "lease_id", "global_lease_grant_digest",
+                     "execution_grant_digest", "request_digest", "operation_id"):
+            if not isinstance(payload.get(name), str) or not payload[name]:
+                return False
+        for name in ("global_sequence", "lease_used_count", "global_used_count"):
+            value = payload.get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                return False
+        committed_at = payload.get("committed_at")
+        return isinstance(committed_at, int) and not isinstance(committed_at, bool) and committed_at >= 0
+
+    def verified_budget_receipt_from_evidence(
+        self, connection: sqlite3.Connection, attempt: Mapping[str, Any],
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Recover a strong LOOKUP_RECEIPT from append-only Web Evidence.
+
+        Returns (receipt, None) on success, otherwise (None, stable_reason).
+        Weak/diagnostic evidence is never treated as a successful receipt.
+        """
+        rows = connection.execute(
+            """SELECT evidence_payload, evidence_digest FROM authorization_effect_evidence
+               WHERE authorization_id=? AND effect_type='BUDGET'
+                 AND effect_status='CONFIRMED_APPLIED'
+                 AND evidence_kind='LOOKUP_RECEIPT'
+                 AND verification_status='VERIFIED'
+                 AND lookup_operation_id=?
+               ORDER BY observed_at DESC, evidence_id DESC""",
+            (attempt["authorization_id"], attempt["operation_id"]),
+        ).fetchall()
+        if not rows:
+            return None, "NO_VERIFIED_LOOKUP_RECEIPT"
+        last_reason = "LOOKUP_RECEIPT_REJECTED"
+        for row in rows:
+            try:
+                payload = json.loads(row["evidence_payload"])
+            except (TypeError, ValueError):
+                last_reason = "EVIDENCE_JSON_INVALID"
+                continue
+            if not isinstance(payload, Mapping):
+                last_reason = "EVIDENCE_PAYLOAD_NOT_OBJECT"
+                continue
+            evidence_payload = dict(payload)
+            if self._evidence_digest(evidence_payload) != row["evidence_digest"]:
+                last_reason = "EVIDENCE_DIGEST_MISMATCH"
+                continue
+            receipt = evidence_payload.get("budget_receipt")
+            if not self._budget_receipt_shape_valid(receipt, attempt["operation_id"]):
+                last_reason = "BUDGET_RECEIPT_SHAPE_INVALID"
+                continue
+            receipt_dict = dict(receipt)
+            receipt_digest = sha256_hex(canonical_json_bytes(receipt_dict))
+            if evidence_payload.get("budget_receipt_digest") != receipt_digest:
+                last_reason = "BUDGET_RECEIPT_DIGEST_MISMATCH"
+                continue
+            if evidence_payload.get("verification_result") != "VERIFIED":
+                last_reason = "LOOKUP_VERIFICATION_NOT_VERIFIED"
+                continue
+            return receipt_dict, None
+        return None, last_reason
 
     def append_evidence(
         self, connection: sqlite3.Connection, *, authorization_id: str,
@@ -876,28 +964,34 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     ))
                     return
                 if state == "FAILED_RETRYABLE":
-                    # Safe retry: original attempt never entered BUDGET_SUBMITTING.
+                    # R4: safe retry requires both current effect fields and the
+                    # full append-only history to prove no external effect was
+                    # ever intended. A later UNKNOWN status never erases intent.
                     prior = store.list_effect_evidence(connection, attempt["authorization_id"])
-                    if any(e["effect_type"] == "BUDGET" and
-                           e["effect_status"] != "NOT_ATTEMPTED" for e in prior):
+                    if (attempt["budget_effect_status"] != "NOT_ATTEMPTED"
+                            or attempt["dispatch_effect_status"] != "NOT_ATTEMPTED"):
                         raise _AuthorizationConflict(
                             "RETRY_NOT_SAFE", state,
-                            "attempt recorded a budget effect; retry is not safe",
+                            "current effect status forbids a safe retry",
+                        )
+                    if any(
+                        e["effect_type"] in ("BUDGET", "DISPATCH")
+                        and e["effect_status"] != "NOT_ATTEMPTED"
+                        for e in prior
+                    ):
+                        raise _AuthorizationConflict(
+                            "RETRY_NOT_SAFE", state,
+                            "attempt recorded an external effect intent; retry is not safe",
                         )
                     ok = store.transition_authorization(
                         connection, task_id=canonical_id, expected_state=state,
                         expected_version=attempt["state_version"], new_state="RECEIVED",
-                        last_error_code=None,
+                        last_error_code=None, increment_attempt_no=True,
                     )
                     if not ok:
                         raise _AuthorizationConflict(
                             "CAS_CONFLICT", state, "retry CAS conflict",
                         )
-                    # attempt_no is incremented atomically in the same tx.
-                    connection.execute(
-                        "UPDATE authorization_attempts SET attempt_no=attempt_no+1 "
-                        "WHERE task_id=?", (canonical_id,),
-                    )
                     attempt = store.get_authorization_attempt(connection, canonical_id)
                     action = "EXECUTE_RETRY"
                 elif state == "BUDGET_CONSUMED":
@@ -998,8 +1092,65 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             prepared = service.prepare_task(task=task)
             # Never re-run initial Lease registration for an existing attempt.
             receipt = prepared.adapter.coordinator_receipt_for_operation(canonical_id)
+            receipt_source = "ADAPTER_CACHE"
             if receipt is None:
-                raise AuthorizationEffectDenied("cached verified budget receipt is unavailable")
+                # R1: the Adapter cache may be lost across a crash. A verified
+                # Coordinator Lookup receipt was previously persisted in the
+                # append-only Web Evidence and can be reused exactly once for
+                # Dispatch; no Consume request is ever repeated here.
+                with store.connection() as connection:
+                    receipt, reason = gateway.authorization.verified_budget_receipt_from_evidence(
+                        connection, attempt
+                    )
+                if receipt is None:
+                    receipt_source = "UNAVAILABLE"
+                    with store.connection(immediate=True) as connection:
+                        current = store.get_authorization_attempt(connection, canonical_id)
+                        if current is None or current["state"] != "BUDGET_CONSUMED":
+                            raise _AuthorizationConflict(
+                                "RESUME_STATE_CONFLICT",
+                                current["state"] if current else None,
+                                "attempt changed before receipt recovery",
+                            )
+                        gateway.authorization.append_evidence(
+                            connection, authorization_id=current["authorization_id"],
+                            effect_type="BUDGET",
+                            effect_status=current["budget_effect_status"],
+                            evidence_kind="DIAGNOSTIC",
+                            payload={
+                                "event": "BUDGET_RECEIPT_RECOVERY_FAILED",
+                                "task_id": canonical_id,
+                                "reason": reason,
+                            },
+                            verification_status="UNVERIFIABLE",
+                            lookup_operation_id=current["operation_id"],
+                        )
+                    raise _AuthorizationConflict(
+                        "BUDGET_RECEIPT_EVIDENCE_INVALID", "BUDGET_CONSUMED",
+                        f"verified budget receipt unavailable: {reason}",
+                    )
+                receipt_source = "WEB_EVIDENCE"
+                with store.connection(immediate=True) as connection:
+                    current = store.get_authorization_attempt(connection, canonical_id)
+                    if current is None or current["state"] != "BUDGET_CONSUMED":
+                        raise _AuthorizationConflict(
+                            "RESUME_STATE_CONFLICT",
+                            current["state"] if current else None,
+                            "attempt changed before receipt recovery",
+                        )
+                    gateway.authorization.append_evidence(
+                        connection, authorization_id=current["authorization_id"],
+                        effect_type="BUDGET",
+                        effect_status=current["budget_effect_status"],
+                        evidence_kind="DIAGNOSTIC",
+                        payload={
+                            "event": "BUDGET_RECEIPT_RECOVERED_FROM_WEB_EVIDENCE",
+                            "task_id": canonical_id,
+                            "operation_id": current["operation_id"],
+                        },
+                        verification_status="VERIFIED",
+                        lookup_operation_id=current["operation_id"],
+                    )
             lifecycle = gateway.authorization.build_lifecycle(
                 canonical_id, attempt["authorization_id"]
             )
@@ -1011,6 +1162,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 "agent_id": outcome["agent_id"], "root_id": outcome["root_id"],
                 "tool_name": outcome["tool_name"], "status": "EXECUTED",
                 "result": outcome["result"], "resumed": True,
+                "budget_receipt_source": receipt_source,
             }
             self._finalize_completed(gateway, task, canonical_id, response_extra, request_id)
             with store.connection() as connection:
