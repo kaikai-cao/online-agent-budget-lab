@@ -652,6 +652,316 @@ class StateTransitionGraphTests(_StoreBase):
         return opened()
 
 
+class AttemptNoInvariantTests(_StoreBase):
+    """PAPER-PC-1A-T3-R1.1: attempt_no is exactly +1 on safe retry only."""
+
+    def _load(self, task_id: str) -> dict[str, Any]:
+        with self.store.connection() as connection:
+            return self.store.get_authorization_attempt(connection, task_id)
+
+    def guard_sqlite(self):
+        @contextmanager
+        def opened():
+            connection = sqlite3.connect(str(self.db))
+            try:
+                yield connection
+            finally:
+                connection.close()
+        return opened()
+
+    def _seed_retryable(self, *, attempt_no: int = 5, version: int = 4) -> dict[str, Any]:
+        task = self._seed_task()
+        attempt = self._seed_attempt(
+            task["id"], state="FAILED_RETRYABLE", attempt_no=attempt_no, version=version
+        )
+        return {"task": task, "attempt": attempt}
+
+    def test_c1_python_rejects_safe_retry_without_increment(self) -> None:
+        seeded = self._seed_retryable()
+        task_id = seeded["task"]["id"]
+        with self.assertRaises(ValueError):
+            with self.store.connection(immediate=True) as connection:
+                self.store.transition_authorization(
+                    connection,
+                    task_id=task_id,
+                    expected_state="FAILED_RETRYABLE",
+                    expected_version=4,
+                    new_state="RECEIVED",
+                    increment_attempt_no=False,
+                )
+        row = self._load(task_id)
+        self.assertEqual(row["state"], "FAILED_RETRYABLE")
+        self.assertEqual(row["attempt_no"], 5)
+        self.assertEqual(row["state_version"], 4)
+
+    def test_c2_python_allows_exactly_one_increment(self) -> None:
+        seeded = self._seed_retryable()
+        task_id = seeded["task"]["id"]
+        with self.store.connection(immediate=True) as connection:
+            self.assertTrue(
+                self.store.transition_authorization(
+                    connection,
+                    task_id=task_id,
+                    expected_state="FAILED_RETRYABLE",
+                    expected_version=4,
+                    new_state="RECEIVED",
+                    increment_attempt_no=True,
+                )
+            )
+        row = self._load(task_id)
+        self.assertEqual(row["state"], "RECEIVED")
+        self.assertEqual(row["attempt_no"], 6)
+        self.assertEqual(row["state_version"], 5)
+
+    def test_c3_python_rejects_increment_on_normal_transition(self) -> None:
+        task = self._seed_task()
+        self._seed_attempt(task["id"], state="RECEIVED", attempt_no=5, version=4)
+        with self.assertRaises(ValueError):
+            with self.store.connection(immediate=True) as connection:
+                self.store.transition_authorization(
+                    connection,
+                    task_id=task["id"],
+                    expected_state="RECEIVED",
+                    expected_version=4,
+                    new_state="GATE_PASSED",
+                    increment_attempt_no=True,
+                )
+        row = self._load(task["id"])
+        self.assertEqual(row["state"], "RECEIVED")
+        self.assertEqual(row["attempt_no"], 5)
+        self.assertEqual(row["state_version"], 4)
+
+    def test_c4_direct_sql_safe_retry_without_increment_rejected(self) -> None:
+        seeded = self._seed_retryable()
+        task_id = seeded["task"]["id"]
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts "
+                    "SET state='RECEIVED', state_version=state_version+1 "
+                    "WHERE task_id=? AND state='FAILED_RETRYABLE'",
+                    (task_id,),
+                )
+        row = self._load(task_id)
+        self.assertEqual(row["state"], "FAILED_RETRYABLE")
+        self.assertEqual(row["attempt_no"], 5)
+        self.assertEqual(row["state_version"], 4)
+
+    def test_c5_direct_sql_safe_retry_jump_rejected(self) -> None:
+        seeded = self._seed_retryable()
+        task_id = seeded["task"]["id"]
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts "
+                    "SET state='RECEIVED', state_version=state_version+1, "
+                    "attempt_no=attempt_no+2 WHERE task_id=?",
+                    (task_id,),
+                )
+        row = self._load(task_id)
+        self.assertEqual(row["state"], "FAILED_RETRYABLE")
+        self.assertEqual(row["attempt_no"], 5)
+
+    def test_c6_direct_sql_normal_transition_increment_rejected(self) -> None:
+        task = self._seed_task()
+        self._seed_attempt(task["id"], state="RECEIVED", attempt_no=5, version=4)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts "
+                    "SET state='GATE_PASSED', state_version=state_version+1, "
+                    "attempt_no=attempt_no+1 WHERE task_id=?",
+                    (task["id"],),
+                )
+        row = self._load(task["id"])
+        self.assertEqual(row["state"], "RECEIVED")
+        self.assertEqual(row["attempt_no"], 5)
+
+    def test_c7_direct_sql_legal_safe_retry_passes(self) -> None:
+        seeded = self._seed_retryable()
+        task_id = seeded["task"]["id"]
+        with self.store.connection(immediate=True) as connection:
+            connection.execute(
+                "UPDATE authorization_attempts "
+                "SET state='RECEIVED', state_version=state_version+1, "
+                "attempt_no=attempt_no+1 "
+                "WHERE task_id=? AND state='FAILED_RETRYABLE'",
+                (task_id,),
+            )
+        row = self._load(task_id)
+        self.assertEqual(row["state"], "RECEIVED")
+        self.assertEqual(row["attempt_no"], 6)
+        self.assertEqual(row["state_version"], 5)
+
+    def test_c8_trigger_survives_reopen_and_preserves_rows(self) -> None:
+        task = self._seed_task()
+        attempt = self._seed_attempt(
+            task["id"], state="RECEIVED", attempt_no=3, version=2
+        )
+        with self.store.connection(immediate=True) as connection:
+            self.store.append_effect_evidence(
+                connection,
+                record={
+                    "evidence_id": str(uuid.uuid4()),
+                    "authorization_id": attempt["authorization_id"],
+                    "effect_type": "BUDGET",
+                    "effect_status": "INTENT_RECORDED",
+                    "evidence_kind": "DIAGNOSTIC",
+                    "lookup_operation_id": task["id"],
+                    "evidence_payload": '{"event":"BUDGET_INTENT_COMMITTED"}',
+                    "evidence_digest": "sha256:" + "77" * 32,
+                    "observed_at": "2026-01-01T00:00:00Z",
+                    "verification_status": "VERIFIED",
+                },
+            )
+        self.store.initialize()
+        self.store.initialize()
+        reopened = WebStore(self.db)
+        reopened.initialize()
+        with self.guard_sqlite() as connection:
+            triggers = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' "
+                "AND name='authorization_attempt_state_update_valid'"
+            ).fetchall()
+            attempts = connection.execute(
+                "SELECT COUNT(*) FROM authorization_attempts WHERE task_id=?",
+                (task["id"],),
+            ).fetchone()[0]
+            evidence = connection.execute(
+                "SELECT COUNT(*) FROM authorization_effect_evidence "
+                "WHERE authorization_id=?",
+                (attempt["authorization_id"],),
+            ).fetchone()[0]
+        self.assertEqual(len(triggers), 1)
+        self.assertIn("NEW.attempt_no != OLD.attempt_no + 1", triggers[0][0])
+        self.assertEqual(attempts, 1)
+        self.assertEqual(evidence, 1)
+
+        retry = self._seed_retryable()
+        with self.assertRaises(sqlite3.IntegrityError):
+            with reopened.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts "
+                    "SET state='RECEIVED', state_version=state_version+1 "
+                    "WHERE task_id=?",
+                    (retry["task"]["id"],),
+                )
+
+    def test_c9_attempt_no_is_monotonic(self) -> None:
+        cases = (
+            ("normal-decrease", "RECEIVED", "GATE_PASSED", -1),
+            ("normal-increase", "RECEIVED", "GATE_PASSED", 1),
+            ("retry-jump", "FAILED_RETRYABLE", "RECEIVED", 2),
+            ("retry-no-increase", "FAILED_RETRYABLE", "RECEIVED", 0),
+        )
+        for name, old_state, new_state, delta in cases:
+            with self.subTest(case=name):
+                task = self._seed_task()
+                self._seed_attempt(
+                    task["id"], state=old_state, attempt_no=5, version=4
+                )
+                with self.assertRaises(sqlite3.IntegrityError):
+                    with self.store.connection(immediate=True) as connection:
+                        connection.execute(
+                            "UPDATE authorization_attempts "
+                            "SET state=?, state_version=state_version+1, "
+                            "attempt_no=? WHERE task_id=?",
+                            (new_state, 5 + delta, task["id"]),
+                        )
+                row = self._load(task["id"])
+                self.assertEqual(row["state"], old_state)
+                self.assertEqual(row["attempt_no"], 5)
+                self.assertEqual(row["state_version"], 4)
+
+    def test_c10_existing_state_machine_behaviour_unchanged(self) -> None:
+        task = self._seed_task()
+        self._seed_attempt(task["id"], state="RECEIVED", attempt_no=5, version=1)
+        chain = (
+            ("RECEIVED", "GATE_PASSED", 1),
+            ("GATE_PASSED", "BUDGET_SUBMITTING", 2),
+            ("BUDGET_SUBMITTING", "BUDGET_CONSUMED", 3),
+            ("BUDGET_CONSUMED", "DISPATCH_SUBMITTING", 4),
+            ("DISPATCH_SUBMITTING", "DISPATCHED", 5),
+            ("DISPATCHED", "COMPLETED", 6),
+        )
+        for expected_state, new_state, version in chain:
+            with self.store.connection(immediate=True) as connection:
+                self.assertTrue(
+                    self.store.transition_authorization(
+                        connection,
+                        task_id=task["id"],
+                        expected_state=expected_state,
+                        expected_version=version,
+                        new_state=new_state,
+                    )
+                )
+        self.assertEqual(self._load(task["id"])["attempt_no"], 5)
+
+        illegal_task = self._seed_task()
+        self._seed_attempt(illegal_task["id"], state="UNKNOWN", version=2)
+        with self.assertRaises(ValueError):
+            with self.store.connection(immediate=True) as connection:
+                self.store.transition_authorization(
+                    connection,
+                    task_id=illegal_task["id"],
+                    expected_state="UNKNOWN",
+                    expected_version=2,
+                    new_state="RECEIVED",
+                )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts SET state='RECEIVED' WHERE task_id=?",
+                    (illegal_task["id"],),
+                )
+
+        intent = self._seed_retryable()
+        with self.store.connection(immediate=True) as connection:
+            self.store.append_effect_evidence(
+                connection,
+                record={
+                    "evidence_id": str(uuid.uuid4()),
+                    "authorization_id": intent["attempt"]["authorization_id"],
+                    "effect_type": "DISPATCH",
+                    "effect_status": "INTENT_RECORDED",
+                    "evidence_kind": "DIAGNOSTIC",
+                    "lookup_operation_id": intent["task"]["id"],
+                    "evidence_payload": '{"event":"DISPATCH_INTENT_COMMITTED"}',
+                    "evidence_digest": "sha256:" + "88" * 32,
+                    "observed_at": "2026-01-01T00:00:00Z",
+                    "verification_status": "VERIFIED",
+                },
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                self.store.transition_authorization(
+                    connection,
+                    task_id=intent["task"]["id"],
+                    expected_state="FAILED_RETRYABLE",
+                    expected_version=4,
+                    new_state="RECEIVED",
+                    increment_attempt_no=True,
+                )
+        self.assertEqual(
+            self._load(intent["task"]["id"])["state"], "FAILED_RETRYABLE"
+        )
+
+        consumed = self._seed_task()
+        self._seed_attempt(
+            consumed["id"],
+            state="BUDGET_CONSUMED",
+            budget="CONFIRMED_APPLIED",
+            version=2,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE authorization_attempts "
+                    "SET budget_effect_status='INTENT_RECORDED' WHERE task_id=?",
+                    (consumed["id"],),
+                )
+
+
 class PersistenceConfigurationTests(_StoreBase):
     """PAPER-PC-1A-T3-R1 R3: real SQLite PRAGMA values."""
 

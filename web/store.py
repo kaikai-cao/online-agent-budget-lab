@@ -133,10 +133,11 @@ _AUTHORIZATION_STATE_UPDATE_TRIGGER = f"""CREATE TRIGGER authorization_attempt_s
       OR NEW.budget_effect_status NOT IN ({_sql_string_list(EFFECT_STATUSES)})
       OR NEW.dispatch_effect_status NOT IN ({_sql_string_list(EFFECT_STATUSES)})
       OR NOT ({_AUTHORIZATION_TRANSITION_SQL})
-      OR (NEW.attempt_no != OLD.attempt_no
-          AND NOT (OLD.state = 'FAILED_RETRYABLE'
-                   AND NEW.state = 'RECEIVED'
-                   AND NEW.attempt_no = OLD.attempt_no + 1)) BEGIN
+      OR (OLD.state = 'FAILED_RETRYABLE'
+          AND NEW.state = 'RECEIVED'
+          AND NEW.attempt_no != OLD.attempt_no + 1)
+      OR (NOT (OLD.state = 'FAILED_RETRYABLE' AND NEW.state = 'RECEIVED')
+          AND NEW.attempt_no != OLD.attempt_no) BEGIN
         SELECT RAISE(ABORT, 'invalid authorization attempt transition');
     END"""
 
@@ -761,8 +762,9 @@ class WebStore:
         ``response_json``/``last_error_code`` are only updated when the caller
         passes a value other than ``error_code_sentinel``; passing None clears
         the field, which is required for terminal error normalization.
-        ``increment_attempt_no`` is accepted only for the explicit safe-retry
-        edge FAILED_RETRYABLE -> RECEIVED and is applied in the same UPDATE.
+        ``increment_attempt_no`` must be True exactly on the safe-retry edge
+        FAILED_RETRYABLE -> RECEIVED and False on every other legal edge. The
+        increment is applied in the same CAS UPDATE as the state change.
         """
         if expected_state not in AUTHORIZATION_STATES or new_state not in AUTHORIZATION_STATES:
             raise ValueError("invalid authorization state")
@@ -770,11 +772,16 @@ class WebStore:
             raise ValueError(
                 f"invalid authorization transition: {expected_state}->{new_state}"
             )
+        is_safe_retry_edge = (
+            expected_state == "FAILED_RETRYABLE" and new_state == "RECEIVED"
+        )
+        if is_safe_retry_edge and not increment_attempt_no:
+            raise ValueError("safe retry must increment attempt_no exactly once")
+        if not is_safe_retry_edge and increment_attempt_no:
+            raise ValueError("attempt_no may only advance on a safe retry")
         assignments = ["state=?", "state_version=state_version+1", "updated_at=?"]
         values: list[Any] = [new_state, utc_now()]
         if increment_attempt_no:
-            if expected_state != "FAILED_RETRYABLE" or new_state != "RECEIVED":
-                raise ValueError("attempt_no may only advance on a safe retry")
             assignments.append("attempt_no=attempt_no+1")
         if budget_effect_status is not None:
             if budget_effect_status not in EFFECT_STATUSES:
