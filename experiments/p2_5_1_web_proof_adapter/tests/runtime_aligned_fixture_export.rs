@@ -24,6 +24,7 @@ use common::{build_fixture_from_witness, runtime_aligned_witness, wire_request};
 use common_config::ConfigFixture;
 use p2_5_1_b3_3_1_auth_scope_chain::native::Scalar;
 use p2_5_1_web_proof_adapter::encoding::encode_canonical_fr_hex;
+use serde_json::json;
 
 /// Python `terminal_arguments_commit(arguments_digest({"invoice_id":"INV-M12"}))`.
 const ARGUMENTS_COMMIT_HEX: &str =
@@ -126,6 +127,7 @@ fn export_into(root: &Path) {
     cfg.dir = config_dir.clone();
     let written = cfg.write();
     assert_eq!(written, config_dir.as_path());
+    export_attack_configs(root, &fixture);
 
     let request = wire_request(&fixture);
     fs::write(
@@ -200,6 +202,40 @@ fn export_into(root: &Path) {
     assert!(!request.r_auth_proof.is_empty());
     assert!(!request.b318_proof.is_empty());
     assert_eq!(cfg.signer_hex.len(), 64);
+}
+
+/// PAPER-S1.1: export signed attack configurations alongside the baseline.
+///
+/// A signed record whose declared root commitment differs from the recomputed
+/// value is **unrepresentable**: `ResourceEdgeRootRecord::from_input` rejects
+/// it with `RootCommitmentMismatch`. A2 therefore has no valid-signature attack
+/// input and is recorded as NOT_VERIFIED in the experiment report.
+///
+/// The two exported variants keep valid record/binding signatures and only move
+/// the trusted-configuration fields that the publisher registry and the anchor
+/// store are supposed to police:
+///
+/// * `config_expired_publisher_key`: publisher `valid_until = 1` (time validity);
+/// * `config_stale_map_epoch`: one epoch below the baseline (anti-rollback).
+fn export_attack_configs(root: &Path, fixture: &common::Fixture) {
+    let mut expired = ConfigFixture::new(fixture, fixture.map_epoch);
+    expired.mutate(|payload| {
+        payload["publisher_keys"][0]["valid_until"] = json!("1");
+    });
+    write_config(expired, &root.join("config_expired_publisher_key"));
+
+    let stale_epoch = fixture
+        .map_epoch
+        .checked_sub(1)
+        .expect("baseline map_epoch must be > 0");
+    let stale = ConfigFixture::new(fixture, stale_epoch);
+    write_config(stale, &root.join("config_stale_map_epoch"));
+}
+
+fn write_config(mut cfg: ConfigFixture, dir: &Path) {
+    fs::create_dir_all(dir).expect("create variant config directory");
+    cfg.dir = dir.to_path_buf();
+    cfg.write();
 }
 
 /// PAPER-M1.2-F1-R1: overwrite-protection tests for `prepare_empty_export_dir`.

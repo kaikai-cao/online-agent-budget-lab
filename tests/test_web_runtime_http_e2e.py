@@ -37,6 +37,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -137,10 +138,18 @@ class _CountingProofCli:
         self._runner = runner
         self.calls = 0
         self.outcomes: list[str | None] = []
+        self.errors: list[str] = []
 
     def verify(self, payload, request_id):
         self.calls += 1
-        result = self._runner.verify(payload, request_id)
+        try:
+            result = self._runner.verify(payload, request_id)
+        except Exception as exc:
+            # Semantic outcomes are returned normally; process/adapter failures
+            # abort the call. Record the exception type so the experiment can
+            # distinguish a CLI runtime rejection from a startup failure.
+            self.errors.append(type(exc).__name__)
+            raise
         self.outcomes.append(getattr(result, "outcome", None))
         return result
 
@@ -152,7 +161,7 @@ class _CountingProofCli:
 class RealHttpEndToEndTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.fixture_root = Path(tempfile.mkdtemp(prefix="p2-5-1-m12b-fixture-"))
+        cls.fixture_root = Path(tempfile.mkdtemp(prefix="p2-5-1-s11-fixture-"))
         cls.addClassCleanup(shutil.rmtree, str(cls.fixture_root), True)
         metadata = _run_cargo(
             "cargo-metadata",
@@ -207,13 +216,14 @@ class RealHttpEndToEndTests(unittest.TestCase):
         body: dict[str, Any] | None = None,
         *,
         timeout: float = 60,
+        idempotency_key: str | None = None,
     ) -> tuple[int, Any]:
         headers = {"Authorization": f"Bearer {TOKEN}"}
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-            headers["Idempotency-Key"] = str(uuid.uuid4())
+            headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
         connection = HTTPConnection(self.host, self.port, timeout=timeout)
         connection.request(method, path, body=data, headers=headers)
         response = connection.getresponse()
@@ -405,13 +415,77 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(status, 201, task)
         return {"request": request_bundle, "task": task, "agent_id": agent_id}
 
-    def _authorize(self, task_id: str, bundle: dict[str, Any]) -> tuple[int, Any]:
+    def _authorize(
+        self,
+        task_id: str,
+        bundle: dict[str, Any],
+        arguments: dict[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> tuple[int, Any]:
         return self._request(
             "POST",
             f"/tasks/{task_id}/authorize",
-            {"arguments": ARGUMENTS, "proof_bundle": bundle},
+            {"arguments": ARGUMENTS if arguments is None else arguments, "proof_bundle": bundle},
             timeout=120,
+            idempotency_key=idempotency_key,
         )
+
+    def _create_task(
+        self,
+        agent_id: str,
+        *,
+        resource: str = RESOURCE_ID,
+        requested_cost: int = REQUESTED_COST,
+    ) -> dict[str, Any]:
+        digest = arguments_digest(ARGUMENTS)
+        status, task = self._request(
+            "POST",
+            "/tasks",
+            {
+                "parent_task_id": None,
+                "op": "invoice_review",
+                "target": "invoice",
+                "resource": resource,
+                "requested_cost": requested_cost,
+                "arguments_digest": digest[7:] if digest.startswith("sha256:") else digest,
+                "assigned_agent_id": agent_id,
+            },
+        )
+        self.assertEqual(status, 201, task)
+        return task
+
+    def _install_config(self, variant: str) -> None:
+        config_dir = self.scenario / "fixture" / "config"
+        shutil.rmtree(config_dir)
+        shutil.copytree(self.fixture_root / f"config_{variant}", config_dir)
+
+    def _seed_newer_anchor_state(self, *, map_epoch: int = 11) -> None:
+        """Simulate a verifier that already committed a newer Root state.
+
+        The production CLI pins one immutable manifest per anchor database, so a
+        legitimate newer commit cannot be produced from a second signed config.
+        Seeding the persisted anchor row is therefore the only way to present a
+        stale RootRecord to the real CLI, and it is exactly the state a rollback
+        attacker replays an older record against.
+        """
+
+        database = self.scenario / "state" / "anchor.sqlite3"
+        with sqlite3.connect(str(database)) as connection:
+            connection.execute(
+                "UPDATE resource_scope_anchor SET map_epoch=?, mapping_version=?, "
+                "ledger_state_version=?",
+                (str(map_epoch), "2", "8"),
+            )
+
+    def _audit_events_for(self, task_id: str) -> list[dict[str, Any]]:
+        status, events = self._request("GET", "/audit")
+        self.assertEqual(status, 200, events)
+        return [
+            event
+            for event in events
+            if event["operation"] == "AUTHORIZE_TASK" and event["entity_id"] == task_id
+        ]
 
     # ---------- path 1: authorized execution ----------
 
@@ -508,6 +582,240 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(audit["operation"], "AUTHORIZE_TASK")
         self.assertEqual(audit["result"], "DENIED")
         self.assertIn("resource_edge_root_id does not match", audit["details"]["reason"])
+
+    # ---------- PAPER-S1.1: real Root Trust attacks ----------
+
+    def _assert_trust_rejection(self, context: dict[str, Any]) -> dict[str, Any]:
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 1)
+        self.assertEqual(self.counting_cli.outcomes, ["ROOT_UNTRUSTED"])
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(context["task"]["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("ROOT_UNTRUSTED", audit["details"]["reason"])
+        return audit
+
+    def test_expired_publisher_key_is_rejected_by_real_trust_adapter(self) -> None:
+        context = self._bootstrap()
+        self._install_config("expired_publisher_key")
+        self._assert_trust_rejection(context)
+
+    def test_rolled_back_config_is_rejected_by_anchor_config_binding(self) -> None:
+        context = self._bootstrap()
+        first_task = context["task"]
+
+        status, first = self._authorize(first_task["id"], context["request"])
+        self.assertEqual(status, 200, first)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+        # The stale manifest is still signed by the pinned manifest signer; only
+        # the declared map_epoch is rolled back. Rejection therefore comes from
+        # the Anchor Store config binding, not from a broken signature.
+        self._install_config("stale_map_epoch")
+        second_task = self._create_task(context["agent_id"])
+        status, body = self._authorize(second_task["id"], context["request"])
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 2)
+        self.assertEqual(self.counting_cli.outcomes, ["VALID"])
+        # The CLI process started, rejected the foreign manifest fingerprint and
+        # exited non-zero, so this is not a semantic ROOT_UNTRUSTED outcome.
+        self.assertEqual(self.counting_cli.errors, ["ProofCliProcessError"])
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+        audit = self._audit_for(second_task["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("proof verification failed", audit["details"]["reason"])
+
+    def test_stale_root_record_is_rejected_by_freshness_anchor(self) -> None:
+        context = self._bootstrap()
+        first_task = context["task"]
+        bundle = context["request"]
+
+        status, first = self._authorize(first_task["id"], bundle)
+        self.assertEqual(status, 200, first)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+        self._seed_newer_anchor_state()
+        second_task = self._create_task(context["agent_id"])
+        status, body = self._authorize(second_task["id"], bundle)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 2)
+        self.assertEqual(self.counting_cli.outcomes, ["VALID", "ROOT_UNTRUSTED"])
+        self.assertEqual(self.counting_cli.errors, [])
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+        audit = self._audit_for(second_task["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("ROOT_UNTRUSTED", audit["details"]["reason"])
+
+    # ---------- PAPER-S1.1: Runtime / Gate context attacks ----------
+
+    def test_forged_agent_commit_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap()
+        bundle = json.loads(json.dumps(context["request"]))
+        bundle["r_auth_public_inputs"]["terminal_exec_agent_commit"] = "02" + "00" * 31
+
+        status, body = self._authorize(context["task"]["id"], bundle)
+
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(context["task"]["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("terminal_exec_agent_commit", audit["details"]["reason"])
+
+    def test_arguments_digest_mismatch_is_rejected_before_runtime(self) -> None:
+        context = self._bootstrap()
+        forged_arguments = {"invoice_id": "INV-EVIL"}
+
+        status, body = self._authorize(
+            context["task"]["id"], context["request"], arguments=forged_arguments
+        )
+
+        self.assertEqual(status, 400, body)
+        self.assertEqual(body["error"]["code"], "BAD_REQUEST")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(context["task"]["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("arguments digest", audit["details"]["reason"])
+
+    def test_task_cost_mismatch_is_rejected_by_runtime_profile(self) -> None:
+        context = self._bootstrap()
+        forged_task = self._create_task(context["agent_id"], requested_cost=2)
+
+        status, body = self._authorize(forged_task["id"], context["request"])
+
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "RUNTIME_PROFILE_REJECTED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(forged_task["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("requested_cost", audit["details"]["reason"])
+
+    def test_task_resource_mismatch_is_rejected_by_runtime_profile(self) -> None:
+        context = self._bootstrap()
+        forged_task = self._create_task(context["agent_id"], resource="resource-evil")
+
+        status, body = self._authorize(forged_task["id"], context["request"])
+
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"]["code"], "RUNTIME_PROFILE_REJECTED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(forged_task["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("resource", audit["details"]["reason"])
+
+    def test_forged_vk_set_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap()
+        bundle = json.loads(json.dumps(context["request"]))
+        bundle["vk_set_id"] = "vk-evil"
+
+        status, body = self._authorize(context["task"]["id"], bundle)
+
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self._budget_used(), 0)
+        audit = self._audit_for(context["task"]["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn("vk_set_id", audit["details"]["reason"])
+
+    # ---------- PAPER-S1.1: HTTP-level replay ----------
+
+    def test_replay_with_same_idempotency_key_does_not_double_execute(self) -> None:
+        context = self._bootstrap()
+        task = context["task"]
+        bundle = context["request"]
+        key = str(uuid.uuid4())
+
+        first_status, first = self._authorize(
+            task["id"], bundle, idempotency_key=key
+        )
+        second_status, second = self._authorize(
+            task["id"], bundle, idempotency_key=key
+        )
+
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first["operation_id"], second["operation_id"])
+        self.assertEqual(first["operation_id"], task["id"])
+        self.assertEqual(first["result"], second["result"])
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 2)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+        events = self._audit_events_for(task["id"])
+        self.assertEqual(len(events), 2)
+        self.assertEqual({event["result"] for event in events}, {"EXECUTED"})
+
+    def test_replay_with_different_idempotency_keys_does_not_double_execute(self) -> None:
+        context = self._bootstrap()
+        task = context["task"]
+        bundle = context["request"]
+
+        first_status, first = self._authorize(task["id"], bundle)
+        second_status, second = self._authorize(task["id"], bundle)
+
+        self.assertEqual((first_status, second_status), (200, 200))
+        self.assertEqual(first["operation_id"], second["operation_id"])
+        self.assertEqual(first["operation_id"], task["id"])
+        self.assertEqual(first["result"], second["result"])
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 2)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+        events = self._audit_events_for(task["id"])
+        self.assertEqual(len(events), 2)
+        self.assertEqual({event["result"] for event in events}, {"EXECUTED"})
+
+    def test_concurrent_replay_does_not_duplicate_side_effects(self) -> None:
+        context = self._bootstrap()
+        task = self._create_task(context["agent_id"])
+        bundle = context["request"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(self._authorize, task["id"], bundle) for _ in range(2)]
+            results = [future.result() for future in futures]
+
+        statuses = [status for status, _ in results]
+        self.assertEqual(len(statuses), 2, statuses)
+        self.assertIn(200, statuses, statuses)
+        # Whatever the HTTP layer returns, the Coordinator and Executor must not
+        # see a second charge or a second tool invocation for one operation.
+        self.assertEqual(self._budget_used(), 1, statuses)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"], statuses)
+        successes = [body for status, body in results if status == 200]
+        self.assertEqual({body["operation_id"] for body in successes}, {task["id"]})
+        events = self._audit_events_for(task["id"])
+        self.assertGreaterEqual(len(events), 1)
+        self.assertIn("EXECUTED", {event["result"] for event in events})
 
 
 if __name__ == "__main__":
