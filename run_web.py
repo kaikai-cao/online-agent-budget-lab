@@ -3,11 +3,17 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
+from online_budget.parent_delegation_runtime import (  # noqa: E402
+    ParentDelegationTrustConfigError,
+    load_parent_delegation_trust_config,
+    validate_parent_delegation_trust,
+)
 from web.proof_service import load_proof_runner_from_env  # noqa: E402
 from web.runtime_execution import (  # noqa: E402
     RuntimeExecutionService,
@@ -33,6 +39,27 @@ def main(argv: list[str] | None = None) -> int:
         db_path = ROOT / db_path
     proof_runner = load_proof_runner_from_env(os.environ, ROOT)
     try:
+        parent_delegation_trust = load_parent_delegation_trust_config(
+            os.environ, ROOT
+        )
+    except ParentDelegationTrustConfigError as exc:
+        print(
+            f"Parent delegation trust configuration is invalid: {exc}",
+            file=sys.stderr,
+        )
+        return 2
+    if parent_delegation_trust is not None:
+        try:
+            validate_parent_delegation_trust(
+                parent_delegation_trust, now=int(time.time())
+            )
+        except Exception as exc:
+            print(
+                f"Parent delegation trust configuration is invalid: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+    try:
         profiles = load_runtime_profiles(os.environ, ROOT)
     except RuntimeProfileError as exc:
         print(f"Runtime Profile configuration is invalid: {exc}", file=sys.stderr)
@@ -46,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         runtime_service = RuntimeExecutionService(
-            profiles=profiles, verifier=proof_runner
+            profiles=profiles,
+            verifier=proof_runner,
+            parent_delegation_trust=parent_delegation_trust,
         )
     config = GatewayConfig(
         token=token,

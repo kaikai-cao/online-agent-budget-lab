@@ -13,10 +13,11 @@ import hashlib
 import json
 import re
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .validation import canonical_json_bytes
 
@@ -28,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from online_budget.adapter import OnlineBudgetExecutionAdapter
 from online_budget.agent_runtime import (
     AgentToolRuntime,
+    DelegatedAgentIdentity,
     RuntimeAllocationAdmission,
     RuntimeProofGate,
 )
@@ -39,6 +41,13 @@ from online_budget.grants import (
     ToolPermission,
     issue_execution_grant_v2,
     validate_online_grant,
+)
+from online_budget.parent_delegation_runtime import (
+    DELEGATION_ID_MISMATCH,
+    ParentDelegationDenied,
+    ParentDelegationTrustConfig,
+    VerifiedParentDelegationContext,
+    verify_parent_delegation_runtime,
 )
 
 ENV_RUNTIME_PROFILES = "WEB_RUNTIME_PROFILES"
@@ -400,6 +409,7 @@ class PreparedTask:
     adapter: OnlineBudgetExecutionAdapter
     executor: TrustedToolExecutor
     gate: Any
+    delegation_context: VerifiedParentDelegationContext | None = None
 
 
 class AuthorizationEffectDenied(Exception):
@@ -413,11 +423,24 @@ class AuthorizationRecoveryError(Exception):
 class RuntimeExecutionService:
     """Builds one real AgentToolRuntime per profile and executes Web tasks."""
 
-    def __init__(self, *, profiles: Mapping[str, RuntimeProfile], verifier: Any):
+    def __init__(
+        self,
+        *,
+        profiles: Mapping[str, RuntimeProfile],
+        verifier: Any,
+        parent_delegation_trust: ParentDelegationTrustConfig | None = None,
+        clock: Callable[[], int] | None = None,
+    ):
         if not callable(getattr(verifier, "verify", None)):
             raise RuntimeProfileError("runtime execution requires the official proof runner")
+        if parent_delegation_trust is not None and not isinstance(
+            parent_delegation_trust, ParentDelegationTrustConfig
+        ):
+            raise RuntimeProfileError("parent_delegation_trust has an invalid type")
         self.profiles = dict(profiles)
         self.verifier = verifier
+        self.parent_delegation_trust = parent_delegation_trust
+        self.clock = clock or (lambda: int(time.time()))
         self.registry = LocalToolRegistry()
         self._clients: dict[str, tuple[Any, OnlineBudgetExecutionAdapter, TrustedToolExecutor]] = {}
 
@@ -464,15 +487,20 @@ class RuntimeExecutionService:
         self._clients[profile.agent_id] = cached
         return cached
 
-    def prepare_task(self, *, task: Mapping[str, Any]) -> PreparedTask:
+    def prepare_task(
+        self,
+        *,
+        task: Mapping[str, Any],
+        delegation_credential_wire: bytes | None = None,
+    ) -> PreparedTask:
         """Validate profile and build local components WITHOUT external effects.
 
         This stage verifies the Runtime Profile, derives the fixed-operation
         Execution Grant, builds the Adapter/Executor/proof gate and performs
         local preflight checks. It never consumes budget and never dispatches a
-        tool. Callers must not re-run the initial Lease registration for a Task
-        that already has an Authorization Attempt; see ``prepare_task``'s
-        ``bind`` flag used by the recovery path.
+        tool. For a delegated Task the caller must provide the exact wire that
+        was persisted under ``Task.delegation_id``; a missing credential or
+        missing trust configuration is rejected, never downgraded.
         """
         agent_id = task.get("assigned_agent_id")
         profile = self.profile_for(str(agent_id))
@@ -483,6 +511,30 @@ class RuntimeExecutionService:
             raise RuntimeProfileError("task resource does not match the Runtime Profile")
         if task.get("requested_cost") != profile.requested_cost:
             raise RuntimeProfileError("task requested_cost does not match the Runtime Profile")
+
+        delegation_id = task.get("delegation_id")
+        delegation_context: VerifiedParentDelegationContext | None = None
+        delegated_identity: DelegatedAgentIdentity | None = None
+        if delegation_id is not None:
+            delegation_context = verify_parent_delegation_runtime(
+                task=task,
+                delegation_id=str(delegation_id),
+                credential_wire=delegation_credential_wire,
+                runtime_profile=profile,
+                trust_config=self.parent_delegation_trust,
+                now=self.clock(),
+                tool_registry=self.registry,
+            )
+            delegated_identity = DelegatedAgentIdentity(
+                parent_agent_commitment=delegation_context.trusted_parent_agent_commitment,
+                child_agent_commitment=delegation_context.trusted_child_agent_commitment,
+            )
+        elif delegation_credential_wire is not None:
+            raise ParentDelegationDenied(
+                DELEGATION_ID_MISMATCH,
+                "a credential wire was supplied for a Task without delegation_id",
+            )
+
         operation_id = str(task["id"])
         execution_grant = profile.execution_grant(operation_id, registry=self.registry)
         _, adapter, executor = self._components(profile)
@@ -492,10 +544,12 @@ class RuntimeExecutionService:
             requested_cost=profile.requested_cost,
             vk_set_id=profile.vk_set_id,
             trusted_root_id=profile.root_id,
+            delegated_identity=delegated_identity,
         )
         return PreparedTask(
             profile=profile, task=dict(task), operation_id=operation_id,
             execution_grant=execution_grant, adapter=adapter, executor=executor, gate=gate,
+            delegation_context=delegation_context,
         )
 
     def bind_lease(self, prepared: PreparedTask) -> None:

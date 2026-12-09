@@ -26,6 +26,7 @@ directories, so database state never leaks across scenarios.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -55,6 +56,25 @@ from online_budget.coordinator import OnlineBudgetCoordinator  # noqa: E402
 from online_budget.executor import LocalToolRegistry  # noqa: E402
 from online_budget.grants import ToolPermission, issue_online_lease_grant  # noqa: E402
 from online_budget.http_api import CoordinatorHTTPServer  # noqa: E402
+from online_budget.parent_delegation import (  # noqa: E402
+    ParentDelegation,
+    Scope,
+    encode_parent_delegation_wire,
+    encode_signed_message,
+)
+from online_budget.parent_delegation_runtime import (  # noqa: E402
+    ENV_PARENT_DELEGATION_CONFIG,
+    load_parent_delegation_trust_config,
+)
+from online_budget.parent_registry import (  # noqa: E402
+    AgentRecord,
+    AuthorityKeyPin,
+    KeyRecord,
+    ParentKeyRegistry,
+    encode_registry_signed_bytes,
+    encode_registry_wire,
+)
+from online_budget.runtime_commitments import terminal_exec_agent_commit  # noqa: E402
 from online_budget.tool_binding import arguments_digest  # noqa: E402
 from web.proof_cli import ProofCliConfig, ProofCliRunner  # noqa: E402
 from web.runtime_execution import RuntimeExecutionService, RuntimeProfile  # noqa: E402
@@ -80,6 +100,14 @@ COORDINATOR_ID = "coordinator-m12-http"
 COORDINATOR_KEY_ID = "coordinator-key-m12-http"
 GLOBAL_BUDGET_ID = "budget-m12-http"
 TOKEN = "m12b-" + uuid.uuid4().hex
+
+# T4a delegated fixtures.  The runtime-aligned witness has depth 4, so PI7 is
+# AgentCommit("agent-3") (the direct Parent) and PI16 is
+# AgentCommit("agent-m12-runtime") (the terminal Runtime Profile subject).
+DELEGATED_NOW = 1_800_000_000
+PARENT_AGENT_ID = "55555555-5555-4555-8555-555555555555"
+PARENT_SUBJECT = "agent-3"
+DELEGATION_AUTHORITY_ID = "delegation-authority-m12-http"
 
 
 def _run_cargo(label: str, args: list[str], env: dict[str, str] | None = None) -> str:
@@ -248,7 +276,7 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(len(matches), 1, f"expected one AUTHORIZE_TASK audit, got {matches}")
         return matches[0]
 
-    def _bootstrap(self) -> dict[str, Any]:
+    def _bootstrap(self, *, delegation_variant: str | None = None) -> dict[str, Any]:
         fixture = self.scenario / "fixture"
         shutil.copytree(self.fixture_root, fixture)
         state_dir = self.scenario / "state"
@@ -344,6 +372,11 @@ class RealHttpEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(status, 201, agent)
         agent_id = agent["id"]
+        delegation = (
+            self._build_delegation(agent_id, delegation_variant)
+            if delegation_variant is not None
+            else None
+        )
 
         profile = RuntimeProfile.from_dict(
             {
@@ -385,7 +418,12 @@ class RealHttpEndToEndTests(unittest.TestCase):
             base_dir=self.scenario,
         )
         service = RuntimeExecutionService(
-            profiles={agent_id: profile}, verifier=self.counting_cli
+            profiles={agent_id: profile},
+            verifier=self.counting_cli,
+            parent_delegation_trust=(
+                None if delegation is None else delegation["trust_config"]
+            ),
+            clock=lambda: DELEGATED_NOW,
         )
         original_dispatch = service.registry.dispatch
         self.dispatch_calls = []
@@ -404,21 +442,153 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.web_server = gateway_server
 
         digest = arguments_digest(ARGUMENTS)
-        status, task = self._request(
-            "POST",
-            "/tasks",
-            {
-                "parent_task_id": None,
-                "op": "invoice_review",
-                "target": "invoice",
-                "resource": RESOURCE_ID,
-                "requested_cost": REQUESTED_COST,
-                "arguments_digest": digest[7:] if digest.startswith("sha256:") else digest,
-                "assigned_agent_id": agent_id,
-            },
-        )
+        task_body = {
+            "parent_task_id": None,
+            "op": "invoice_review",
+            "target": "invoice",
+            "resource": RESOURCE_ID,
+            "requested_cost": REQUESTED_COST,
+            "arguments_digest": digest[7:] if digest.startswith("sha256:") else digest,
+            "assigned_agent_id": agent_id,
+        }
+        if delegation is not None:
+            task_body["delegation_id"] = delegation["delegation_id"]
+            task_body["parent_delegation_credential_wire_b64"] = delegation["wire_b64"]
+        status, task = self._request("POST", "/tasks", task_body)
         self.assertEqual(status, 201, task)
-        return {"request": request_bundle, "task": task, "agent_id": agent_id}
+        return {
+            "request": request_bundle,
+            "task": task,
+            "agent_id": agent_id,
+            "delegation": delegation,
+        }
+
+    def _build_delegation(self, agent_id: str, variant: str) -> dict[str, Any]:
+        """Build a signed Registry + ParentDelegation for a real HTTP scenario."""
+
+        authority = Ed25519PrivateKey.generate()
+        parent_key = Ed25519PrivateKey.generate()
+        parent_commit = terminal_exec_agent_commit(PARENT_SUBJECT)
+        child_commit = terminal_exec_agent_commit(SUBJECT_ID)
+        registry_kwargs: dict[str, Any] = {
+            "revision": 7,
+            "issued_at": DELEGATED_NOW - 10,
+            "valid_until": DELEGATED_NOW + 1_000,
+            "parent_not_before": DELEGATED_NOW - 1_000,
+            "parent_not_after": DELEGATED_NOW + 100_000,
+            "parent_revoked_at": None,
+        }
+        if variant == "key_revoked":
+            registry_kwargs["parent_revoked_at"] = DELEGATED_NOW - 1
+        elif variant == "key_expired":
+            registry_kwargs["parent_not_after"] = DELEGATED_NOW - 1
+        elif variant == "key_not_yet_valid":
+            registry_kwargs["parent_not_before"] = DELEGATED_NOW + 1_000
+        elif variant == "registry_stale":
+            registry_kwargs["issued_at"] = DELEGATED_NOW - 400
+        elif variant not in ("valid", "bad_registry_signature"):
+            raise AssertionError(f"unknown delegation variant {variant!r}")
+
+        registry = ParentKeyRegistry(
+            revision=registry_kwargs["revision"],
+            authority_key_id=DELEGATION_AUTHORITY_ID,
+            issued_at=registry_kwargs["issued_at"],
+            valid_until=registry_kwargs["valid_until"],
+            agents=tuple(
+                sorted(
+                    (
+                        AgentRecord(PARENT_AGENT_ID, PARENT_SUBJECT, parent_commit),
+                        AgentRecord(agent_id, SUBJECT_ID, child_commit),
+                    ),
+                    key=lambda record: record.agent_id.encode("utf-8"),
+                )
+            ),
+            keys=(
+                KeyRecord(
+                    PARENT_AGENT_ID,
+                    "primary",
+                    parent_key.public_key().public_bytes_raw(),
+                    registry_kwargs["parent_not_before"],
+                    registry_kwargs["parent_not_after"],
+                    registry_kwargs["parent_revoked_at"],
+                ),
+            ),
+            revocations=(),
+        )
+        registry_signer = (
+            Ed25519PrivateKey.generate()
+            if variant == "bad_registry_signature"
+            else authority
+        )
+        registry_wire = encode_registry_wire(
+            registry,
+            registry_signer.sign(encode_registry_signed_bytes(registry)),
+        )
+        registry_path = self.scenario / "parent-key-registry.bin"
+        registry_path.write_bytes(registry_wire)
+        config_path = self.scenario / "parent-delegation.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "registry_wire_path": registry_path.name,
+                    "state_dir": "parent-registry-state",
+                    "authority_key_pins": [
+                        {
+                            "key_id": DELEGATION_AUTHORITY_ID,
+                            "public_key_hex": authority.public_key()
+                            .public_bytes_raw()
+                            .hex(),
+                            "not_after": None,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        trust_config = load_parent_delegation_trust_config(
+            {ENV_PARENT_DELEGATION_CONFIG: str(config_path)}, self.scenario
+        )
+        assert trust_config is not None
+        delegation_id = str(uuid.uuid4())
+        envelope = ParentDelegation(
+            delegation_id=delegation_id,
+            delegation_serial=uuid.uuid4().hex,
+            parent_agent_id=PARENT_AGENT_ID,
+            parent_agent_commitment=parent_commit.hex(),
+            parent_key_id="primary",
+            child_agent_id=agent_id,
+            child_agent_commitment=child_commit.hex(),
+            child_terminal_credential_commitment="02" + "00" * 31,
+            root_id=TRUSTED_ROOT_ID,
+            root_authorization_commit="03" + "00" * 31,
+            scope=Scope(
+                op=("invoice_review",),
+                target=("invoice",),
+                resource=(RESOURCE_ID,),
+                role=None,
+            ),
+            tool_name="invoice_review",
+            tool_schema_hash=LocalToolRegistry().schema_hash("invoice_review"),
+            policy_version=1,
+            path_depth=1,
+            max_depth=1,
+            remaining_depth=0,
+            cost_cap=REQUESTED_COST,
+            issued_at=DELEGATED_NOW - 10,
+            not_before=DELEGATED_NOW - 100,
+            expires_at=DELEGATED_NOW + 1_000,
+            credential_nonce=uuid.uuid4().hex,
+        )
+        credential_wire = encode_parent_delegation_wire(
+            envelope, parent_key.sign(encode_signed_message(envelope))
+        )
+        return {
+            "delegation_id": delegation_id,
+            "envelope": envelope,
+            "wire": credential_wire,
+            "wire_b64": base64.b64encode(credential_wire).decode("ascii"),
+            "trust_config": trust_config,
+        }
 
     def _authorize(
         self,
@@ -825,6 +995,102 @@ class RealHttpEndToEndTests(unittest.TestCase):
         events = self._audit_events_for(task["id"])
         self.assertGreaterEqual(len(events), 1)
         self.assertIn("EXECUTED", {event["result"] for event in events})
+
+    # ---------- PAPER-PC-1A-T4a: delegated Runtime gate ----------
+
+    def _delegated_bundle(self, context: dict[str, Any]) -> dict[str, Any]:
+        bundle = json.loads(json.dumps(context["request"]))
+        inputs = bundle["r_auth_public_inputs"]
+        self.assertEqual(
+            inputs["parent_agent_commit"],
+            terminal_exec_agent_commit(PARENT_SUBJECT)[::-1].hex(),
+        )
+        self.assertEqual(
+            inputs["terminal_exec_agent_commit"],
+            terminal_exec_agent_commit(SUBJECT_ID)[::-1].hex(),
+        )
+        return bundle
+
+    def _assert_delegated_denied(
+        self, context: dict[str, Any], bundle: dict[str, Any], code: str
+    ) -> None:
+        status, body = self._authorize(context["task"]["id"], bundle)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["code"], "EXECUTION_DENIED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self._budget_used(), 0)
+        self.assertEqual(self.dispatch_calls, [])
+        audit = self._audit_for(context["task"]["id"])
+        self.assertEqual(audit["result"], "DENIED")
+        self.assertIn(code, audit["details"]["reason"])
+
+    def test_delegated_valid_executes_with_real_proof_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="valid")
+        status, body = self._authorize(
+            context["task"]["id"], self._delegated_bundle(context)
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["status"], "EXECUTED")
+        assert self.counting_cli is not None
+        self.assertEqual(self.counting_cli.calls, 1)
+        self.assertEqual(self.counting_cli.outcomes, ["VALID"])
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+    def test_delegated_pi7_mismatch_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="valid")
+        bundle = self._delegated_bundle(context)
+        bundle["r_auth_public_inputs"]["parent_agent_commit"] = (
+            terminal_exec_agent_commit("attacker-parent")[::-1].hex()
+        )
+        self._assert_delegated_denied(context, bundle, "PI7_MISMATCH")
+
+    def test_delegated_pi16_mismatch_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="valid")
+        bundle = self._delegated_bundle(context)
+        bundle["r_auth_public_inputs"]["terminal_exec_agent_commit"] = (
+            terminal_exec_agent_commit("attacker-child")[::-1].hex()
+        )
+        self._assert_delegated_denied(context, bundle, "PI16_MISMATCH")
+
+    def test_delegated_pi16_from_agent_id_is_rejected(self) -> None:
+        context = self._bootstrap(delegation_variant="valid")
+        bundle = self._delegated_bundle(context)
+        bundle["r_auth_public_inputs"]["terminal_exec_agent_commit"] = (
+            terminal_exec_agent_commit(context["agent_id"])[::-1].hex()
+        )
+        self._assert_delegated_denied(context, bundle, "PI16_MISMATCH")
+
+    def test_delegated_key_revoked_is_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="key_revoked")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PARENT_KEY_REVOKED"
+        )
+
+    def test_delegated_key_expired_is_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="key_expired")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PARENT_KEY_EXPIRED"
+        )
+
+    def test_delegated_key_not_yet_valid_at_issuance_is_rejected(self) -> None:
+        context = self._bootstrap(delegation_variant="key_not_yet_valid")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PARENT_KEY_NOT_YET_VALID"
+        )
+
+    def test_delegated_stale_registry_is_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="registry_stale")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "REGISTRY_STALE"
+        )
+
+    def test_delegated_tampered_registry_signature_is_rejected(self) -> None:
+        context = self._bootstrap(delegation_variant="bad_registry_signature")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "REGISTRY_SIGNATURE_INVALID"
+        )
 
 
 if __name__ == "__main__":

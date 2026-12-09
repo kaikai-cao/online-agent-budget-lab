@@ -1283,7 +1283,10 @@ class _FakeRuntimeService:
         self.lookup_calls = 0
         self.bind_calls = 0
 
-    def prepare_task(self, *, task):
+    def prepare_task(self, *, task, delegation_credential_wire=None):
+        # This fake models the T3 Web state machine only; delegation acceptance
+        # is covered by the real RuntimeExecutionService tests.
+        _ = delegation_credential_wire
         from web.runtime_execution import PreparedTask
         adapter = _FakeAdapter(
             self.events, fail_consume=self.fail_consume,

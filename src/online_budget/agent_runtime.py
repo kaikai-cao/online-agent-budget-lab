@@ -111,6 +111,27 @@ def _decode_cli_wire_fr_hex(value: Any, field: str) -> bytes:
 
 
 @dataclass(frozen=True)
+class DelegatedAgentIdentity:
+    """Trusted PI7/PI16 values produced by the Runtime delegation preflight.
+
+    Both values are 32-byte big-endian canonical Fr encoded Agent Commitments.
+    They must come from verified Registry AgentRecords, never from the Proof
+    Bundle, HTTP request, Agent ID string or a delegation digest.
+    """
+
+    parent_agent_commitment: bytes
+    child_agent_commitment: bytes
+
+    def __post_init__(self) -> None:
+        for field in ("parent_agent_commitment", "child_agent_commitment"):
+            value = getattr(self, field)
+            if not isinstance(value, bytes) or len(value) != 32:
+                raise ValueError(f"{field} must be exactly 32 bytes")
+            if int.from_bytes(value, "big") >= FR_MODULUS:
+                raise ValueError(f"{field} must be a canonical BLS12-381 Fr value")
+
+
+@dataclass(frozen=True)
 class RuntimeProofGate:
     """Fail-closed Proof Gate executed before budget admission and dispatch.
 
@@ -130,6 +151,7 @@ class RuntimeProofGate:
     requested_cost: int
     vk_set_id: str
     trusted_root_id: str | None = None
+    delegated_identity: DelegatedAgentIdentity | None = None
 
     def __post_init__(self) -> None:
         if not callable(getattr(self.verifier, "verify", None)):
@@ -146,6 +168,10 @@ class RuntimeProofGate:
                 uuid.UUID(self.trusted_root_id)
             except (ValueError, AttributeError, TypeError):
                 raise ValueError("trusted_root_id must be a UUID") from None
+        if self.delegated_identity is not None and not isinstance(
+            self.delegated_identity, DelegatedAgentIdentity
+        ):
+            raise ValueError("delegated_identity must be DelegatedAgentIdentity or None")
 
     def enforce(
         self,
@@ -186,9 +212,42 @@ class RuntimeProofGate:
             raise ToolExecutionDenied(
                 f"Runtime Proof Gate rejected: trusted binding cannot be derived: {exc}"
             ) from exc
+
+        delegated = self.delegated_identity
+        if delegated is not None:
+            # PI7: direct Parent Agent Commitment from the verified Registry.
+            actual_pi7 = self._decode_pi(
+                r_auth_inputs, "parent_agent_commit", "PI7_MISMATCH"
+            )
+            if actual_pi7 != delegated.parent_agent_commitment:
+                raise ToolExecutionDenied(
+                    "Runtime Proof Gate rejected: PI7_MISMATCH: parent_agent_commit "
+                    "does not match the verified Registry Parent AgentRecord"
+                )
+            # PI16: the Runtime Profile subject must map to the verified Child
+            # Agent Commitment; the wire value must equal that same commitment.
+            if expected["terminal_exec_agent_commit"] != delegated.child_agent_commitment:
+                raise ToolExecutionDenied(
+                    "Runtime Proof Gate rejected: PI16_MISMATCH: Runtime Profile "
+                    "subject commitment does not match the verified Child AgentRecord"
+                )
+            expected["terminal_exec_agent_commit"] = delegated.child_agent_commitment
+
         for field, expected_bytes in expected.items():
-            actual = _decode_cli_wire_fr_hex(r_auth_inputs.get(field), field)
+            try:
+                actual = _decode_cli_wire_fr_hex(r_auth_inputs.get(field), field)
+            except ToolExecutionDenied as exc:
+                if delegated is not None and field == "terminal_exec_agent_commit":
+                    raise ToolExecutionDenied(
+                        f"Runtime Proof Gate rejected: PI16_MISMATCH: {exc}"
+                    ) from None
+                raise
             if actual != expected_bytes:
+                if delegated is not None and field == "terminal_exec_agent_commit":
+                    raise ToolExecutionDenied(
+                        "Runtime Proof Gate rejected: PI16_MISMATCH: "
+                        "terminal_exec_agent_commit does not match the verified Child AgentRecord"
+                    )
                 raise ToolExecutionDenied(
                     f"Runtime Proof Gate rejected: {field} does not match trusted runtime binding"
                 )
@@ -205,6 +264,18 @@ class RuntimeProofGate:
             raise ToolExecutionDenied(
                 f"Runtime Proof Gate rejected: proof verification outcome {outcome}"
             )
+
+    def _decode_pi(
+        self, r_auth_inputs: Mapping[str, Any], field: str, code: str
+    ) -> bytes:
+        """Decode a delegated PI field, mapping wire defects to its stable code."""
+
+        try:
+            return _decode_cli_wire_fr_hex(r_auth_inputs.get(field), field)
+        except ToolExecutionDenied as exc:
+            raise ToolExecutionDenied(
+                f"Runtime Proof Gate rejected: {code}: {exc}"
+            ) from None
 
     def _check_root_id(self, payload: Mapping[str, Any]) -> None:
         """Bind the proof bundle to the server-configured Runtime Root ID.

@@ -436,6 +436,29 @@ class WebGateway:
         self.runtime_service = config.runtime_service
         self.authorization = AuthorizationCoordinator(self)
 
+    def prepare_runtime_task(self, task: Mapping[str, Any]) -> Any:
+        """Build the unique trusted Runtime input for a Task.
+
+        Delegated Tasks always use the credential persisted under
+        ``Task.delegation_id``; the authorize HTTP body is never consulted.
+        Every normal, retry, resume and restart-recovery path calls this helper.
+        """
+
+        service = self.runtime_service
+        if service is None:
+            raise RuntimeError("runtime execution service is not configured")
+        delegation_id = task.get("delegation_id")
+        if not delegation_id:
+            return service.prepare_task(task=task)
+        with self.store.connection() as connection:
+            credential = self.store.get_delegation_credential(
+                connection, str(delegation_id)
+            )
+        credential_wire = None if credential is None else credential["credential_wire"]
+        return service.prepare_task(
+            task=task, delegation_credential_wire=credential_wire
+        )
+
     def recover_pending_authorizations(self) -> dict[str, int]:
         """Run once at startup, before the HTTP server accepts requests.
 
@@ -553,7 +576,7 @@ class WebGateway:
         lookup_error = None
         try:
             if self.runtime_service is not None and task is not None:
-                prepared = self.runtime_service.prepare_task(task=task)
+                prepared = self.prepare_runtime_task(task)
                 found = self.runtime_service.lookup_budget_receipt(prepared) is not None
         except Exception as exc:
             lookup_error = type(exc).__name__
@@ -589,7 +612,7 @@ class WebGateway:
         lookup_kind = None
         try:
             if self.runtime_service is not None and task is not None:
-                prepared = self.runtime_service.prepare_task(task=task)
+                prepared = self.prepare_runtime_task(task)
                 receipt = self.runtime_service.lookup_budget_receipt(prepared)
         except Exception as exc:
             lookup_error = type(exc).__name__
@@ -1035,7 +1058,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             canonical_id, attempt["authorization_id"]
         )
         try:
-            prepared = service.prepare_task(task=task)
+            prepared = gateway.prepare_runtime_task(task)
             # Initial Lease registration is a one-time action of the first
             # attempt only. Safe retries and GATE_PASSED/BUDGET_CONSUMED resumes
             # must never re-run a write to Coordinator lease registration.
@@ -1089,7 +1112,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         if attempt is None:
             raise Conflict("attempt disappeared")
         try:
-            prepared = service.prepare_task(task=task)
+            prepared = gateway.prepare_runtime_task(task)
             # Never re-run initial Lease registration for an existing attempt.
             receipt = prepared.adapter.coordinator_receipt_for_operation(canonical_id)
             receipt_source = "ADAPTER_CACHE"

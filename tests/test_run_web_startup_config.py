@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -43,6 +44,15 @@ from online_budget.grants import (  # noqa: E402
     ToolPermission,
     issue_online_lease_grant,
 )
+from online_budget.parent_registry import (  # noqa: E402
+    AgentRecord,
+    AuthorityKeyPin,
+    KeyRecord,
+    ParentKeyRegistry,
+    encode_registry_signed_bytes,
+    encode_registry_wire,
+)
+from online_budget.runtime_commitments import terminal_exec_agent_commit  # noqa: E402
 from web.proof_cli import ProofCliRunner  # noqa: E402
 from web.proof_service import (  # noqa: E402
     ENV_PROOF_CLI_CONFIG_DIR,
@@ -252,6 +262,63 @@ class ProofCliLoaderTests(unittest.TestCase):
         self.assertEqual(list(self.state_dir.iterdir()), [])
 
 
+def _write_parent_delegation_trust(
+    work_dir: Path, *, stale: bool = False, bad_signature: bool = False
+) -> Path:
+    """Write a signed Parent Key Registry and its deployment trust config."""
+
+    now = int(time.time())
+    authority = Ed25519PrivateKey.generate()
+    parent_key = Ed25519PrivateKey.generate()
+    agent_id = str(uuid.uuid4())
+    subject = "startup-parent-agent"
+    registry = ParentKeyRegistry(
+        revision=1,
+        authority_key_id="startup-registry-authority",
+        issued_at=now - 400 if stale else now - 10,
+        valid_until=now + 1_000,
+        agents=(AgentRecord(agent_id, subject, terminal_exec_agent_commit(subject)),),
+        keys=(
+            KeyRecord(
+                agent_id,
+                "primary",
+                public_key_bytes(parent_key.public_key()),
+                now - 1_000,
+                now + 100_000,
+                None,
+            ),
+        ),
+        revocations=(),
+    )
+    signer = Ed25519PrivateKey.generate() if bad_signature else authority
+    registry_path = work_dir / "parent-registry.bin"
+    registry_path.write_bytes(
+        encode_registry_wire(
+            registry, signer.sign(encode_registry_signed_bytes(registry))
+        )
+    )
+    config_path = work_dir / "parent-delegation.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "registry_wire_path": registry_path.name,
+                "state_dir": "parent-registry-state",
+                "authority_key_pins": [
+                    {
+                        "key_id": "startup-registry-authority",
+                        "public_key_hex": public_key_bytes(
+                            authority.public_key()
+                        ).hex(),
+                        "not_after": None,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return config_path
+
+
 class RunWebStartupTests(unittest.TestCase):
     """run_web.py 独立子进程的启动失败路径。"""
 
@@ -343,6 +410,69 @@ class RunWebStartupTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(PROFILE_REJECT_MESSAGE, result.stderr)
+        self._assert_no_secret_leak(result)
+
+    def test_valid_parent_delegation_config_passes_startup_validation(self) -> None:
+        config_path = _write_parent_delegation_trust(self.temp_root)
+        result = self._run_web(
+            {
+                "WEB_GATEWAY_TOKEN": self.token,
+                "WEB_DB_PATH": str(self.db_path),
+                ENV_RUNTIME_PROFILES: str(self.profiles_path),
+                "WEB_PARENT_DELEGATION_CONFIG": str(config_path),
+            }
+        )
+        # The Registry was accepted; startup then fails on the missing Proof CLI
+        # configuration rather than on the Parent Delegation trust configuration.
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(PROFILE_REJECT_MESSAGE, result.stderr)
+        self.assertNotIn("Parent delegation trust configuration", result.stderr)
+        self._assert_no_secret_leak(result)
+
+    def test_invalid_parent_delegation_json_exits_two(self) -> None:
+        broken = self.temp_root / "broken-parent-delegation.json"
+        broken.write_text("{not-json", encoding="utf-8")
+        result = self._run_web(
+            {
+                "WEB_GATEWAY_TOKEN": self.token,
+                "WEB_DB_PATH": str(self.db_path),
+                "WEB_PARENT_DELEGATION_CONFIG": str(broken),
+            }
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(
+            "Parent delegation trust configuration is invalid", result.stderr
+        )
+        self._assert_no_secret_leak(result)
+
+    def test_tampered_parent_registry_exits_two(self) -> None:
+        config_path = _write_parent_delegation_trust(
+            self.temp_root, bad_signature=True
+        )
+        result = self._run_web(
+            {
+                "WEB_GATEWAY_TOKEN": self.token,
+                "WEB_DB_PATH": str(self.db_path),
+                "WEB_PARENT_DELEGATION_CONFIG": str(config_path),
+            }
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Parent delegation trust configuration is invalid", result.stderr)
+        self.assertIn("REGISTRY_SIGNATURE_INVALID", result.stderr)
+        self._assert_no_secret_leak(result)
+
+    def test_stale_parent_registry_exits_two(self) -> None:
+        config_path = _write_parent_delegation_trust(self.temp_root, stale=True)
+        result = self._run_web(
+            {
+                "WEB_GATEWAY_TOKEN": self.token,
+                "WEB_DB_PATH": str(self.db_path),
+                "WEB_PARENT_DELEGATION_CONFIG": str(config_path),
+            }
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Parent delegation trust configuration is invalid", result.stderr)
+        self.assertIn("REGISTRY_STALE", result.stderr)
         self._assert_no_secret_leak(result)
 
 
