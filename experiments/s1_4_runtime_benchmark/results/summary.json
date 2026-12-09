@@ -1,0 +1,103 @@
+{
+  "cold_component_init_ms": 22.7649,
+  "labels": {
+    "ASSERTED_BY_TEST": "negative controls and benchmark unit tests",
+    "NOT_MEASURED": "real ZKP verification, Coordinator network, tool dispatch time",
+    "OBSERVED": "raw timing samples in *_raw.csv",
+    "SOURCE_VERIFIED": "frozen src/web modules imported without modification"
+  },
+  "notes": [
+    "B2 is a component of B1 and must not be added to B1.",
+    "Proof Gate numbers are HOST_GATE_ONLY; the Verifier Spy performs no cryptography.",
+    "prepare_task excludes Proof Gate verification, budget consumption and dispatch."
+  ],
+  "parent_preflight": {
+    "iqr_ms": 0.660625,
+    "max_ms": 6.1689,
+    "median_ms": 5.0259,
+    "min_ms": 3.8797,
+    "n": 200,
+    "p50_ms": 5.0254,
+    "p95_ms": 5.7025,
+    "range_ms": 2.2892,
+    "stddev_ms_sample": 0.4503935726566846
+  },
+  "prepare_task_delegated": {
+    "iqr_ms": 0.626975,
+    "max_ms": 6.5585,
+    "median_ms": 5.28315,
+    "min_ms": 4.0584,
+    "n": 200,
+    "p50_ms": 5.2826,
+    "p95_ms": 5.9801,
+    "range_ms": 2.5001,
+    "stddev_ms_sample": 0.4729548385377098
+  },
+  "prepare_task_direct": {
+    "iqr_ms": 0.0353,
+    "max_ms": 0.4303,
+    "median_ms": 0.1586,
+    "min_ms": 0.1235,
+    "n": 200,
+    "p50_ms": 0.1586,
+    "p95_ms": 0.2176,
+    "range_ms": 0.3068,
+    "stddev_ms_sample": 0.03195817146469482
+  },
+  "prepare_task_paired_delta": {
+    "iqr_ms": 0.625525,
+    "max_ms": 6.4173,
+    "median_ms": 5.12185,
+    "min_ms": 3.9037,
+    "n": 200,
+    "p50_ms": 5.1167,
+    "p95_ms": 5.8211,
+    "range_ms": 2.5136,
+    "stddev_ms_sample": 0.4804693241584591
+  },
+  "proof_gate_delegated": {
+    "iqr_ms": 0.005125,
+    "max_ms": 0.0999,
+    "median_ms": 0.026,
+    "min_ms": 0.0215,
+    "n": 200,
+    "p50_ms": 0.026,
+    "p95_ms": 0.0388,
+    "range_ms": 0.0784,
+    "stddev_ms_sample": 0.008271158340976647
+  },
+  "proof_gate_direct": {
+    "iqr_ms": 0.0041,
+    "max_ms": 0.0587,
+    "median_ms": 0.021,
+    "min_ms": 0.0174,
+    "n": 200,
+    "p50_ms": 0.021,
+    "p95_ms": 0.0308,
+    "range_ms": 0.0413,
+    "stddev_ms_sample": 0.004950285408755813
+  },
+  "proof_gate_paired_delta": {
+    "iqr_ms": 0.001825,
+    "max_ms": 0.0806,
+    "median_ms": 0.0046,
+    "min_ms": -0.0277,
+    "n": 200,
+    "p50_ms": 0.0046,
+    "p95_ms": 0.0132,
+    "range_ms": 0.1083,
+    "stddev_ms_sample": 0.00816086007636019
+  },
+  "verifier_spy": {
+    "iqr_ms": 0.0001,
+    "max_ms": 0.0329,
+    "median_ms": 0.0016,
+    "min_ms": 0.0015,
+    "n": 200,
+    "p50_ms": 0.0016,
+    "p95_ms": 0.0028,
+    "range_ms": 0.0314,
+    "stddev_ms_sample": 0.0022829662006623825
+  },
+  "verifier_spy_calls": 640
+}

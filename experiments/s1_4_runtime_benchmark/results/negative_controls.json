@@ -1,0 +1,68 @@
+{
+  "cases": [
+    {
+      "case": "BAD_PARENT_SIGNATURE",
+      "error_code": "PARENT_SIGNATURE_INVALID",
+      "expected_location": "ParentDelegation Preflight",
+      "passed": true,
+      "prepared_task_returned": false,
+      "rejected": true,
+      "runtime_components_initialized": false
+    },
+    {
+      "case": "SCOPE_VIOLATION",
+      "error_code": "SCOPE_VIOLATION",
+      "expected_location": "ParentDelegation Preflight",
+      "passed": true,
+      "prepared_task_returned": false,
+      "rejected": true,
+      "runtime_components_initialized": false
+    },
+    {
+      "case": "COST_EXCEEDED",
+      "error_code": "COST_EXCEEDED",
+      "expected_location": "ParentDelegation Preflight",
+      "passed": true,
+      "prepared_task_returned": false,
+      "rejected": true,
+      "runtime_components_initialized": false
+    },
+    {
+      "case": "PI2_MISMATCH",
+      "coordinator_consume_calls": 0,
+      "error": "Runtime Proof Gate rejected: PI2_MISMATCH: terminal_credential_commitment does not match the Parent-signed Envelope",
+      "executor_dispatch_calls": 0,
+      "expected_location": "Proof Gate",
+      "passed": true,
+      "rejected": true,
+      "verifier_invocations": 0
+    },
+    {
+      "case": "PI7_MISMATCH",
+      "coordinator_consume_calls": 0,
+      "error": "Runtime Proof Gate rejected: PI7_MISMATCH: parent_agent_commit does not match the verified Registry Parent AgentRecord",
+      "executor_dispatch_calls": 0,
+      "expected_location": "Proof Gate",
+      "passed": true,
+      "rejected": true,
+      "verifier_invocations": 0
+    },
+    {
+      "case": "PI16_MISMATCH",
+      "coordinator_consume_calls": 0,
+      "error": "Runtime Proof Gate rejected: PI16_MISMATCH: terminal_exec_agent_commit does not match the verified Child AgentRecord",
+      "executor_dispatch_calls": 0,
+      "expected_location": "Proof Gate",
+      "passed": true,
+      "rejected": true,
+      "verifier_invocations": 0
+    }
+  ],
+  "positive_control": {
+    "case": "POSITIVE_CONTROL",
+    "coordinator_consume_calls": 1,
+    "executor_dispatch_calls": 1,
+    "passed": true,
+    "verifier_invocations": 1
+  }
+}

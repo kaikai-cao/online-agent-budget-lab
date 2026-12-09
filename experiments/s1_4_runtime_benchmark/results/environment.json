@@ -1,0 +1,28 @@
+{
+  "benchmark_command": "python.exe experiments/s1_4_runtime_benchmark/benchmark.py --run-root C:\\Users\\dell\\AppData\\Local\\Temp\\s1-4-run-official --results-dir experiments/s1_4_runtime_benchmark/results --warmup 20 --measured 200",
+  "commit_sha": "d9fa734ba6aa5d5a2ba9cf16521f1aa5dc9fcf54",
+  "cpu_model": "Intel(R) Core(TM) i7-14700",
+  "cryptography_version": "50.0.2",
+  "end_timestamp": "2026-12-09T14:32:09.861533+00:00",
+  "fixed_clock": 1800000000,
+  "fixture_hashes": {
+    "delegation_wire.bin": "ddaec93bf5cdaa91cbe49b8560a422423c7a95a796b05d37d40c5bf610551b95",
+    "parent_delegation_config.json": "6aaab28e829d421209c1c150a3f2c44f32d48417b73e9abd00e7a4d903c69abd",
+    "registry_wire.bin": "9770102c3ebffc8c119ce36be46f6c4b4d0b0a0149b73720bd322543a98b5f74"
+  },
+  "git_status": "?? experiments/s1_4_runtime_benchmark/",
+  "logical_processors": 28,
+  "measured_count": 200,
+  "openssl_version": "OpenSSL 4.0.3 29 Sep 2026",
+  "os_version": "Windows-11-10.0.26320-SP0",
+  "package_versions": {
+    "cryptography": "50.0.2",
+    "online_budget": "local-worktree"
+  },
+  "physical_memory_bytes": 34031325184,
+  "python_version": "3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]",
+  "random_seed": 20261209,
+  "sample_order": "paired, random per pair with seeded RNG; order recorded per row",
+  "start_timestamp": "2026-12-09T14:32:07.263580+00:00",
+  "warmup_count": 20
+}
