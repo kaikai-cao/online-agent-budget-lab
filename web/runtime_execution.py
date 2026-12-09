@@ -611,6 +611,30 @@ class RuntimeExecutionService:
         receipt = prepared.adapter.client.lookup_operation(prepared.operation_id)
         return None if receipt is None else receipt.as_dict()
 
+    def lookup_budget_receipt_for_task(
+        self, task: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        """Read-only Coordinator Lookup for a persisted Task; no execution authority.
+
+        This is deliberately independent of any ParentDelegation preflight: it
+        answers only whether a historical budget effect already happened, so a
+        restart can still recover a receipt after the Parent Key expired or was
+        revoked. The Runtime Profile comes from the persisted
+        ``assigned_agent_id`` and the Coordinator ``operation_id`` is the
+        persisted ``Task.id`` (the HTTP body is never consulted).
+
+        It builds no Execution Grant, performs no Proof Gate check, and never
+        binds a lease, consumes budget or dispatches a tool. Receipt signature
+        and coordinator/budget/gateway/operation binding verification are
+        delegated unchanged to ``OnlineBudgetClient.lookup_operation``.
+        """
+        agent_id = task.get("assigned_agent_id")
+        profile = self.profile_for(str(agent_id))
+        operation_id = str(task["id"])
+        client, _, _ = self._components(profile)
+        receipt = client.lookup_operation(operation_id)
+        return None if receipt is None else receipt.as_dict()
+
     def execute_with_preverified_budget_receipt(
         self, prepared: PreparedTask, *, arguments: Mapping[str, Any],
         proof_bundle: Mapping[str, Any], receipt: Mapping[str, Any],

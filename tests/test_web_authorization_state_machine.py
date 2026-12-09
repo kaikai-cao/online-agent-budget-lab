@@ -1373,6 +1373,11 @@ class _FakeRuntimeService:
             if self.lookup_found else None
         )
 
+    def lookup_budget_receipt_for_task(self, task):
+        """T4a-R1 read-only interface; keeps this fake's T3 semantics unchanged."""
+        prepared = type("P", (), {"operation_id": str(task["id"])})()
+        return self.lookup_budget_receipt(prepared)
+
 
 class HttpAuthorizationTests(_StoreBase):
     """§14 HTTP semantics and §16.7 real HTTP authorization via WebGatewayServer."""

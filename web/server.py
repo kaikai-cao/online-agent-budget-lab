@@ -576,8 +576,10 @@ class WebGateway:
         lookup_error = None
         try:
             if self.runtime_service is not None and task is not None:
-                prepared = self.prepare_runtime_task(task)
-                found = self.runtime_service.lookup_budget_receipt(prepared) is not None
+                found = (
+                    self.runtime_service.lookup_budget_receipt_for_task(task)
+                    is not None
+                )
         except Exception as exc:
             lookup_error = type(exc).__name__
         with self.store.connection(immediate=True) as connection:
@@ -612,8 +614,7 @@ class WebGateway:
         lookup_kind = None
         try:
             if self.runtime_service is not None and task is not None:
-                prepared = self.prepare_runtime_task(task)
-                receipt = self.runtime_service.lookup_budget_receipt(prepared)
+                receipt = self.runtime_service.lookup_budget_receipt_for_task(task)
         except Exception as exc:
             lookup_error = type(exc).__name__
             lookup_kind = _lookup_failure_kind(exc)
