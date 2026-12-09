@@ -1,6 +1,6 @@
 # PAPER-PC-1A — ParentDelegation Protocol Design & Freeze
 
-**当前版本：R4.1（Retry Semantics, Key Revocation & Registration Consistency）** ｜ **R4 基线：** `71af132b40167bb491464dc3784983096ff5ec42` ｜ **R3 基线：** `e663b7f967e6630889e1b52425a2d3eaec6451d8` ｜ **R2 基线：** `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` ｜ **R1 基线：** `3d556950e0f68ce557bf0e73280ccde587a6fb04`
+**当前版本：R4.2（Key Validity & External Effect Evidence Closure）** ｜ **R4.1 基线：** `5f3d191f566b28a81f0978c19734381597a100ae` ｜ **R4 基线：** `71af132b40167bb491464dc3784983096ff5ec42` ｜ **R3 基线：** `e663b7f967e6630889e1b52425a2d3eaec6451d8` ｜ **R2 基线：** `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` ｜ **R1 基线：** `3d556950e0f68ce557bf0e73280ccde587a6fb04`
 
 **Type:** 只读源码复核 + 协议语义修订 + 文档交付。未修改任何生产代码、测试代码、电路、Native、Groth16 Setup、VK、Manifest、Grant v2、Proof Public Inputs、OpenAPI 或 WEB-1A～WEB-1D 验收文件，未运行任何代码测试。
 
@@ -176,6 +176,46 @@ R4 只修订规范文本；所有协议行为仍为 `PROPOSED`，测试状态 `N
 
 R4.1 只修订规范文本；所有协议行为仍为 `PROPOSED`，测试状态 `NOT_RUN`，未实现任何代码。
 
+### 0.10 [R4.2] 修订记录
+
+| 项目 | 值 |
+|---|---|
+| 固定 Parent SHA（R4.2） | `5f3d191f566b28a81f0978c19734381597a100ae` |
+| Parent 的父提交 | `71af132b40167bb491464dc3784983096ff5ec42` |
+| Parent 的祖父提交 | `e663b7f967e6630889e1b52425a2d3eaec6451d8` |
+| R4.2 Branch | `paper-pc-1a-r4-2-key-validity-effect-evidence` |
+| R4.2 Worktree | `D:\Research\online-agent-budget-lab-paper-pc-1a-r4-2-key-validity-effect-evidence` |
+| Publish Root | `84fbb342910015acfdc2d293c4f6b5e37a3995a2`（未修改） |
+| 唯一修改文件 | `docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` |
+| 变更性质 | 只修订设计报告，不实现、不测试、不关闭 P-1 / P-2B / P-3 |
+
+| # | 变更 | 涉及章节 |
+|---|---|---|
+| 1 | 冻结 Parent Key 签发时与当前验证时的双时间检查，二者不可互相替代 | §9.4、§11 |
+| 2 | 冻结 Runtime Key 判定顺序（签发时间 → 当前时间 → Key 撤销 → Serial 撤销） | §9.4 |
+| 3 | 新增 PC-39（签发时 Key 尚未生效） | §12、§15 |
+| 4 | 定义 `budget_effect_status` / `dispatch_effect_status` 与五个副作用状态 | §9.5.3 |
+| 5 | 冻结外部副作用证据的逻辑字段、原子持久化顺序与不可覆盖规则 | §9.5.4–§9.5.7 |
+| 6 | 新增 PC-40 / PC-41 / PC-42 | §12、§15 |
+| 7 | 同步 T2 / T3 / T4a / T5 与 §14 风险说明 | §14、§15 |
+
+### 0.11 [R4.2] 独立审查响应矩阵
+
+| 审查项 | 结论 | 处理位置 | 状态 |
+|---|---|---|---|
+| 仅检查当前 Key 有效性，遗漏签发时间 | 冻结双时间检查，二者独立执行 | §9.4、§11 | **FIXED** |
+| Key 撤销与有效期混淆 | 有效期、撤销、Serial 撤销三类状态分离 | §7.4、§9.4 | **CLARIFIED** |
+| Runtime 判定顺序未冻结 | 冻结 7 步顺序，全部在 CLI / Budget / Dispatch 之前 | §9.4 | **FIXED** |
+| 状态机未记录外部副作用事实 | 新增 `budget_effect_status` / `dispatch_effect_status` | §9.5.3 | **FIXED（设计）** |
+| 预算成功证据可能丢失 | 预算证据与 `BUDGET_CONSUMED` 原子提交 | §9.5.4 | **FIXED（设计）** |
+| `FAILED_TERMINAL` 清空已扣预算事实 | 明确保留 `CONFIRMED_APPLIED` / `CONFIRMED_NOT_APPLIED` 组合 | §9.5.4、§9.5.9 | **FIXED（设计）** |
+| `UNKNOWN` 覆盖已确认副作用 | 追加式证据、不可覆盖规则 | §9.5.6 | **FIXED（设计）** |
+| Coordinator / Executor 现有可验证回执 | 只读核验：预算成功回执与执行回执存在；拒绝无签名回执 | §9.5.10 | **NOT_VERIFIED（受限）** |
+| PC-39..PC-42 | 已加入矩阵，测试状态 `PROPOSED / NOT_RUN` | §12、§15 | **FIXED（规划）** |
+| P-1 / P-2B / P-3 | 本阶段不关闭 | §14、§16 | **保持 PRE_IMPLEMENTATION_BLOCKER** |
+
+R4.2 只修订规范文本；所有协议行为仍为 `PROPOSED`，测试状态 `NOT_RUN`，未实现任何代码。
+
 ---
 
 ## 1. Executive Summary
@@ -198,6 +238,8 @@ R4 冻结身份与恢复语义：`agent_id`（Web / Registry 主键）与 `zkp_s
 
 R4.1 统一重试与撤销语义：一旦进入 `BUDGET_SUBMITTING` 或 `DISPATCH_SUBMITTING`，本次 authorization **不得自动重试**；明确拒绝且可证明未消费/未派发 → `FAILED_TERMINAL`，无法确认 → `UNKNOWN`。Parent Key 级撤销与到期进入 Runtime 第 5 步校验，并新增 PC-37 / PC-38；Registry 登记改为 `AgentRecord` + `KeyRecord`。P-1 / P-2B / P-3 保持不变。
 
+R4.2 补齐两项语义：Parent Key 必须同时满足**签发时有效**（`key.not_before <= delegation.issued_at < key.not_after`）与**当前验证时有效**（`key.not_before <= now < key.not_after`），二者独立检查，新增 PC-39；授权状态与外部副作用证据分离，定义 `budget_effect_status` / `dispatch_effect_status` 与 `authorization_effect_evidence`，冻结原子持久化与不可覆盖规则，新增 PC-40..PC-42。
+
 推荐方案仍为 **Option B：独立签名信封 + 独立 Parent Key Registry**。R_auth 17 PI、电路、Groth16 Setup、VK、Manifest、Grant v2、官方 CLI 全部保持；无需重新 Setup。v1 冻结为 `path_depth=1 / max_depth=1 / remaining_depth=0`，即 Direct Parent → Child，且 Child 不得继续委托。
 
 R3 同时冻结：Registry / PoP / 撤销的二进制签名编码；Root Anchor 文档格式（P-2A）；Replay 选择 **At-most-once**（非 Exactly-once）；op/target 实际数值域 `{1,2}` / `{1,2,3}`。仍存三个预实现阻塞：`P-1`（PI2 opening）、`P-2B`（首个 Anchor 供给）、`P-3`（op/target 标签映射）。
@@ -205,7 +247,7 @@ R3 同时冻结：Registry / PoP / 撤销的二进制签名编码；Root Anchor 
 最终状态：
 
 ```text
-PAPER-PC-1A-R4.1
+PAPER-PC-1A-R4.2
 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
@@ -216,15 +258,15 @@ PAPER-PC-1A-R4.1
 | 项目 | 值 | 状态 |
 |---|---|---|
 | Repository | `kaikai-cao/online-agent-budget-lab` | SOURCE_VERIFIED |
-| 固定 Parent SHA（R4.1） | `71af132b40167bb491464dc3784983096ff5ec42` | SOURCE_VERIFIED |
-| Parent 的父提交（R4.1） | `e663b7f967e6630889e1b52425a2d3eaec6451d8` | SOURCE_VERIFIED |
-| R4.1 Branch / Worktree | `paper-pc-1a-r4-1-retry-revocation-consistency` / `D:\Research\online-agent-budget-lab-paper-pc-1a-r4-1-retry-revocation-consistency` | SOURCE_VERIFIED |
-| R4 Commit（历史基线） | `71af132b40167bb491464dc3784983096ff5ec42` | SOURCE_VERIFIED |
+| 固定 Parent SHA（R4.2） | `5f3d191f566b28a81f0978c19734381597a100ae` | SOURCE_VERIFIED |
+| Parent 的父提交（R4.2） | `71af132b40167bb491464dc3784983096ff5ec42` | SOURCE_VERIFIED |
+| R4.2 Branch / Worktree | `paper-pc-1a-r4-2-key-validity-effect-evidence` / `D:\Research\online-agent-budget-lab-paper-pc-1a-r4-2-key-validity-effect-evidence` | SOURCE_VERIFIED |
+| R4.1 Commit（历史基线） | `5f3d191f566b28a81f0978c19734381597a100ae` | SOURCE_VERIFIED |
 | Publish Root | `84fbb342910015acfdc2d293c4f6b5e37a3995a2` | SOURCE_VERIFIED |
 | Publish Root 是 Parent 祖先 | `merge-base --is-ancestor` exit 0 | SOURCE_VERIFIED |
 | 目标本地/远端分支 | 门禁时均不存在（`git branch --list` / `ls-remote --heads` 均为空） | SOURCE_VERIFIED |
 | 目标 Worktree | 创建前不存在 | SOURCE_VERIFIED |
-| 源报告 | 存在于 Parent tree（`git show 71af132:docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` 可读） | SOURCE_VERIFIED |
+| 源报告 | 存在于 Parent tree（`git show 5f3d191:docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` 可读） | SOURCE_VERIFIED |
 | 源仓库 status | 干净 | SOURCE_VERIFIED |
 | Commit SHA | REPORTED：见交付消息 | REPORTED |
 | Push | REPORTED：见交付消息（远端 = 本地 HEAD） | REPORTED |
@@ -1020,15 +1062,47 @@ registry key.not_before <= delegation.issued_at < key.not_after
 
 即：**签发时 Key 必须有效，验证时 Key 也必须仍有效且未撤销**。选择该保守规则的原因：避免"短期 Key 签出长期授权"绕过轮换与撤销；代价是 Key 到期后必须重新签发 Delegation。
 
-#### [R4.1] Key 状态的 Runtime 判定顺序
+#### [R4.2] Parent Key 双时间检查（冻结）
 
-1. 先按复合键 `(parent_agent_id, parent_key_id)` 找到 Key，验证归属。
-2. 再检查 `key.not_before`、`key.not_after`：`now >= key.not_after` → `PARENT_KEY_EXPIRED`；`now < key.not_before` → `PARENT_KEY_NOT_YET_VALID`。
-3. 再检查 `key.revoked_at`：`now >= key.revoked_at` → `PARENT_KEY_REVOKED`。
-4. 最后才检查 Delegation Serial 撤销状态：命中 → `CREDENTIAL_REVOKED`。
-5. 不得只检查 `delegation_serial` 而遗漏 Key 级状态；Key 级状态与 Serial 撤销是独立的两层。
+**条件一：Delegation 签发时有效**
 
-### 9.5 [R3][R4] Replay / Exactly-once：崩溃窗口与 v1 保证
+```text
+key.not_before <= delegation.issued_at < key.not_after
+```
+
+- `delegation.issued_at < key.not_before` → `PARENT_KEY_NOT_YET_VALID`
+- `delegation.issued_at >= key.not_after` → `PARENT_KEY_EXPIRED`
+
+**条件二：Runtime 当前验证时有效**
+
+```text
+key.not_before <= now < key.not_after
+```
+
+- `now < key.not_before` → `PARENT_KEY_NOT_YET_VALID`
+- `now >= key.not_after` → `PARENT_KEY_EXPIRED`
+
+签发时有效不代表当前仍然有效；当前有效也不代表签发时有效。两个条件必须**独立检查**，不得相互替代。
+
+#### [R4.2] Key 状态与撤销的 Runtime 判定顺序（冻结）
+
+```text
+1. Registry 信任、签名与新鲜度验证。
+2. 按复合键 (parent_agent_id, parent_key_id) 查找 Parent Key。
+3. 验证 Delegation 签发时的 Key 有效性：
+   key.not_before <= delegation.issued_at < key.not_after
+4. 验证 Runtime 当前时刻的 Key 有效性：
+   key.not_before <= now < key.not_after
+5. 验证 Key 撤销状态：now < key.revoked_at，或 revoked_at = null。
+6. 验证 Delegation Serial 撤销状态。
+7. 继续 Parent Signature、身份、Scope 与 PI 绑定校验。
+```
+
+- 第 3 步是签发时间检查；第 4 步是当前时间检查；第 5 步是 Key 级撤销；第 6 步是 Delegation 级撤销。
+- 第 3–6 步的任何失败都必须发生在 CLI、Budget 与 Dispatch 之前。
+- 不得只检查当前时刻而遗漏签发时刻，也不得用"当前有效"掩盖"签发时无效"。
+
+### 9.5 [R3][R4][R4.1][R4.2] Replay / Exactly-once：崩溃窗口与 v1 保证
 
 分布式链路：
 
@@ -1064,7 +1138,7 @@ Web SQLite
 
 **v1 选择：Option B（At-most-once）**。理由：审核要求不得仅声称 Coordinator/Executor 已有幂等；在不能修改冻结组件且无运行时证据的情况下，Option A 无法被证明。选择 B 并显式暴露不确定性窗口，优于虚假承诺。
 
-#### 9.5.3 [R4][R4.1] v1 状态机（含外部调用意图）
+#### 9.5.3 [R4][R4.1][R4.2] v1 状态机（含外部调用意图与副作用状态）
 
 状态集：
 
@@ -1084,6 +1158,28 @@ UNKNOWN
 - `BUDGET_SUBMITTING`：已持久化"即将调用 Coordinator"，外部结果未知。
 - `DISPATCH_SUBMITTING`：已持久化"即将派发 Executor"，外部结果未知。
 - 所有状态与 `state_version` 一起持久化；任何转换必须比较预期旧状态。
+
+#### [R4.2] 状态机与外部副作用证据是两个维度
+
+状态机回答"当前授权流程进行到哪一步"；副作用证据回答"Coordinator 和 Executor 实际发生了什么"。两者必须分别保存。
+
+| 字段 | 允许取值 | 初始值 |
+|---|---|---|
+| `budget_effect_status` | `NOT_ATTEMPTED` / `INTENT_RECORDED` / `CONFIRMED_APPLIED` / `CONFIRMED_NOT_APPLIED` / `UNKNOWN` | `NOT_ATTEMPTED` |
+| `dispatch_effect_status` | 同上 | `NOT_ATTEMPTED` |
+
+| 状态 | 含义 |
+|---|---|
+| `NOT_ATTEMPTED` | 尚未进入对应外部调用 |
+| `INTENT_RECORDED` | 调用意图已持久化，外部结果尚未确认 |
+| `CONFIRMED_APPLIED` | 已取得可信证据，确认外部副作用发生 |
+| `CONFIRMED_NOT_APPLIED` | 已取得可信证据，确认外部副作用未发生 |
+| `UNKNOWN` | 无法确定外部副作用是否发生 |
+
+- `BUDGET_SUBMITTING` 对应预算操作意图；`DISPATCH_SUBMITTING` 对应 Dispatch 操作意图。
+- 意图持久化**不等于**外部操作已经发生。
+- 重启后发现某个意图状态，若无法确认外部操作是否完成，对应 effect status 转为 `UNKNOWN`。
+- 不得仅凭 `state = FAILED_TERMINAL` 推断没有预算副作用；不得仅凭 `state = UNKNOWN` 丢弃此前已确认的预算扣费。
 
 主路径：
 
@@ -1156,40 +1252,112 @@ DISPATCHED
 - 明确证明未发生外部副作用：`FAILED_TERMINAL`。
 - 不能确认外部副作用是否发生：`UNKNOWN`。
 
-#### 9.5.4 [R4][R4.1] 外部操作意图的持久化顺序
+#### 9.5.4 [R4][R4.1][R4.2] 外部操作意图与副作用证据的持久化顺序
 
 **Coordinator 调用前：**
 
 1. Web 开启 SQLite 写事务。
 2. 通过 Compare-And-Swap 检查当前状态是 `GATE_PASSED`。
-3. 写入 `BUDGET_SUBMITTING`。
+3. 写入 `BUDGET_SUBMITTING` 与 `budget_effect_status = INTENT_RECORDED`。
 4. 提交事务，确保记录持久化。
 5. 才允许发出 Coordinator 请求。
 
 **Coordinator 返回后：**
 
-- 收到明确、可信的预算成功结果 → `BUDGET_CONSUMED`。
-- 收到明确、可信的拒绝且能证明**未消费**预算 → `FAILED_TERMINAL`，不自动重试。
-- 请求超时、连接中断、进程崩溃、返回无法确认 → 进入或恢复为 `UNKNOWN`。
+- 收到明确、可信的预算成功结果 → `BUDGET_CONSUMED` + `budget_effect_status = CONFIRMED_APPLIED`，并保存成功证据。
+- 收到明确、可信的拒绝且能证明**未消费**预算 → `FAILED_TERMINAL` + `budget_effect_status = CONFIRMED_NOT_APPLIED`，不自动重试。
+- 请求超时、连接中断、进程崩溃、返回无法确认 → 进入或恢复为 `UNKNOWN` + `budget_effect_status = UNKNOWN`。
 - 不得把"明确拒绝"当作 `FAILED_RETRYABLE`；进入 `BUDGET_SUBMITTING` 后本次 authorization 不得自动重试。
 
 **Executor 调用前：**
 
 1. 仅允许从 `BUDGET_CONSUMED` 进入。
 2. 开启 SQLite 写事务。
-3. Compare-And-Swap 写入 `DISPATCH_SUBMITTING`。
+3. Compare-And-Swap 写入 `DISPATCH_SUBMITTING` 与 `dispatch_effect_status = INTENT_RECORDED`。
 4. 提交持久化。
 5. 才允许发出 Executor Dispatch 请求。
 
 **Executor 返回后：**
 
-- 收到明确执行回执 → 保存 `DISPATCHED` 与结果。
+- 收到明确执行回执 → 保存 `DISPATCHED` 与结果，并写入 `dispatch_effect_status = CONFIRMED_APPLIED`。
 - 收到完整执行结果 → `COMPLETED`。
-- 收到明确、可信的拒绝且能证明**没有发生** Dispatch → `FAILED_TERMINAL`，不自动重试。
-- 任何不能确认是否已经执行的网络异常或进程崩溃 → 进入或恢复为 `UNKNOWN`。
+- 收到明确、可信的拒绝且能证明**没有发生** Dispatch → `FAILED_TERMINAL` + `dispatch_effect_status = CONFIRMED_NOT_APPLIED`，不自动重试；若预算已确认扣除，必须同时保留 `budget_effect_status = CONFIRMED_APPLIED`。
+- 任何不能确认是否已经执行的网络异常或进程崩溃 → 进入或恢复为 `UNKNOWN` + `dispatch_effect_status = UNKNOWN`；预算已确认扣除时保留 `budget_effect_status = CONFIRMED_APPLIED`。
 - 不得把明确拒绝当作 `FAILED_RETRYABLE`；进入 `DISPATCH_SUBMITTING` 后不得自动重新派发。
 
-#### 9.5.5 [R4][R4.1] 重启恢复规则
+#### [R4.2] 外部副作用证据的原子持久化（冻结）
+
+**Coordinator 确认预算已扣**
+
+```text
+SQLite transaction:
+  保存预算成功证据
+  budget_effect_status = CONFIRMED_APPLIED
+  state = BUDGET_CONSUMED
+COMMIT
+```
+
+预算成功证据与状态更新必须原子提交，不能出现 `state = BUDGET_CONSUMED` 但成功证据未保存。
+
+**Coordinator 明确拒绝且能证明未扣预算**
+
+```text
+SQLite transaction:
+  保存明确拒绝证据
+  budget_effect_status = CONFIRMED_NOT_APPLIED
+  state = FAILED_TERMINAL
+COMMIT
+```
+
+不得自动重试。
+
+**Coordinator 结果无法确认**
+
+```text
+SQLite transaction:
+  保存已有响应或诊断证据
+  budget_effect_status = UNKNOWN
+  state = UNKNOWN
+COMMIT
+```
+
+不得重新扣费。
+
+**Executor 确认已派发**
+
+```text
+SQLite transaction:
+  保存 Dispatch 成功证据
+  dispatch_effect_status = CONFIRMED_APPLIED
+  state = DISPATCHED
+COMMIT
+```
+
+**Executor 明确拒绝且能证明没有 Dispatch**
+
+```text
+SQLite transaction:
+  保存明确拒绝证据
+  dispatch_effect_status = CONFIRMED_NOT_APPLIED
+  state = FAILED_TERMINAL
+COMMIT
+```
+
+若此前预算已扣除，必须同时保留 `budget_effect_status = CONFIRMED_APPLIED`；不能因为最终状态是 `FAILED_TERMINAL` 就清空或重置预算扣费记录。
+
+**Executor 结果无法确认**
+
+```text
+SQLite transaction:
+  保存已有响应或诊断证据
+  dispatch_effect_status = UNKNOWN
+  state = UNKNOWN
+COMMIT
+```
+
+若此前预算已确认扣除，必须继续保留 `budget_effect_status = CONFIRMED_APPLIED`；不得自动重新派发。
+
+#### 9.5.5 [R4][R4.1][R4.2] 重启恢复规则
 
 服务启动时扫描所有未完成记录：
 
@@ -1211,7 +1379,21 @@ DISPATCHED
 - 人工恢复**不得**简单把状态改回 `GATE_PASSED` 或 `BUDGET_CONSUMED`。
 - 人工处置必须记录核对依据、操作者、时间与最终结果。
 
-#### 9.5.6 [R4][R4.1] Compare-And-Swap 与 SQLite 语义
+#### [R4.2] 重启时的副作用证据恢复
+
+| 崩溃前持久化状态 | `budget_effect_status` | `dispatch_effect_status` | 恢复动作 |
+|---|---|---|---|
+| `BUDGET_SUBMITTING` | `INTENT_RECORDED` | `NOT_ATTEMPTED` | 无法确认 → 预算 `UNKNOWN`，`state=UNKNOWN`；禁止重扣 |
+| `BUDGET_SUBMITTING` 且已有成功证据 | `CONFIRMED_APPLIED` | `NOT_ATTEMPTED` | 可恢复为 `BUDGET_CONSUMED` |
+| `BUDGET_CONSUMED` | `CONFIRMED_APPLIED` | `NOT_ATTEMPTED` | 可继续 Dispatch 意图阶段 |
+| `DISPATCH_SUBMITTING` | `CONFIRMED_APPLIED` | `INTENT_RECORDED` | 无法确认 → Dispatch `UNKNOWN`，`state=UNKNOWN`；禁止重派 |
+| `DISPATCHED` | `CONFIRMED_APPLIED` | `CONFIRMED_APPLIED` | 若已有可信结果可完成，否则 `UNKNOWN` |
+| `FAILED_TERMINAL`（Executor 拒绝） | `CONFIRMED_APPLIED` | `CONFIRMED_NOT_APPLIED` | 保持终态；不得清空预算证据 |
+| `UNKNOWN` | 按已有证据保留 | `UNKNOWN` | 保持终态，等待人工处置 |
+
+- 重启恢复只能**补充**证据，或把未知结果标记为 `UNKNOWN`；不得伪造成功或失败回执。
+
+#### 9.5.6 [R4][R4.1][R4.2] Compare-And-Swap、SQLite 与证据持久化语义
 
 冻结要求：
 
@@ -1224,7 +1406,19 @@ DISPATCHED
 - 意图状态提交必须具有明确耐久性配置：`journal_mode=WAL`、`synchronous=FULL`，并在实现文档中声明提交语义。
 - 同一 SQLite 文件之外的多主机协调不在 v1 保证范围。
 
-#### 9.5.7 [R4][R4.1] FAILED_RETRYABLE 的精确条件
+#### [R4.2] 副作用证据的不可覆盖规则
+
+1. 已确认的外部副作用证据不得因后续状态迁移而删除。
+2. 后续审计记录不得覆盖历史成功回执。
+3. `FAILED_TERMINAL` 不代表预算和 Dispatch 均无副作用。
+4. `UNKNOWN` 不得覆盖此前已经确认的副作用。
+5. 重启恢复只能补充证据或把未知结果标记为 `UNKNOWN`，不得伪造成功或失败回执。
+6. 人工处置必须保留原始证据、核对依据、操作者、时间与处置结果。
+7. 证据记录必须与 `authorization_id` 绑定；不允许把一个授权的证据关联到另一个授权。
+8. 对同一个外部操作不得通过追加一条错误记录，覆盖此前已验证的成功事实。
+9. 状态更新与对应证据必须同一事务提交；证据采用追加式记录或等效的不可覆盖机制。
+
+#### 9.5.7 [R4][R4.1][R4.2] FAILED_RETRYABLE 与副作用证据的逻辑记录
 
 推荐表结构：
 
@@ -1238,6 +1432,27 @@ state_version       INTEGER
 response_json
 updated_at
 ```
+
+#### [R4.2] 外部副作用证据的逻辑记录
+
+```text
+authorization_effect_evidence:
+  evidence_id
+  authorization_id
+  effect_type          // BUDGET | DISPATCH
+  effect_status
+  evidence_kind        // SUCCESS_RECEIPT | DEFINITE_REJECTION | TIMEOUT | CONNECTION_LOST | RESTART_RECOVERY | DIAGNOSTIC
+  evidence_payload
+  evidence_digest
+  observed_at
+  verification_status  // VERIFIED | NOT_VERIFIED | UNVERIFIABLE
+```
+
+- `authorization_id` 关联同一授权尝试；证据必须能恢复该授权的预算与 Dispatch 副作用状态。
+- `evidence_payload` 只保存允许持久化的原始响应或审计材料，不得虚构字段。
+- `evidence_digest` 用于完整性校验；`observed_at` 记录观测时间。
+- `verification_status` 区分已验证、未验证或无法验证的材料。
+- 该数据模型是规范建议，不代表现有仓库已经实现；具体 SQLite schema、索引与迁移留待实现阶段冻结。
 
 安全重试要求（必须同时成立）：
 
@@ -1277,7 +1492,7 @@ payload_digest = sha256(
 - `proof_bundle canonical bytes` 必须冻结为：UTF-8、对象键按 UTF-8 原始字节升序、无任何空白、数组保持原有顺序、整数使用十进制无前导零、禁止浮点与 null 之外的扩展类型。实现阶段必须复用 CLI 现有序列化函数并写入测试向量，不得自行实现第二套 JSON 规则。
 - 不得使用字符串拼接后直接哈希而不做 hex 解码。
 
-#### 9.5.9 [R4][R4.1] At-most-once 结论边界
+#### 9.5.9 [R4][R4.1][R4.2] At-most-once 结论与证据边界
 
 ```text
 Web-side authorization state:
@@ -1298,8 +1513,36 @@ Ambiguous outcome:
 - 不保证外部调用完成与 Web 记录完成之间的原子性；允许存在"预算已扣但执行结果未知"。
 - `UNKNOWN` 需要运维核对 Coordinator 状态与 Executor 回执；不得描述为成功，也不得描述为失败已确定。
 - 任何已进入外部调用意图（`BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`）的 authorization 一律**不自动重试**；即使收到明确拒绝，也只进入 `FAILED_TERMINAL`。
+- 状态机与副作用证据分离：`state = FAILED_TERMINAL` 不代表 `budget_effect_status = NOT_ATTEMPTED`；`state = UNKNOWN` 不得覆盖已确认的 `CONFIRMED_APPLIED`。
+- 预算已确认扣除后，即使 Dispatch 明确失败或结果未知，也必须保留 `budget_effect_status = CONFIRMED_APPLIED`。
 - **不得**声称跨组件 Exactly-once；`UNKNOWN` 不等于成功，也不等于失败已确定。
-- 同步影响：O-4、O-10、PC-8、PC-18、PC-23、PC-24、PC-33、PC-34、PC-35 与 T3 验收要求（§12、§14、§15）。
+- 同步影响：O-4、O-10、PC-8、PC-18、PC-23、PC-24、PC-33、PC-34、PC-35、PC-40..PC-42 与 T3 验收要求（§12、§14、§15）。
+
+#### 9.5.10 [R4.2] Coordinator / Executor 现有证据边界（只读核验）
+
+| 事实 | 源码证据 | 可支持的结论 |
+|---|---|---|
+| 预算成功回执由 Coordinator 签名，含 `verify_budget_receipt` | `src/online_budget/receipts.py`（`BudgetReceipt`、`sign_budget_receipt`、`verify_budget_receipt`）；`coordinator.py:27,547,890` | `CONFIRMED_APPLIED` 可用签名回执验证（SOURCE_VERIFIED） |
+| 预算拒绝以异常返回（如 `GlobalBudgetExceeded` / `GrantRejected`），未见签名拒绝回执 | `coordinator.py:17,585,778` | `CONFIRMED_NOT_APPLIED` 无跨进程可验证回执（NOT_VERIFIED） |
+| Executor 成功/失败结果由 `ExecutionReceipt` 签名，`status ∈ {SUCCEEDED, FAILED}` | `src/online_budget/execution_receipts.py:12-17,46-92` | Dispatch 结果可用签名回执验证（SOURCE_VERIFIED） |
+| Dispatch 前置拒绝以 `ToolExecutionDenied` 异常返回，未见签名拒绝回执 | `executor.py:233,245,269`；`execution_receipts.py:70` | `CONFIRMED_NOT_APPLIED` 仅有进程内证据（NOT_VERIFIED） |
+| Web 侧没有 Coordinator / Executor 状态查询接口 | 现有 authorize 路径只调用 consume/dispatch | 崩溃后无法独立核对（NOT_VERIFIED） |
+
+边界：
+
+- 不得仅凭 HTTP 成功状态、异常名称或普通错误字符串，声称具备密码学意义上的外部回执认证。
+- 不得虚构签名字段、状态查询能力或 Coordinator / Executor 的新响应。
+- 无法证明副作用时，`effect_status` 必须保持 `UNKNOWN`；`evidence_kind` 记录 `TIMEOUT` / `CONNECTION_LOST` / `RESTART_RECOVERY` 等实际观测类型。
+- 所有未验证的外部接口行为继续标记 `NOT_VERIFIED`。
+
+六项区分（冻结）：
+
+1. 当前接口实际返回：预算成功返回签名 `BudgetReceipt`；预算拒绝抛异常；执行结果返回签名 `ExecutionReceipt`；Dispatch 前置拒绝抛 `ToolExecutionDenied`。
+2. 现有代码验证：`verify_budget_receipt` 与 `verify_execution_receipt` 校验签名及绑定；拒绝路径没有可验证的签名对象。
+3. 可证明预算已扣除：仅 Coordinator 签名的 `BudgetReceipt`。
+4. 可证明未扣预算：当前**没有**签名拒绝回执；进程内异常不足以跨崩溃证明 → `NOT_VERIFIED`。
+5. 可证明 Executor 未派发：当前**没有**签名拒绝回执；`ToolExecutionDenied` 仅为进程内证据 → `NOT_VERIFIED`。
+6. 只能判定为 `UNKNOWN`：超时、连接中断、进程崩溃且无可验证回执。
 
 ---
 
@@ -1391,6 +1634,8 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 5. 步骤 6 的三件事不能互相替代：(a) `AgentRecord` 的 `agent_id ↔ zkp_subject_id ↔ agent_commitment` 映射；(b) Key 对该 Agent 的登记归属；(c) Parent Signature 对指定 Delegation 的真实授权。
 6. `PI7` 与 `PI16` 必须分别等于 Registry 中对应 AgentRecord 的 `agent_commitment`；不得只因 Agent ID 字符串相同就认为绑定成立。
 7. 步骤 5 必须**先**验证 Parent Key 的归属、`not_before` / `not_after` 与 `revoked_at`，**再**检查 Delegation Serial 撤销状态；不得只检查 `delegation_serial` 而遗漏 Key 级状态。
+8. Key 有效期必须做**双时间检查**：`key.not_before <= delegation.issued_at < key.not_after`（签发时）与 `key.not_before <= now < key.not_after`（当前时）都必须成立；不得只检查当前时刻。
+9. 上述所有 Key 与撤销检查必须发生在 CLI 调用、Budget 扣减与 Dispatch 之前；任一失败立即拒绝，Budget Δ = 0、Dispatch Δ = 0。
 
 ### 11.1 [R3][R4] PI2 / T4 语义冲突的解决
 
@@ -1416,12 +1661,12 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 | P-1 | `PRE_IMPLEMENTATION_BLOCKER`（只阻塞 L4） |
 | T4b（PI2 等值比较） | **可开始**，不被 P-1 阻塞 |
 | T4c（PI2 Opening ↔ Envelope 一致性） | **BLOCKED（P-1）** |
-| T5 完整 E2E | 可执行 L1–L3 与 PC-1..PC-38 中未被 P-1 / P-2B / P-3 阻塞的项；L4 相关 PC-26 与主张限制 PC-36 不在可验证范围；PC-37 / PC-38 为 `NOT_RUN`；完整闭环不得标记完成 |
+| T5 完整 E2E | 可执行 L1–L3 与 PC-1..PC-42 中未被 P-1 / P-2B / P-3 阻塞的项；L4 相关 PC-26 与主张限制 PC-36 不在可验证范围；PC-37..PC-42 为 `NOT_RUN`；完整闭环不得标记完成 |
 | 报告结论 | 不得声称 "ParentDelegation/ZKP 一致性闭环已完成" |
 
 ---
 
-## 12. [R2][R3][R4][R4.1] PC-1..PC-38 安全攻击矩阵（全部 PROPOSED）
+## 12. [R2][R3][R4][R4.1][R4.2] PC-1..PC-42 安全攻击矩阵（全部 PROPOSED）
 
 | 攻击 | 构造 | 拒绝层 | CLI | Budget Δ | Dispatch Δ | Audit | 错误码 | 测试级别 |
 |---|---|---|---|---|---|---|---|---|
@@ -1463,6 +1708,10 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 | PC-36 Envelope 深度字段被错误描述为 ZKP Opening 已证明 | 文档/论文声称 `max_depth=1` 已被 PI2 Opening 证明 | 文档与评审层 | — | — | — | 拒绝该安全主张 | `DEPTH_CLAIM_OVERREACH`（文档错误码） | 文档审查 |
 | PC-37 Parent Key-wide Revocation | 同一 Key 签发多份 Delegation；该 Key 被 Registry Authority 撤销后，攻击者继续使用任一未过期 Delegation | 步骤 5 | 0 | 0 | 0 | DENIED；同一 Agent 其他 Key 仍可用 | `PARENT_KEY_REVOKED` | 单元 + 真实 HTTP（PROPOSED） |
 | PC-38 Parent Key Expiry | Key 的 `not_after` 已过；Delegation 自身 `expires_at` 仍在未来；Child 发起授权 | 步骤 5 | 0 | 0 | 0 | DENIED | `PARENT_KEY_EXPIRED` | 单元 + 真实 HTTP（PROPOSED） |
+| PC-39 Parent Key 在 Delegation 签发时尚未生效 | `key.not_before > delegation.issued_at`，但 `Runtime.now >= key.not_before` | 步骤 5 | 0 | 0 | 0 | DENIED；当前有效不得掩盖签发时无效 | `PARENT_KEY_NOT_YET_VALID` | 单元 + 真实 HTTP（PROPOSED） |
+| PC-40 Budget 已扣但 Executor 明确拒绝 Dispatch | Coordinator 成功证据已持久化；Executor 可验证地拒绝 Dispatch | 状态机 + 证据持久化 | 1 | +1 | 0 | `state=FAILED_TERMINAL`；`budget=CONFIRMED_APPLIED`；`dispatch=CONFIRMED_NOT_APPLIED` | `EXECUTION_DENIED` | 状态机 + 故障注入（PROPOSED） |
+| PC-41 Dispatch 结果未知时丢失预算成功证据 | 预算证据已持久化；Dispatch 已发出；结果确认前崩溃 | 重启恢复 + 证据持久化 | 1 | +1 | 未知 | `state=UNKNOWN`；`budget=CONFIRMED_APPLIED`；`dispatch=UNKNOWN`；禁止重扣/重派 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 + 重启（PROPOSED） |
+| PC-42 Coordinator 结果未知后被错误标记 | `BUDGET_SUBMITTING` 已持久化，Coordinator 结果不可确认，重启恢复 | 重启恢复 + 证据持久化 | 1 | 未知 | 0 | `state=UNKNOWN`；`budget=UNKNOWN`；`dispatch=NOT_ATTEMPTED`；禁止假定成功/失败 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 + 重启（PROPOSED） |
 
 新增攻击的 `PRE_IMPLEMENTATION_BLOCKER` 状态：
 
@@ -1479,6 +1728,10 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 | PC-36 | **是（P-1）** | `P-1` 关闭前不得作出"深度已被 Opening 证明"的主张 |
 | PC-37 | 否（设计已冻结，未运行） | 需 Registry Key 撤销夹具，覆盖同 Agent 多 Key / 同 Key 多 Delegation |
 | PC-38 | 否（设计已冻结，未运行） | 需 Key 到期夹具；Delegation 未过期但 Key 已过期 |
+| PC-39 | 否（设计已冻结，未运行） | 需 Key 尚未生效、但当前已生效的夹具 |
+| PC-40 | 否（设计已冻结，未运行） | 需预算成功证据 + Executor 明确拒绝回执夹具 |
+| PC-41 | 否（设计已冻结，未运行） | 需预算证据 + Dispatch 崩溃注入 + 重启恢复 |
+| PC-42 | 否（设计已冻结，未运行） | 需 Coordinator 超时/崩溃注入 + 重启恢复 |
 
 诚实边界：
 
@@ -1489,6 +1742,7 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 - PC-21 的 PoP 编码歧义需要实现 T2 后才能验证；编码规范已冻结但未运行。
 - **PC-36 不是可执行攻击，而是安全主张限制**：只有在 `P-1` 关闭后才允许声称 Envelope 深度与 Opening 深度一致；在此之前作出该主张即视为违反本报告。
 - PC-37 / PC-38 需要 Registry `keys[]` 的撤销与到期夹具；当前仓库没有这些状态，测试状态为 `NOT_RUN`，不得写成已验证。
+- PC-39 需要"Key 当前已生效但签发时未生效"的夹具；PC-40..PC-42 需要 `authorization_effect_evidence` 与崩溃/重启注入，当前均为 `PROPOSED / NOT_RUN / NOT_VERIFIED`。
 - **PC-26 为 `PRE_IMPLEMENTATION_BLOCKER P-1`**：v1 无法检测 credential opening 的 scope 是否宽于信封；不得报告该攻击已被拒绝。
 - PC-23 / PC-24 是 At-most-once 的固有不确认窗口，**不是** Exactly-once；不得把 `UNKNOWN` 描述为成功或可自动重试。
 - 全部结果均为设计预期，**未运行任何测试**。
@@ -1506,6 +1760,7 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 | Agent Public Key Trust | 新增独立 Registry | §7 |
 | Agent 身份映射 | 以 Registry `AgentRecord(agent_id, zkp_subject_id, agent_commitment)` 为准；Web `agents.agent_commitment` 不进入信任链 | §3.12、§7.1 |
 | Registry 登记模型 | `AgentRecord` + `KeyRecord` 分离；PoP 签名消息不扩展 | §7.2 |
+| 外部副作用证据 | 新增 `authorization_effect_evidence` 逻辑记录；状态与证据同事务、追加式不可覆盖 | §9.5.3–§9.5.7 |
 | Runtime Profile | 新增 Registry/Anchor 配置引用；`subject_id` 只作为待校验输入，不把 Parent 身份当授权 | §5、§11 |
 | RuntimeProofGate | 新增 PI1/PI2/PI7/PI16 绑定 | §11 |
 | Coordinator | 不修改（v1 无 Parent 累计预算；At-most-once 不去重下游） | O-3、O-4 |
@@ -1543,7 +1798,7 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 
 ---
 
-## 14. [R2][R3][R4][R4.1] 风险、限制与未决问题
+## 14. [R2][R3][R4][R4.1][R4.2] 风险、限制与未决问题
 
 | 编号 | 类型 | 内容 | 状态 |
 |---|---|---|---|
@@ -1571,22 +1826,23 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 | R-7 | 限制 | v1 At-most-once，存在 `UNKNOWN` 需人工处置 | 不称 Exactly-once |
 | R-8 | 风险 | `agent_id ↔ zkp_subject_id` 映射完全依赖 Registry Authority 的登记正确性 | 部署信任假设，论文声明 |
 | R-9 | 限制 | Key 级撤销传播受 Registry 新鲜度限制（≤ `MAX_REGISTRY_AGE=300s`）；Parent 直接撤销只覆盖 Delegation Serial | 论文声明；Key 撤销必须走 Registry revision |
+| R-10 | 风险 | Coordinator / Executor 的明确拒绝缺少签名回执，跨进程无法证明"未扣费/未派发"；预算已扣事实依赖成功回执 | 论文声明；无法证明时 `effect_status` 必须为 `UNKNOWN` |
 
 ---
 
-## 15. [R2][R3][R4][R4.1] 下一阶段实现任务拆分
+## 15. [R2][R3][R4][R4.1][R4.2] 下一阶段实现任务拆分
 
 | 阶段 | 任务 | 状态 | 验收 |
 |---|---|---|---|
 | T1 | `parent_delegation.py`：固定顺序编码/解码/验签/digest + 身份字段（`parent_agent_id` / `parent_key_id` / 两个 Commitment）+ 参考向量 | 可开始 | 全字段、非规范输入拒绝、签名篡改拒绝、`agent_id` 被误当 Commitment 输入时拒绝 |
-| T2 | `parent_registry.py`：`agents[]` / `keys[]` 编码、`AgentCommit(zkp_subject_id) == agent_commitment`、复合 Key Lookup、Domain 验签、revision 持久化、有效期、陈旧、Serial 撤销、Key 撤销与到期 | 可开始 | 单元覆盖 PC-3/PC-7/PC-15/PC-16/PC-28/PC-31/PC-32/PC-37/PC-38 |
+| T2 | `parent_registry.py`：`agents[]` / `keys[]` 编码、`AgentCommit(zkp_subject_id) == agent_commitment`、复合 Key Lookup、Domain 验签、revision 持久化、有效期、陈旧、Serial 撤销、Key 撤销与到期、Key 双时间有效性 | 可开始 | 单元覆盖 PC-3/PC-7/PC-15/PC-16/PC-28/PC-31/PC-32/PC-37/PC-38/PC-39 |
 | T2b | `root_anchor.py`：Anchor 文档验签、revision、有效期、独立 Authority | 格式可开始；**首个 Anchor 值 BLOCKED（P-2B）** | 单元覆盖 PC-19/PC-25 机制部分 |
-| T3 | Web：`tasks.delegation_id`、`parent_delegation_credentials`、`authorization_attempts`（含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`、重启恢复、CAS） | 可开始 | 真实 HTTP；创建后不可变；`UNKNOWN` 拒绝重试；PC-8/PC-18/PC-23/PC-24/PC-33/PC-34/PC-35 |
-| T4a | Runtime：Delegation 前置校验 + PI7 / PI16 身份映射验证（Registry AgentRecord）+ Parent Key 状态拒绝 | 可开始 | PC-11/PC-12/PC-29/PC-30/PC-37/PC-38；`PARENT_KEY_REVOKED` / `PARENT_KEY_EXPIRED`；109 回归不退化；正向仍 VALID |
+| T3 | Web：`tasks.delegation_id`、`parent_delegation_credentials`、`authorization_attempts`（10 状态）、`authorization_effect_evidence`（预算/Dispatch 证据）、重启恢复、CAS | 可开始 | 真实 HTTP；创建后不可变；`UNKNOWN` 拒绝重试；PC-8/PC-18/PC-23/PC-24/PC-33/PC-34/PC-35/PC-40/PC-41/PC-42 |
+| T4a | Runtime：Delegation 前置校验 + PI7 / PI16 身份映射验证（Registry AgentRecord）+ Parent Key 双时间与状态拒绝 | 可开始 | PC-11/PC-12/PC-29/PC-30/PC-37/PC-38/PC-39；`PARENT_KEY_NOT_YET_VALID` / `PARENT_KEY_REVOKED` / `PARENT_KEY_EXPIRED`；109 回归不退化；正向仍 VALID |
 | T4b | Runtime：PI2 等值比较 | 可开始 | PC-10 |
 | T4c | Runtime：PI2 opening 重算 | **BLOCKED（P-1）** | 需先冻结 Rust Helper / CLI 模式 |
 | T4d | Scope 标签映射 | **BLOCKED（P-3）** | 需先冻结 op/target 标签表 |
-| T5 | 真实 E2E：PC-1..PC-38 规划（L1–L3 范围） | **部分 BLOCKED（P-1/P-2B/P-3）**；PC-26 / PC-36 不在可验证准入范围；PC-37 / PC-38 为 `NOT_RUN` | 报告区分 VERIFIED；不得声称完整闭环 |
+| T5 | 真实 E2E：PC-1..PC-42 规划（L1–L3 范围） | **部分 BLOCKED（P-1/P-2B/P-3）**；PC-26 / PC-36 不在可验证准入范围；PC-37 / PC-38 / PC-39 / PC-40 / PC-41 / PC-42 为 `NOT_RUN` | 报告区分 VERIFIED；不得声称完整闭环 |
 | T6 | 文档与 OpenAPI 同步；冻结兼容性声明 | 可开始（单独阶段） | 独立评审 |
 
 实现准入规则（R3/R4/R4.1 冻结）：
@@ -1598,6 +1854,8 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 - T3 的 At-most-once 状态机必须按 §9.5 实现全部 10 个状态（含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`）；禁止省略意图状态或允许意图后自动重试。
 - `FAILED_RETRYABLE` 必须满足 §9.5.7 的全部条件；不得把 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` / `BUDGET_CONSUMED` / `DISPATCHED` / `COMPLETED` / `UNKNOWN` / `FAILED_TERMINAL` 纳入自动重试。
 - Key 级撤销必须通过 Registry revision 表达；不得把 Serial 撤销消息当作 Key 撤销，也不得只校验 Serial 而遗漏 Key 的 `not_after` / `revoked_at`。
+- Key 有效期必须同时校验 `delegation.issued_at` 与 `now`；只校验当前时刻视为实现错误（PC-39）。
+- T3 必须实现 `authorization_effect_evidence` 与状态同事务更新；不得只记录 `state` 而丢失 `budget_effect_status` / `dispatch_effect_status`。无法取得可验证回执时，`effect_status` 必须为 `UNKNOWN`，不得臆造成功或失败证据。
 - R4.1 文档通过**不代表** T1–T6 已完成；任何 Coding Agent 不得自行补全协议语义；遇到未定义字段或状态必须回到本报告。
 
 ---
@@ -1605,8 +1863,8 @@ Credential Opening Scope / State == ParentDelegation Envelope Scope / State
 ## 16. 最终状态
 
 ```text
-PAPER-PC-1A-R4.1
+PAPER-PC-1A-R4.2
 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-本阶段未实现 ParentDelegation，未修改任何生产/测试/电路/Grant/OpenAPI 文件，未运行代码测试；测试状态 `NOT_RUN`。R4.1 仅统一 At-most-once 重试语义、补齐 Parent Key 撤销/到期的 Runtime 校验与测试规划、同步 Registry 登记数据模型。P-1 / P-2B / P-3 仍为 `PRE_IMPLEMENTATION_BLOCKER`。完成后停止，不自动进入 T1，也不开始 S1.4。
+本阶段未实现 ParentDelegation，未修改任何生产/测试/电路/Grant/OpenAPI 文件，未运行代码测试；测试状态 `NOT_RUN`。R4.2 冻结 Parent Key 的签发时/当前时双时间检查与判定顺序，并将授权状态与外部副作用证据分离，规定 `authorization_effect_evidence` 的原子持久化与不可覆盖规则；新增 PC-39..PC-42。P-1 / P-2B / P-3 仍为 `PRE_IMPLEMENTATION_BLOCKER`。完成后停止，不自动进入 T1，也不开始 S1.4。
