@@ -1,0 +1,22 @@
+{
+  "commit_sha": "a461636e7100f2d8559b5fce996f9330c7a776fe",
+  "git_status": "CLEAN at fixed Parent before S1.5 files were added",
+  "os_version": "Microsoft Windows 10.0.26320",
+  "cpu_model": "Intel(R) Core(TM) i7-14700",
+  "logical_processors": 28,
+  "physical_memory_bytes": 34031325184,
+  "python_version": "3.14.7",
+  "package_versions": {
+    "online_budget": "local-worktree",
+    "cryptography": "50.0.2"
+  },
+  "cryptography_version": "50.0.2",
+  "openssl_version": "OpenSSL 4.0.3 29 Sep 2026",
+  "test_command": "python -m unittest tests.test_web_runtime_http_e2e -v (P2_5_1_RUNTIME_HTTP_E2E=1); plus five regression modules",
+  "real_cli": "official Rust proof CLI, Cargo build executed",
+  "e2e_tests": 35,
+  "regression_tests": 370,
+  "regression_skipped": 75,
+  "failures": 0,
+  "timestamp": "2026-12-09T23:05:41.3163422+08:00"
+}

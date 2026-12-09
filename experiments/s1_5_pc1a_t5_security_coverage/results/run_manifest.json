@@ -1,0 +1,72 @@
+{
+  "task": "S1.5-P1",
+  "parent_sha": "a461636e7100f2d8559b5fce996f9330c7a776fe",
+  "parent_parent_sha": "d9fa734ba6aa5d5a2ba9cf16521f1aa5dc9fcf54",
+  "branch": "s1-5-pc1a-t5-security-coverage-audit",
+  "worktree": "D:\\Research\\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit",
+  "modified_files": [
+    "tests/test_web_runtime_http_e2e.py"
+  ],
+  "added_files": [
+    "experiments/s1_5_pc1a_t5_security_coverage/PC_MATRIX.csv",
+    "experiments/s1_5_pc1a_t5_security_coverage/REPORT.md",
+    "experiments/s1_5_pc1a_t5_security_coverage/results/environment.json",
+    "experiments/s1_5_pc1a_t5_security_coverage/results/run_manifest.json",
+    "experiments/s1_5_pc1a_t5_security_coverage/results/test_output.txt"
+  ],
+  "frozen_paths_untouched": [
+    "src/**",
+    "web/**",
+    "experiments/p2_5_1_web_proof_adapter/**",
+    "other tests and historical experiment reports"
+  ],
+  "real_cli": {
+    "suite": "tests.test_web_runtime_http_e2e",
+    "env": "P2_5_1_RUNTIME_HTTP_E2E=1",
+    "cargo_build": "executed",
+    "tests": 35,
+    "failures": 0
+  },
+  "regressions": {
+    "modules": [
+      "tests.test_parent_delegation",
+      "tests.test_parent_registry",
+      "tests.test_runtime_parent_delegation_gate",
+      "tests.test_web_authorization_state_machine",
+      "tests.test_web_delegated_budget_lookup_recovery"
+    ],
+    "tests": 370,
+    "skipped": 75,
+    "failures": 0
+  },
+  "new_attack_tests": [
+    "test_pc1_forged_parent_signature_is_rejected_before_cli",
+    "test_pc2_child_agent_substitution_is_rejected_before_cli",
+    "test_pc3_parent_commitment_substitution_is_rejected_before_cli",
+    "test_pc4_scope_expansion_is_rejected_before_cli",
+    "test_pc5_cost_cap_exceeded_is_rejected_before_cli",
+    "test_pc6_expired_delegation_is_rejected_before_cli",
+    "test_pc7_revoked_delegation_serial_is_rejected_before_cli",
+    "test_pc13_delegation_not_yet_valid_is_rejected_before_cli",
+    "test_pc14_role_required_is_rejected_before_cli",
+    "test_pc28_agent_subject_substitution_is_rejected_before_cli",
+    "test_pc30_alternate_parent_identity_is_rejected_at_gate"
+  ],
+  "matrix": {
+    "path": "experiments/s1_5_pc1a_t5_security_coverage/PC_MATRIX.csv",
+    "rows": 42,
+    "evidence_levels": {
+      "REAL_HTTP_REAL_CLI_VERIFIED": 19,
+      "REAL_HTTP_PRECLI_VERIFIED": 7,
+      "UNIT_TEST_VERIFIED": 6,
+      "SOURCE_VERIFIED": 2,
+      "BLOCKED": 6,
+      "NOT_VERIFIED": 2
+    }
+  },
+  "blockers_unchanged": {
+    "P-1": ["PC-26", "PC-36"],
+    "P-2B": ["PC-19", "PC-25"],
+    "P-3": ["PC-17", "PC-20"]
+  }
+}

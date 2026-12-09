@@ -1,0 +1,138 @@
+S1.5-P1 real HTTP E2E: python -m unittest tests.test_web_runtime_http_e2e -v
+test_arguments_digest_mismatch_is_rejected_before_runtime (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_arguments_digest_mismatch_is_rejected_before_runtime) ... ok
+test_authorized_http_request_executes_real_tool (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_authorized_http_request_executes_real_tool) ... ok
+test_concurrent_replay_does_not_duplicate_side_effects (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_concurrent_replay_does_not_duplicate_side_effects) ... ok
+test_cryptographic_rejection_reaches_cli_without_budget (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_cryptographic_rejection_reaches_cli_without_budget) ... ok
+test_delegated_key_expired_is_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_expired_is_rejected_before_real_cli) ... ok
+test_delegated_key_not_yet_valid_at_issuance_is_rejected (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_not_yet_valid_at_issuance_is_rejected) ... ok
+test_delegated_key_revoked_is_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_revoked_is_rejected_before_real_cli) ... ok
+test_delegated_pi16_from_agent_id_is_rejected (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi16_from_agent_id_is_rejected) ... ok
+test_delegated_pi16_mismatch_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi16_mismatch_rejected_before_real_cli) ... ok
+test_delegated_pi2_mismatch_is_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi2_mismatch_is_rejected_before_real_cli) ... D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1D120>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1D300>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1E020>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1D990>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1DF30>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1EB60>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1EA70>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1EF20>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\src\online_budget\coordinator.py:114: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1F5B0>
+  con.execute("PRAGMA synchronous=FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_delegated_pi7_mismatch_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi7_mismatch_rejected_before_real_cli) ... ok
+test_delegated_stale_registry_is_rejected_before_real_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_stale_registry_is_rejected_before_real_cli) ... ok
+test_delegated_tampered_registry_signature_is_rejected (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_tampered_registry_signature_is_rejected) ... ok
+test_delegated_valid_executes_with_real_proof_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_valid_executes_with_real_proof_cli) ... ok
+test_expired_publisher_key_is_rejected_by_real_trust_adapter (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_expired_publisher_key_is_rejected_by_real_trust_adapter) ... ok
+test_forged_agent_commit_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_forged_agent_commit_is_rejected_before_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1FC40>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC48B0>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC5F30>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC62F0>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC66B0>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:553: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC6D40>
+  def lru_cache(maxsize=128, typed=False):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_forged_vk_set_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_forged_vk_set_is_rejected_before_cli) ... ok
+test_pc13_delegation_not_yet_valid_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc13_delegation_not_yet_valid_is_rejected_before_cli) ... ok
+test_pc14_role_required_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc14_role_required_is_rejected_before_cli) ... ok
+test_pc1_forged_parent_signature_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc1_forged_parent_signature_is_rejected_before_cli) ... ok
+test_pc28_agent_subject_substitution_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... ok
+test_pc2_child_agent_substitution_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc2_child_agent_substitution_is_rejected_before_cli) ... ok
+test_pc30_alternate_parent_identity_is_rejected_at_gate (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc30_alternate_parent_identity_is_rejected_at_gate) ... ok
+test_pc3_parent_commitment_substitution_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... ok
+test_pc4_scope_expansion_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc4_scope_expansion_is_rejected_before_cli) ... ok
+test_pc5_cost_cap_exceeded_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc5_cost_cap_exceeded_is_rejected_before_cli) ... ok
+test_pc6_expired_delegation_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc6_expired_delegation_is_rejected_before_cli) ... ok
+test_pc7_revoked_delegation_serial_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc7_revoked_delegation_serial_is_rejected_before_cli) ... D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160F1FC40>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC74C0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029160FC7F10>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000291614604F0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000291614606D0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029161460A90>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000291614614E0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000291614617B0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029161462200>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029161461C60>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000291614627A0>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\online-agent-budget-lab-s1-5-pc1a-t5-security-coverage-audit\web\store.py:307: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000029161462C50>
+  connection.execute("PRAGMA synchronous = FULL")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_replay_with_different_idempotency_keys_does_not_double_execute (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_replay_with_different_idempotency_keys_does_not_double_execute) ... ok
+test_replay_with_same_idempotency_key_does_not_double_execute (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_replay_with_same_idempotency_key_does_not_double_execute) ... ok
+test_rolled_back_config_is_rejected_by_anchor_config_binding (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... ok
+test_root_mismatch_is_rejected_before_cli (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_root_mismatch_is_rejected_before_cli) ... ok
+test_stale_root_record_is_rejected_by_freshness_anchor (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_stale_root_record_is_rejected_by_freshness_anchor) ... ok
+test_task_cost_mismatch_is_rejected_by_runtime_profile (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_task_cost_mismatch_is_rejected_by_runtime_profile) ... ok
+test_task_resource_mismatch_is_rejected_by_runtime_profile (tests.test_web_runtime_http_e2e.RealHttpEndToEndTests.test_task_resource_mismatch_is_rejected_by_runtime_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 35 tests in 62.836s
+
+OK
+
+S1.5-P1 regressions: parent_delegation parent_registry runtime_parent_delegation_gate web_authorization_state_machine web_delegated_budget_lookup_recovery
+.............................................................................................................................................................................................................................C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:35: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002B9F11AE980>
+  def update_wrapper(wrapper,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:35: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002B9F17B96C0>
+  def update_wrapper(wrapper,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\functools.py:35: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002B9F17B89A0>
+  def update_wrapper(wrapper,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.............................ssssssssssssssssssssssssssssssssssssssss...................................sssssssssssssssssssssssssssssssssss..........
+----------------------------------------------------------------------
+Ran 370 tests in 23.198s
+
+OK (skipped=75)

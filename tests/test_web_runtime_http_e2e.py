@@ -71,6 +71,7 @@ from online_budget.parent_registry import (  # noqa: E402
     AuthorityKeyPin,
     KeyRecord,
     ParentKeyRegistry,
+    RegistryRevocation,
     encode_registry_signed_bytes,
     encode_registry_wire,
 )
@@ -281,6 +282,7 @@ class RealHttpEndToEndTests(unittest.TestCase):
         *,
         delegation_variant: str | None = None,
         pi2_override: str | None = None,
+        requested_cost: int = REQUESTED_COST,
     ) -> dict[str, Any]:
         fixture = self.scenario / "fixture"
         shutil.copytree(self.fixture_root, fixture)
@@ -377,9 +379,32 @@ class RealHttpEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(status, 201, agent)
         agent_id = agent["id"]
+        # PC-2 needs a persisted Task whose assigned_agent_id differs from the
+        # signed Envelope child. HTTP task creation rejects that mismatch with a
+        # 400 data-association error, so create the Task for the Envelope child
+        # and then exercise the attack as a persisted-state tamper. The
+        # authorize request itself is still real HTTP.
+        delegation_child_id = agent_id
+        if delegation_variant == "child_agent_mismatch":
+            status, child_agent = self._request(
+                "POST",
+                "/agents",
+                {
+                    "name": f"{SUBJECT_ID}-child-b",
+                    "owner_id": "11111111-1111-4111-8111-111111111111",
+                    "public_key_ref": "pk-m12-runtime-child-b",
+                },
+            )
+            self.assertEqual(status, 201, child_agent)
+            delegation_child_id = child_agent["id"]
         delegation = (
             self._build_delegation(
-                agent_id, delegation_variant, request_bundle, pi2_be=pi2_override
+                agent_id,
+                delegation_variant,
+                request_bundle,
+                pi2_be=pi2_override,
+                child_agent_id=delegation_child_id,
+                requested_cost=requested_cost,
             )
             if delegation_variant is not None
             else None
@@ -394,7 +419,7 @@ class RealHttpEndToEndTests(unittest.TestCase):
                 "scope_id": SCOPE_ID,
                 "resource_id": RESOURCE_ID,
                 "vk_set_id": TRUSTED_VK_SET_ID,
-                "requested_cost": REQUESTED_COST,
+                "requested_cost": requested_cost,
                 "allowed_tools": ["invoice_review"],
                 "coordinator_url": base_url,
                 "coordinator_id": COORDINATOR_ID,
@@ -454,15 +479,21 @@ class RealHttpEndToEndTests(unittest.TestCase):
             "op": "invoice_review",
             "target": "invoice",
             "resource": RESOURCE_ID,
-            "requested_cost": REQUESTED_COST,
+            "requested_cost": requested_cost,
             "arguments_digest": digest[7:] if digest.startswith("sha256:") else digest,
-            "assigned_agent_id": agent_id,
+            "assigned_agent_id": delegation_child_id,
         }
         if delegation is not None:
             task_body["delegation_id"] = delegation["delegation_id"]
             task_body["parent_delegation_credential_wire_b64"] = delegation["wire_b64"]
         status, task = self._request("POST", "/tasks", task_body)
         self.assertEqual(status, 201, task)
+        if delegation_variant == "child_agent_mismatch":
+            with self.gateway.store.connection(immediate=True) as connection:
+                connection.execute(
+                    "UPDATE tasks SET assigned_agent_id=? WHERE id=?",
+                    (agent_id, task["id"]),
+                )
         return {
             "request": request_bundle,
             "task": task,
@@ -477,6 +508,8 @@ class RealHttpEndToEndTests(unittest.TestCase):
         request_bundle: dict[str, Any],
         *,
         pi2_be: str | None = None,
+        child_agent_id: str | None = None,
+        requested_cost: int = REQUESTED_COST,
     ) -> dict[str, Any]:
         """Build a signed Registry + ParentDelegation for a real HTTP scenario.
 
@@ -487,8 +520,27 @@ class RealHttpEndToEndTests(unittest.TestCase):
 
         authority = Ed25519PrivateKey.generate()
         parent_key = Ed25519PrivateKey.generate()
-        parent_commit = terminal_exec_agent_commit(PARENT_SUBJECT)
+        alternate_parent_id = "33333333-3333-4333-8333-333333333333"
+        alternate_parent_subject = "agent-alternate-parent"
+        alternate_parent_key = Ed25519PrivateKey.generate()
+        registry_parent_commit = terminal_exec_agent_commit(PARENT_SUBJECT)
+        alternate_parent_commit = terminal_exec_agent_commit(alternate_parent_subject)
         child_commit = terminal_exec_agent_commit(SUBJECT_ID)
+        child_agent_id = child_agent_id or agent_id
+        delegation_serial = uuid.uuid4().hex
+        envelope_parent_id = PARENT_AGENT_ID
+        envelope_parent_commit = registry_parent_commit
+        envelope_signer = parent_key
+        child_subject = SUBJECT_ID
+        scope_target = "invoice"
+        scope_resource = RESOURCE_ID
+        scope_role = None
+        cost_cap = requested_cost
+        not_before = DELEGATED_NOW - 100
+        expires_at = DELEGATED_NOW + 1_000
+        extra_agents: tuple[AgentRecord, ...] = ()
+        extra_keys: tuple[KeyRecord, ...] = ()
+        revocations: tuple[RegistryRevocation, ...] = ()
         registry_kwargs: dict[str, Any] = {
             "revision": 7,
             "issued_at": DELEGATED_NOW - 10,
@@ -497,6 +549,27 @@ class RealHttpEndToEndTests(unittest.TestCase):
             "parent_not_after": DELEGATED_NOW + 100_000,
             "parent_revoked_at": None,
         }
+        known = {
+            "valid",
+            "bad_registry_signature",
+            "key_revoked",
+            "key_expired",
+            "key_not_yet_valid",
+            "registry_stale",
+            "bad_parent_signature",
+            "child_agent_mismatch",
+            "parent_commitment_mismatch",
+            "scope_violation",
+            "cost_exceeded",
+            "credential_expired",
+            "credential_not_yet_valid",
+            "role_required",
+            "child_subject_mismatch",
+            "alternate_parent",
+            "serial_revoked",
+        }
+        if variant not in known:
+            raise AssertionError(f"unknown delegation variant {variant!r}")
         if variant == "key_revoked":
             registry_kwargs["parent_revoked_at"] = DELEGATED_NOW - 1
         elif variant == "key_expired":
@@ -505,8 +578,52 @@ class RealHttpEndToEndTests(unittest.TestCase):
             registry_kwargs["parent_not_before"] = DELEGATED_NOW + 1_000
         elif variant == "registry_stale":
             registry_kwargs["issued_at"] = DELEGATED_NOW - 400
-        elif variant not in ("valid", "bad_registry_signature"):
-            raise AssertionError(f"unknown delegation variant {variant!r}")
+        elif variant == "bad_parent_signature":
+            envelope_signer = Ed25519PrivateKey.generate()
+        elif variant == "parent_commitment_mismatch":
+            envelope_parent_commit = terminal_exec_agent_commit("agent-attacker-parent")
+        elif variant == "scope_violation":
+            scope_resource = "other-resource"
+        elif variant == "cost_exceeded":
+            cost_cap = max(1, requested_cost - 1)
+        elif variant == "credential_expired":
+            expires_at = DELEGATED_NOW - 1
+        elif variant == "credential_not_yet_valid":
+            not_before = DELEGATED_NOW + 100
+        elif variant == "role_required":
+            scope_role = ("approver",)
+        elif variant == "child_subject_mismatch":
+            child_subject = "other-subject"
+            child_commit = terminal_exec_agent_commit(child_subject)
+        elif variant == "alternate_parent":
+            envelope_parent_id = alternate_parent_id
+            envelope_parent_commit = alternate_parent_commit
+            envelope_signer = alternate_parent_key
+            extra_agents = (
+                AgentRecord(
+                    alternate_parent_id, alternate_parent_subject, alternate_parent_commit
+                ),
+            )
+            extra_keys = (
+                KeyRecord(
+                    alternate_parent_id,
+                    "primary",
+                    alternate_parent_key.public_key().public_bytes_raw(),
+                    registry_kwargs["parent_not_before"],
+                    registry_kwargs["parent_not_after"],
+                    None,
+                ),
+            )
+        elif variant == "serial_revoked":
+            revocations = (
+                RegistryRevocation(
+                    PARENT_AGENT_ID,
+                    "primary",
+                    bytes.fromhex(delegation_serial),
+                    DELEGATED_NOW - 5,
+                    "test revocation",
+                ),
+            )
 
         registry = ParentKeyRegistry(
             revision=registry_kwargs["revision"],
@@ -516,23 +633,30 @@ class RealHttpEndToEndTests(unittest.TestCase):
             agents=tuple(
                 sorted(
                     (
-                        AgentRecord(PARENT_AGENT_ID, PARENT_SUBJECT, parent_commit),
-                        AgentRecord(agent_id, SUBJECT_ID, child_commit),
+                        AgentRecord(PARENT_AGENT_ID, PARENT_SUBJECT, registry_parent_commit),
+                        AgentRecord(child_agent_id, child_subject, child_commit),
+                        *extra_agents,
                     ),
                     key=lambda record: record.agent_id.encode("utf-8"),
                 )
             ),
-            keys=(
-                KeyRecord(
-                    PARENT_AGENT_ID,
-                    "primary",
-                    parent_key.public_key().public_bytes_raw(),
-                    registry_kwargs["parent_not_before"],
-                    registry_kwargs["parent_not_after"],
-                    registry_kwargs["parent_revoked_at"],
-                ),
+            keys=tuple(
+                sorted(
+                    (
+                        KeyRecord(
+                            PARENT_AGENT_ID,
+                            "primary",
+                            parent_key.public_key().public_bytes_raw(),
+                            registry_kwargs["parent_not_before"],
+                            registry_kwargs["parent_not_after"],
+                            registry_kwargs["parent_revoked_at"],
+                        ),
+                        *extra_keys,
+                    ),
+                    key=lambda record: (record.agent_id, record.key_id),
+                )
             ),
-            revocations=(),
+            revocations=revocations,
         )
         registry_signer = (
             Ed25519PrivateKey.generate()
@@ -571,11 +695,11 @@ class RealHttpEndToEndTests(unittest.TestCase):
         delegation_id = str(uuid.uuid4())
         envelope = ParentDelegation(
             delegation_id=delegation_id,
-            delegation_serial=uuid.uuid4().hex,
-            parent_agent_id=PARENT_AGENT_ID,
-            parent_agent_commitment=parent_commit.hex(),
+            delegation_serial=delegation_serial,
+            parent_agent_id=envelope_parent_id,
+            parent_agent_commitment=envelope_parent_commit.hex(),
             parent_key_id="primary",
-            child_agent_id=agent_id,
+            child_agent_id=child_agent_id,
             child_agent_commitment=child_commit.hex(),
             child_terminal_credential_commitment=(
                 pi2_be
@@ -590,9 +714,9 @@ class RealHttpEndToEndTests(unittest.TestCase):
             root_authorization_commit="03" + "00" * 31,
             scope=Scope(
                 op=("invoice_review",),
-                target=("invoice",),
-                resource=(RESOURCE_ID,),
-                role=None,
+                target=(scope_target,),
+                resource=(scope_resource,),
+                role=scope_role,
             ),
             tool_name="invoice_review",
             tool_schema_hash=LocalToolRegistry().schema_hash("invoice_review"),
@@ -600,14 +724,14 @@ class RealHttpEndToEndTests(unittest.TestCase):
             path_depth=1,
             max_depth=1,
             remaining_depth=0,
-            cost_cap=REQUESTED_COST,
+            cost_cap=cost_cap,
             issued_at=DELEGATED_NOW - 10,
-            not_before=DELEGATED_NOW - 100,
-            expires_at=DELEGATED_NOW + 1_000,
+            not_before=not_before,
+            expires_at=expires_at,
             credential_nonce=uuid.uuid4().hex,
         )
         credential_wire = encode_parent_delegation_wire(
-            envelope, parent_key.sign(encode_signed_message(envelope))
+            envelope, envelope_signer.sign(encode_signed_message(envelope))
         )
         return {
             "delegation_id": delegation_id,
@@ -1125,6 +1249,79 @@ class RealHttpEndToEndTests(unittest.TestCase):
         context = self._bootstrap(delegation_variant="bad_registry_signature")
         self._assert_delegated_denied(
             context, self._delegated_bundle(context), "REGISTRY_SIGNATURE_INVALID"
+        )
+
+    # ---------- PAPER-S1.5: PC-1A T5 real HTTP attack supplement ----------
+
+    def test_pc1_forged_parent_signature_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="bad_parent_signature")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PARENT_SIGNATURE_INVALID"
+        )
+
+    def test_pc2_child_agent_substitution_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="child_agent_mismatch")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "CHILD_MISMATCH"
+        )
+
+    def test_pc3_parent_commitment_substitution_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="parent_commitment_mismatch")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PARENT_COMMITMENT_MISMATCH"
+        )
+
+    def test_pc4_scope_expansion_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="scope_violation")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "SCOPE_VIOLATION"
+        )
+
+    def test_pc5_cost_cap_exceeded_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(
+            delegation_variant="cost_exceeded", requested_cost=2
+        )
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "COST_EXCEEDED"
+        )
+
+    def test_pc6_expired_delegation_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="credential_expired")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "CREDENTIAL_EXPIRED"
+        )
+
+    def test_pc7_revoked_delegation_serial_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="serial_revoked")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "DELEGATION_REVOKED"
+        )
+
+    def test_pc13_delegation_not_yet_valid_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="credential_not_yet_valid")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "CREDENTIAL_NOT_YET_VALID"
+        )
+
+    def test_pc14_role_required_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="role_required")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "ROLE_REQUIRED"
+        )
+
+    def test_pc28_agent_subject_substitution_is_rejected_before_cli(self) -> None:
+        context = self._bootstrap(delegation_variant="child_subject_mismatch")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "AGENT_SUBJECT_MISMATCH"
+        )
+
+    def test_pc30_alternate_parent_identity_is_rejected_at_gate(self) -> None:
+        # The alternate Parent is validly registered and signed, so preflight
+        # succeeds; the Runtime Gate must reject the real proof whose PI7 is
+        # bound to the original Parent commitment.
+        context = self._bootstrap(delegation_variant="alternate_parent")
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PI7_MISMATCH"
         )
 
 
