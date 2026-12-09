@@ -1,6 +1,6 @@
 # PAPER-PC-1A — ParentDelegation Protocol Design & Freeze
 
-**当前版本：R3（Normative Closure）** ｜ **R2 基线：** `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` ｜ **R1 基线：** `3d556950e0f68ce557bf0e73280ccde587a6fb04`
+**当前版本：R4（Identity Binding & At-most-once Recovery Closure）** ｜ **R3 基线：** `e663b7f967e6630889e1b52425a2d3eaec6451d8` ｜ **R2 基线：** `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` ｜ **R1 基线：** `3d556950e0f68ce557bf0e73280ccde587a6fb04`
 
 **Type:** 只读源码复核 + 协议语义修订 + 文档交付。未修改任何生产代码、测试代码、电路、Native、Groth16 Setup、VK、Manifest、Grant v2、Proof Public Inputs、OpenAPI 或 WEB-1A～WEB-1D 验收文件，未运行任何代码测试。
 
@@ -86,6 +86,60 @@ R1 仍保留为本报告的历史设计背景；所有 R2 新增或修改处以 
 
 R3 只修订规范文本；所有协议行为仍为 `PROPOSED`，未运行任何测试，未实现任何代码。
 
+### 0.6 [R4] 修订记录
+
+| 项目 | 值 |
+|---|---|
+| 固定 Parent SHA（R4） | `e663b7f967e6630889e1b52425a2d3eaec6451d8` |
+| Parent 的父提交 | `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` |
+| R4 Branch | `paper-pc-1a-r4-identity-replay-depth-closure` |
+| R4 Worktree | `D:\Research\online-agent-budget-lab-paper-pc-1a-r4-identity-replay-depth-closure` |
+| Publish Root | `84fbb342910015acfdc2d293c4f6b5e37a3995a2`（未修改） |
+| 唯一修改文件 | `docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` |
+| 变更性质 | 只修订设计报告，不实现、不测试、不改变研究方向 |
+
+| # | 变更 | 涉及章节 |
+|---|---|---|
+| 1 | 冻结 `agent_id` / `zkp_subject_id` / `agent_commitment` / `key_id` 四元身份，禁止用 `agent_id` 计算 Commitment | §3.12、§6.1、§7.1、§11 |
+| 2 | Registry 拆分为 `agents[]` + `keys[]`，并冻结复合查找键 `(parent_agent_id, parent_key_id)` | §7.1、§7.2 |
+| 3 | 撤销消息增加 `parent_agent_id` 主体绑定；区分 Key 撤销与 Delegation Serial 撤销 | §7.4 |
+| 4 | At-most-once 增加 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` 外部调用意图、持久化顺序、重启恢复表与 CAS | §9.5 |
+| 5 | 严格区分 Runtime Direct-only 策略与 ZKP Credential 内部深度 | §10.1 |
+| 6 | 更正 R3 交付摘要中的"整数大端"表述（报告编码不变） | §0.6.1、§6.4 |
+| 7 | 攻击矩阵扩展为 PC-1..PC-36；新增 PC-28..PC-36 | §12 |
+| 8 | T1–T6 细化身份映射、复合 Key Lookup、At-most-once 恢复测试 | §15 |
+
+#### 0.6.1 [R4] 字节序更正声明
+
+R3 交付摘要曾把本报告的整数编码描述为"整数大端"，该说法**错误**，与本报告 §6.4 / §7.1 / §7.2 / §7.4 / §7.6 已冻结的编码不一致。R4 明确更正：
+
+| 类型 | 编码 |
+|---|---|
+| 长度前缀 / `schema_version` / 计数 | `u32le` |
+| `u64` 整数（revision、时间戳、depth、cost） | `u64le` |
+| BLS12-381 Fr（Agent / Credential / Anchor commitment） | canonical 32-byte **big-endian** |
+| Ed25519 公钥 / 签名 | 原始固定长度字节（32 / 64），不额外编码 |
+| UTF-8 字符串 | `u32le(len) || utf8_bytes` |
+
+本次更正只纠正交付摘要的表述，**不修改** R3 已冻结的字节序；任何实现必须以上表与本报告二进制规范为准。
+
+### 0.7 [R4] 独立审查响应矩阵
+
+| 审查项 | 结论 | 处理位置 | 状态 |
+|---|---|---|---|
+| Web Agent ID 与 ZKP Subject ID 无可信映射 | 源码确认 Web 无 `zkp_subject_id`；冻结 `AgentRecord` 映射与 `AgentCommit(zkp_subject_id)` | §3.12、§6.1、§7.1 | **FIXED（设计）/ 源码无现成绑定 SOURCE_VERIFIED** |
+| Parent Key ID 查找歧义 | 冻结复合键 `(parent_agent_id, parent_key_id)`；禁止全局 `key_id` 查找 | §7.1、§7.2 | **FIXED** |
+| Parent Revocation 主体绑定不完整 | 签名消息加入 `parent_agent_id`；签名主体必须匹配 Delegation 的 Parent | §7.4 | **FIXED** |
+| At-most-once 缺少外部调用意图与恢复 | 新增 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`、提交顺序、恢复表、CAS 与重试条件 | §9.5 | **FIXED（设计）/ UNKNOWN 窗口保留** |
+| Direct-only 与 ZKP 深度混淆 | 拆分 Envelope 策略、Host 执行、Credential Opening 三个事实 | §10.1 | **CLARIFIED** |
+| 字节序摘要错误 | 更正为 `u32le` / `u64le` / Fr BE；报告编码不变 | §0.6.1 | **FIXED（文档更正）** |
+| PI2 Opening ↔ Envelope Scope 一致性 | 仍未解决，继续阻塞 T4c / PC-26 | §11.1、§14 | **PRE_IMPLEMENTATION_BLOCKER P-1** |
+| 首个 Root Anchor 供给 | 格式已冻结，首次仪式未执行 | §7.6.2、§14 | **P-2A FIXED / P-2B PRE_IMPLEMENTATION_BLOCKER** |
+| op/target 标签映射 | 仓库无真实映射，未虚构 | §9.2、§14 | **PRE_IMPLEMENTATION_BLOCKER P-3** |
+| 攻击矩阵与任务拆分 | 新增 PC-28..PC-36；T3 / T4a / T5 细化 | §12、§15 | **FIXED** |
+
+R4 只修订规范文本；所有协议行为仍为 `PROPOSED`，测试状态 `NOT_RUN`，未实现任何代码。
+
 ---
 
 ## 1. Executive Summary
@@ -98,10 +152,13 @@ R2 在 R1 的 Option B 基础上补齐四个绑定：
 PI1  root_authorization_commit      ← 部署 Root Authorization Anchor（可信配置）
 PI2  terminal_credential_commitment ← ParentDelegation 签署的 child_terminal_credential_commitment
 PI7  parent_agent_commit            ← Registry 中已验证的 Parent Agent Commitment
-PI16 terminal_exec_agent_commit     ← Registry 中已验证的 Child Agent Commitment / Profile subject
+PI16 terminal_exec_agent_commit     ← Registry AgentRecord.agent_commitment
+                                       = AgentCommit(zkp_subject_id)，且等于 Profile.subject_id 的映射值
 ```
 
 四者中，PI1 / PI7 / PI16 可在 v1 完整 Host 侧校验；**PI2 可以做等值比较（T4b），但"opening ↔ Envelope Scope 一致性"不可验证（T4c）**，列为 `PRE_IMPLEMENTATION_BLOCKER P-1`，不得用假设掩盖。R3 明确：v1 不宣称 ParentDelegation/ZKP 一致性闭环已经完成。
+
+R4 冻结身份与恢复语义：`agent_id`（Web / Registry 主键）与 `zkp_subject_id`（R_auth / Execution Grant 主体）是两个不同标识；`agent_commitment = AgentCommit(zkp_subject_id)`，禁止用 `agent_id` 计算；Registry 以 `AgentRecord` 固定唯一映射，Parent Key 以复合键 `(parent_agent_id, parent_key_id)` 查找。Replay 仍为 **At-most-once**，但补充 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` 外部调用意图与崩溃恢复规则；`UNKNOWN` 不自动重试。Direct-only 是 Envelope + Host 策略，不等于 PI2 Opening 已证明 `max_depth=1`。字节序以 `u32le` / `u64le` / Fr BE 为准（§0.6.1）。
 
 推荐方案仍为 **Option B：独立签名信封 + 独立 Parent Key Registry**。R_auth 17 PI、电路、Groth16 Setup、VK、Manifest、Grant v2、官方 CLI 全部保持；无需重新 Setup。v1 冻结为 `path_depth=1 / max_depth=1 / remaining_depth=0`，即 Direct Parent → Child，且 Child 不得继续委托。
 
@@ -110,7 +167,7 @@ R3 同时冻结：Registry / PoP / 撤销的二进制签名编码；Root Anchor 
 最终状态：
 
 ```text
-PAPER-PC-1A-R3-PARENT-DELEGATION-PROTOCOL-DESIGN = READY_FOR_INDEPENDENT_REVIEW
+PAPER-PC-1A-R4-IDENTITY-REPLAY-DEPTH-CLOSURE = READY_FOR_INDEPENDENT_REVIEW
 ```
 
 ---
@@ -120,14 +177,15 @@ PAPER-PC-1A-R3-PARENT-DELEGATION-PROTOCOL-DESIGN = READY_FOR_INDEPENDENT_REVIEW
 | 项目 | 值 | 状态 |
 |---|---|---|
 | Repository | `kaikai-cao/online-agent-budget-lab` | SOURCE_VERIFIED |
-| 固定 Parent SHA（R3） | `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` | SOURCE_VERIFIED |
-| Parent 的父提交（R3） | `3d556950e0f68ce557bf0e73280ccde587a6fb04` | SOURCE_VERIFIED |
-| R3 Branch / Worktree | `paper-pc-1a-r3-parent-delegation-protocol-design` / `D:\Research\online-agent-budget-lab-paper-pc-1a-r3-parent-delegation-protocol-design` | SOURCE_VERIFIED |
+| 固定 Parent SHA（R4） | `e663b7f967e6630889e1b52425a2d3eaec6451d8` | SOURCE_VERIFIED |
+| Parent 的父提交（R4） | `5927af5d4bb1432eb8b49a4aac26fd10b423eb84` | SOURCE_VERIFIED |
+| R4 Branch / Worktree | `paper-pc-1a-r4-identity-replay-depth-closure` / `D:\Research\online-agent-budget-lab-paper-pc-1a-r4-identity-replay-depth-closure` | SOURCE_VERIFIED |
+| R3 Commit（历史基线） | `e663b7f967e6630889e1b52425a2d3eaec6451d8` | SOURCE_VERIFIED |
 | Publish Root | `84fbb342910015acfdc2d293c4f6b5e37a3995a2` | SOURCE_VERIFIED |
 | Publish Root 是 Parent 祖先 | `merge-base --is-ancestor` exit 0 | SOURCE_VERIFIED |
-| 目标本地/远端分支 | 门禁时均不存在 | SOURCE_VERIFIED |
+| 目标本地/远端分支 | 门禁时均不存在（`git branch --list` / `ls-remote --heads` 均为空） | SOURCE_VERIFIED |
 | 目标 Worktree | 创建前不存在 | SOURCE_VERIFIED |
-| 源报告 | 存在于 Parent tree（`git show 3d55695:docs/...` 可读） | SOURCE_VERIFIED |
+| 源报告 | 存在于 Parent tree（`git show e663b7f:docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` 可读） | SOURCE_VERIFIED |
 | 源仓库 status | 干净 | SOURCE_VERIFIED |
 | Commit SHA | REPORTED：见交付消息 | REPORTED |
 | Push | REPORTED：见交付消息（远端 = 本地 HEAD） | REPORTED |
@@ -143,11 +201,13 @@ PAPER-PC-1A-R3-PARENT-DELEGATION-PROTOCOL-DESIGN = READY_FOR_INDEPENDENT_REVIEW
 | 事实 | 证据 | 状态 |
 |---|---|---|
 | Agent 只保存 `public_key_ref` 字符串 | `web/server.py:381-398`（389） | SOURCE_VERIFIED |
-| `agent_commitment` 由 HTTP 客户端提交，仅 hex 校验，可为 `null` | `web/server.py:390`；`web/validation.py:54-64` | SOURCE_VERIFIED |
+| `id` 是 Web 生成的随机 UUID，不是 ZKP 主体标识 | `web/server.py:383` | SOURCE_VERIFIED |
+| 表无 `zkp_subject_id`；全仓库 `.py` 检索 `zkp_subject_id` 无匹配 | `web/store.py:21-30` | SOURCE_VERIFIED |
+| `agent_commitment` 由 HTTP 客户端提交，仅偶数长度 hex 校验（≤256 字符），可为 `null`，不校验是否等于任何主体映射 | `web/server.py:390`；`web/validation.py:54-64` | SOURCE_VERIFIED |
 | 表无公钥字节、指纹、有效期、注册者 | `web/store.py:21-30` | SOURCE_VERIFIED |
 | 全仓库无 `public_key_ref → 公钥` 解析或验签 | 全局 `.py` 检索仅存储/展示引用 | SOURCE_VERIFIED |
 
-结论：Agent ID、`agent_commitment` 与真实公钥之间**没有可信绑定**。
+结论：Agent ID、客户端提交的 `agent_commitment` 与真实公钥、ZKP 主体之间**没有可信绑定**；Web 层不能作为身份映射的可信来源。
 
 ### 3.2 Web Delegation：CRUD 记录
 
@@ -246,8 +306,8 @@ Gate 仅比较：
 |---|---|---|---|
 | PI1 | root credential 的 Poseidon commitment：`root subject / root scope / root state / root issuer / root epoch / root nonce`（`native.rs:458-469`；`circuit.rs:664-678`） | **Trusted Root Authorization Anchor**（部署配置） | `PI1 == anchor[root_id]`，且 `anchor.root_commit == ParentDelegation.root_authorization_commit` |
 | PI2 | 终端 credential 的 Poseidon commitment：`subject / parent_credential_commit / scope_commit / state_commit / issuer / epoch / nonce`（`native.rs:440-456,480-492`；`circuit.rs:934`） | ParentDelegation 签署的 `child_terminal_credential_commitment` | **新增 Host 等值比较**；opening 重算见 `P-1` |
-| PI7 | 终端 credential **直接前一跳**的 `subject_agent_commit`（`native.rs:505-509`；`circuit.rs:908-915,935`） | Registry 中已验证的 Parent Agent Commitment | `PI7 == delegation.parent_agent_commitment == registry[parent_key_id].agent_commitment` |
-| PI16 | 终端 credential 的 `subject_agent_commit`（`native.rs:501-503`；`circuit.rs:1091-1109`） | Registry 中已验证的 Child Agent Commitment / Profile subject | `PI16 == delegation.child_agent_commitment == registry[child_agent_id].agent_commitment == profile.subject_id 的 Agent Commitment` |
+| PI7 | 终端 credential **直接前一跳**的 `subject_agent_commit`（`native.rs:505-509`；`circuit.rs:908-915,935`） | Registry 中 `(parent_agent_id, parent_key_id)` 命中的 AgentRecord | `PI7 == delegation.parent_agent_commitment == registry[(parent_agent_id,parent_key_id)].agent_commitment` |
+| PI16 | 终端 credential 的 `subject_agent_commit`（`native.rs:501-503`；`circuit.rs:1091-1109`） | Registry 中 Child AgentRecord 的 `agent_commitment` | `PI16 == delegation.child_agent_commitment == registry[child_agent_id].agent_commitment == AgentCommit(profile.subject_id)` |
 
 必须确认的四点（逐条）：
 
@@ -262,13 +322,14 @@ Gate 仅比较：
 
 | 类型 | 语义 | 算法 | Domain | 模数/字节序 | 是否 PI | 允许非规范 |
 |---|---|---|---|---|---|---|
-| **Agent Commitment**（Fr） | 把 Agent 标识（agent_id 字符串）映射为 R_auth Fr | `SHA256(domain ∥ 0x00 ∥ utf8(label))`，按 **little-endian** 解释后 mod Fr；wire 输出 **32 字节 big-endian 小写 hex** | `P2_5_1_AGENT_COMMIT_V1`（`src/online_budget/runtime_commitments.py:77`；Rust `native.rs:54-60`） | BLS12-381 Fr；BE hex | PI7 / PI16 的目标值 | 否；≥ 模数拒绝 |
+| **Agent Commitment**（Fr） | 把 ZKP 主体标识 `zkp_subject_id` 映射为 R_auth Fr | `SHA256(domain ∥ 0x00 ∥ utf8(zkp_subject_id))`，按 **little-endian** 解释后 mod Fr；wire 输出 **32 字节 big-endian 小写 hex** | `P2_5_1_AGENT_COMMIT_V1`（`src/online_budget/runtime_commitments.py:77`；Rust `native.rs:54-60`） | BLS12-381 Fr；BE hex | PI7 / PI16 的目标值 | 否；≥ 模数拒绝 |
 | **Child Terminal Credential Commitment**（Fr） | 终端 credential 的 Poseidon commitment | `Poseidon(domain_fr(DOMAIN_AGENT_CREDENTIAL), 1, subject, parent_credential_commit, scope_commit, state_commit, issuer, epoch, nonce)`（`native.rs:440-456`） | `P2_5_1_AGENT_CREDENTIAL_V1`（`native.rs:28`） | Fr；BE hex | **PI2** | 否 |
 | **ParentDelegation Digest**（SHA-256，非 Fr） | 对签名消息的 SHA-256，仅用于存储、索引、幂等 | `SHA256(ASCII("P2_5_1_PARENT_DELEGATION_DIGEST_V1") ∥ 0x00 ∥ signed_message)` | `P2_5_1_PARENT_DELEGATION_DIGEST_V1` | SHA-256 32 字节 | **不是任何 PI** | 不适用 |
 
 关键约束：
 
 - **R1 的 `credential_commitment` 一律更名 `parent_delegation_digest`**，避免与 PI2 混淆。
+- Agent Commitment 的输入必须是 **`zkp_subject_id`**，不是 Web `agent_id`；两者字符串不同会得到不同 Fr，禁止互换（§3.12）。
 - Parent Agent Commitment 必须使用 `P2_5_1_AGENT_COMMIT_V1`，与 `runtime_commitments.terminal_exec_agent_commit` 及 Rust `agent_commit` 完全一致（`runtime_commitments.py:106-126`；`p2_5_1_b3_groth16_spike/src/native.rs:80-86`）。
 - Child Agent Commitment 必须是 Child 的 Agent Commitment，而不是 Child Credential Commitment；二者不可互换。
 - **禁止**把 `parent_delegation_digest` 当作 PI2、PI7 或 PI16 比较。
@@ -301,6 +362,26 @@ Circuit op_id    = 标量 {1,2}，由零知识 witness 提供，用于掩码成�
 - 当前 **Web Task 上下文与 Proof 内 Task 上下文并未完整绑定**；只有 arguments / cost / exec-agent / resource 四项被绑定。不得默认两者相同。
 - ParentDelegation 的 Scope 在 v1 **只做 Host-side trusted enforcement**，本身没有被直接电路化。
 - op/target 字符串 ↔ 标量 ID 的正式映射在源码中不存在 → `P-3` 仍为 `PRE_IMPLEMENTATION_BLOCKER`（见 §9.2）。
+
+### 3.12 [R4] Agent 身份四元映射的源码事实
+
+| 标识 | 定义 | 源码证据 | 状态 |
+|---|---|---|---|
+| `agent_id` | Web `agents.id` / Registry 主键，规范 UUID | Web 生成 `web/server.py:383`；表定义 `web/store.py:21-30` | SOURCE_VERIFIED |
+| `zkp_subject_id` | R_auth / Execution Grant 的主体字符串 | `RuntimeProfile.subject_id`（`web/runtime_execution.py:186-187,247-249`）；Execution Grant `subject_id`（`:302-320`） | SOURCE_VERIFIED |
+| `agent_commitment` | `AgentCommit(zkp_subject_id)` 的 Fr，32B BE | `runtime_commitments.py:106-126`；Rust `native.rs:54-60` | SOURCE_VERIFIED |
+| `key_id` | Parent 公钥在该 Agent 名下的标识 | 设计新增；现有 Web 无此字段 | PROPOSED |
+
+关键源码事实：
+
+1. `RuntimeProfile.agent_id` 与 `subject_id` 是两个独立字段，均必填非空（`web/runtime_execution.py:186-187,213-220,247-249`）。
+2. `lease.subject_id == profile.subject_id`（`web/runtime_execution.py:286-287`）；Executor Authorization 要求 `execution.subject_id == online.subject_id`（`executor_authorization.py:91-107`，关键行 `:98`）。这只证明两份 Grant 的主体一致，**不证明**与 Web `agent_id` 一致。
+3. `terminal_exec_agent_commit(subject_id)` 明确接收 Execution Grant 的 `subject_id`，不是 `agent_id`（`runtime_commitments.py:118-126`；`agent_runtime.py:309-317,182`）。
+4. R_auth 的 `agent_commit` 只把字符串 label 映射为 Fr（`native.rs:54-60`）；Native 测试用 `agent-{i}` 构造标签（`native.rs:878`），该标签没有生产语义。
+5. PI16 是终端 credential 的 `subject_agent_commit`（`native.rs:501-503`；`circuit.rs:1091-1109`）；PI7 是终端 credential 前一跳的 `subject_agent_commit`（`native.rs:505-509`；`circuit.rs:908-915,935`）。
+6. 仓库中没有任何代码校验 `Web.agents.agent_commitment == AgentCommit(profile.subject_id)`。
+
+结论：v1 必须由 Registry 的 `AgentRecord` 固定 `agent_id ↔ zkp_subject_id ↔ agent_commitment`，Runtime 只能消费该映射；**不得**用 Web `agent_id` 现算 Commitment，也不得信任 HTTP 客户端提交的 `agent_commitment`。
 
 ---
 
@@ -379,18 +460,58 @@ Runtime（Proof Gate 之前）
 
 ### 6.1 身份与信任根
 
-| 概念 | 定义 | 来源 |
+| 标识 | 定义 | 约束 |
 |---|---|---|
-| Parent Agent ID | Registry 登记的 Agent UUID | Registry |
-| Parent Agent Commitment | `P2_5_1_AGENT_COMMIT_V1` 映射值 | Registry |
-| Child Agent ID | `Task.assigned_agent_id` | Web Task + Registry |
-| Child Agent Commitment | 同上映射值 | Registry |
-| Parent Key ID | Registry 稳定键标识 | Registry |
-| Parent Ed25519 公钥 | 32 字节原始公钥 | Registry |
-| Parent Key Registry | §7 | 部署信任基础设施 |
-| 有效期 / 撤销 / 轮换 | §7、§9.4 | Registry |
+| `agent_id` | Web / Registry 的 Agent 主键，规范 UUID | Registry `agents[]` 唯一；**不是** Commitment 输入 |
+| `zkp_subject_id` | R_auth / Execution Grant 的主体字符串 | UTF-8，1–256 字节；同一 revision 内只映射一个 `agent_id` |
+| `agent_commitment` | `AgentCommit(zkp_subject_id)` 的 Fr，32B BE | 必须可由 `zkp_subject_id` 重算相等 |
+| `key_id` | Parent 公钥在该 Agent 名下的标识 | 同一 Agent 内唯一；不同 Agent 可重复 |
 
-只有 Registry Authority 可登记；Web `POST /agents` 无权写 Registry。
+```text
+AgentRecord = {
+  agent_id,            // 规范 UUID
+  zkp_subject_id,      // UTF-8 主体标识
+  agent_commitment     // AgentCommit(zkp_subject_id)
+}
+```
+
+规则：
+
+1. `AgentCommit(zkp_subject_id) == agent_commitment`；不成立则整份 Registry 拒绝：`AGENT_SUBJECT_MISMATCH`。
+2. 同一 `agent_id` 在一个 Registry revision 内只能对应一个 `zkp_subject_id` 和一个 `agent_commitment`；重复或冲突整份拒绝。
+3. 同一 Agent 可拥有多个 Parent Signing Key，但这些 Key 必须指向同一个 `AgentRecord`；Key 记录不携带独立的 subject 或 commitment。
+4. `Task.assigned_agent_id` 只用于查找 `AgentRecord` 与 Runtime Profile，**不得**直接计算 Commitment。
+5. Parent 身份由 `(AgentRecord, key_id)` 共同确定：AgentRecord 决定主体，`key_id` 决定签名公钥。
+6. 只有 Registry Authority 可登记；Web `POST /agents` 与客户端提交的 `agent_commitment` 无权进入信任链。
+
+#### [R4] PI7 / PI16 Runtime 绑定检查
+
+**PI16（Child）**：
+
+```text
+Task.assigned_agent_id            == Registry.AgentRecord.agent_id
+RuntimeProfile.agent_id           == Registry.AgentRecord.agent_id
+RuntimeProfile.subject_id         == Registry.AgentRecord.zkp_subject_id
+OnlineLeaseGrant.subject_id       == Registry.AgentRecord.zkp_subject_id
+ExecutionGrant.subject_id         == Registry.AgentRecord.zkp_subject_id
+PI16                              == Registry.AgentRecord.agent_commitment
+```
+
+**PI7（Direct Parent）**：
+
+```text
+ParentDelegation.parent_agent_id          == Registry.AgentRecord.agent_id
+ParentDelegation.parent_agent_commitment  == Registry.AgentRecord.agent_commitment
+PI7                                       == Registry.AgentRecord.agent_commitment
+```
+
+Parent Key Registry 验证的是三件不同的事，不能互相替代：
+
+1. Parent Agent 的身份映射（`agent_id ↔ zkp_subject_id ↔ agent_commitment`）。
+2. Parent Key 对该 Agent 身份的登记归属（`(agent_id, key_id) → public_key`）。
+3. Parent Signature 对指定 Delegation 的真实授权。
+
+`PI7` 是终端 Credential 的 Direct Parent Subject Commitment，`PI16` 是终端 Credential 的 Subject Commitment；两者不能只因 Agent ID 字符串相同就认为绑定成立。
 
 ### 6.2 字段表（R2 修订）
 
@@ -415,8 +536,8 @@ Runtime（Proof Gate 之前）
 | 15 | `tool_schema_hash` | `sha256:<64hex>` | 是 | 小写 | 是 | 是 | — | DB |
 | 16 | `policy_version` | u64 | 是 | 1 | 是 | 是 | 电路常量 | DB |
 | 17 | `path_depth` | u64 | 是 | v1 = 1 | 是 | 是 | 电路 | DB |
-| 18 | `max_depth` | u64 | 是 | 1–4 | 是 | 是 | 电路 | DB |
-| 19 | `remaining_depth` | u64 | 是 | `max_depth-path_depth` | 是 | 是 | 电路 | DB |
+| 18 | `max_depth` | u64 | 是 | v1 = 1（拒绝 >1） | 是 | 是 | 电路 | DB |
+| 19 | `remaining_depth` | u64 | 是 | v1 = 0 | 是 | 是 | 电路 | DB |
 | 20 | `cost_cap` | u64 | 是 | ≥1，单次调用 | 是 | 是 | 电路（single_op） | DB |
 | 21 | `issued_at` | u64 | 是 | Unix 秒 | 是 | 是 | — | DB |
 | 22 | `not_before` | u64 | 是 | Unix 秒 | 是 | 是 | — | DB |
@@ -424,6 +545,8 @@ Runtime（Proof Gate 之前）
 | 24 | `credential_nonce` | 16B | 是 | lowercase hex 32 | 是 | 是 | — | DB |
 | 25 | `signature_algorithm` | string | 是 | `ed25519` | 是 | 是 | — | DB |
 | 26 | `parent_signature` | 64B | 是 | base64 | **否** | **否** | — | wire |
+
+R4 澄清：字段 17–19 同时出现在 Envelope 与电路 witness 中，但 Envelope 只是 Parent 签署的**授权策略**；v1 仅接受 `1 / 1 / 0`，Runtime 不执行 1–4 链验证（见 §10.1）。
 
 ### 6.3 Scope 规范化
 
@@ -506,7 +629,7 @@ parent_delegation_digest =
 
 ## 7. [R2] Parent Key Registry 与信任模型
 
-### 7.1 [R3] Registry 文档与精确签名编码
+### 7.1 [R3][R4] Registry 文档与精确签名编码
 
 R3 **不采用** "canonical JSON"（避免 RFC 8785 实现分歧），改用与 Envelope 同风格的**固定顺序 Canonical Binary Encoding**：
 
@@ -518,24 +641,32 @@ registry_signed_bytes =
  || TLV(str, authority_key_id)
  || u64le(issued_at)
  || u64le(valid_until)
- || u32le(entry_count)
- || entry[0] ... entry[entry_count-1]
+ || u32le(agent_count)
+ || agent[0] ... agent[agent_count-1]
+ || u32le(key_count)
+ || key[0] ... key[key_count-1]
  || u32le(revocation_count)
  || revocation[0] ... revocation[revocation_count-1]
 
-entry =
-    TLV(str, agent_id)
- || 32 bytes agent_commitment      // canonical Fr, big-endian
- || TLV(str, key_id)
- || 32 bytes public_key            // Ed25519 raw public key
+agent =
+    TLV(str, agent_id)              // 规范 UUID
+ || TLV(str, zkp_subject_id)        // UTF-8，1–256 字节
+ || 32 bytes agent_commitment       // AgentCommit(zkp_subject_id)，canonical Fr，big-endian
+
+key =
+    TLV(str, agent_id)              // 必须命中 agents[]
+ || TLV(str, key_id)                // UTF-8，1–128 字节
+ || 32 bytes public_key             // Ed25519 raw public key
  || u64le(not_before)
  || u64le(not_after)
- || status_byte                    // 0x00 = null, 0x01 || u64le(revoked_at) = revoked
+ || status_byte                     // 0x00 = null, 0x01 || u64le(revoked_at) = revoked
 
 revocation =
-    16 bytes delegation_serial
+    TLV(str, parent_agent_id)        // 撤销主体
+ || TLV(str, parent_key_id)
+ || 16 bytes delegation_serial
  || u64le(revoked_at)
- || TLV(str, reason)               // 可为空字符串
+ || TLV(str, reason)                // 可为空字符串
 
 registry_digest = sha256( ASCII("P2_5_1_PARENT_KEY_REGISTRY_DIGEST_V1") || 0x00 || registry_signed_bytes )
 ```
@@ -545,14 +676,28 @@ registry_digest = sha256( ASCII("P2_5_1_PARENT_KEY_REGISTRY_DIGEST_V1") || 0x00 
 | 规则 | 定义 |
 |---|---|
 | 字段顺序 | 上述顺序固定，无字段 ID、无字段计数以外的元数据 |
-| 整数 | 一律 `u64le`；`revision`、时间戳禁止负数 |
+| 整数 | 一律 `u64le`；`revision`、时间戳、计数禁止负数；计数使用 `u32le` |
 | UTF-8 | 合法 UTF-8，不做 Unicode 归一化；按原始字节比较 |
 | null / 缺失 | 仅 `revoked_at` 允许 null（status byte 0x00）；其余字段缺失即拒绝 |
-| 列表排序 | entries 按 `(agent_id, key_id)` 原始字节升序；revocations 按 `delegation_serial` 升序 |
-| 重复 | 同一 `(agent_id,key_id)` 或同一 serial 重复出现 → 整份文档拒绝 |
-| Domain | 已作为前綴进入签名消息，不能省略 |
+| 列表排序 | `agents` 按 `agent_id` 原始字节升序；`keys` 按 `(agent_id, key_id)` 升序；`revocations` 按 `(parent_agent_id, parent_key_id, delegation_serial)` 升序 |
+| 重复 | 同一 `agent_id`、同一 `zkp_subject_id`、同一 `(agent_id,key_id)`、同一 `(agent_id,public_key)` 或同一撤销目标重复出现 → 整份文档拒绝 |
+| 身份一致性 | 每个 agent 必须满足 `AgentCommit(zkp_subject_id) == agent_commitment`，否则 `AGENT_SUBJECT_MISMATCH` |
+| 引用完整性 | 每个 `key.agent_id` 必须命中 `agents[]`，否则 `PARENT_KEY_UNKNOWN` |
+| 公钥唯一 | 同一个 32 字节公钥不得登记给两个不同 `agent_id`，否则 `PARENT_KEY_REUSED` |
+| Domain | 已作为前缀进入签名消息，不能省略 |
 | Signature | `signature_b64` **不参与** `registry_signed_bytes`；容器为 `u32le(len) || signed_bytes || 64B signature` |
 | 解码拒绝 | 尾部多余字节、长度溢出、非规范 Fr、非法 UTF-8、列表未排序/重复、schema/domain 不符 |
+
+**Registry Key 查找键（R4 冻结）**：
+
+```text
+RegistryKeyLookup = (parent_agent_id, parent_key_id)
+```
+
+- 不同 Agent 可以有相同的 `key_id`；同一 Agent 内 `key_id` 唯一。
+- ParentDelegation 必须同时携带 `parent_agent_id` 与 `parent_key_id`；所有验签、撤销与新鲜度查找均使用复合键。
+- 禁止只用 `key_id` 做全局查找；若实现无法用复合键唯一确定公钥，必须拒绝：`PARENT_KEY_LOOKUP_AMBIGUOUS`。
+- 不能从信封之外的 HTTP 请求字段推断 Parent。
 
 Registry Authority 公钥指纹离线固定在 Runtime 配置；文档中不携带"信任自己"的材料。
 
@@ -575,6 +720,9 @@ pop_signed_bytes =
 - 禁止把 `agent_id || key_id || public_key` 直接无长度前缀拼接。
 - `key_id` 长度上限 128 字节；`agent_id` 必须是规范 UUID 字符串。
 - PoP 只证明申请者持有私钥，**不证明身份真实性**；身份真实性仍由 Registry Authority 的登记行为背书。
+- PoP 的 `agent_id` 必须命中同一 revision 的 `agents[]`；新登记的 Key 继承该 AgentRecord 的 `zkp_subject_id` 与 `agent_commitment`。
+- 同一 `agent_id` 在同一 revision 内不得通过新增 Key 改指不同 Subject / Commitment；冲突整份拒绝：`AGENT_SUBJECT_MISMATCH`。
+- `key_id` 只在 `agent_id` 名下唯一；跨 Agent 允许同名，查找必须使用 §7.1 的复合键。
 3. Registry Authority 发布新 revision；Runtime 只接受其签名。
 4. PoP 编码歧义（同一字节串对应多种字段切分）视为 `POP_ENCODING_AMBIGUOUS`，整份登记拒绝。
 
@@ -589,7 +737,7 @@ pop_signed_bytes =
 7. **旧文件恢复 / 同 revision 不同内容**：由 §7.3.2 拒绝。
 8. **Authority Key 轮换**：pin 文件同时保留新旧 Authority 公钥；双签窗口内新旧签名均可接受；旧键 `not_after` 后拒绝。
 
-### 7.4 [R3] 撤销消息与单调撤销
+### 7.4 [R3][R4] 撤销消息与单调撤销
 
 谁有权发布：**Registry Authority**（权威签名）或**该 Delegation 的 Parent**（用 Registry 已登记键签名）。
 
@@ -599,23 +747,40 @@ Parent 直接提交的撤销消息（固定顺序二进制）：
 revocation_signed_bytes =
     ASCII("P2_5_1_PARENT_DELEGATION_REVOCATION_V1") || 0x00
  || u32le(schema_version = 1)
+ || TLV(str, parent_agent_id)
+ || TLV(str, parent_key_id)
  || 16 bytes delegation_serial
  || u64le(revoked_at)
- || TLV(str, parent_key_id)
 ```
 
 - 容器：`u32le(len) || signed_bytes || 64B signature`。
 - 不接受无长度前缀的字符串拼接；字段顺序与长度编码冻结。
-- Runtime 用 Registry 中该 `parent_key_id` 的公钥验签，写入本地撤销表，立即生效。
+- Runtime 用 `RegistryKeyLookup(parent_agent_id, parent_key_id)` 命中的公钥验签，写入本地撤销表，立即生效。
+- 撤销记录必须与被撤销的 Delegation 逐项核对：
+
+```text
+credential.parent_agent_id  == revocation.parent_agent_id
+credential.parent_key_id    == revocation.parent_key_id
+credential.delegation_serial == revocation.delegation_serial
+```
+
+不匹配时拒绝撤销请求：`REVOCATION_PRINCIPAL_MISMATCH`；**不得**把某个 Agent 的 Key 当作另一个 Agent 的签名身份。
+
+- Registry 文档撤销列表中的每一项同样必须携带 `parent_agent_id` 与 `parent_key_id`；同一 `(parent_agent_id, parent_key_id, delegation_serial)` 只能出现一次。
 
 单调撤销规则（冻结）：
 
 1. 同一 `delegation_serial` 一经撤销，后续任何 revision **不得删除**该撤销项；缺失即视为回滚，整份 Registry 拒绝（`REVOCATION_ROLLBACK`）。
 2. 已撤销的 Key 不能通过 `revoked_at = null` 恢复；`revoked_at` 只能从 null → 时间戳，或保持。
 3. 重新授权必须使用**新 `key_id` 或新 `delegation_serial`**，不得复用已撤销对象。
-4. 合并规则：本地撤销表与 Registry 撤销列表取**并集**，同一 serial 取最大 `revoked_at`；本地记录不能被 Registry 覆盖删除。
-5. 传播边界：Registry 路径 ≤ `MAX_REGISTRY_AGE`（300 秒）；Parent 直接提交路径在 Runtime 收到即生效。多 Runtime 节点之间不保证实时一致，每个节点必须独立执行上述合并规则。
-6. 撤销记录持久化到独立的 `revocations.sqlite3`，与 revision 文件同目录，重启后继续生效。
+4. **Key 撤销与 Delegation Serial 撤销是不同状态**：
+   - Key 撤销（Registry `keys[].revoked_at`）使该 Key 签发的**全部** Delegation 无效；
+   - Delegation 撤销只使指定 `delegation_serial` 无效；
+   - 同一 Agent 的不同 Key 之间撤销状态互不继承；
+   - v1 不定义 Agent 级撤销；若未来需要，必须单独规范（`OPEN_DECISION O-11`）。
+5. 合并规则：本地撤销表与 Registry 撤销列表取**并集**，同一 `(parent_agent_id, parent_key_id, delegation_serial)` 取最大 `revoked_at`；本地记录不能被 Registry 覆盖删除。
+6. 传播边界：Registry 路径 ≤ `MAX_REGISTRY_AGE`（300 秒）；Parent 直接提交路径在 Runtime 收到即生效。多 Runtime 节点之间不保证实时一致，每个节点必须独立执行上述合并规则。
+7. 撤销记录持久化到独立的 `revocations.sqlite3`，与 revision 文件同目录，重启后继续生效。
 
 ### 7.5 [R3] 安全边界与回滚威胁
 
@@ -694,8 +859,9 @@ anchor_digest = sha256( ASCII("P2_5_1_ROOT_ANCHOR_DIGEST_V1") || 0x00 || anchor_
 1. `tasks.delegation_id TEXT` 新增；启用策略时必填、创建后不可变。
 2. `task.assigned_agent_id == credential.child_agent_id == profile.agent_id`。
 3. `credential.child_agent_commitment == registry[child].agent_commitment == PI16`。
-4. `credential.parent_agent_commitment == registry[parent_key_id].agent_commitment == PI7`。
-5. 同一 Child 多份凭证时，仅 Task 显式引用的一份生效；运行时不得"自动搜索可用授权"。
+4. `credential.parent_agent_commitment == registry[(parent_agent_id, parent_key_id)].agent_commitment == PI7`。
+5. `registry[child].agent_commitment == AgentCommit(profile.subject_id)`；`profile.agent_id == Task.assigned_agent_id`。
+6. 同一 Child 多份凭证时，仅 Task 显式引用的一份生效；运行时不得"自动搜索可用授权"。
 
 ---
 
@@ -770,7 +936,7 @@ registry key.not_before <= delegation.issued_at < key.not_after
 
 即：**签发时 Key 必须有效，验证时 Key 也必须仍有效且未撤销**。选择该保守规则的原因：避免"短期 Key 签出长期授权"绕过轮换与撤销；代价是 Key 到期后必须重新签发 Delegation。
 
-### 9.5 [R3] Replay / Exactly-once：崩溃窗口与 v1 保证
+### 9.5 [R3][R4] Replay / Exactly-once：崩溃窗口与 v1 保证
 
 分布式链路：
 
@@ -788,8 +954,8 @@ Web SQLite
 |---|---|---|---|---|
 | W1 | Web 写入 RECEIVED 后崩溃 | Web 有 RECEIVED，预算未动 | 否 | 是（重试可继续） |
 | W2 | Proof Gate 通过后、预算前崩溃 | Web 有 GATE_PASSED，预算未动 | 否 | 是（重试可继续） |
-| W3 | Coordinator 扣减成功、Web 未更新 | 预算已 +1，Web 仍 GATE_PASSED | **重试可能再次扣费** | 否（必须查询 Coordinator） |
-| W4 | Executor 已执行、Web 未收到结果 | 预算已扣，工具已执行，Web 无结果 | **重试可能重复派发** | 否（必须查询 Executor） |
+| W3 | Coordinator 扣减成功、Web 未更新 | Web 停在 `BUDGET_SUBMITTING`，预算可能已 +1 | **重试可能再次扣费** | 否（必须查询 Coordinator） |
+| W4 | Executor 已执行、Web 未收到结果 | 预算已扣，工具可能已执行，Web 停在 `DISPATCH_SUBMITTING` / `DISPATCHED` | **重试可能重复派发** | 否（必须查询 Executor） |
 | W5 | Web 已记录完成、客户端未收到 HTTP 响应 | Web 有 COMPLETED + 响应 | 否 | 是（重试返回存储响应） |
 | W6 | 两个 Runtime 实例并发同一 Task | 两个实例同时进入 | **可能双扣/双派发** | 否（需分布式唯一约束） |
 | W7 | 服务重启后收到相同请求 | 取决于持久状态 | 取决于 W3/W4 是否发生 | 部分 |
@@ -806,41 +972,173 @@ Web SQLite
 
 **v1 选择：Option B（At-most-once）**。理由：审核要求不得仅声称 Coordinator/Executor 已有幂等；在不能修改冻结组件且无运行时证据的情况下，Option A 无法被证明。选择 B 并显式暴露不确定性窗口，优于虚假承诺。
 
-#### 9.5.3 v1 状态机（Web SQLite）
+#### 9.5.3 [R4] v1 状态机（含外部调用意图）
 
-表 `authorization_attempts`：
-
-| 列 | 说明 |
-|---|---|
-| `task_id` TEXT PRIMARY KEY | 唯一约束，跨进程并发由 SQLite 唯一键串行化 |
-| `authorization_id` TEXT UNIQUE | 稳定 UUID，Web 生成并写入所有下游请求 |
-| `payload_digest` TEXT | 精确字节编码见 §9.5.4 |
-| `state` TEXT | `RECEIVED / GATE_PASSED / BUDGET_CONSUMED / DISPATCHED / COMPLETED / FAILED_RETRYABLE / FAILED_TERMINAL / UNKNOWN` |
-| `response_json` TEXT | `COMPLETED` 后的稳定响应 |
-| `updated_at` TEXT | 状态时间 |
-
-转换：
+状态集：
 
 ```text
-RECEIVED ──gate ok──► GATE_PASSED ──budget ok──► BUDGET_CONSUMED
-   │                      │                          │
-   │ gate fail            │ budget fail              └──dispatch ok──► DISPATCHED
-   ▼                      ▼                                              │
-FAILED_RETRYABLE     FAILED_RETRYABLE                                     ├── result ok ──► COMPLETED
-                                                                          └── timeout/error ─► UNKNOWN
+RECEIVED
+GATE_PASSED
+BUDGET_SUBMITTING
+BUDGET_CONSUMED
+DISPATCH_SUBMITTING
+DISPATCHED
+COMPLETED
+FAILED_RETRYABLE
+FAILED_TERMINAL
+UNKNOWN
+```
+
+- `BUDGET_SUBMITTING`：已持久化"即将调用 Coordinator"，外部结果未知。
+- `DISPATCH_SUBMITTING`：已持久化"即将派发 Executor"，外部结果未知。
+- 所有状态与 `state_version` 一起持久化；任何转换必须比较预期旧状态。
+
+主路径：
+
+```text
+RECEIVED
+   │ Gate passed
+   ▼
+GATE_PASSED
+   │ Persist BUDGET_SUBMITTING
+   ▼
+BUDGET_SUBMITTING
+   │ Authenticated budget success
+   ▼
+BUDGET_CONSUMED
+   │ Persist DISPATCH_SUBMITTING
+   ▼
+DISPATCH_SUBMITTING
+   │ Executor confirmed dispatch
+   ▼
+DISPATCHED
+   │ Result received and persisted
+   ▼
+COMPLETED
+```
+
+失败与不确定分支：
+
+```text
+RECEIVED / GATE_PASSED
+    ├─ definite safe pre-effect failure ──► FAILED_RETRYABLE
+    └─ proof / scope / identity rejection ─► FAILED_TERMINAL
+
+BUDGET_SUBMITTING
+    └─ ambiguous outcome / crash ─────────► UNKNOWN
+
+DISPATCH_SUBMITTING
+    └─ ambiguous outcome / crash ─────────► UNKNOWN
+
+BUDGET_CONSUMED
+    ├─ safe to continue to Dispatch
+    └─ definite terminal error ───────────► FAILED_TERMINAL
+
+DISPATCHED
+    └─ result loss / uncertain result ────► UNKNOWN
 ```
 
 规则：
 
-1. `INSERT` 冲突：`payload_digest` 不同 → 409 `AUTHORIZATION_CONFLICT`；相同且 `COMPLETED` → 返回存储响应（幂等）；相同且 `UNKNOWN` → 409 `AUTHORIZATION_OUTCOME_UNKNOWN`；相同且其它进行中状态 → 409 `AUTHORIZATION_IN_PROGRESS`。
-2. `FAILED_RETRYABLE`（Gate/预算前失败）允许重试。
-3. `FAILED_TERMINAL`（Gate 明确拒绝、CLI `PROOF_INVALID`、参数非法）不允许重试。
-4. `BUDGET_CONSUMED` 之后进入 `UNKNOWN` 或超时：**拒绝重试**，返回 409 `AUTHORIZATION_OUTCOME_UNKNOWN`，要求运维核对 Coordinator 预算与 Executor 回执后人工处置。
-5. `DISPATCHED` 后结果丢失：同样进入 `UNKNOWN`，不得自动重派。
-6. 服务重启：从表中恢复状态；`UNKNOWN` 保持拒绝。
-7. 多实例并发：依赖 SQLite `PRIMARY KEY` 唯一约束；第二个实例插入失败后读取现有状态并按上述规则返回。**不承诺**跨机器共享同一 SQLite 文件之外的协调。
+1. 每次外部调用前必须先落盘意图状态，提交成功后才允许发出请求。
+2. `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` 崩溃或返回不可判定 → `UNKNOWN`。
+3. `UNKNOWN` 禁止自动重试、禁止重新扣费、禁止重新派发。
+4. 只有 `BUDGET_CONSUMED` 才允许进入 `DISPATCH_SUBMITTING`。
 
-#### 9.5.4 payload_digest 精确编码
+#### 9.5.4 [R4] 外部操作意图的持久化顺序
+
+**Coordinator 调用前：**
+
+1. Web 开启 SQLite 写事务。
+2. 通过 Compare-And-Swap 检查当前状态是 `GATE_PASSED`。
+3. 写入 `BUDGET_SUBMITTING`。
+4. 提交事务，确保记录持久化。
+5. 才允许发出 Coordinator 请求。
+
+**Coordinator 返回后：**
+
+- 收到明确、可信的预算成功结果 → `BUDGET_CONSUMED`。
+- 收到明确、可信的拒绝且能证明**未消费**预算 → `FAILED_RETRYABLE`。
+- 请求超时、连接中断、进程崩溃、返回无法确认 → 进入或恢复为 `UNKNOWN`。
+
+**Executor 调用前：**
+
+1. 仅允许从 `BUDGET_CONSUMED` 进入。
+2. 开启 SQLite 写事务。
+3. Compare-And-Swap 写入 `DISPATCH_SUBMITTING`。
+4. 提交持久化。
+5. 才允许发出 Executor Dispatch 请求。
+
+**Executor 返回后：**
+
+- 收到明确执行回执 → 保存 `DISPATCHED` 与结果。
+- 收到完整执行结果 → `COMPLETED`。
+- 任何不能确认是否已经执行的网络异常或进程崩溃 → 进入或恢复为 `UNKNOWN`。
+- 不自动重新派发。
+
+#### 9.5.5 [R4] 重启恢复规则
+
+服务启动时扫描所有未完成记录：
+
+| 崩溃前持久化状态 | 重启后处理 |
+|---|---|
+| `RECEIVED` | 可以继续安全的本地验证 |
+| `GATE_PASSED` | 可以安全继续到预算意图阶段 |
+| `BUDGET_SUBMITTING` | `UNKNOWN`，禁止重新扣费 |
+| `BUDGET_CONSUMED` | 可以继续执行 Dispatch 意图阶段 |
+| `DISPATCH_SUBMITTING` | `UNKNOWN`，禁止重新派发 |
+| `DISPATCHED` | 若已有可信结果可恢复则完成，否则 `UNKNOWN` |
+| `COMPLETED` | 返回已持久化响应 |
+| `FAILED_RETRYABLE` | 仅在满足 §9.5.7 安全重试条件时重新开始 |
+| `FAILED_TERMINAL` | 保持终态 |
+| `UNKNOWN` | 保持终态，等待人工处置 |
+
+- 状态意图提交与外部操作之间仍存在不可消除的不确定窗口。
+- 宁可保守进入 `UNKNOWN`，也不能自动重试外部操作。
+- 人工恢复**不得**简单把状态改回 `GATE_PASSED` 或 `BUDGET_CONSUMED`。
+- 人工处置必须记录核对依据、操作者、时间与最终结果。
+
+#### 9.5.6 [R4] Compare-And-Swap 与 SQLite 语义
+
+冻结要求：
+
+- `task_id` 唯一。
+- `authorization_id` 唯一，且在安全重试时保持稳定。
+- `payload_digest` 创建后不可变。
+- 同一 `task_id` + 不同 `payload_digest` 必须拒绝。
+- 状态转换必须比较预期旧状态（CAS），不得使用无条件 `UPDATE` 覆盖新状态。
+- 多进程并发依赖 SQLite 事务与唯一约束；推荐 `BEGIN IMMEDIATE`。
+- 意图状态提交必须具有明确耐久性配置：`journal_mode=WAL`、`synchronous=FULL`，并在实现文档中声明提交语义。
+- 同一 SQLite 文件之外的多主机协调不在 v1 保证范围。
+
+#### 9.5.7 [R4] FAILED_RETRYABLE 的精确条件
+
+推荐表结构：
+
+```text
+task_id             PRIMARY KEY
+authorization_id    UNIQUE
+payload_digest      IMMUTABLE
+attempt_no          INTEGER
+state               ENUM
+state_version       INTEGER
+response_json
+updated_at
+```
+
+安全重试要求：
+
+1. 只允许从 `FAILED_RETRYABLE` 进入新一轮尝试。
+2. 原因必须能证明此前**未进入**任何外部调用意图状态。
+3. `payload_digest` 必须保持一致。
+4. `authorization_id` 必须保持一致。
+5. `attempt_no` 原子递增。
+6. 通过事务与旧状态检查完成重新开始。
+7. 不允许重试 `BUDGET_SUBMITTING`、`DISPATCH_SUBMITTING`、`UNKNOWN`、`FAILED_TERMINAL`。
+
+若某个 Coordinator 拒绝状态不足以证明未消费额度，必须列为**不可重试**，不得自行假设。
+
+#### 9.5.8 payload_digest 精确编码
 
 ```text
 payload_digest = sha256(
@@ -853,15 +1151,28 @@ payload_digest = sha256(
 - `proof_bundle canonical bytes` 必须冻结为：UTF-8、对象键按 UTF-8 原始字节升序、无任何空白、数组保持原有顺序、整数使用十进制无前导零、禁止浮点与 null 之外的扩展类型。实现阶段必须复用 CLI 现有序列化函数并写入测试向量，不得自行实现第二套 JSON 规则。
 - 不得使用字符串拼接后直接哈希而不做 hex 解码。
 
-#### 9.5.5 预算扣减与 Dispatch 的幂等凭据
+#### 9.5.9 [R4] At-most-once 结论边界
 
-- 所有下游请求必须携带 `authorization_id`（HTTP header 或 body 字段，实现阶段冻结其一）。
-- v1 **不**要求 Coordinator/Executor 去重；其行为视为 `NOT_VERIFIED`。
-- 因此 v1 只能保证：**在同一 Web 状态机内最多一次消费/派发**；跨组件崩溃窗口（W3/W4/W6）进入 `UNKNOWN`，不自动恢复。
+```text
+Web-side authorization state:
+    at-most-once intent submission
 
-#### 9.5.6 状态定级
+Coordinator:
+    no v1 cross-component deduplication guarantee
 
-`O-4` 从 R2 的 "FIXED" 改为：**语义已闭合为 At-most-once**，但不是 Exactly-once，且跨组件幂等仍为 `OPEN_DECISION O-10`。由于实现语义已经明确、不需要 Coding Agent 自行解释，`O-4` 标记 `FIXED（At-most-once）`；`O-10` 记录未来升级 Option A 的条件。
+Executor:
+    no v1 cross-component deduplication guarantee
+
+Ambiguous outcome:
+    UNKNOWN; no automatic retry
+```
+
+- 所有下游请求必须携带稳定 `authorization_id`；v1 **不**要求 Coordinator / Executor 去重，其行为视为 `NOT_VERIFIED`。
+- v1 只保证：在同一 Web 状态机内最多一次消费/派发；跨组件崩溃窗口（W3/W4/W6）进入 `UNKNOWN`。
+- 不保证外部调用完成与 Web 记录完成之间的原子性；允许存在"预算已扣但执行结果未知"。
+- `UNKNOWN` 需要运维核对 Coordinator 状态与 Executor 回执；不得描述为成功，也不得描述为失败已确定。
+- **不得**声称跨组件 Exactly-once；`UNKNOWN` 不等于成功，也不等于失败已确定。
+- 同步影响：O-4、O-10、PC-8、PC-18、PC-23、PC-24 与 T3 验收要求（§12、§14、§15）。
 
 ---
 
@@ -892,7 +1203,37 @@ remaining_depth = 0
 - Runtime 拒绝任何 `max_depth != 1` 或 `remaining_depth != 0` 的信封：`CHILD_DELEGATION_UNSUPPORTED`；
 - Runtime 拒绝 `path_depth != 1`：`DELEGATION_DEPTH_UNSUPPORTED`。
 
-电路证明深度与 Host 授权深度一致：v1 的 Host 只接受 depth=1，电路在该 witness 下也只能是 root + 1 个 credential。电路本身仍保留 `max_depth > 1` 的能力（`MAX_DEPTH=4`），但 **v1 Runtime 不使用**；这是预留给 v2 的电路能力，不是 v1 已实现的运行时能力。不得声称实现 depth 1–4 链验证。
+#### [R4] 三个必须分开的事实
+
+| 事实 | 内容 | 可主张的结论 |
+|---|---|---|
+| A. ParentDelegation Envelope | Parent 签名的授权策略限定 Direct Parent → Child（`path_depth=1 / max_depth=1 / remaining_depth=0`） | Runtime v1 只接受该策略 |
+| B. Runtime Host-side enforcement | Runtime 校验 Envelope 深度字段，禁止当前 Delegation 路径继续委托 | 当前路径不能作为上游授权 |
+| C. R_auth Credential Opening | 电路有自己的 Credential Chain / DelegationState 约束；其内部 Scope / State 与 Envelope 明文字段之间仍受 `P-1` 限制 | 只能主张 witness 满足电路自身约束 |
+
+因此：
+
+- 可以主张 Runtime v1 只接受 Direct Parent → Child。
+- 可以主张 R_auth 证明其自身 witness 满足电路定义的链约束。
+- **不得**把 Envelope 的 `max_depth=1` 直接称为 PI2 Opening 中的 `max_depth=1` 已被证明。
+- **不得**声称 Child 在所有密码学意义下绝对不能作为其他任务的 Parent。
+- **不得**声称已完成 depth 1–4 Runtime 委托链。
+
+电路本身保留 `max_depth > 1` 的能力（`MAX_DEPTH=4`），但 v1 Runtime 不使用；这是预留给 v2 的电路能力，不是 v1 已实现的运行时能力。
+
+#### [R4] 后续独立授权关系
+
+Child 不得继续使用当前 Direct Parent → Child Delegation 作为上游授权创建下一跳委托。若未来要使该 Agent 成为另一条授权链的 Parent，必须使用独立的 Root Authorization Anchor、可信身份登记和新的授权链上下文，不得默认由当前 Child 权限继承。
+
+#### [R4] P-1 保持
+
+P-1 不因 R4 的修订而关闭。L4 仍是：
+
+```text
+Credential Opening Scope / State == ParentDelegation Envelope Scope / State
+```
+
+当前无法证明或验证该等式，继续列为 `PRE_IMPLEMENTATION_BLOCKER`；不得悄悄降低论文主张以规避该问题。
 
 ---
 
@@ -902,12 +1243,12 @@ remaining_depth = 0
 |---|---|---|---|---|---|
 | 1 | Task Lookup | 404 | 0 | 0 | 0 |
 | 2 | Delegation Resolution | `DELEGATION_MISSING` | 0 | 0 | 0 |
-| 3 | Registry Trust + Freshness + Revision | `PARENT_KEY_UNKNOWN` / `REGISTRY_STALE` / `REGISTRY_ROLLBACK` | 0 | 0 | 0 |
+| 3 | Registry Trust + Freshness + Revision | `PARENT_KEY_UNKNOWN` / `PARENT_KEY_LOOKUP_AMBIGUOUS` / `REGISTRY_STALE` / `REGISTRY_ROLLBACK` | 0 | 0 | 0 |
 | 4 | Parent Signature | `PC_SIGNATURE_INVALID` | 0 | 0 | 0 |
-| 5 | Validity / Revocation | `CREDENTIAL_NOT_YET_VALID` / `CREDENTIAL_EXPIRED` / `CREDENTIAL_REVOKED` | 0 | 0 | 0 |
-| 6 | Parent + Child Identity Binding | `PARENT_COMMITMENT_MISMATCH` / `CHILD_MISMATCH` | 0 | 0 | 0 |
+| 5 | Validity / Revocation | `CREDENTIAL_NOT_YET_VALID` / `CREDENTIAL_EXPIRED` / `CREDENTIAL_REVOKED` / `REVOCATION_PRINCIPAL_MISMATCH` | 0 | 0 | 0 |
+| 6 | Parent + Child Identity Binding | `AGENT_SUBJECT_MISMATCH` / `PARENT_COMMITMENT_MISMATCH` / `CHILD_MISMATCH` / `PI7_MISMATCH` / `PI16_MISMATCH` | 0 | 0 | 0 |
 | 7 | Task Scope / Cost | `SCOPE_VIOLATION` / `ROLE_REQUIRED` / `COST_EXCEEDED` | 0 | 0 | 0 |
-| 8 | PI1 / PI2 / PI7 Trusted Binding | `ROOT_ANCHOR_MISMATCH` / `PI2_MISMATCH` / `PI7_MISMATCH` / `PI16_MISMATCH` | 0 | 0 | 0 |
+| 8 | PI1 / PI2 / PI7 / PI16 Trusted Binding | `ROOT_ANCHOR_MISMATCH` / `PI2_MISMATCH` / `PI7_MISMATCH` / `PI16_MISMATCH` | 0 | 0 | 0 |
 | 9 | Existing 4 Terminal Bindings | `EXECUTION_DENIED` | 0 | 0 | 0 |
 | 10 | Official Rust CLI | outcome ≠ VALID | 1 | 0 | 0 |
 | 11 | Coordinator Budget | 预算冲突 | 1 | +cost / 0 | 0 |
@@ -920,8 +1261,10 @@ remaining_depth = 0
 2. PI2 检查在步骤 8；**PI2 的 opening 重算**受 `P-1` 阻塞，但等值比较可先实现。
 3. PI1 只与部署 Anchor 比较，绝不与信封单独比较。
 4. 17 PI 与 4 terminal binding 保持不变；无需重新 Setup。
+5. 步骤 6 的三件事不能互相替代：(a) `AgentRecord` 的 `agent_id ↔ zkp_subject_id ↔ agent_commitment` 映射；(b) Key 对该 Agent 的登记归属；(c) Parent Signature 对指定 Delegation 的真实授权。
+6. `PI7` 与 `PI16` 必须分别等于 Registry 中对应 AgentRecord 的 `agent_commitment`；不得只因 Agent ID 字符串相同就认为绑定成立。
 
-### 11.1 [R3] PI2 / T4 语义冲突的解决
+### 11.1 [R3][R4] PI2 / T4 语义冲突的解决
 
 必须区分四个层次：
 
@@ -940,17 +1283,17 @@ remaining_depth = 0
 
 状态统一（消除 R2 的自相矛盾）：
 
-| 项 | R3 状态 |
+| 项 | R4 状态 |
 |---|---|
 | P-1 | `PRE_IMPLEMENTATION_BLOCKER`（只阻塞 L4） |
 | T4b（PI2 等值比较） | **可开始**，不被 P-1 阻塞 |
 | T4c（PI2 Opening ↔ Envelope 一致性） | **BLOCKED（P-1）** |
-| T5 完整 E2E | 可执行 L1–L3 与 PC-1..PC-19；L4 相关 PC-26 标记 BLOCKED；完整闭环不得标记完成 |
+| T5 完整 E2E | 可执行 L1–L3 与 PC-1..PC-36 中未被 P-1 / P-2B / P-3 阻塞的项；L4 相关 PC-26 与主张限制 PC-36 不在可验证范围；完整闭环不得标记完成 |
 | 报告结论 | 不得声称 "ParentDelegation/ZKP 一致性闭环已完成" |
 
 ---
 
-## 12. [R2][R3] PC-1..PC-27 安全攻击矩阵（全部 PROPOSED）
+## 12. [R2][R3][R4] PC-1..PC-36 安全攻击矩阵（全部 PROPOSED）
 
 | 攻击 | 构造 | 拒绝层 | CLI | Budget Δ | Dispatch Δ | Audit | 错误码 | 测试级别 |
 |---|---|---|---|---|---|---|---|---|
@@ -961,33 +1304,58 @@ remaining_depth = 0
 | PC-5 提高 Requested Cost | `> cost_cap` | 步骤 7 | 0 | 0 | 0 | DENIED | `COST_EXCEEDED` | 真实 HTTP |
 | PC-6 过期 / 未生效 Delegation | `now >= expires_at` 或 `now < not_before` | 步骤 5 | 0 | 0 | 0 | DENIED | `CREDENTIAL_EXPIRED` / `CREDENTIAL_NOT_YET_VALID` | 单元 + 真实 HTTP |
 | PC-7 撤销后使用 | 撤销表命中 serial | 步骤 5 | 0 | 0 | 0 | DENIED | `CREDENTIAL_REVOKED` | 需 Registry 夹具 |
-| PC-8 重放 / 并发重复 | 同 Task 重复或并发 | 步骤 11 + `authorization_attempts` | 0/1 | 0/+1（仅首次） | 0/1（仅首次） | 重复为 `IDEMPOTENT_REPLAY` / `CONFLICT` | `REPLAY_CONFLICT` / `IN_PROGRESS` | 并发 E2E（需新增状态） |
+| PC-8 重放 / 并发重复 | 同 Task 重复或并发，包含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` 窗口 | 状态机 + `authorization_attempts` | 0/1 | 0/+1（仅首次） | 0/1（仅首次） | 重复为 `IDEMPOTENT_REPLAY` / `CONFLICT` / `UNKNOWN` | `REPLAY_CONFLICT` / `AUTHORIZATION_IN_PROGRESS` / `AUTHORIZATION_OUTCOME_UNKNOWN` | 并发 + 崩溃注入 E2E |
 | PC-9 多跳替换 / 跳过中间 | depth>1 链 | 步骤 2/3 | 0 | 0 | 0 | DENIED | `DELEGATION_DEPTH_UNSUPPORTED` | v1 不可构造完整链 |
 | PC-10 PI2 不一致 | Proof 的 PI2 ≠ 信封 `child_terminal_credential_commitment` | 步骤 8 | 0 | 0 | 0 | DENIED | `PI2_MISMATCH` | 真实 HTTP |
 | PC-11 PI7 不一致 | PI7 ≠ Registry Parent commitment | 步骤 6/8 | 0 | 0 | 0 | DENIED | `PI7_MISMATCH` | 真实 HTTP |
-| PC-12 PI16 绑定错误 | PI16 ≠ Child commitment / Profile subject | 步骤 6/8 | 0 | 0 | 0 | DENIED | `PI16_MISMATCH` | 真实 HTTP |
+| PC-12 PI16 绑定错误 | PI16 ≠ Registry AgentRecord.agent_commitment / Profile subject 映射 | 步骤 6/8 | 0 | 0 | 0 | DENIED | `PI16_MISMATCH` | 真实 HTTP |
 | PC-13 `not_before` 之前访问 | `now < not_before` | 步骤 5 | 0 | 0 | 0 | DENIED | `CREDENTIAL_NOT_YET_VALID` | 单元 + 真实 HTTP |
 | PC-14 Restricted Role + `Task.role=null` | scope.role 非空，Task.role=null | 步骤 7 | 0 | 0 | 0 | DENIED | `ROLE_REQUIRED` | 真实 HTTP |
 | PC-15 Registry revision 回滚 | 旧 revision 文件替换 | 步骤 3 | 0 | 0 | 0 | DENIED | `REGISTRY_ROLLBACK` | 单元 |
 | PC-16 Registry 长时间陈旧 | `now >= valid_until` 或 age > 300s | 步骤 3 | 0 | 0 | 0 | DENIED | `REGISTRY_STALE` | 单元 |
 | PC-17 Scope / 电路枚举不一致 | 标签映射缺失或越界 | 步骤 7 | 0 | 0 | 0 | DENIED | `SCOPE_ENUM_MISMATCH` | 单元 + 真实 HTTP |
-| PC-18 同 Task 并发重复 | 两个并发 authorize | 步骤 11 + 状态机 | 0/1 | 0/+1 | 0/1 | 首次 EXECUTED，重复 `IN_PROGRESS`/`IDEMPOTENT_REPLAY` | `REPLAY_CONFLICT` | 并发 E2E |
+| PC-18 同 Task 并发重复 | 两个并发 authorize | 状态机 + CAS | 0/1 | 0/+1 | 0/1 | 首次 EXECUTED，重复 `IN_PROGRESS` / `IDEMPOTENT_REPLAY` | `AUTHORIZATION_IN_PROGRESS` / `REPLAY_CONFLICT` | 并发 E2E |
 | PC-19 Root Anchor 替换 | PI1 ≠ anchor，或 anchor 被替换为旧版本 | 步骤 3/8 | 0 | 0 | 0 | DENIED | `ROOT_ANCHOR_MISMATCH` | 单元 + 真实 HTTP |
 | PC-20 op/target 数值域错误 | 映射得到 `op ∉ {1,2}` 或 `target ∉ {1,2,3}` | 步骤 7 | 0 | 0 | 0 | DENIED | `SCOPE_ENUM_MISMATCH` | 单元 + 真实 HTTP |
 | PC-21 Registry PoP 编码歧义 | 无长度前缀拼接导致多重字段切分 | 登记层（T2） | 0 | 0 | 0 | 拒绝登记 | `POP_ENCODING_AMBIGUOUS` | 单元 |
 | PC-22 Registry 撤销记录删除 | 新 revision 删除既有撤销项 | 步骤 3 | 0 | 0 | 0 | DENIED | `REVOCATION_ROLLBACK` | 单元 |
-| PC-23 Coordinator 扣费后 Web 崩溃 | W3：预算 +1，Web 仍 GATE_PASSED | 步骤 11 + 状态机 | 0/1 | 可能 +1 | 0 | `UNKNOWN`，重试被拒 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
-| PC-24 Executor 成功后响应丢失 | W4：工具已执行，Web 无结果 | 状态机 | 0/1 | +1 | 1（已发生） | `UNKNOWN`，不自动重派 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
+| PC-23 Coordinator 扣费后 Web 崩溃 | W3：`BUDGET_SUBMITTING` 已落盘后崩溃，Coordinator 可能已扣费 | 重启恢复 + 状态机 | 0 | 可能 +1 | 0 | `UNKNOWN`，重试被拒 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
+| PC-24 Executor 成功后响应丢失 | W4：`DISPATCH_SUBMITTING` 已落盘，工具已执行，Web 无结果 | 重启恢复 + 状态机 | 0 | +1 | 1（已发生） | `UNKNOWN`，不自动重派 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
 | PC-25 Root Anchor 签名编码 / 替换 | 签名不符、旧 revision、同 root 冲突 commit | 步骤 3/8 | 0 | 0 | 0 | DENIED | `ROOT_ANCHOR_MISMATCH` / `ROOT_ANCHOR_ROLLBACK` / `ROOT_ANCHOR_CONFLICT` | 单元 + 真实 HTTP |
 | PC-26 PI2 Opening 与 Envelope Scope 不一致 | credential 内 scope 比信封更宽 | **当前无法检测** | 0 | 0 | 0 | 不适用 | `PI2_OPENING_MISMATCH`（未来） | **BLOCKED（P-1）** |
 | PC-27 `max_depth > 1` 与 v1 Direct-only 冲突 | 信封声明 `max_depth=2` | 步骤 2/5 | 0 | 0 | 0 | DENIED | `CHILD_DELEGATION_UNSUPPORTED` | 单元 + 真实 HTTP |
+| PC-28 Registry Agent ID 与 ZKP Subject ID 映射不一致 | `AgentCommit(zkp_subject_id) != agent_commitment` 或同 ID 双 Subject | 步骤 3 | 0 | 0 | 0 | DENIED | `AGENT_SUBJECT_MISMATCH` | 单元 + 真实 HTTP |
+| PC-29 PI16 使用 Agent ID Commitment 而非 Subject Commitment | 用 `AgentCommit(agent_id)` 生成 Proof | 步骤 6/8 | 0 | 0 | 0 | DENIED | `PI16_MISMATCH` | 真实 HTTP |
+| PC-30 PI7 使用错误 Parent Subject 映射 | 指向另一 Parent AgentRecord | 步骤 6/8 | 0 | 0 | 0 | DENIED | `PI7_MISMATCH` | 真实 HTTP |
+| PC-31 不同 Parent Agent 重复使用 Key ID 时错误查找 | 仅按 `key_id` 全局查找，命中错误 Agent | 步骤 3 | 0 | 0 | 0 | DENIED | `PARENT_KEY_LOOKUP_AMBIGUOUS` | 单元 + 真实 HTTP |
+| PC-32 Parent Revocation 签名主体与 Delegation Parent 不匹配 | 用 Agent A 的 Key 撤销 Agent B 的 Delegation | 撤销入口 / 步骤 5 | 0 | 0 | 0 | 拒绝撤销 | `REVOCATION_PRINCIPAL_MISMATCH` | 单元 + 真实 HTTP |
+| PC-33 `BUDGET_SUBMITTING` 状态崩溃后自动重复扣费 | 重启后把意图状态当作未提交 | 重启恢复 | 0 | 0 | 0 | `UNKNOWN`，禁止重扣 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
+| PC-34 `DISPATCH_SUBMITTING` 状态崩溃后自动重新派发 | 重启后重新 Dispatch | 重启恢复 | 0 | 0 | 0 | `UNKNOWN`，禁止重派 | `AUTHORIZATION_OUTCOME_UNKNOWN` | 故障注入 E2E |
+| PC-35 `FAILED_RETRYABLE` 通过非原子更新产生重复尝试 | 并发重试绕过旧状态检查 | 状态机 CAS | 0 | 0 | 0 | 拒绝冲突尝试 | `AUTHORIZATION_STATE_CONFLICT` | 并发 E2E |
+| PC-36 Envelope 深度字段被错误描述为 ZKP Opening 已证明 | 文档/论文声称 `max_depth=1` 已被 PI2 Opening 证明 | 文档与评审层 | — | — | — | 拒绝该安全主张 | `DEPTH_CLAIM_OVERREACH`（文档错误码） | 文档审查 |
+
+新增攻击的 `PRE_IMPLEMENTATION_BLOCKER` 状态：
+
+| 编号 | 是否 BLOCKER | 说明 |
+|---|---|---|
+| PC-28 | 否（设计已冻结，未运行） | 需 Registry `AgentRecord` 夹具 |
+| PC-29 | 否（设计已冻结，未运行） | 需真实 Proof + HTTP |
+| PC-30 | 否（设计已冻结，未运行） | 需 Registry 夹具 |
+| PC-31 | 否（设计已冻结，未运行） | 需多 Agent 同名 `key_id` 夹具 |
+| PC-32 | 否（设计已冻结，未运行） | 需撤销入口与 Registry 夹具 |
+| PC-33 | 否（设计已冻结，未运行） | 需 `authorization_attempts` + 崩溃注入 |
+| PC-34 | 否（设计已冻结，未运行） | 需 `authorization_attempts` + 崩溃注入 |
+| PC-35 | 否（设计已冻结，未运行） | 需并发 E2E 与 CAS |
+| PC-36 | **是（P-1）** | `P-1` 关闭前不得作出"深度已被 Opening 证明"的主张 |
 
 诚实边界：
 
 - PC-7 / PC-15 / PC-16 / PC-19 / PC-22 / PC-25 需要 Registry/Anchor 夹具；当前仓库没有这些状态。
-- PC-8 / PC-18 / PC-23 / PC-24 需要新增 `authorization_attempts` 与故障注入；在此之前为 `NOT_VERIFIED`。
+- PC-28 / PC-29 / PC-30 / PC-31 / PC-32 需要 Registry `AgentRecord` / `keys[]` / 撤销入口夹具；当前仓库没有这些状态，均为 `NOT_VERIFIED`。
+- PC-8 / PC-18 / PC-23 / PC-24 / PC-33 / PC-34 / PC-35 需要新增 `authorization_attempts`（含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`）与故障注入；在此之前为 `NOT_VERIFIED`。
 - PC-9 / PC-27 在 v1 被"不支持多跳 / `max_depth != 1`"直接拒绝，不是链验证通过。
 - PC-21 的 PoP 编码歧义需要实现 T2 后才能验证；编码规范已冻结但未运行。
+- **PC-36 不是可执行攻击，而是安全主张限制**：只有在 `P-1` 关闭后才允许声称 Envelope 深度与 Opening 深度一致；在此之前作出该主张即视为违反本报告。
 - **PC-26 为 `PRE_IMPLEMENTATION_BLOCKER P-1`**：v1 无法检测 credential opening 的 scope 是否宽于信封；不得报告该攻击已被拒绝。
 - PC-23 / PC-24 是 At-most-once 的固有不确认窗口，**不是** Exactly-once；不得把 `UNKNOWN` 描述为成功或可自动重试。
 - 全部结果均为设计预期，**未运行任何测试**。
@@ -1003,7 +1371,8 @@ remaining_depth = 0
 | Execution Grant v2 | **保持** | v1 不重定义 `parent_authorization_digest`（O-1） |
 | Web `delegations` 表 | 保留展示；新增 `parent_delegation_credentials` | §6.6 |
 | Agent Public Key Trust | 新增独立 Registry | §7 |
-| Runtime Profile | 新增 Registry/Anchor 配置引用；不把 Parent 身份当授权 | §5 |
+| Agent 身份映射 | 以 Registry `AgentRecord(agent_id, zkp_subject_id, agent_commitment)` 为准；Web `agents.agent_commitment` 不进入信任链 | §3.12、§7.1 |
+| Runtime Profile | 新增 Registry/Anchor 配置引用；`subject_id` 只作为待校验输入，不把 Parent 身份当授权 | §5、§11 |
 | RuntimeProofGate | 新增 PI1/PI2/PI7/PI16 绑定 | §11 |
 | Coordinator | 不修改（v1 无 Parent 累计预算；At-most-once 不去重下游） | O-3、O-4 |
 | Executor | 不修改 | 授权在 Dispatch 前 |
@@ -1040,20 +1409,21 @@ remaining_depth = 0
 
 ---
 
-## 14. [R2][R3] 风险、限制与未决问题
+## 14. [R2][R3][R4] 风险、限制与未决问题
 
 | 编号 | 类型 | 内容 | 状态 |
 |---|---|---|---|
 | O-1 | OPEN_DECISION | 是否把 `parent_delegation_digest` 写入 Grant v2 的 `parent_authorization_digest` | v1 不做 |
 | O-2 | **FIXED** | Registry freshness：`valid_until` + `MAX_REGISTRY_AGE=300s` + revision 持久化，超限 fail closed | 关闭 |
 | O-3 | OPEN_DECISION | Parent 级累计预算 | v1 不做 |
-| O-4 | **FIXED（At-most-once）** | 7 个崩溃窗口已分析；v1 明确选择 At-most-once，不确定状态拒绝重试 | 不称 Exactly-once |
+| O-4 | **FIXED（At-most-once）** | 7 个崩溃窗口已分析；v1 明确选择 At-most-once，新增 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` 意图与重启恢复；不确定状态拒绝重试 | 不称 Exactly-once |
 | O-5 | OPEN_DECISION | 多跳实现时点 | v1 仅 depth=1 |
 | O-6 | **FIXED（机制）** | Root Anchor 文档格式、独立 Authority、revision、有效期、替换拒绝 | 供给见 P-2B |
 | O-7 | OPEN_DECISION | op/target 标签宇宙（`{1,2}` / `{1,2,3}` 已确认，标签仍未定义） | 见 P-3 |
 | O-8 | OPEN_DECISION | "无角色任务"是否需要电路表示 | v1 不支持 |
 | O-9 | OPEN_DECISION | state directory 整体快照回滚无法自动防御 | 依赖部署完整性/备份流程 |
 | O-10 | OPEN_DECISION | 是否升级到跨组件 Exactly-once（Option A） | 需解冻 Coordinator/Executor |
+| O-11 | OPEN_DECISION | 是否需要 Agent 级撤销（跨 Key） | v1 只定义 Key 撤销与 Delegation Serial 撤销；不同 Key 互不继承 |
 | P-1 | **PRE_IMPLEMENTATION_BLOCKER** | PI2 opening 与 Envelope Scope 的一致性不可验证 | 仅阻塞 T4c，不阻塞 T4b |
 | P-2A | **FIXED** | Root Anchor 协议格式与签名编码 | 已冻结 |
 | P-2B | **PRE_IMPLEMENTATION_BLOCKER** | 首个 `root_authorization_commit` 的生成与签署仪式未执行 | 阻塞 T5 的 PC-19/PC-25 |
@@ -1065,38 +1435,42 @@ remaining_depth = 0
 | R-5 | 限制 | Web Task 与 Proof Task 仅 4 项绑定 | Host-side 限制 |
 | R-6 | 风险 | state directory 与 revision/撤销表整体回滚不可自动检测 | v1 信任假设，论文声明 |
 | R-7 | 限制 | v1 At-most-once，存在 `UNKNOWN` 需人工处置 | 不称 Exactly-once |
+| R-8 | 风险 | `agent_id ↔ zkp_subject_id` 映射完全依赖 Registry Authority 的登记正确性 | 部署信任假设，论文声明 |
 
 ---
 
-## 15. [R2][R3] 下一阶段实现任务拆分
+## 15. [R2][R3][R4] 下一阶段实现任务拆分
 
 | 阶段 | 任务 | 状态 | 验收 |
 |---|---|---|---|
-| T1 | `parent_delegation.py`：固定顺序编码/解码/验签/digest + 参考向量 | 可开始 | 全字段、非规范输入拒绝、签名篡改拒绝 |
-| T2 | `parent_registry.py`：Domain 验签、revision 持久化、有效期、陈旧、撤销 | 可开始 | 单元覆盖 PC-3/PC-7/PC-15/PC-16 |
+| T1 | `parent_delegation.py`：固定顺序编码/解码/验签/digest + 身份字段（`parent_agent_id` / `parent_key_id` / 两个 Commitment）+ 参考向量 | 可开始 | 全字段、非规范输入拒绝、签名篡改拒绝、`agent_id` 被误当 Commitment 输入时拒绝 |
+| T2 | `parent_registry.py`：`agents[]` / `keys[]` 编码、`AgentCommit(zkp_subject_id) == agent_commitment`、复合 Key Lookup、Domain 验签、revision 持久化、有效期、陈旧、撤销 | 可开始 | 单元覆盖 PC-3/PC-7/PC-15/PC-16/PC-28/PC-31/PC-32 |
 | T2b | `root_anchor.py`：Anchor 文档验签、revision、有效期、独立 Authority | 格式可开始；**首个 Anchor 值 BLOCKED（P-2B）** | 单元覆盖 PC-19/PC-25 机制部分 |
-| T3 | Web：`tasks.delegation_id`、`parent_delegation_credentials`、`authorization_attempts`（At-most-once 状态机） | 可开始 | 真实 HTTP；创建后不可变；`UNKNOWN` 拒绝重试 |
-| T4a | Runtime：Delegation 前置校验 + PI1/PI7/PI16 绑定 | 可开始 | 109 回归不退化；正向仍 VALID |
+| T3 | Web：`tasks.delegation_id`、`parent_delegation_credentials`、`authorization_attempts`（含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`、重启恢复、CAS） | 可开始 | 真实 HTTP；创建后不可变；`UNKNOWN` 拒绝重试；PC-8/PC-18/PC-23/PC-24/PC-33/PC-34/PC-35 |
+| T4a | Runtime：Delegation 前置校验 + PI7 / PI16 身份映射验证（Registry AgentRecord） | 可开始 | PC-11/PC-12/PC-29/PC-30；109 回归不退化；正向仍 VALID |
 | T4b | Runtime：PI2 等值比较 | 可开始 | PC-10 |
 | T4c | Runtime：PI2 opening 重算 | **BLOCKED（P-1）** | 需先冻结 Rust Helper / CLI 模式 |
 | T4d | Scope 标签映射 | **BLOCKED（P-3）** | 需先冻结 op/target 标签表 |
-| T5 | 真实 E2E：PC-1..PC-24、PC-27（L1–L3 范围） | **部分 BLOCKED（P-1/P-2B/P-3）**；PC-26 不在准入范围 | 报告区分 VERIFIED；不得声称完整闭环 |
-| T6 | 文档与 OpenAPI 同步；冻结兼容性声明 | 可开始 | 独立评审 |
+| T5 | 真实 E2E：PC-1..PC-36 规划（L1–L3 范围） | **部分 BLOCKED（P-1/P-2B/P-3）**；PC-26 / PC-36 不在可验证准入范围 | 报告区分 VERIFIED；不得声称完整闭环 |
+| T6 | 文档与 OpenAPI 同步；冻结兼容性声明 | 可开始（单独阶段） | 独立评审 |
 
-实现准入规则（R3 冻结）：
+实现准入规则（R3/R4 冻结）：
 
 - 未冻结规范的模块不得开始实现；`P-1` / `P-2B` / `P-3` 未解决前，T4c、T4d、T5 的对应项保持 BLOCKED。
 - 可独立开始的模块（T1、T2、T3、T4a、T4b）通过测试**不代表**完整 ParentDelegation 系统可接受。
 - 跨组件幂等、Root Anchor、PI2 一致性不得被其它阶段的通过结果替代。
-- 任何 Coding Agent 不得自行补全协议语义；遇到未定义字段或状态必须回到本报告。
+- `agent_id ↔ zkp_subject_id ↔ agent_commitment` 映射未在 Registry 中冻结前，T4a 不得开始；T2 必须先实现 `AgentRecord` 与复合 Key Lookup。
+- T3 的 At-most-once 状态机必须按 §9.5 实现全部 10 个状态（含 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING`）；禁止只实现旧版 8 状态。
+- `FAILED_RETRYABLE` 必须满足 §9.5.7 的全部条件；不得把 `BUDGET_SUBMITTING` / `DISPATCH_SUBMITTING` / `UNKNOWN` / `FAILED_TERMINAL` 纳入自动重试。
+- R4 文档通过**不代表** T1–T6 已完成；任何 Coding Agent 不得自行补全协议语义；遇到未定义字段或状态必须回到本报告。
 
 ---
 
 ## 16. 最终状态
 
 ```text
-PAPER-PC-1A-R3-PARENT-DELEGATION-PROTOCOL-DESIGN
+PAPER-PC-1A-R4-IDENTITY-REPLAY-DEPTH-CLOSURE
 = READY_FOR_INDEPENDENT_REVIEW
 ```
 
-本阶段未实现 ParentDelegation，未修改任何生产/测试/电路/Grant/OpenAPI 文件，未运行代码测试。完成后停止，不自动进入 T1，也不开始 S1.4。
+本阶段未实现 ParentDelegation，未修改任何生产/测试/电路/Grant/OpenAPI 文件，未运行代码测试；测试状态 `NOT_RUN`。R4 仅冻结身份映射、复合 Key Lookup、撤销主体、At-most-once 外部调用意图与 Direct-only 证明边界。P-1 / P-2B / P-3 仍为 `PRE_IMPLEMENTATION_BLOCKER`。完成后停止，不自动进入 T1，也不开始 S1.4。
