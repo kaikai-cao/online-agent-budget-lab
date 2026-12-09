@@ -759,6 +759,127 @@ class RealBrowserUiEndToEndTests(unittest.TestCase):
         page.fill("#execute-proof-bundle", json.dumps(bundle))
         page.click("#execute-submit")
 
+    # ---------- digest preview generation guard ----------
+
+    DIGEST_DELAY_SCRIPT = """() => {
+      if (window.__digestDelayInstalled) return;
+      const original = crypto.subtle.digest.bind(crypto.subtle);
+      window.__digestOriginal = original;
+      window.__digestQueue = [];
+      crypto.subtle.digest = (algorithm, data) => new Promise((resolve, reject) => {
+        window.__digestQueue.push({ algorithm, data, resolve, reject });
+      });
+      window.__digestDelayInstalled = true;
+    }"""
+
+    DIGEST_RELEASE_SCRIPT = """async (index) => {
+      const queue = window.__digestQueue;
+      if (index >= queue.length) return false;
+      const item = queue.splice(index, 1)[0];
+      const digest = await window.__digestOriginal(item.algorithm, item.data);
+      item.resolve(digest);
+      return true;
+    }"""
+
+    def _digest_text(self, page) -> str:
+        return page.evaluate("() => document.getElementById('task-arguments-digest').textContent")
+
+    def _digest_bad(self, page) -> bool:
+        return page.evaluate(
+            "() => document.getElementById('task-arguments-digest').classList.contains('bad')"
+        )
+
+    def _queue_length(self, page) -> int:
+        return page.evaluate("() => window.__digestQueue.length")
+
+    def _release_digest(self, page, index: int = 0) -> bool:
+        return bool(page.evaluate(self.DIGEST_RELEASE_SCRIPT, index))
+
+    def _wait_digest(self, page, expected: str) -> None:
+        page.wait_for_function(
+            f"() => document.getElementById('task-arguments-digest').textContent === '{expected}'",
+            timeout=5_000,
+        )
+
+    def test_digest_preview_generation_guard(self) -> None:
+        self._build_stack()
+        page = self._open_page()
+        self._login(page)
+        page.click('.tab[data-tab="tasks"]')
+        page.evaluate(self.DIGEST_DELAY_SCRIPT)
+
+        # C: normal inputs still produce the Python-compatible digest.
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-C1"}')
+        page.wait_for_function("() => window.__digestQueue.length === 1")
+        self.assertTrue(self._release_digest(page, 0))
+        self._wait_digest(page, _task_digest({"invoice_id": "INV-C1"}))
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-C2"}')
+        page.wait_for_function("() => window.__digestQueue.length === 1")
+        self.assertTrue(self._release_digest(page, 0))
+        self._wait_digest(page, _task_digest({"invoice_id": "INV-C2"}))
+        self.assertFalse(self._digest_bad(page))
+
+        # B: an older valid computation must not overwrite a newer error.
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-B"}')
+        page.wait_for_function("() => window.__digestQueue.length === 1")
+        page.fill('#task-form textarea[name="arguments"]', '{"amount": 1.5}')
+        page.wait_for_function(
+            "() => document.getElementById('task-arguments-digest').textContent.includes('仅支持安全整数')"
+        )
+        self.assertTrue(self._release_digest(page, 0))
+        page.wait_for_timeout(400)
+        stale_text = self._digest_text(page)
+        self.assertIn("仅支持安全整数", stale_text)
+        self.assertNotRegex(stale_text, r"^[0-9a-f]{64}$")
+        self.assertTrue(self._digest_bad(page))
+        self.assertEqual(
+            page.input_value('#task-form textarea[name="arguments"]'), '{"amount": 1.5}'
+        )
+
+        # D: three rapid inputs, completed out of order; only the latest wins.
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-D1"}')
+        page.wait_for_function("() => window.__digestQueue.length === 1")
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-D2"}')
+        page.wait_for_function("() => window.__digestQueue.length === 2")
+        page.fill('#task-form textarea[name="arguments"]', '{"amount": 1.5}')
+        page.wait_for_function(
+            "() => document.getElementById('task-arguments-digest').textContent.includes('仅支持安全整数')"
+        )
+        self.assertTrue(self._release_digest(page, 1))
+        page.wait_for_timeout(300)
+        self.assertIn("仅支持安全整数", self._digest_text(page))
+        self.assertTrue(self._release_digest(page, 0))
+        page.wait_for_timeout(300)
+        final_text = self._digest_text(page)
+        self.assertIn("仅支持安全整数", final_text)
+        self.assertNotRegex(final_text, r"^[0-9a-f]{64}$")
+        self.assertTrue(self._digest_bad(page))
+
+        # No HTTP request or execution was triggered by any of the above.
+        self.assertEqual(
+            page.evaluate("() => document.querySelectorAll('table[data-table=tasks] tbody tr').length"),
+            0,
+        )
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self._budget_used(), 0)
+
+        # A: logout invalidates an in-flight computation.
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"INV-LEAK"}')
+        page.wait_for_function("() => window.__digestQueue.length === 1")
+        page.click("#logout")
+        self.assertEqual(
+            page.evaluate("() => document.getElementById('task-arguments-digest').textContent"),
+            "—",
+        )
+        self.assertTrue(self._release_digest(page, 0))
+        page.wait_for_timeout(400)
+        self.assertEqual(
+            page.evaluate("() => document.getElementById('task-arguments-digest').textContent"),
+            "—",
+        )
+        self.assertEqual(page.input_value('#task-form textarea[name="arguments"]'), "")
+        self.assertFalse(self._digest_bad(page))
+
     def test_real_browser_authorization_flow(self) -> None:
         stack = self._build_stack()
         bundle = stack["bundle"]

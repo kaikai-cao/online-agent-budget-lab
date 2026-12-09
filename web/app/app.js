@@ -141,6 +141,10 @@
   let token = null;
   const state = { agents: [], delegations: [], tasks: [], audit: [] };
   const taskArguments = new Map();
+  // Invalidation counter for asynchronous Arguments digest previews. Every
+  // refresh (and every logout scrub) increments it; a computation may only
+  // update the DOM while its captured generation is still current.
+  let digestPreviewGeneration = 0;
 
   const byId = (id) => document.getElementById(id);
   const uuid = () => {
@@ -369,6 +373,7 @@
   // ---------- Task creation with canonical Arguments digest ----------
 
   async function refreshDigestPreview() {
+    const generation = ++digestPreviewGeneration;
     const output = byId("task-arguments-digest");
     const raw = byId("task-form").elements.arguments.value.trim();
     output.classList.remove("bad");
@@ -379,8 +384,11 @@
     try {
       const parsed = JSON.parse(raw);
       validateArgumentsValue(parsed);
-      output.textContent = await argumentsDigestHex(parsed);
+      const digest = await argumentsDigestHex(parsed);
+      if (generation !== digestPreviewGeneration) return;
+      output.textContent = digest;
     } catch (exc) {
+      if (generation !== digestPreviewGeneration) return;
       output.textContent = `无法计算：${exc.message}`;
       output.classList.add("bad");
     }
@@ -548,6 +556,7 @@
   }
 
   function clearTaskArgumentsInput() {
+    digestPreviewGeneration += 1;
     const form = byId("task-form");
     form.elements.arguments.value = "";
     const output = byId("task-arguments-digest");

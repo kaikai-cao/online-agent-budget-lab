@@ -371,3 +371,138 @@ M1.3-A `409a32b`: all clean and unchanged (checked before and after delivery).
 - The browser E2E needs a local `playwright` package and a cached Playwright
   Chromium executable; both are test-environment dependencies only and are not
   vendored into the repository.
+
+---
+
+# PAPER-M1.3-A-R1.1 — Digest Preview Generation Guard
+
+**Status:** `PAPER_M1_3_A_R1_1 = READY_FOR_INDEPENDENT_REVIEW`
+
+## R1.1.1 Parent SHA
+
+`71841178d9e55ceb599f74ad52eedc76702df64f` (message
+`PAPER-M1.3-A-R1: align argument validation and logout cleanup`).
+
+## R1.1.2 Commit SHA
+
+Reported in the delivery message after `git push` (a commit cannot embed its own
+SHA).
+
+## R1.1.3 Branch and Worktree
+
+- Branch: `i1-3-paper-m1-3-a-r1-1-digest-preview-generation-guard`
+- Worktree: `D:\Research\online-agent-budget-lab-paper-m1-3-a-r1-1-digest-preview-generation-guard`
+
+## R1.1.4 Changed files
+
+Only the three whitelist files:
+
+- `web/app/app.js`
+- `tests/test_web_ui_runtime_wiring.py`
+- `docs/research/PAPER_M1_3_A_WEB_UI_RUNTIME_WIRING_REPORT.md`
+
+`index.html`, `style.css`, all backend files, Rust, Coordinator, Proof Gate and
+Runtime Profile configuration are unchanged.
+
+## R1.1.5 Generation Guard implementation
+
+`app.js` adds a module-local counter `digestPreviewGeneration` (initialised to
+`0`). `refreshDigestPreview()` now:
+
+1. increments the counter and captures `generation = ++digestPreviewGeneration`;
+2. reads and validates the current Arguments;
+3. computes the digest asynchronously;
+4. before writing the digest, returns without touching the DOM when
+   `generation !== digestPreviewGeneration`;
+5. applies the same guard inside the `catch` branch, so a stale failure can no
+   longer overwrite a newer state either.
+
+The empty-input branch (`—`) runs synchronously after the increment, so it also
+invalidates every earlier in-flight computation.
+
+## R1.1.6 Logout invalidation
+
+`clearTaskArgumentsInput()` increments `digestPreviewGeneration` before it
+clears the Task Arguments textarea and resets the preview to `—` (and removes
+the `bad` class). Therefore any digest computation started before Logout (or
+before a form reset) can no longer write into the page, even if it resolves
+afterwards.
+
+## R1.1.7 Race test results
+
+All four scenarios run in real headless Chromium. The test installs a wrapper
+around `crypto.subtle.digest` that queues digest computations, so completion
+order is controlled explicitly and released out of order; no static string
+assertions stand in for behaviour.
+
+| Scenario | Result |
+| --- | --- |
+| C — normal inputs (two sequential edits) | VERIFIED: each digest equals the Python `arguments_digest()` value and the latest input wins |
+| B — stale valid computation vs newer invalid input | VERIFIED: error message remains, no 64-hex digest, `bad` class true, input unchanged |
+| D — three rapid inputs (valid A, valid B, invalid C), released B then A | VERIFIED: only the invalid C state remains; stale digests never appear |
+| A — Logout during an in-flight computation | VERIFIED: Arguments `""`, preview `—`, no `bad` class after the old promise resolves |
+
+The test also asserts that none of these race scenarios created a Task, called
+the proof CLI or consumed Coordinator budget (`0 / 0 / 0`).
+
+## R1.1.8 Targeted test results
+
+| Command | Result |
+| --- | --- |
+| `python -m unittest tests.test_web_ui_runtime_wiring` | `Ran 18 tests in 0.631s … OK (skipped=2)` (browser skips) |
+| `$env:P2_5_1_WEB_UI_E2E="1"; python -m unittest tests.test_web_ui_runtime_wiring -v` | `Ran 18 tests in 139.589s … OK` |
+
+## R1.1.9 Real browser E2E results
+
+`BROWSER_E2E = VERIFIED`. Both browser tests ran on a real page against the
+real stack: the existing authorization flow (200 / CLI `VALID` / budget 1 /
+`APPROVED`, tampered proof 403 with `PROOF_INVALID`, Root mismatch before the
+CLI, logout scrub, re-login reload) and the new generation-guard race test
+described above.
+
+## R1.1.10 Full test results
+
+| Command | Result |
+| --- | --- |
+| `python -m unittest tests.test_web_task_authorize tests.test_web_runtime_execution` | `Ran 35 tests in 5.105s … OK` |
+| `.\run-tests.ps1` | `Ran 1652 tests in 128.088s … OK (skipped=77)` |
+
+## R1.1.11 Git gates
+
+`git diff --check` exit 0; staging is explicit (three whitelist files, no
+`git add -A`); one commit
+`PAPER-M1.3-A-R1.1: guard async digest preview state`; worktree clean after
+push; local HEAD equals the remote branch SHA (delivery message).
+
+## R1.1.12 Publish Root check
+
+`84fbb342910015acfdc2d293c4f6b5e37a3995a2`, clean, unchanged.
+
+## R1.1.13 Historical worktrees
+
+F1 `c6e2115`, F1-R1 `ad753ff9`, M1.2-A `a47f2ed`, M1.2-B `6ee438e`, M1.3-A
+`409a32b`, M1.3-A-R1 `7184117`: all clean and unchanged.
+
+## R1.1.14 Classification
+
+| Item | Class |
+| --- | --- |
+| Stale success result cannot overwrite a newer state or Logout reset | VERIFIED |
+| Stale exception result cannot overwrite a newer state | VERIFIED |
+| Normal digest preview still equals the Python digest | VERIFIED |
+| Out-of-order completion of three rapid inputs keeps only the latest state | VERIFIED |
+| No Task creation / CLI call / budget consumption from invalid or stale previews | VERIFIED |
+| Browser E2E executed (not simulated) | VERIFIED |
+| Regression suites | VERIFIED |
+| Commit/remote SHA equality | REPORTED (delivery message) |
+| Independent review | NOT_VERIFIED |
+
+## R1.1.15 Known limitations
+
+- Only the Task-creation Digest Preview is guarded. The authorize request does
+  not use a digest preview; it recomputes and compares the digest synchronously
+  within the submit handler, so no asynchronous preview state is involved.
+- The guard is an in-memory counter scoped to one page load; a full reload
+  discards all pending computations with the page.
+- Race tests depend on the local `playwright` package and cached Playwright
+  Chromium, as in M1.3-A.
