@@ -9,12 +9,16 @@ admission and the proof bundle.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
+
+from .validation import canonical_json_bytes
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -347,6 +351,65 @@ def load_runtime_profiles(env: Mapping[str, str], root: Path) -> dict[str, Runti
     return profiles
 
 
+# PAPER-PC-1A-T3: domain-separated payload digest for the Authorization Attempt.
+# This is a LOCAL SHA-256, not an Fr and not a ZKP public input.
+_PAYLOAD_DIGEST_DOMAIN = b"P2_5_1_WEB_AUTHORIZATION_PAYLOAD_V1\x00"
+
+
+def authorization_payload_digest(
+    *, task: Mapping[str, Any], arguments: Mapping[str, Any],
+    proof_bundle: Mapping[str, Any], delegation_id: str | None,
+    credential_digest: str | None,
+) -> str:
+    """Compute the stable, domain-separated digest of one authorization request.
+
+    Covers the Task immutable execution fields, the full arguments and proof
+    bundle, and (when present) the delegation id and its credential digest.
+    A retry with identical content reproduces the same digest; a different
+    payload for the same Task does not. This never relies on the client's
+    ``arguments_digest`` alone.
+    """
+    immutable_fields = (
+        "id", "op", "target", "resource", "role", "requested_cost",
+        "arguments_digest", "assigned_agent_id", "root_task_commitment",
+        "task_commitment", "parent_task_id", "subtask_index",
+    )
+    task_part = {name: task.get(name) for name in immutable_fields}
+    material = canonical_json_bytes({
+        "task": task_part,
+        "arguments": dict(arguments),
+        "proof_bundle": dict(proof_bundle),
+        "delegation_id": delegation_id,
+        "credential_digest": credential_digest,
+    })
+    return "sha256:" + hashlib.sha256(_PAYLOAD_DIGEST_DOMAIN + material).hexdigest()
+
+
+@dataclass(frozen=True)
+class PreparedTask:
+    """Trusted, locally prepared runtime components for one operation.
+
+    Produced by ``RuntimeExecutionService.prepare_task`` before any Authorization
+    Attempt is created. Holds no budget/dispatch side effects.
+    """
+
+    profile: RuntimeProfile
+    task: dict[str, Any]
+    operation_id: str
+    execution_grant: dict[str, Any]
+    adapter: OnlineBudgetExecutionAdapter
+    executor: TrustedToolExecutor
+    gate: Any
+
+
+class AuthorizationEffectDenied(Exception):
+    """Raised from a lifecycle hook when a CAS transition is not permitted."""
+
+
+class AuthorizationRecoveryError(Exception):
+    """Raised when a read-only recovery cannot safely establish budget state."""
+
+
 class RuntimeExecutionService:
     """Builds one real AgentToolRuntime per profile and executes Web tasks."""
 
@@ -401,13 +464,16 @@ class RuntimeExecutionService:
         self._clients[profile.agent_id] = cached
         return cached
 
-    def execute(
-        self,
-        *,
-        task: Mapping[str, Any],
-        arguments: Mapping[str, Any],
-        proof_bundle: Mapping[str, Any],
-    ) -> dict[str, Any]:
+    def prepare_task(self, *, task: Mapping[str, Any]) -> PreparedTask:
+        """Validate profile and build local components WITHOUT external effects.
+
+        This stage verifies the Runtime Profile, derives the fixed-operation
+        Execution Grant, builds the Adapter/Executor/proof gate and performs
+        local preflight checks. It never consumes budget and never dispatches a
+        tool. Callers must not re-run the initial Lease registration for a Task
+        that already has an Authorization Attempt; see ``prepare_task``'s
+        ``bind`` flag used by the recovery path.
+        """
         agent_id = task.get("assigned_agent_id")
         profile = self.profile_for(str(agent_id))
         tool_name = task.get("op")
@@ -420,7 +486,6 @@ class RuntimeExecutionService:
         operation_id = str(task["id"])
         execution_grant = profile.execution_grant(operation_id, registry=self.registry)
         _, adapter, executor = self._components(profile)
-        adapter.bind_lease(execution_grant, profile.lease)
         gate = RuntimeProofGate(
             verifier=self.verifier,
             resource_id=profile.resource_id,
@@ -428,29 +493,92 @@ class RuntimeExecutionService:
             vk_set_id=profile.vk_set_id,
             trusted_root_id=profile.root_id,
         )
-        runtime = AgentToolRuntime(
-            gateway_adapter=adapter,
-            executor=executor,
+        return PreparedTask(
+            profile=profile, task=dict(task), operation_id=operation_id,
+            execution_grant=execution_grant, adapter=adapter, executor=executor, gate=gate,
+        )
+
+    def bind_lease(self, prepared: PreparedTask) -> None:
+        """Perform the initial Lease registration once, for a fresh attempt only."""
+        prepared.adapter.bind_lease(prepared.execution_grant, prepared.profile.lease)
+
+    @staticmethod
+    def _runtime_for(prepared: PreparedTask, *, lifecycle=None,
+                     preverified_budget_receipt=None) -> AgentToolRuntime:
+        profile = prepared.profile
+        return AgentToolRuntime(
+            gateway_adapter=prepared.adapter,
+            executor=prepared.executor,
             online_lease_grant=profile.lease,
-            execution_grant=execution_grant,
+            execution_grant=prepared.execution_grant,
             executor_id=profile.executor_id,
             allocation_admission=RuntimeAllocationAdmission(
                 resource_root_id=profile.root_id,
                 scope_id=profile.scope_id,
                 amount=profile.requested_cost,
             ),
-            proof_gate=gate,
+            proof_gate=prepared.gate,
+            lifecycle=lifecycle,
+            preverified_budget_receipt=preverified_budget_receipt,
+        )
+
+    def execute_prepared(
+        self, prepared: PreparedTask, *, arguments: Mapping[str, Any],
+        proof_bundle: Mapping[str, Any], lifecycle=None,
+        preverified_budget_receipt: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Execute a prepared task. Budget/dispatch hooks fire at real boundaries."""
+        runtime = self._runtime_for(
+            prepared, lifecycle=lifecycle,
+            preverified_budget_receipt=preverified_budget_receipt,
         )
         result = runtime.run_tool_call(
-            tool_name=str(tool_name), arguments=arguments, proof_bundle=proof_bundle
+            tool_name=str(prepared.task.get("op")), arguments=arguments,
+            proof_bundle=proof_bundle,
+            preverified_budget_receipt=preverified_budget_receipt,
         )
         return {
-            "operation_id": operation_id,
-            "agent_id": profile.agent_id,
-            "root_id": profile.root_id,
-            "tool_name": tool_name,
+            "operation_id": prepared.operation_id,
+            "agent_id": prepared.profile.agent_id,
+            "root_id": prepared.profile.root_id,
+            "tool_name": prepared.task.get("op"),
             "result": result,
         }
+
+    def lookup_budget_receipt(
+        self, prepared: PreparedTask,
+    ) -> dict[str, Any] | None:
+        """Read-only Coordinator Lookup; never consumes or dispatches.
+
+        Uses the existing ``OnlineBudgetClient.lookup_operation`` which already
+        verifies the receipt signature and coordinator/budget/gateway/operation
+        binding. Returns the receipt dict on ``found=true`` else None.
+        """
+        receipt = prepared.adapter.client.lookup_operation(prepared.operation_id)
+        return None if receipt is None else receipt.as_dict()
+
+    def execute_with_preverified_budget_receipt(
+        self, prepared: PreparedTask, *, arguments: Mapping[str, Any],
+        proof_bundle: Mapping[str, Any], receipt: Mapping[str, Any],
+        lifecycle=None,
+    ) -> dict[str, Any]:
+        """Continue Dispatch using an already-verified receipt, no re-consume."""
+        return self.execute_prepared(
+            prepared, arguments=arguments, proof_bundle=proof_bundle,
+            lifecycle=lifecycle, preverified_budget_receipt=dict(receipt),
+        )
+
+    def execute(
+        self,
+        *,
+        task: Mapping[str, Any],
+        arguments: Mapping[str, Any],
+        proof_bundle: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Backward-compatible one-shot path (no authorization state machine)."""
+        prepared = self.prepare_task(task=task)
+        self.bind_lease(prepared)
+        return self.execute_prepared(prepared, arguments=arguments, proof_bundle=proof_bundle)
 
 
 __all__ = [

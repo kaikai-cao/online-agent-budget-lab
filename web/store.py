@@ -91,6 +91,145 @@ _IDEMPOTENCY_TABLE_STATEMENT = """CREATE TABLE IF NOT EXISTS idempotency_records
 _IDEMPOTENCY_INDEX_STATEMENT = """CREATE INDEX IF NOT EXISTS idx_idempotency_actor_created
     ON idempotency_records(actor, created_at)"""
 
+# PAPER-PC-1A-T3: Web authorization state machine schema. These statements are
+# additive only; migration never drops or rebuilds an existing table.
+_AUTHORIZATION_SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS parent_delegation_credentials (
+    delegation_id TEXT PRIMARY KEY,
+    delegation_serial TEXT UNIQUE NOT NULL,
+    credential_wire BLOB NOT NULL,
+    parent_delegation_digest TEXT NOT NULL,
+    child_terminal_credential_commitment TEXT NOT NULL,
+    received_at TEXT NOT NULL
+)""",
+    """CREATE TABLE IF NOT EXISTS authorization_attempts (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+    authorization_id TEXT UNIQUE NOT NULL,
+    operation_id TEXT UNIQUE NOT NULL,
+    payload_digest TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    state_version INTEGER NOT NULL,
+    budget_effect_status TEXT NOT NULL,
+    dispatch_effect_status TEXT NOT NULL,
+    response_json TEXT,
+    last_error_code TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)""",
+    """CREATE TABLE IF NOT EXISTS authorization_effect_evidence (
+    evidence_id TEXT PRIMARY KEY,
+    authorization_id TEXT NOT NULL REFERENCES authorization_attempts(authorization_id),
+    effect_type TEXT NOT NULL,
+    effect_status TEXT NOT NULL,
+    evidence_kind TEXT NOT NULL,
+    lookup_operation_id TEXT,
+    evidence_payload TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    verification_status TEXT NOT NULL
+)""",
+    """CREATE INDEX IF NOT EXISTS idx_effect_evidence_authorization
+    ON authorization_effect_evidence(authorization_id, effect_type)""",
+    # Append-only enforcement: existing evidence rows can never be updated or
+    # deleted. Strong evidence cannot be overwritten by a later weak observation.
+    """CREATE TRIGGER IF NOT EXISTS authorization_evidence_no_update
+    BEFORE UPDATE ON authorization_effect_evidence BEGIN
+        SELECT RAISE(ABORT, 'authorization_effect_evidence is append-only');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS authorization_evidence_no_delete
+    BEFORE DELETE ON authorization_effect_evidence BEGIN
+        SELECT RAISE(ABORT, 'authorization_effect_evidence is append-only');
+    END""",
+    # A credential is immutable evidence: identical re-submission is a no-op in
+    # insert_delegation_credential; any byte-level change is rejected here too.
+    """CREATE TRIGGER IF NOT EXISTS parent_delegation_credential_no_update
+    BEFORE UPDATE ON parent_delegation_credentials BEGIN
+        SELECT RAISE(ABORT, 'parent_delegation_credentials is immutable');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS parent_delegation_credential_no_delete
+    BEFORE DELETE ON parent_delegation_credentials BEGIN
+        SELECT RAISE(ABORT, 'parent_delegation_credentials is immutable');
+    END""",
+    # Attempt identity and payload digest are fixed at creation. Only mutable
+    # state/evidence columns and attempt_no may advance.
+    """CREATE TRIGGER IF NOT EXISTS authorization_attempt_identity_immutable
+    BEFORE UPDATE ON authorization_attempts
+    WHEN NEW.task_id != OLD.task_id
+      OR NEW.authorization_id != OLD.authorization_id
+      OR NEW.operation_id != OLD.operation_id
+      OR NEW.payload_digest != OLD.payload_digest
+      OR NEW.attempt_no < OLD.attempt_no BEGIN
+        SELECT RAISE(ABORT, 'authorization attempt identity is immutable');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS authorization_attempt_state_insert_valid
+    BEFORE INSERT ON authorization_attempts
+    WHEN NEW.state NOT IN (
+        'RECEIVED','GATE_PASSED','BUDGET_SUBMITTING','BUDGET_CONSUMED',
+        'DISPATCH_SUBMITTING','DISPATCHED','COMPLETED','FAILED_RETRYABLE',
+        'FAILED_TERMINAL','UNKNOWN')
+      OR NEW.budget_effect_status NOT IN (
+        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
+        'CONFIRMED_NOT_APPLIED','UNKNOWN')
+      OR NEW.dispatch_effect_status NOT IN (
+        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
+        'CONFIRMED_NOT_APPLIED','UNKNOWN') BEGIN
+        SELECT RAISE(ABORT, 'invalid authorization attempt state or effect status');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS authorization_attempt_state_update_valid
+    BEFORE UPDATE ON authorization_attempts
+    WHEN NEW.state NOT IN (
+        'RECEIVED','GATE_PASSED','BUDGET_SUBMITTING','BUDGET_CONSUMED',
+        'DISPATCH_SUBMITTING','DISPATCHED','COMPLETED','FAILED_RETRYABLE',
+        'FAILED_TERMINAL','UNKNOWN')
+      OR NEW.budget_effect_status NOT IN (
+        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
+        'CONFIRMED_NOT_APPLIED','UNKNOWN')
+      OR NEW.dispatch_effect_status NOT IN (
+        'NOT_ATTEMPTED','INTENT_RECORDED','CONFIRMED_APPLIED',
+        'CONFIRMED_NOT_APPLIED','UNKNOWN') BEGIN
+        SELECT RAISE(ABORT, 'invalid authorization attempt state or effect status');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS authorization_effect_no_downgrade
+    BEFORE UPDATE ON authorization_attempts
+    WHEN (OLD.budget_effect_status = 'CONFIRMED_APPLIED'
+          AND NEW.budget_effect_status != 'CONFIRMED_APPLIED')
+      OR (OLD.dispatch_effect_status = 'CONFIRMED_APPLIED'
+          AND NEW.dispatch_effect_status != 'CONFIRMED_APPLIED') BEGIN
+        SELECT RAISE(ABORT, 'confirmed external effect cannot be downgraded');
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS authorization_evidence_operation_binding
+    BEFORE INSERT ON authorization_effect_evidence
+    WHEN NEW.lookup_operation_id IS NOT NULL
+     AND NOT EXISTS (
+        SELECT 1 FROM authorization_attempts a
+        WHERE a.authorization_id = NEW.authorization_id
+          AND a.operation_id = NEW.lookup_operation_id) BEGIN
+        SELECT RAISE(ABORT, 'lookup_operation_id does not match the authorization operation_id');
+    END""",
+)
+
+# Authorization Attempt state set (protocol R4.2.2 §9.5.2).
+AUTHORIZATION_STATES = frozenset({
+    "RECEIVED", "GATE_PASSED", "BUDGET_SUBMITTING", "BUDGET_CONSUMED",
+    "DISPATCH_SUBMITTING", "DISPATCHED", "COMPLETED", "FAILED_RETRYABLE",
+    "FAILED_TERMINAL", "UNKNOWN",
+})
+
+# Per-effect status set (protocol §9.5.4).
+EFFECT_STATUSES = frozenset({
+    "NOT_ATTEMPTED", "INTENT_RECORDED", "CONFIRMED_APPLIED",
+    "CONFIRMED_NOT_APPLIED", "UNKNOWN",
+})
+
+EVIDENCE_KINDS = frozenset({
+    "SUCCESS_RECEIPT", "LOOKUP_RECEIPT", "DEFINITE_REJECTION",
+    "LOOKUP_NOT_FOUND", "TIMEOUT", "CONNECTION_LOST", "RESTART_RECOVERY",
+    "DIAGNOSTIC",
+})
+
+VERIFICATION_STATUSES = frozenset({"VERIFIED", "NOT_VERIFIED", "UNVERIFIABLE"})
+
 _LEGACY_IDEMPOTENCY_COLUMNS = {
     "operation",
     "idempotency_key",
@@ -204,7 +343,21 @@ class WebStore:
                 )
             self._migrate_legacy_idempotency(connection)
         connection.execute(_IDEMPOTENCY_INDEX_STATEMENT)
+        self._migrate_authorization_schema(connection)
         self._set_schema_marker(connection)
+
+    def _migrate_authorization_schema(self, connection: sqlite3.Connection) -> None:
+        """Idempotent additive migration for the T3 authorization state machine.
+
+        ``tasks.delegation_id`` is added in place; no existing table is dropped
+        or rebuilt. Old tasks keep a NULL delegation_id. New tables/triggers are
+        created with IF NOT EXISTS so repeated initialization is a no-op.
+        """
+        task_columns = self._table_columns(connection, "tasks")
+        if "delegation_id" not in task_columns:
+            connection.execute("ALTER TABLE tasks ADD COLUMN delegation_id TEXT NULL")
+        for statement in _AUTHORIZATION_SCHEMA_STATEMENTS:
+            connection.execute(statement)
 
     def initialize(self) -> None:
         with self.connection(immediate=True) as connection:
@@ -277,11 +430,11 @@ class WebStore:
             """INSERT INTO tasks
                (id, parent_task_id, subtask_index, root_task_commitment, subtask_commitment,
                 assignment_commitment, task_commitment, assigned_agent_id, op, target, resource,
-                role, requested_cost, arguments_digest, status, created_at)
+                role, requested_cost, arguments_digest, status, created_at, delegation_id)
                VALUES (:id, :parent_task_id, :subtask_index, :root_task_commitment, :subtask_commitment,
                 :assignment_commitment, :task_commitment, :assigned_agent_id, :op, :target, :resource,
-                :role, :requested_cost, :arguments_digest, :status, :created_at)""",
-            record,
+                :role, :requested_cost, :arguments_digest, :status, :created_at, :delegation_id)""",
+            {**record, "delegation_id": record.get("delegation_id")},
         )
 
     def get_task(self, connection: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
@@ -358,3 +511,206 @@ class WebStore:
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (actor, operation, key, entity_id, fingerprint, response_json, utc_now()),
         )
+
+    # ---- PAPER-PC-1A-T3: ParentDelegation credentials -----------------------
+
+    def insert_delegation_credential(
+        self, connection: sqlite3.Connection, *, record: dict[str, Any]
+    ) -> bool:
+        """Persist an unverified ParentDelegation credential.
+
+        Returns True when inserted, False when an identical credential already
+        exists. Any byte/digest mismatch for the same delegation_id or serial
+        raises ValueError (caller maps to Conflict). The wire is stored verbatim.
+        """
+        required = {
+            "delegation_id", "delegation_serial", "credential_wire",
+            "parent_delegation_digest", "child_terminal_credential_commitment",
+        }
+        if not required.issubset(record):
+            raise ValueError("delegation credential record is incomplete")
+        wire = record["credential_wire"]
+        if not isinstance(wire, bytes) or not wire:
+            raise ValueError("credential_wire must be non-empty bytes")
+        by_id = connection.execute(
+            "SELECT delegation_serial,credential_wire,parent_delegation_digest,"
+            "child_terminal_credential_commitment FROM parent_delegation_credentials "
+            "WHERE delegation_id=?", (record["delegation_id"],),
+        ).fetchone()
+        if by_id is not None:
+            expected = (record["delegation_serial"], wire,
+                        record["parent_delegation_digest"],
+                        record["child_terminal_credential_commitment"])
+            if tuple(by_id) != expected:
+                raise ValueError("delegation_id is already bound to a different credential")
+            return False
+        by_serial = connection.execute(
+            "SELECT delegation_id FROM parent_delegation_credentials WHERE delegation_serial=?",
+            (record["delegation_serial"],),
+        ).fetchone()
+        if by_serial is not None:
+            raise ValueError("delegation_serial is already bound to a different credential")
+        connection.execute(
+            """INSERT INTO parent_delegation_credentials
+               (delegation_id, delegation_serial, credential_wire, parent_delegation_digest,
+                child_terminal_credential_commitment, received_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (record["delegation_id"], record["delegation_serial"], wire,
+             record["parent_delegation_digest"],
+             record["child_terminal_credential_commitment"], utc_now()),
+        )
+        return True
+
+    def get_delegation_credential(
+        self, connection: sqlite3.Connection, delegation_id: str
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT * FROM parent_delegation_credentials WHERE delegation_id=?",
+            (delegation_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        record = dict(row)
+        record["credential_wire"] = bytes(record["credential_wire"])
+        return record
+
+    def link_task_delegation(
+        self, connection: sqlite3.Connection, *, task_id: str, delegation_id: str
+    ) -> None:
+        """Bind a task to a credential in the caller's transaction.
+
+        The task must not already carry a different delegation_id.
+        """
+        row = connection.execute(
+            "SELECT delegation_id FROM tasks WHERE id=?", (task_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("task not found")
+        if row[0] is not None and row[0] != delegation_id:
+            raise ValueError("task is already bound to a different delegation")
+        connection.execute(
+            "UPDATE tasks SET delegation_id=? WHERE id=?", (delegation_id, task_id)
+        )
+
+    # ---- PAPER-PC-1A-T3: Authorization Attempt state machine ---------------
+
+    def get_authorization_attempt(
+        self, connection: sqlite3.Connection, task_id: str
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT * FROM authorization_attempts WHERE task_id=?", (task_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_authorization_attempt_by_operation(
+        self, connection: sqlite3.Connection, operation_id: str
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT * FROM authorization_attempts WHERE operation_id=?", (operation_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def insert_authorization_attempt(
+        self, connection: sqlite3.Connection, *, record: dict[str, Any]
+    ) -> None:
+        """Create a fresh attempt. Fails if task_id/operation_id already exists."""
+        if record.get("state") not in AUTHORIZATION_STATES:
+            raise ValueError("invalid authorization state")
+        if record.get("budget_effect_status") not in EFFECT_STATUSES:
+            raise ValueError("invalid budget_effect_status")
+        if record.get("dispatch_effect_status") not in EFFECT_STATUSES:
+            raise ValueError("invalid dispatch_effect_status")
+        connection.execute(
+            """INSERT INTO authorization_attempts
+               (task_id, authorization_id, operation_id, payload_digest, attempt_no,
+                state, state_version, budget_effect_status, dispatch_effect_status,
+                response_json, last_error_code, created_at, updated_at)
+               VALUES (:task_id, :authorization_id, :operation_id, :payload_digest,
+                :attempt_no, :state, :state_version, :budget_effect_status,
+                :dispatch_effect_status, :response_json, :last_error_code,
+                :created_at, :updated_at)""",
+            record,
+        )
+
+    @staticmethod
+    def append_effect_evidence(
+        connection: sqlite3.Connection, *, record: dict[str, Any]
+    ) -> None:
+        """Append one immutable evidence row (INSERT only; triggers forbid writes)."""
+        required = {
+            "evidence_id", "authorization_id", "effect_type", "effect_status",
+            "evidence_kind", "evidence_payload", "evidence_digest", "observed_at",
+            "verification_status",
+        }
+        if not required.issubset(record):
+            raise ValueError("effect evidence record is incomplete")
+        if record["effect_type"] not in ("BUDGET", "DISPATCH"):
+            raise ValueError("effect_type must be BUDGET or DISPATCH")
+        if record["effect_status"] not in EFFECT_STATUSES:
+            raise ValueError("invalid effect_status")
+        if record["evidence_kind"] not in EVIDENCE_KINDS:
+            raise ValueError("invalid evidence_kind")
+        if record["verification_status"] not in VERIFICATION_STATUSES:
+            raise ValueError("invalid verification_status")
+        connection.execute(
+            """INSERT INTO authorization_effect_evidence
+               (evidence_id, authorization_id, effect_type, effect_status, evidence_kind,
+                lookup_operation_id, evidence_payload, evidence_digest, observed_at,
+                verification_status)
+               VALUES (:evidence_id, :authorization_id, :effect_type, :effect_status,
+                :evidence_kind, :lookup_operation_id, :evidence_payload, :evidence_digest,
+                :observed_at, :verification_status)""",
+            record,
+        )
+
+    def list_effect_evidence(
+        self, connection: sqlite3.Connection, authorization_id: str
+    ) -> list[dict[str, Any]]:
+        rows = connection.execute(
+            "SELECT * FROM authorization_effect_evidence WHERE authorization_id=? "
+            "ORDER BY observed_at ASC, evidence_id ASC", (authorization_id,)
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def transition_authorization(
+        connection: sqlite3.Connection, *, task_id: str,
+        expected_state: str, expected_version: int,
+        new_state: str, budget_effect_status: str | None = None,
+        dispatch_effect_status: str | None = None,
+        response_json: str | None = None, last_error_code: str | None = None,
+        error_code_sentinel: str = "\x00__UNSET__",
+    ) -> bool:
+        """Compare-and-swap a state transition. Returns True iff exactly one row changed.
+
+        ``response_json``/``last_error_code`` are only updated when the caller
+        passes a value other than ``error_code_sentinel``; passing None clears
+        the field, which is required for terminal error normalization.
+        """
+        if new_state not in AUTHORIZATION_STATES:
+            raise ValueError("invalid target state")
+        assignments = ["state=?", "state_version=state_version+1", "updated_at=?"]
+        values: list[Any] = [new_state, utc_now()]
+        if budget_effect_status is not None:
+            if budget_effect_status not in EFFECT_STATUSES:
+                raise ValueError("invalid budget_effect_status")
+            assignments.append("budget_effect_status=?")
+            values.append(budget_effect_status)
+        if dispatch_effect_status is not None:
+            if dispatch_effect_status not in EFFECT_STATUSES:
+                raise ValueError("invalid dispatch_effect_status")
+            assignments.append("dispatch_effect_status=?")
+            values.append(dispatch_effect_status)
+        if response_json is not error_code_sentinel:
+            assignments.append("response_json=?")
+            values.append(response_json)
+        if last_error_code is not error_code_sentinel:
+            assignments.append("last_error_code=?")
+            values.append(last_error_code)
+        values.extend([task_id, expected_state, expected_version])
+        cursor = connection.execute(
+            f"UPDATE authorization_attempts SET {', '.join(assignments)} "
+            "WHERE task_id=? AND state=? AND state_version=?",
+            values,
+        )
+        return cursor.rowcount == 1

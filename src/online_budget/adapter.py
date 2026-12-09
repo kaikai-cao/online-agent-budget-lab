@@ -460,6 +460,7 @@ class OnlineBudgetExecutionAdapter:
 
     def consume_for_grant(
         self, execution_grant: Any, *, operation_id: str, request_digest: str,
+        before_budget_request: Any = None,
     ) -> OnlineBudgetExecutionReceipt:
         self.binding_for_execution_grant(execution_grant)
         execution = validate_execution_grant_v2(execution_grant_dict(execution_grant), self.issuer_public_key)
@@ -477,6 +478,11 @@ class OnlineBudgetExecutionAdapter:
                     or metadata["request_digest"] != request_digest):
                 raise OperationBindingConflict("operation_id is already cached with a different Online request binding")
         else:
+            # PAPER-PC-1A-T3: persist the budget intent at the exact boundary,
+            # immediately before the real Coordinator consume request. A local
+            # receipt cache hit (above) never triggers this hook.
+            if before_budget_request is not None:
+                before_budget_request()
             coordinator_receipt = self.client.consume(
                 pair[1], execution, operation_id=operation_id, request_digest=request_digest,
             )
@@ -494,6 +500,7 @@ class OnlineBudgetExecutionAdapter:
     def consume_with_allocation(
         self, execution_grant: Any, *, operation_id: str, request_digest: str,
         resource_root_id: str, scope_id: str, amount: int,
+        before_budget_request: Any = None,
     ) -> OnlineBudgetExecutionReceipt:
         if (not isinstance(resource_root_id, str) or not resource_root_id.strip()
                 or not isinstance(scope_id, str) or not scope_id.strip()
@@ -527,6 +534,10 @@ class OnlineBudgetExecutionAdapter:
             if allocation_receipt is None:
                 raise GrantRejected("operation_id is cached without a verified Allocation Receipt")
         else:
+            # PAPER-PC-1A-T3: persist the budget intent immediately before the
+            # real consume_with_allocation request; cache hits skip this hook.
+            if before_budget_request is not None:
+                before_budget_request()
             receipts = self.client.consume_with_allocation(
                 pair[1], execution, operation_id=operation_id, request_digest=request_digest,
                 resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,

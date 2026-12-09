@@ -243,24 +243,30 @@ paths:
     post:
       tags: [tasks]
       operationId: authorizeTask
-      summary: Normalize and authorize a task request
+      summary: Run the frozen Web authorization state machine for one task
+      description: >-
+        Creates or resumes one Authorization Attempt. authorization_id and
+        operation_id are server-generated/derived and never client-controlled.
+        A 200 response may report an in-flight, retryable or completed state;
+        clients MUST read the state field instead of treating 200 as success.
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AuthorizationRequestCreate' }
+            schema: { $ref: '#/components/schemas/TaskAuthorizationRequest' }
       responses:
-        '202':
-          description: Authorization accepted
+        '200':
+          description: Authorization attempt state (in flight, retryable, or completed)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AuthorizationRequest' }
+              schema: { $ref: '#/components/schemas/TaskAuthorizationAttempt' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
   /proofs/verify:
     post:
       tags: [proofs]
@@ -436,6 +442,11 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
       description: State conflict or duplicate id
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotImplemented:
+      description: Runtime execution service is not configured
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -633,6 +644,21 @@ components:
         requested_cost: { type: integer, format: int64, minimum: 0 }
         arguments_digest: { type: string }
         assigned_agent_id: { type: string, format: uuid, nullable: true }
+        delegation_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: >-
+            Optional ParentDelegation credential identifier. Must be present
+            together with parent_delegation_credential_wire_b64; this is a data
+            binding and does NOT assert Parent signature verification.
+        parent_delegation_credential_wire_b64:
+          type: string
+          format: byte
+          description: >-
+            Strict canonical Base64 of the complete ParentDelegation wire,
+            including length prefix, signed message and 64-byte signature.
+            Stored verbatim; never returned by Task GET or audit endpoints.
     Task:
       type: object
       required: [id, root_task_commitment, task_commitment, op, target, resource, requested_cost, arguments_digest, status, created_at]
@@ -653,6 +679,11 @@ components:
         arguments_digest: { type: string }
         status: { $ref: '#/components/schemas/TaskStatus' }
         created_at: { type: string, format: date-time }
+        delegation_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: ParentDelegation credential data binding; not a trust assertion.
     TaskStatus:
       type: string
       enum: [DRAFT, ASSIGNED, AUTHORIZATION_PENDING, AUTHORIZED, FAILED]
@@ -686,6 +717,93 @@ components:
     AuthorizationStatus:
       type: string
       enum: [DRAFT, NORMALIZED, AUTHORIZATION_PENDING, AUTHORIZED, REJECTED]
+    TaskAuthorizationRequest:
+      type: object
+      additionalProperties: false
+      required: [arguments, proof_bundle]
+      properties:
+        arguments:
+          type: object
+          description: Tool arguments; must hash to the stored Task arguments_digest.
+        proof_bundle:
+          type: object
+          description: Proof Gate input bundle; never recorded in audit logs.
+    AuthorizationAttemptState:
+      type: string
+      enum:
+        - RECEIVED
+        - GATE_PASSED
+        - BUDGET_SUBMITTING
+        - BUDGET_CONSUMED
+        - DISPATCH_SUBMITTING
+        - DISPATCHED
+        - COMPLETED
+        - FAILED_RETRYABLE
+        - FAILED_TERMINAL
+        - UNKNOWN
+    EffectStatus:
+      type: string
+      enum:
+        - NOT_ATTEMPTED
+        - INTENT_RECORDED
+        - CONFIRMED_APPLIED
+        - CONFIRMED_NOT_APPLIED
+        - UNKNOWN
+    EffectEvidenceKind:
+      type: string
+      enum:
+        - SUCCESS_RECEIPT
+        - LOOKUP_RECEIPT
+        - DEFINITE_REJECTION
+        - LOOKUP_NOT_FOUND
+        - TIMEOUT
+        - CONNECTION_LOST
+        - RESTART_RECOVERY
+        - DIAGNOSTIC
+    EvidenceVerificationStatus:
+      type: string
+      enum: [VERIFIED, NOT_VERIFIED, UNVERIFIABLE]
+    AuthorizationEffectEvidence:
+      type: object
+      required: [evidence_id, authorization_id, effect_type, effect_status, evidence_kind, evidence_payload, evidence_digest, observed_at, verification_status]
+      properties:
+        evidence_id: { type: string, format: uuid }
+        authorization_id: { type: string, format: uuid }
+        effect_type: { type: string, enum: [BUDGET, DISPATCH] }
+        effect_status: { $ref: '#/components/schemas/EffectStatus' }
+        evidence_kind: { $ref: '#/components/schemas/EffectEvidenceKind' }
+        lookup_operation_id: { type: string, nullable: true }
+        evidence_payload: { type: string, description: Canonical JSON evidence payload. }
+        evidence_digest: { type: string, description: Local SHA-256 digest of the canonical payload; not an Fr or ZKP public input. }
+        observed_at: { type: string, format: date-time }
+        verification_status: { $ref: '#/components/schemas/EvidenceVerificationStatus' }
+    TaskAuthorizationAttempt:
+      type: object
+      required: [ok, task_id, authorization_id, operation_id, state, state_version, attempt_no, budget_effect_status, dispatch_effect_status]
+      properties:
+        ok: { type: boolean }
+        task_id: { type: string, format: uuid }
+        authorization_id: { type: string, format: uuid }
+        operation_id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/AuthorizationAttemptState' }
+        state_version: { type: integer, minimum: 1 }
+        attempt_no: { type: integer, minimum: 1 }
+        budget_effect_status: { $ref: '#/components/schemas/EffectStatus' }
+        dispatch_effect_status: { $ref: '#/components/schemas/EffectStatus' }
+        last_error_code: { type: string, nullable: true }
+        in_progress: { type: boolean }
+        replayed: { type: boolean }
+        resumed: { type: boolean }
+        result: { type: object, nullable: true }
+        error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            state: { $ref: '#/components/schemas/AuthorizationAttemptState' }
+      description: >-
+        HTTP 200 reports a state, not necessarily a completed execution. Only
+        state=COMPLETED with a persisted result means external effects finished.
     O2PublicInputs:
       type: object
       required: [approval_tag, request_commit, policy_version, op_digest, nullifier]

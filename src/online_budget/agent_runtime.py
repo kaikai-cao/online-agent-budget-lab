@@ -233,6 +233,24 @@ class RuntimeProofGate:
             )
 
 
+@dataclass(frozen=True)
+class RuntimeLifecycleHooks:
+    """Optional callbacks fired at the real external-effect boundaries.
+
+    Every field defaults to ``None``: an AgentToolRuntime created without hooks
+    keeps its exact prior behaviour. Hooks are injected only by the Web state
+    machine, which persists intent/evidence at the precise consume/dispatch
+    boundary. Hooks must not raise on the success path in a way that changes
+    safety semantics; failures are the caller's responsibility to fail closed.
+    """
+
+    on_gate_passed: Any = None
+    before_budget_request: Any = None
+    on_budget_applied: Any = None
+    before_dispatch: Any = None
+    after_dispatch: Any = None
+
+
 class AgentToolRuntime:
     """Minimal Planner -> Gateway/Coordinator -> trusted local Executor path.
 
@@ -244,7 +262,9 @@ class AgentToolRuntime:
                  online_lease_grant: OnlineLeaseGrant, execution_grant: Mapping[str, Any], executor_id: str,
                  allocation_admission: RuntimeAllocationAdmission | None = None,
                  executor_authorization: ExecutorAuthorization | Mapping[str, Any] | None = None,
-                 proof_gate: RuntimeProofGate) -> None:
+                 proof_gate: RuntimeProofGate,
+                 lifecycle: RuntimeLifecycleHooks | None = None,
+                 preverified_budget_receipt: Mapping[str, Any] | None = None) -> None:
         if not isinstance(proof_gate, RuntimeProofGate):
             raise ValueError("proof_gate is mandatory for AgentToolRuntime")
         if allocation_admission is None:
@@ -276,9 +296,19 @@ class AgentToolRuntime:
         self.executor_authorization = executor_authorization
         self.allocation_admission = allocation_admission
         self.proof_gate = proof_gate
+        self.lifecycle = lifecycle or RuntimeLifecycleHooks()
+        if preverified_budget_receipt is not None and not isinstance(
+            preverified_budget_receipt, Mapping
+        ):
+            raise ValueError("preverified_budget_receipt must be a mapping or None")
+        self.preverified_budget_receipt = (
+            dict(preverified_budget_receipt)
+            if preverified_budget_receipt is not None else None
+        )
 
     def run_tool_call(self, *, tool_name: str, arguments: Mapping[str, Any],
-                      proof_bundle: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                      proof_bundle: Mapping[str, Any] | None = None,
+                      preverified_budget_receipt: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if (
             self.executor.authorization_policy == "authorization_required"
             and self.executor_authorization is None
@@ -346,26 +376,61 @@ class AgentToolRuntime:
             binding=binding, arguments=safe_arguments, online_lease_grant=self.online_lease_grant,
             execution_grant=self.execution_grant, executor_authorization=self.executor_authorization,
         )
-        # Budget admission commits before any tool dispatch. The request digest
-        # commits to both the ToolCallBinding and the signed Executor Authorization.
-        # A Runtime configured with trusted Allocation parameters MUST use the
-        # Allocation Admission path; there is no silent fallback to plain consume.
-        if self.allocation_admission is None:
-            self.gateway_adapter.consume_for_grant(
-                self.execution_grant, operation_id=operation_id, request_digest=admission_digest,
-            )
+        # PAPER-PC-1A-T3 gate hook: the proof gate and executor preflight both
+        # passed, and no budget request has been sent yet. This is the precise
+        # boundary for persisting GATE_PASSED (not a proof or budget success).
+        gate_hook = self.lifecycle.on_gate_passed
+        if gate_hook is not None:
+            gate_hook()
+
+        # Budget admission commits before any tool dispatch. A preverified
+        # receipt (from a read-only Coordinator Lookup recovery) skips *all*
+        # consume requests; the Executor still performs its full verification.
+        effective_receipt = preverified_budget_receipt
+        if effective_receipt is None:
+            effective_receipt = self.preverified_budget_receipt
+        if effective_receipt is None:
+            before_budget = self.lifecycle.before_budget_request
+            # Budget admission commits before any tool dispatch. The request
+            # digest commits to both the ToolCallBinding and the signed Executor
+            # Authorization. A Runtime configured with trusted Allocation
+            # parameters MUST use the Allocation Admission path; no fallback.
+            hook_kwargs = {} if before_budget is None else {
+                "before_budget_request": before_budget,
+            }
+            if self.allocation_admission is None:
+                self.gateway_adapter.consume_for_grant(
+                    self.execution_grant, operation_id=operation_id,
+                    request_digest=admission_digest, **hook_kwargs,
+                )
+            else:
+                allocation = self.allocation_admission
+                self.gateway_adapter.consume_with_allocation(
+                    self.execution_grant, operation_id=operation_id,
+                    request_digest=admission_digest,
+                    resource_root_id=allocation.resource_root_id, scope_id=allocation.scope_id,
+                    amount=allocation.amount, **hook_kwargs,
+                )
+            budget_receipt = self.gateway_adapter.coordinator_receipt_for_operation(operation_id)
         else:
-            allocation = self.allocation_admission
-            self.gateway_adapter.consume_with_allocation(
-                self.execution_grant, operation_id=operation_id, request_digest=admission_digest,
-                resource_root_id=allocation.resource_root_id, scope_id=allocation.scope_id,
-                amount=allocation.amount,
-            )
-        budget_receipt = self.gateway_adapter.coordinator_receipt_for_operation(operation_id)
+            budget_receipt = dict(effective_receipt)
         if budget_receipt is None:
             raise RuntimeError("verified Coordinator Budget Receipt is unavailable")
-        return self.executor.execute(
+        applied_hook = self.lifecycle.on_budget_applied
+        if applied_hook is not None:
+            applied_hook(budget_receipt)
+
+        # Dispatch hook fires after the verified budget receipt, immediately
+        # before the real Executor external effect.
+        before_dispatch = self.lifecycle.before_dispatch
+        if before_dispatch is not None:
+            before_dispatch()
+        result = self.executor.execute(
             binding=binding, arguments=safe_arguments, online_lease_grant=self.online_lease_grant,
             execution_grant=self.execution_grant, budget_receipt=budget_receipt,
             executor_authorization=self.executor_authorization,
         )
+        after_dispatch = self.lifecycle.after_dispatch
+        if after_dispatch is not None:
+            after_dispatch(result)
+        return result

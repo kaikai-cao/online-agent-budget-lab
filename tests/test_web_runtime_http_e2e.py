@@ -321,15 +321,14 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self._start_http_server(coordinator_server)
         base_url = f"http://127.0.0.1:{coordinator_server.server_address[1]}"
 
-        gateway = WebGateway(
-            GatewayConfig(
-                token=TOKEN,
-                actor_id="actor-m12b",
-                db_path=self.scenario / "gateway.sqlite3",
-                app_dir=ROOT / "web" / "app",
-                runtime_service=None,
-            )
+        config = GatewayConfig(
+            token=TOKEN,
+            actor_id="actor-m12b",
+            db_path=self.scenario / "gateway.sqlite3",
+            app_dir=ROOT / "web" / "app",
+            runtime_service=None,
         )
+        gateway = WebGateway(config)
         gateway_server = WebGatewayServer(("127.0.0.1", 0), gateway)
         self._start_http_server(gateway_server)
         self.host, self.port = gateway_server.server_address[:2]
@@ -397,6 +396,12 @@ class RealHttpEndToEndTests(unittest.TestCase):
 
         service.registry.dispatch = counting_dispatch
         gateway.runtime_service = service
+        # T3 state-machine E2E reuses the same real stack and needs access to
+        # its gateway/config/service for controlled crash-window seeding.
+        self.web_config = config
+        self.gateway = gateway
+        self.runtime_service = service
+        self.web_server = gateway_server
 
         digest = arguments_digest(ARGUMENTS)
         status, task = self._request(
@@ -768,11 +773,13 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(first["operation_id"], task["id"])
         self.assertEqual(first["result"], second["result"])
         assert self.counting_cli is not None
-        self.assertEqual(self.counting_cli.calls, 2)
+        # PAPER-PC-1A-T3: a replayed COMPLETED attempt is served from persisted
+        # state, so the proof Gate/CLI is not invoked a second time.
+        self.assertEqual(self.counting_cli.calls, 1)
         self.assertEqual(self._budget_used(), 1)
         self.assertEqual(self.dispatch_calls, ["invoice_review"])
         events = self._audit_events_for(task["id"])
-        self.assertEqual(len(events), 2)
+        self.assertEqual(len(events), 1)
         self.assertEqual({event["result"] for event in events}, {"EXECUTED"})
 
     def test_replay_with_different_idempotency_keys_does_not_double_execute(self) -> None:
@@ -788,11 +795,13 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(first["operation_id"], task["id"])
         self.assertEqual(first["result"], second["result"])
         assert self.counting_cli is not None
-        self.assertEqual(self.counting_cli.calls, 2)
+        # PAPER-PC-1A-T3: a replayed COMPLETED attempt is served from persisted
+        # state, so the proof Gate/CLI is not invoked a second time.
+        self.assertEqual(self.counting_cli.calls, 1)
         self.assertEqual(self._budget_used(), 1)
         self.assertEqual(self.dispatch_calls, ["invoice_review"])
         events = self._audit_events_for(task["id"])
-        self.assertEqual(len(events), 2)
+        self.assertEqual(len(events), 1)
         self.assertEqual({event["result"] for event in events}, {"EXECUTED"})
 
     def test_concurrent_replay_does_not_duplicate_side_effects(self) -> None:

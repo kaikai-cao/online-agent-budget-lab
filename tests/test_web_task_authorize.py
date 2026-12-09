@@ -53,8 +53,47 @@ def _agent(agent_id: str) -> dict:
 
 
 class _StubService:
+    """Compatibility stub for T3's staged RuntimeExecutionService interface.
+
+    It still records the original ``execute`` call shape asserted by these
+    legacy M11 contract tests, but drives the optional lifecycle hooks at their
+    real boundaries so the Web authorization state machine reaches COMPLETED.
+    """
+
     def __init__(self) -> None:
         self.calls: list[dict] = []
+
+    def prepare_task(self, *, task):
+        return {"task": dict(task), "operation_id": task["id"]}
+
+    def bind_lease(self, prepared) -> None:
+        return None
+
+    def execute_prepared(self, prepared, *, arguments, proof_bundle, lifecycle=None,
+                         preverified_budget_receipt=None):
+        task = prepared["task"]
+        if lifecycle is not None:
+            lifecycle.on_gate_passed()
+            lifecycle.before_budget_request()
+            receipt = {"operation_id": task["id"], "receipt_digest": "aa" * 32}
+            lifecycle.on_budget_applied(receipt)
+            lifecycle.before_dispatch()
+        outcome = self.execute(
+            task=task, arguments=arguments, proof_bundle=proof_bundle,
+        )
+        if lifecycle is not None:
+            lifecycle.after_dispatch(outcome)
+        return outcome
+
+    def execute_with_preverified_budget_receipt(self, prepared, *, arguments,
+                                                proof_bundle, receipt, lifecycle=None):
+        return self.execute_prepared(
+            prepared, arguments=arguments, proof_bundle=proof_bundle,
+            lifecycle=lifecycle, preverified_budget_receipt=receipt,
+        )
+
+    def lookup_budget_receipt(self, prepared):
+        return {"operation_id": prepared["operation_id"], "receipt_digest": "aa" * 32}
 
     def execute(self, *, task, arguments, proof_bundle):
         self.calls.append({"task": dict(task), "arguments": dict(arguments)})

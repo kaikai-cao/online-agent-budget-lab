@@ -46,6 +46,13 @@ LEGACY_INTEGER_FIELDS = {
     ("JournalEntry", "seq"): ("integer", "int64"),
 }
 
+# PAPER-PC-1A-T3 additive state-machine counters. These are new fields, not
+# historical B1.5 integer fields, so they are checked separately.
+T3_INTEGER_FIELDS = {
+    ("TaskAuthorizationAttempt", "state_version"): ("integer", None),
+    ("TaskAuthorizationAttempt", "attempt_no"): ("integer", None),
+}
+
 
 class WebContractAlignmentTests(unittest.TestCase):
     @classmethod
@@ -266,11 +273,12 @@ class WebContractAlignmentTests(unittest.TestCase):
             for prop, spec in schema.get("properties", {}).items()
             if isinstance(spec, dict) and spec.get("type") == "integer"
         }
-        self.assertEqual(actual, set(LEGACY_INTEGER_FIELDS))
-        for (schema_name, prop), (expected_type, expected_format) in LEGACY_INTEGER_FIELDS.items():
-            spec = self._property(schema_name, prop)
-            self.assertEqual(spec.get("type"), expected_type)
-            self.assertEqual(spec.get("format"), expected_format)
+        self.assertEqual(actual, set(LEGACY_INTEGER_FIELDS) | set(T3_INTEGER_FIELDS))
+        for fields in (LEGACY_INTEGER_FIELDS, T3_INTEGER_FIELDS):
+            for (schema_name, prop), (expected_type, expected_format) in fields.items():
+                spec = self._property(schema_name, prop)
+                self.assertEqual(spec.get("type"), expected_type)
+                self.assertEqual(spec.get("format"), expected_format)
 
     def test_resource_edge_root_u64_fields_remain_canonical(self) -> None:
         for field in ("mapping_version", "map_epoch", "ledger_state_version"):

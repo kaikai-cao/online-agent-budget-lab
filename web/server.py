@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import ipaddress
 import json
 import re
 import sqlite3
+import threading
 import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +16,11 @@ from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 from online_budget.executor import ToolExecutionDenied
+from online_budget.parent_delegation import (
+    ParentDelegationError,
+    decode_parent_delegation_wire,
+    parent_delegation_digest,
+)
 from online_budget.tool_binding import arguments_digest
 
 from .errors import (
@@ -55,10 +63,49 @@ from .proof_service import (
     validate_proof_verify_request,
     verify_with_runner,
 )
+from .runtime_execution import AuthorizationEffectDenied
 
 MAX_BODY_BYTES = 1_048_576
 DEFAULT_ROOT_TASK_COMMITMENT = sha256_hex(b"P2_5_1_WEB1A_ROOT_TASK_PIN_V1")
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+# PAPER-PC-1A-T3: Authorization Attempt terminal/in-flight state sets.
+_RETRYABLE_STATES = frozenset({"RECEIVED", "GATE_PASSED"})
+_IN_FLIGHT_STATES = frozenset({"BUDGET_SUBMITTING", "DISPATCH_SUBMITTING"})
+_TERMINAL_STATES = frozenset({"COMPLETED", "FAILED_TERMINAL", "UNKNOWN"})
+
+
+class _AuthorizationConflict(Exception):
+    """Maps to HTTP 409 with an explicit state in the response body."""
+
+    def __init__(self, code: str, state: str | None, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.state = state
+        self.message = message
+
+
+def _lookup_failure_kind(exc: BaseException) -> str:
+    """Classify a read-only Coordinator Lookup failure without inferring effect."""
+    if isinstance(exc, TimeoutError):
+        return "TIMEOUT"
+    if isinstance(exc, ConnectionError):
+        return "CONNECTION_LOST"
+    return "DIAGNOSTIC"
+
+
+def _strict_b64decode(value: Any, field: str) -> bytes:
+    """Strict Base64: reject non-canonical encodings and illegal characters."""
+    if not isinstance(value, str) or not value:
+        raise BadRequest(f"{field} must be a non-empty base64 string")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise BadRequest(f"{field} is not valid base64") from None
+    # Canonical form check: re-encoding must reproduce the exact input.
+    if base64.b64encode(raw).decode("ascii") != value:
+        raise BadRequest(f"{field} is not canonical base64")
+    return raw
 
 
 @dataclass(frozen=True)
@@ -71,6 +118,211 @@ class GatewayConfig:
     proof_cli_config: Any = None
     proof_runner: Any = None
     runtime_service: Any = None
+
+
+class AuthorizationCoordinator:
+    """Owns the Web authorization state machine, CAS transitions and evidence.
+
+    All state/evidence writes go through ``WebStore.connection(immediate=True)``
+    with CAS on ``(state, state_version)``. External Coordinator/Executor calls
+    are never made inside a SQLite write transaction; hooks persist intent, the
+    external call happens after COMMIT, then a second transaction persists the
+    confirmed effect.
+    """
+
+    def __init__(self, gateway: "WebGateway") -> None:
+        self.gateway = gateway
+        self.store = gateway.store
+        # Per-Task in-process locks for ThreadingHTTPServer concurrency. A lock
+        # is held across the whole authorization attempt so a concurrent HTTP
+        # request cannot re-trigger consume/dispatch while one is in flight.
+        self._task_locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+        self._inflight: set[str] = set()
+
+    def lock_for(self, task_id: str) -> threading.Lock:
+        with self._locks_guard:
+            lock = self._task_locks.get(task_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._task_locks[task_id] = lock
+            return lock
+
+    @staticmethod
+    def _evidence_digest(payload: dict[str, Any]) -> str:
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return sha256_hex(body.encode("utf-8"))
+
+    def append_evidence(
+        self, connection: sqlite3.Connection, *, authorization_id: str,
+        effect_type: str, effect_status: str, evidence_kind: str,
+        payload: dict[str, Any], verification_status: str = "VERIFIED",
+        lookup_operation_id: str | None = None,
+    ) -> None:
+        self.store.append_effect_evidence(
+            connection,
+            record={
+                "evidence_id": str(uuid.uuid4()),
+                "authorization_id": authorization_id,
+                "effect_type": effect_type,
+                "effect_status": effect_status,
+                "evidence_kind": evidence_kind,
+                "lookup_operation_id": lookup_operation_id,
+                "evidence_payload": json.dumps(
+                    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ),
+                "evidence_digest": self._evidence_digest(payload),
+                "observed_at": utc_now(),
+                "verification_status": verification_status,
+            },
+        )
+
+    def build_lifecycle(self, task_id: str, authorization_id: str) -> Any:
+        """Return RuntimeLifecycleHooks bound to this attempt.
+
+        Each hook opens its own BEGIN IMMEDIATE transaction, CAS-transitions the
+        attempt and appends evidence atomically. Hook errors are raised so the
+        caller fails closed.
+        """
+        from online_budget.agent_runtime import RuntimeLifecycleHooks
+        store = self.store
+
+        def gate_passed() -> None:
+            with store.connection(immediate=True) as connection:
+                attempt = store.get_authorization_attempt(connection, task_id)
+                if attempt is None:
+                    raise AuthorizationEffectDenied("attempt disappeared before gate hook")
+                if attempt["state"] == "BUDGET_CONSUMED":
+                    # A Preverified-Budget-Receipt resume re-runs the Gate and
+                    # preflight but must not regress a confirmed budget effect.
+                    self.append_evidence(
+                        connection, authorization_id=authorization_id,
+                        effect_type="BUDGET",
+                        effect_status=attempt["budget_effect_status"],
+                        evidence_kind="DIAGNOSTIC",
+                        payload={"event": "GATE_PASSED_RESUME", "task_id": task_id},
+                    )
+                    return
+                if attempt["state"] != "RECEIVED":
+                    raise AuthorizationEffectDenied(
+                        f"gate hook requires RECEIVED, got {attempt['state']}"
+                    )
+                ok = store.transition_authorization(
+                    connection, task_id=task_id,
+                    expected_state=attempt["state"], expected_version=attempt["state_version"],
+                    new_state="GATE_PASSED",
+                )
+                if not ok:
+                    raise AuthorizationEffectDenied("gate hook CAS conflict")
+                self.append_evidence(
+                    connection, authorization_id=authorization_id,
+                    effect_type="BUDGET", effect_status="NOT_ATTEMPTED",
+                    evidence_kind="DIAGNOSTIC",
+                    payload={"event": "GATE_PASSED", "task_id": task_id},
+                )
+
+        def before_budget_request() -> None:
+            with store.connection(immediate=True) as connection:
+                attempt = store.get_authorization_attempt(connection, task_id)
+                if attempt is None or attempt["state"] != "GATE_PASSED":
+                    raise AuthorizationEffectDenied("budget intent requires GATE_PASSED")
+                ok = store.transition_authorization(
+                    connection, task_id=task_id,
+                    expected_state="GATE_PASSED", expected_version=attempt["state_version"],
+                    new_state="BUDGET_SUBMITTING", budget_effect_status="INTENT_RECORDED",
+                )
+                if not ok:
+                    raise AuthorizationEffectDenied("budget intent CAS conflict")
+                self.append_evidence(
+                    connection, authorization_id=authorization_id,
+                    effect_type="BUDGET", effect_status="INTENT_RECORDED",
+                    evidence_kind="DIAGNOSTIC",
+                    payload={
+                        "event": "BUDGET_INTENT_COMMITTED", "task_id": task_id,
+                        "operation_id": attempt["operation_id"],
+                    },
+                )
+
+        def budget_applied(receipt: Mapping[str, Any]) -> None:
+            with store.connection(immediate=True) as connection:
+                attempt = store.get_authorization_attempt(connection, task_id)
+                if attempt is None:
+                    raise AuthorizationEffectDenied("attempt disappeared before budget hook")
+                if (attempt["state"] == "BUDGET_CONSUMED"
+                        and attempt["budget_effect_status"] == "CONFIRMED_APPLIED"):
+                    # Preverified resume: the budget receipt was already
+                    # verified and confirmed in an earlier transaction.
+                    self.append_evidence(
+                        connection, authorization_id=authorization_id,
+                        effect_type="BUDGET",
+                        effect_status="CONFIRMED_APPLIED",
+                        evidence_kind="DIAGNOSTIC",
+                        payload={"event": "BUDGET_SUCCESS_EVIDENCE_REUSED", "task_id": task_id},
+                    )
+                    return
+                if attempt["state"] != "BUDGET_SUBMITTING":
+                    raise AuthorizationEffectDenied("budget success requires BUDGET_SUBMITTING")
+                ok = store.transition_authorization(
+                    connection, task_id=task_id,
+                    expected_state="BUDGET_SUBMITTING", expected_version=attempt["state_version"],
+                    new_state="BUDGET_CONSUMED", budget_effect_status="CONFIRMED_APPLIED",
+                )
+                if not ok:
+                    raise AuthorizationEffectDenied("budget success CAS conflict")
+                payload = dict(receipt)
+                self.append_evidence(
+                    connection, authorization_id=authorization_id,
+                    effect_type="BUDGET", effect_status="CONFIRMED_APPLIED",
+                    evidence_kind="SUCCESS_RECEIPT", payload=payload,
+                )
+
+        def before_dispatch() -> None:
+            with store.connection(immediate=True) as connection:
+                attempt = store.get_authorization_attempt(connection, task_id)
+                if attempt is None or attempt["state"] != "BUDGET_CONSUMED":
+                    raise AuthorizationEffectDenied("dispatch intent requires BUDGET_CONSUMED")
+                ok = store.transition_authorization(
+                    connection, task_id=task_id,
+                    expected_state="BUDGET_CONSUMED", expected_version=attempt["state_version"],
+                    new_state="DISPATCH_SUBMITTING", dispatch_effect_status="INTENT_RECORDED",
+                )
+                if not ok:
+                    raise AuthorizationEffectDenied("dispatch intent CAS conflict")
+                self.append_evidence(
+                    connection, authorization_id=authorization_id,
+                    effect_type="DISPATCH", effect_status="INTENT_RECORDED",
+                    evidence_kind="DIAGNOSTIC",
+                    payload={
+                        "event": "DISPATCH_INTENT_COMMITTED", "task_id": task_id,
+                        "operation_id": attempt["operation_id"],
+                    },
+                )
+
+        def after_dispatch(result: Mapping[str, Any]) -> None:
+            with store.connection(immediate=True) as connection:
+                attempt = store.get_authorization_attempt(connection, task_id)
+                if attempt is None or attempt["state"] != "DISPATCH_SUBMITTING":
+                    raise AuthorizationEffectDenied("dispatch success requires DISPATCH_SUBMITTING")
+                ok = store.transition_authorization(
+                    connection, task_id=task_id,
+                    expected_state="DISPATCH_SUBMITTING", expected_version=attempt["state_version"],
+                    new_state="DISPATCHED", dispatch_effect_status="CONFIRMED_APPLIED",
+                )
+                if not ok:
+                    raise AuthorizationEffectDenied("dispatch success CAS conflict")
+                self.append_evidence(
+                    connection, authorization_id=authorization_id,
+                    effect_type="DISPATCH", effect_status="CONFIRMED_APPLIED",
+                    evidence_kind="SUCCESS_RECEIPT", payload=dict(result),
+                )
+
+        return RuntimeLifecycleHooks(
+            on_gate_passed=gate_passed,
+            before_budget_request=before_budget_request,
+            on_budget_applied=budget_applied,
+            before_dispatch=before_dispatch,
+            after_dispatch=after_dispatch,
+        )
 
 
 class WebGateway:
@@ -94,6 +346,247 @@ class WebGateway:
         else:
             self.proof_runner = None
         self.runtime_service = config.runtime_service
+        self.authorization = AuthorizationCoordinator(self)
+
+    def recover_pending_authorizations(self) -> dict[str, int]:
+        """Run once at startup, before the HTTP server accepts requests.
+
+        Applies the protocol §13 restart-recovery table to every non-terminal
+        attempt. Uses only local state transitions plus read-only Coordinator
+        Lookup for BUDGET_SUBMITTING. Never dispatches, never re-consumes.
+        """
+        results = {"received_to_retryable": 0, "gate_to_retryable": 0,
+                   "budget_submitting_recovered": 0, "budget_submitting_unknown": 0,
+                   "dispatch_submitting_unknown": 0, "dispatched_to_completed": 0,
+                   "dispatched_unknown": 0, "unchanged": 0}
+        with self.store.connection() as connection:
+            attempts = connection.execute(
+                "SELECT task_id FROM authorization_attempts ORDER BY task_id"
+            ).fetchall()
+            task_ids = [row[0] for row in attempts]
+        for task_id in task_ids:
+            results[self._recover_one(task_id)] += 1
+        return results
+
+    def _recover_one(self, task_id: str) -> str:
+        with self.store.connection(immediate=True) as connection:
+            attempt = self.store.get_authorization_attempt(connection, task_id)
+            if attempt is None:
+                return "unchanged"
+            state = attempt["state"]
+            version = attempt["state_version"]
+            task = self.store.get_task(connection, task_id)
+
+            if state in ("RECEIVED", "GATE_PASSED"):
+                ok = self.store.transition_authorization(
+                    connection, task_id=task_id, expected_state=state,
+                    expected_version=version, new_state="FAILED_RETRYABLE",
+                    last_error_code="RESTART_BEFORE_EFFECT",
+                )
+                if ok:
+                    self.authorization.append_evidence(
+                        connection, authorization_id=attempt["authorization_id"],
+                        effect_type="BUDGET", effect_status=attempt["budget_effect_status"],
+                        evidence_kind="RESTART_RECOVERY",
+                        payload={"event": "RESTART_RECOVERY", "from_state": state,
+                                 "task_id": task_id},
+                        verification_status="NOT_VERIFIED",
+                    )
+                    return "received_to_retryable" if state == "RECEIVED" else "gate_to_retryable"
+                return "unchanged"
+
+            if state == "DISPATCH_SUBMITTING":
+                # No Executor cross-process lookup exists; dispatch must be
+                # treated as UNKNOWN, never re-dispatched.
+                effect_updates = {}
+                if attempt["dispatch_effect_status"] == "INTENT_RECORDED":
+                    effect_updates["dispatch_effect_status"] = "UNKNOWN"
+                ok = self.store.transition_authorization(
+                    connection, task_id=task_id, expected_state=state,
+                    expected_version=version, new_state="UNKNOWN",
+                    last_error_code="RESTART_DISPATCH_UNKNOWN", **effect_updates,
+                )
+                if ok:
+                    self.authorization.append_evidence(
+                        connection, authorization_id=attempt["authorization_id"],
+                        effect_type="DISPATCH", effect_status=attempt["dispatch_effect_status"],
+                        evidence_kind="RESTART_RECOVERY",
+                        payload={"event": "RESTART_DISPATCH_UNKNOWN", "task_id": task_id},
+                        verification_status="NOT_VERIFIED",
+                    )
+                    return "dispatch_submitting_unknown"
+                return "unchanged"
+
+            if state == "DISPATCHED":
+                response_json = attempt.get("response_json")
+                if response_json:
+                    self.store.transition_authorization(
+                        connection, task_id=task_id, expected_state=state,
+                        expected_version=version, new_state="COMPLETED",
+                        response_json=response_json,
+                    )
+                    return "dispatched_to_completed"
+                effect_updates = {}
+                if attempt["dispatch_effect_status"] == "INTENT_RECORDED":
+                    effect_updates["dispatch_effect_status"] = "UNKNOWN"
+                self.store.transition_authorization(
+                    connection, task_id=task_id, expected_state=state,
+                    expected_version=version, new_state="UNKNOWN",
+                    last_error_code="RESTART_DISPATCH_RESPONSE_MISSING", **effect_updates,
+                )
+                return "dispatched_unknown"
+
+            if state == "FAILED_TERMINAL" and attempt["budget_effect_status"] in (
+                "INTENT_RECORDED", "UNKNOWN",
+            ):
+                # A terminal state is never rewritten. A read-only lookup is
+                # used only to record a possible conflict for manual review.
+                task_id_local = task_id
+                follow_up = "terminal"
+            elif state == "BUDGET_SUBMITTING":
+                task_id_local = task_id
+                follow_up = "budget"
+            else:
+                return "unchanged"
+
+        # All read-only lookups happen after the write transaction has closed.
+        if follow_up == "terminal":
+            return self._inspect_failed_terminal(task_id_local)
+        return self._recover_budget_submitting(task_id_local)
+
+    def _inspect_failed_terminal(self, task_id: str) -> str:
+        """Read-only conflict inspection for a terminal attempt; never rewrites it."""
+        with self.store.connection() as connection:
+            attempt = self.store.get_authorization_attempt(connection, task_id)
+            if attempt is None or attempt["state"] != "FAILED_TERMINAL":
+                return "unchanged"
+            task = self.store.get_task(connection, task_id)
+        found = False
+        lookup_error = None
+        try:
+            if self.runtime_service is not None and task is not None:
+                prepared = self.runtime_service.prepare_task(task=task)
+                found = self.runtime_service.lookup_budget_receipt(prepared) is not None
+        except Exception as exc:
+            lookup_error = type(exc).__name__
+        with self.store.connection(immediate=True) as connection:
+            current = self.store.get_authorization_attempt(connection, task_id)
+            if current is None or current["state"] != "FAILED_TERMINAL":
+                return "unchanged"
+            conflict = found and current["budget_effect_status"] != "CONFIRMED_APPLIED"
+            self.authorization.append_evidence(
+                connection, authorization_id=current["authorization_id"],
+                effect_type="BUDGET", effect_status=current["budget_effect_status"],
+                evidence_kind="DIAGNOSTIC",
+                payload={
+                    "event": "FAILED_TERMINAL_LOOKUP_INSPECTION", "task_id": task_id,
+                    "lookup_found": found, "lookup_error": lookup_error,
+                    "conflict": conflict, "manual_review_required": conflict,
+                },
+                verification_status=(
+                    "UNVERIFIABLE" if lookup_error else "NOT_VERIFIED"
+                ),
+                lookup_operation_id=current["operation_id"],
+            )
+        return "unchanged"
+
+    def _recover_budget_submitting(self, task_id: str) -> str:
+        with self.store.connection() as connection:
+            attempt = self.store.get_authorization_attempt(connection, task_id)
+            if attempt is None or attempt["state"] != "BUDGET_SUBMITTING":
+                return "unchanged"
+            task = self.store.get_task(connection, task_id)
+        receipt = None
+        lookup_error = None
+        lookup_kind = None
+        try:
+            if self.runtime_service is not None and task is not None:
+                prepared = self.runtime_service.prepare_task(task=task)
+                receipt = self.runtime_service.lookup_budget_receipt(prepared)
+        except Exception as exc:
+            lookup_error = type(exc).__name__
+            lookup_kind = _lookup_failure_kind(exc)
+        # A receipt returned by a lookup is only usable when its persisted
+        # operation_id matches. The Coordinator client already verifies the
+        # signature and Coordinator/Budget/Gateway/Operation binding; this is
+        # the independent Web-side operation binding check.
+        if receipt is not None:
+            payload = receipt.get("payload") if isinstance(receipt, Mapping) else None
+            returned_operation = (
+                payload.get("operation_id") if isinstance(payload, Mapping) else None
+            )
+            if returned_operation != attempt["operation_id"]:
+                receipt = None
+                lookup_error = "LOOKUP_OPERATION_BINDING_MISMATCH"
+                lookup_kind = "DIAGNOSTIC"
+        with self.store.connection(immediate=True) as connection:
+            attempt = self.store.get_authorization_attempt(connection, task_id)
+            if attempt is None or attempt["state"] != "BUDGET_SUBMITTING":
+                return "unchanged"
+            if receipt is not None:
+                evidence_kind = "LOOKUP_RECEIPT"
+                verification = "VERIFIED"
+                receipt_digest = sha256_hex(canonical_json_bytes(receipt))
+                effect_status = "CONFIRMED_APPLIED"
+            elif lookup_error is not None:
+                evidence_kind = lookup_kind or "DIAGNOSTIC"
+                verification = "UNVERIFIABLE"
+                receipt_digest = None
+                effect_status = attempt["budget_effect_status"]
+            else:
+                evidence_kind = "LOOKUP_NOT_FOUND"
+                verification = "NOT_VERIFIED"
+                receipt_digest = None
+                effect_status = attempt["budget_effect_status"]
+            self.authorization.append_evidence(
+                connection, authorization_id=attempt["authorization_id"],
+                effect_type="BUDGET",
+                effect_status=effect_status,
+                evidence_kind=evidence_kind,
+                payload={
+                    "event": "RESTART_BUDGET_LOOKUP", "task_id": task_id,
+                    "found": receipt is not None, "error": lookup_error,
+                    "budget_receipt": receipt, "budget_receipt_digest": receipt_digest,
+                    "verification_result": verification,
+                },
+                verification_status=verification,
+                lookup_operation_id=attempt["operation_id"],
+            )
+            if receipt is not None:
+                # Case A: no dispatch intent ever -> BUDGET_CONSUMED, wait for a
+                # matching-payload request to continue one Dispatch.
+                has_dispatch_intent = any(
+                    row[0] for row in connection.execute(
+                        "SELECT 1 FROM authorization_effect_evidence "
+                        "WHERE authorization_id=? AND effect_type='DISPATCH' "
+                        "AND effect_status='INTENT_RECORDED' LIMIT 1",
+                        (attempt["authorization_id"],),
+                    ).fetchall()
+                )
+                if not has_dispatch_intent:
+                    self.store.transition_authorization(
+                        connection, task_id=task_id,
+                        expected_state="BUDGET_SUBMITTING",
+                        expected_version=attempt["state_version"],
+                        new_state="BUDGET_CONSUMED",
+                        budget_effect_status="CONFIRMED_APPLIED",
+                    )
+                    return "budget_submitting_recovered"
+            # found=false, lookup error, or dispatch intent exists -> UNKNOWN.
+            # Only an INTENT_RECORDED budget effect may become UNKNOWN; a
+            # previous CONFIRMED_APPLIED effect is never downgraded.
+            effect_updates = {}
+            if attempt["budget_effect_status"] == "INTENT_RECORDED":
+                effect_updates["budget_effect_status"] = "UNKNOWN"
+            self.store.transition_authorization(
+                connection, task_id=task_id,
+                expected_state="BUDGET_SUBMITTING",
+                expected_version=attempt["state_version"],
+                new_state="UNKNOWN",
+                last_error_code="BUDGET_LOOKUP_INDETERMINATE",
+                **effect_updates,
+            )
+            return "budget_submitting_unknown"
 
 
 class WebGatewayServer(ThreadingHTTPServer):
@@ -109,6 +602,11 @@ class WebGatewayServer(ThreadingHTTPServer):
         if not loopback:
             raise ValueError("Web Gateway requires an explicit loopback IP literal")
         self.gateway = gateway
+        # PAPER-PC-1A-T3: recovery must complete before the listening socket can
+        # accept any HTTP request, including when callers use serve_forever()
+        # directly rather than the serve() helper. It is idempotent so a later
+        # explicit call is harmless.
+        gateway.recover_pending_authorizations()
         super().__init__(server_address, WebRequestHandler)
 
 
@@ -225,8 +723,49 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
     # ---------- Task execution ----------
 
+    def _attempt_response(
+        self, *, attempt: Mapping[str, Any], task: Mapping[str, Any],
+        status: int, extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "ok": status < 400,
+            "task_id": attempt["task_id"],
+            "authorization_id": attempt["authorization_id"],
+            "operation_id": attempt["operation_id"],
+            "state": attempt["state"],
+            "state_version": attempt["state_version"],
+            "attempt_no": attempt["attempt_no"],
+            "budget_effect_status": attempt["budget_effect_status"],
+            "dispatch_effect_status": attempt["dispatch_effect_status"],
+        }
+        if attempt.get("last_error_code"):
+            body["error_code"] = attempt["last_error_code"]
+        if attempt.get("response_json"):
+            saved = json.loads(attempt["response_json"])
+            if isinstance(saved, dict):
+                body.update(saved)
+        if extra:
+            body.update(extra)
+        return body
+
+    def _credential_digest_for(
+        self, connection: sqlite3.Connection, task: Mapping[str, Any],
+    ) -> str | None:
+        delegation_id = task.get("delegation_id")
+        if not delegation_id:
+            return None
+        credential = self.server.gateway.store.get_delegation_credential(
+            connection, delegation_id
+        )
+        return None if credential is None else credential["parent_delegation_digest"]
+
     def _authorize_task(self, task_id: str, request_id: str) -> None:
-        service = self.server.gateway.runtime_service
+        from .runtime_execution import (
+            AuthorizationEffectDenied, RuntimeProfileError, authorization_payload_digest,
+        )
+
+        gateway = self.server.gateway
+        service = gateway.runtime_service
         if service is None:
             raise NotImplemented("runtime execution service is not configured")
         canonical_id = require_uuid(task_id, "id")
@@ -237,10 +776,12 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         proof_bundle = body["proof_bundle"]
         if not isinstance(arguments, Mapping) or not isinstance(proof_bundle, Mapping):
             raise BadRequest("arguments and proof_bundle must be JSON objects")
-        with self.server.gateway.store.connection() as connection:
-            task = self.server.gateway.store.get_task(connection, canonical_id)
+        with gateway.store.connection() as connection:
+            task = gateway.store.get_task(connection, canonical_id)
+            credential_digest = self._credential_digest_for(connection, task) if task else None
         if task is None:
             raise NotFound("task not found")
+
         supplied_digest = arguments_digest(dict(arguments))
         if supplied_digest.startswith("sha256:"):
             supplied_digest = supplied_digest[7:]
@@ -251,42 +792,356 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             )
             raise BadRequest("arguments do not match the stored task arguments_digest")
 
-        from .runtime_execution import RuntimeProfileError
+        payload_digest = authorization_payload_digest(
+            task=task, arguments=arguments, proof_bundle=proof_bundle,
+            delegation_id=task.get("delegation_id"), credential_digest=credential_digest,
+        )
+        coordinator = gateway.authorization
+        lock = coordinator.lock_for(canonical_id)
+
+        # A concurrent request must not re-trigger consume/dispatch while another
+        # request holds the execution right for this Task. It only reads state.
+        acquired = lock.acquire(blocking=False)
+        if not acquired:
+            with gateway.store.connection() as connection:
+                attempt = gateway.store.get_authorization_attempt(connection, canonical_id)
+            if attempt is None:
+                raise Conflict("authorization is being prepared")
+            self._send_json(200, self._attempt_response(
+                attempt=attempt, task=task, status=200,
+                extra={"in_progress": True},
+            ))
+            return
 
         try:
-            outcome = service.execute(task=task, arguments=arguments, proof_bundle=proof_bundle)
+            self._run_authorization(
+                gateway=gateway, service=service, task=task, arguments=arguments,
+                proof_bundle=proof_bundle, payload_digest=payload_digest,
+                request_id=request_id, canonical_id=canonical_id,
+                RuntimeProfileError=RuntimeProfileError,
+                AuthorizationEffectDenied=AuthorizationEffectDenied,
+            )
+        finally:
+            lock.release()
+
+    def _run_authorization(
+        self, *, gateway, service, task, arguments, proof_bundle, payload_digest,
+        request_id, canonical_id, RuntimeProfileError, AuthorizationEffectDenied,
+    ) -> None:
+        store = gateway.store
+        # Create or reconcile the attempt in one transaction.
+        with store.connection(immediate=True) as connection:
+            attempt = store.get_authorization_attempt(connection, canonical_id)
+            if attempt is None:
+                attempt = {
+                    "task_id": canonical_id,
+                    "authorization_id": str(uuid.uuid4()),
+                    "operation_id": canonical_id,
+                    "payload_digest": payload_digest,
+                    "attempt_no": 1,
+                    "state": "RECEIVED",
+                    "state_version": 1,
+                    "budget_effect_status": "NOT_ATTEMPTED",
+                    "dispatch_effect_status": "NOT_ATTEMPTED",
+                    "response_json": None,
+                    "last_error_code": None,
+                    "created_at": utc_now(),
+                    "updated_at": utc_now(),
+                }
+                try:
+                    store.insert_authorization_attempt(connection, record=attempt)
+                except sqlite3.IntegrityError:
+                    raise Conflict("operation_id is already bound to another authorization")
+                action = "EXECUTE_FRESH"
+            else:
+                if attempt["payload_digest"] != payload_digest:
+                    raise _AuthorizationConflict(
+                        "PAYLOAD_CONFLICT", attempt["state"],
+                        "different payload for the same authorization task",
+                    )
+                state = attempt["state"]
+                if state == "COMPLETED":
+                    self._send_json(200, self._attempt_response(
+                        attempt=attempt, task=task, status=200, extra={"replayed": True},
+                    ))
+                    return
+                if state in ("FAILED_TERMINAL", "UNKNOWN"):
+                    raise _AuthorizationConflict(
+                        "AUTHORIZATION_IN_TERMINAL_STATE", state,
+                        f"authorization is in terminal state {state}",
+                    )
+                if state in _IN_FLIGHT_STATES:
+                    self._send_json(200, self._attempt_response(
+                        attempt=attempt, task=task, status=200, extra={"in_progress": True},
+                    ))
+                    return
+                if state == "FAILED_RETRYABLE":
+                    # Safe retry: original attempt never entered BUDGET_SUBMITTING.
+                    prior = store.list_effect_evidence(connection, attempt["authorization_id"])
+                    if any(e["effect_type"] == "BUDGET" and
+                           e["effect_status"] != "NOT_ATTEMPTED" for e in prior):
+                        raise _AuthorizationConflict(
+                            "RETRY_NOT_SAFE", state,
+                            "attempt recorded a budget effect; retry is not safe",
+                        )
+                    ok = store.transition_authorization(
+                        connection, task_id=canonical_id, expected_state=state,
+                        expected_version=attempt["state_version"], new_state="RECEIVED",
+                        last_error_code=None,
+                    )
+                    if not ok:
+                        raise _AuthorizationConflict(
+                            "CAS_CONFLICT", state, "retry CAS conflict",
+                        )
+                    # attempt_no is incremented atomically in the same tx.
+                    connection.execute(
+                        "UPDATE authorization_attempts SET attempt_no=attempt_no+1 "
+                        "WHERE task_id=?", (canonical_id,),
+                    )
+                    attempt = store.get_authorization_attempt(connection, canonical_id)
+                    action = "EXECUTE_RETRY"
+                elif state == "BUDGET_CONSUMED":
+                    action = "RESUME_DISPATCH"
+                elif state == "GATE_PASSED":
+                    action = "EXECUTE_RESUME"
+                elif state == "DISPATCHED":
+                    # Response persistence had not completed; finalize it.
+                    action = "FINALIZE"
+                else:
+                    raise _AuthorizationConflict(
+                        "UNSUPPORTED_STATE", state, f"unsupported state {state}",
+                    )
+
+        if action == "FINALIZE":
+            self._finalize_dispatched(gateway, canonical_id, task, request_id)
+            return
+        if action == "RESUME_DISPATCH":
+            self._resume_dispatch(
+                gateway, service, task, arguments, proof_bundle,
+                canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+            )
+            return
+        self._execute_fresh(
+            gateway, service, task, arguments, proof_bundle,
+            canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+            perform_initial_binding=(action == "EXECUTE_FRESH"),
+        )
+
+    def _execute_fresh(
+        self, gateway, service, task, arguments, proof_bundle,
+        canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+        perform_initial_binding: bool = True,
+    ) -> None:
+        store = gateway.store
+        with store.connection() as connection:
+            attempt = store.get_authorization_attempt(connection, canonical_id)
+        if attempt is None:
+            raise Conflict("attempt disappeared")
+        lifecycle = gateway.authorization.build_lifecycle(
+            canonical_id, attempt["authorization_id"]
+        )
+        try:
+            prepared = service.prepare_task(task=task)
+            # Initial Lease registration is a one-time action of the first
+            # attempt only. Safe retries and GATE_PASSED/BUDGET_CONSUMED resumes
+            # must never re-run a write to Coordinator lease registration.
+            if perform_initial_binding and attempt["state"] == "RECEIVED":
+                service.bind_lease(prepared)
+            outcome = service.execute_prepared(
+                prepared, arguments=arguments, proof_bundle=proof_bundle, lifecycle=lifecycle,
+            )
+            response_extra = {
+                "agent_id": outcome["agent_id"], "root_id": outcome["root_id"],
+                "tool_name": outcome["tool_name"], "status": "EXECUTED",
+                "result": outcome["result"],
+            }
+            self._finalize_completed(gateway, task, canonical_id, response_extra, request_id)
+            with store.connection() as connection:
+                final = store.get_authorization_attempt(connection, canonical_id) or attempt
+            self._send_json(200, self._attempt_response(
+                attempt=final, task=task, status=200, extra=response_extra,
+            ))
+        except AuthorizationEffectDenied as exc:
+            self._mark_unknown(gateway, canonical_id, attempt, str(exc))
+            raise Conflict(f"authorization effect guard: {exc}") from None
         except ToolExecutionDenied as exc:
             self._record_execution_audit(
                 request_id=request_id, task=task, result="DENIED",
                 details={"reason": str(exc)},
             )
+            self._mark_terminal_or_retryable(gateway, canonical_id, attempt, "GATE_DENIED")
             raise ExecutionDenied(str(exc)) from None
         except RuntimeProfileError as exc:
             self._record_execution_audit(
                 request_id=request_id, task=task, result="DENIED",
                 details={"reason": str(exc)},
             )
+            self._mark_terminal_or_retryable(gateway, canonical_id, attempt, "PROFILE_REJECTED")
             raise RuntimeProfileRejected(str(exc)) from None
+        except _AuthorizationConflict:
+            raise
+        except Exception as exc:
+            self._mark_unknown(gateway, canonical_id, attempt, type(exc).__name__)
+            raise
 
-        self._record_execution_audit(
-            request_id=request_id, task=task, result="EXECUTED",
-            details={
-                "agent_id": outcome["agent_id"],
-                "root_id": outcome["root_id"],
-                "tool_name": outcome["tool_name"],
-                "gate_decision": "ALLOW",
-            },
+    def _resume_dispatch(
+        self, gateway, service, task, arguments, proof_bundle,
+        canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+    ) -> None:
+        """Continue one Dispatch using the cached verified receipt; no re-consume."""
+        store = gateway.store
+        with store.connection() as connection:
+            attempt = store.get_authorization_attempt(connection, canonical_id)
+        if attempt is None:
+            raise Conflict("attempt disappeared")
+        try:
+            prepared = service.prepare_task(task=task)
+            # Never re-run initial Lease registration for an existing attempt.
+            receipt = prepared.adapter.coordinator_receipt_for_operation(canonical_id)
+            if receipt is None:
+                raise AuthorizationEffectDenied("cached verified budget receipt is unavailable")
+            lifecycle = gateway.authorization.build_lifecycle(
+                canonical_id, attempt["authorization_id"]
+            )
+            outcome = service.execute_with_preverified_budget_receipt(
+                prepared, arguments=arguments, proof_bundle=proof_bundle,
+                receipt=receipt, lifecycle=lifecycle,
+            )
+            response_extra = {
+                "agent_id": outcome["agent_id"], "root_id": outcome["root_id"],
+                "tool_name": outcome["tool_name"], "status": "EXECUTED",
+                "result": outcome["result"], "resumed": True,
+            }
+            self._finalize_completed(gateway, task, canonical_id, response_extra, request_id)
+            with store.connection() as connection:
+                final = store.get_authorization_attempt(connection, canonical_id) or attempt
+            self._send_json(200, self._attempt_response(
+                attempt=final, task=task, status=200, extra=response_extra,
+            ))
+        except AuthorizationEffectDenied as exc:
+            self._mark_unknown(gateway, canonical_id, attempt, str(exc))
+            raise Conflict(f"authorization effect guard: {exc}") from None
+        except ToolExecutionDenied as exc:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": str(exc)},
+            )
+            self._mark_unknown(gateway, canonical_id, attempt, "RESUME_GATE_DENIED")
+            raise ExecutionDenied(str(exc)) from None
+        except _AuthorizationConflict:
+            raise
+        except Exception as exc:
+            self._mark_unknown(gateway, canonical_id, attempt, type(exc).__name__)
+            raise
+
+    def _finalize_completed(
+        self, gateway, task_store_task, canonical_id, response_extra, request_id,
+    ) -> None:
+        store = gateway.store
+        response_json = json.dumps(
+            response_extra, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         )
-        self._send_json(200, {
-            "ok": True,
-            "task_id": canonical_id,
-            "operation_id": outcome["operation_id"],
-            "agent_id": outcome["agent_id"],
-            "root_id": outcome["root_id"],
-            "tool_name": outcome["tool_name"],
-            "status": "EXECUTED",
-            "result": outcome["result"],
-        })
+        with store.connection(immediate=True) as connection:
+            attempt = store.get_authorization_attempt(connection, canonical_id)
+            if attempt is None:
+                return
+            state = attempt["state"]
+            if state not in ("DISPATCHED", "COMPLETED"):
+                return
+            if state == "DISPATCHED":
+                store.transition_authorization(
+                    connection, task_id=canonical_id, expected_state="DISPATCHED",
+                    expected_version=attempt["state_version"], new_state="COMPLETED",
+                    response_json=response_json,
+                )
+        self._record_execution_audit(
+            request_id=request_id, task=task_store_task, result="EXECUTED",
+            details={"agent_id": response_extra.get("agent_id"),
+                     "root_id": response_extra.get("root_id"),
+                     "tool_name": response_extra.get("tool_name"),
+                     "gate_decision": "ALLOW", "state": "COMPLETED"},
+        )
+
+    def _finalize_dispatched(
+        self, gateway, canonical_id, task, request_id,
+    ) -> None:
+        store = gateway.store
+        with store.connection() as connection:
+            attempt = store.get_authorization_attempt(connection, canonical_id)
+        if attempt is None:
+            raise Conflict("attempt disappeared")
+        saved = json.loads(attempt["response_json"]) if attempt.get("response_json") else {}
+        extra = dict(saved) if isinstance(saved, dict) else {}
+        self._finalize_completed(gateway, task, canonical_id, extra, request_id)
+        with store.connection() as connection:
+            final = store.get_authorization_attempt(connection, canonical_id) or attempt
+        self._send_json(200, self._attempt_response(
+            attempt=final, task=task, status=200, extra={"replayed": True},
+        ))
+
+    @staticmethod
+    def _indeterminate_effect_updates(current: Mapping[str, Any]) -> dict[str, str]:
+        """Only an intent whose outcome is genuinely unknown may become UNKNOWN."""
+        updates: dict[str, str] = {}
+        state = current["state"]
+        if state == "BUDGET_SUBMITTING" and current["budget_effect_status"] == "INTENT_RECORDED":
+            updates["budget_effect_status"] = "UNKNOWN"
+        if state == "DISPATCH_SUBMITTING" and current["dispatch_effect_status"] == "INTENT_RECORDED":
+            updates["dispatch_effect_status"] = "UNKNOWN"
+        return updates
+
+    def _mark_unknown(self, gateway, task_id, attempt, error_code) -> None:
+        store = gateway.store
+        with store.connection(immediate=True) as connection:
+            current = store.get_authorization_attempt(connection, task_id)
+            if current is None or current["state"] in _TERMINAL_STATES:
+                return
+            updates = self._indeterminate_effect_updates(current)
+            store.transition_authorization(
+                connection, task_id=task_id, expected_state=current["state"],
+                expected_version=current["state_version"], new_state="UNKNOWN",
+                last_error_code=error_code, **updates,
+            )
+            effect_type = "DISPATCH" if current["state"] in (
+                "DISPATCH_SUBMITTING", "DISPATCHED",
+            ) else "BUDGET"
+            effect_status = (
+                updates.get("dispatch_effect_status", current["dispatch_effect_status"])
+                if effect_type == "DISPATCH"
+                else updates.get("budget_effect_status", current["budget_effect_status"])
+            )
+            gateway.authorization.append_evidence(
+                connection, authorization_id=current["authorization_id"],
+                effect_type=effect_type, effect_status=effect_status,
+                evidence_kind="DIAGNOSTIC",
+                payload={"event": "UNKNOWN", "error_code": error_code, "task_id": task_id},
+                verification_status="UNVERIFIABLE",
+            )
+
+    def _mark_terminal_or_retryable(self, gateway, task_id, attempt, error_code) -> None:
+        store = gateway.store
+        # Gate/preflight denial before any external effect -> retryable; otherwise UNKNOWN.
+        with store.connection(immediate=True) as connection:
+            current = store.get_authorization_attempt(connection, task_id)
+            if current is None or current["state"] in _TERMINAL_STATES:
+                return
+            state = current["state"]
+            new_state = "FAILED_RETRYABLE" if state in _RETRYABLE_STATES else "UNKNOWN"
+            updates = self._indeterminate_effect_updates(current) if new_state == "UNKNOWN" else {}
+            store.transition_authorization(
+                connection, task_id=task_id, expected_state=state,
+                expected_version=current["state_version"], new_state=new_state,
+                last_error_code=error_code, **updates,
+            )
+            if updates:
+                effect_type = "DISPATCH" if "dispatch_effect_status" in updates else "BUDGET"
+                gateway.authorization.append_evidence(
+                    connection, authorization_id=current["authorization_id"],
+                    effect_type=effect_type, effect_status=next(iter(updates.values())),
+                    evidence_kind="DIAGNOSTIC",
+                    payload={"event": "UNKNOWN", "error_code": error_code, "task_id": task_id},
+                    verification_status="UNVERIFIABLE",
+                )
 
     def _record_execution_audit(self, *, request_id: str, task: Mapping[str, Any],
                                 result: str, details: Mapping[str, Any]) -> None:
@@ -459,7 +1314,53 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
         return self._create("CREATE_DELEGATION", body, request_id, create)
 
+    def _parse_task_credential(
+        self, body: dict[str, Any], assigned_agent_id: str | None,
+    ) -> dict[str, Any] | None:
+        """Validate the optional ParentDelegation credential transport fields.
+
+        Returns the decoded credential record (digest, wire, ids) or None when
+        both fields are absent. Field matching here is DATA association only;
+        it is NOT signature or identity verification (that is T4a).
+        """
+        has_id = "delegation_id" in body
+        has_wire = "parent_delegation_credential_wire_b64" in body
+        if has_id != has_wire:
+            raise BadRequest(
+                "delegation_id and parent_delegation_credential_wire_b64 must be present together"
+            )
+        if not has_id:
+            return None
+        delegation_id = require_uuid(body.get("delegation_id"), "delegation_id")
+        wire = _strict_b64decode(
+            body.get("parent_delegation_credential_wire_b64"),
+            "parent_delegation_credential_wire_b64",
+        )
+        try:
+            decoded = decode_parent_delegation_wire(wire)
+        except ParentDelegationError as exc:
+            raise BadRequest(f"invalid ParentDelegation wire: {exc.code}") from None
+        envelope = decoded.envelope
+        if envelope.delegation_id != delegation_id:
+            raise BadRequest("envelope delegation_id does not match request delegation_id")
+        if assigned_agent_id is not None and envelope.child_agent_id != assigned_agent_id:
+            raise BadRequest("assigned_agent_id does not match envelope child_agent_id")
+        return {
+            "delegation_id": delegation_id,
+            "delegation_serial": envelope.delegation_serial,
+            "credential_wire": wire,
+            "parent_delegation_digest": parent_delegation_digest(decoded.signed_message),
+            "child_terminal_credential_commitment": envelope.child_terminal_credential_commitment,
+        }
+
     def _create_task(self, body: dict[str, Any], request_id: str) -> dict[str, Any]:
+        # Parse credential outside the idempotency wrapper; malformed input is
+        # a 400 before any idempotency record is written.
+        credential = self._parse_task_credential(
+            body, optional_uuid(body.get("assigned_agent_id"), "assigned_agent_id")
+            if "assigned_agent_id" in body else None,
+        )
+
         def create(connection: sqlite3.Connection, rid: str) -> tuple[str, dict[str, Any]]:
             store = self.server.gateway.store
             if "parent_task_id" not in body:
@@ -535,9 +1436,16 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 "arguments_digest": arguments_digest,
                 "status": "ASSIGNED" if assigned_agent_id is not None else "DRAFT",
                 "created_at": utc_now(),
+                "delegation_id": None if credential is None else credential["delegation_id"],
             }
+            if credential is not None:
+                try:
+                    store.insert_delegation_credential(connection, record=credential)
+                except ValueError as exc:
+                    raise Conflict(str(exc)) from None
             store.insert_task(connection, record)
             response = dict(record)
+            # Never expose the raw credential wire in a Task GET/audit response.
             response["record_created"] = True
             response["cryptographic_authorization_verified"] = False
             return task_id, response
@@ -645,6 +1553,17 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         except WebError as exc:
             exc.request_id = exc.request_id or request_id
             self._send_error(exc, request_id)
+        except _AuthorizationConflict as exc:
+            self._send_json(409, {
+                "ok": False,
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "stage": "AUTHORIZE_TASK",
+                    "request_id": request_id,
+                    "state": exc.state,
+                },
+            })
         except sqlite3.IntegrityError as exc:
             message = str(exc)
             if "FOREIGN KEY" in message.upper():
@@ -678,6 +1597,9 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
 def serve(gateway: WebGateway, host: str = "127.0.0.1", port: int = 8080) -> None:
     server = WebGatewayServer((host, port), gateway)
+    # PAPER-PC-1A-T3: pending-authorization recovery already ran in the server
+    # constructor, before the listening socket was created; do not run it again
+    # here (a second run could issue a second read-only Lookup).
     try:
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
