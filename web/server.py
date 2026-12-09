@@ -397,6 +397,21 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
         return self._create("CREATE_AGENT", body, request_id, create)
 
+    @staticmethod
+    def _delegation_projection(record: dict[str, Any]) -> dict[str, Any]:
+        """Return the Web-1A read-only delegation response projection.
+
+        These fields are not database columns: every record returned by this
+        API already exists in the store (``record_created`` is true), and
+        Web-1A does not verify delegation signatures
+        (``cryptographic_authorization_verified`` is false).
+        """
+
+        response = dict(record)
+        response["record_created"] = True
+        response["cryptographic_authorization_verified"] = False
+        return response
+
     def _create_delegation(self, body: dict[str, Any], request_id: str) -> dict[str, Any]:
         def create(connection: sqlite3.Connection, rid: str) -> tuple[str, dict[str, Any]]:
             store = self.server.gateway.store
@@ -440,10 +455,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 "created_at": utc_now(),
             }
             store.insert_delegation(connection, record)
-            response = dict(record)
-            response["record_created"] = True
-            response["cryptographic_authorization_verified"] = False
-            return delegation_id, response
+            return delegation_id, self._delegation_projection(record)
 
         return self._create("CREATE_DELEGATION", body, request_id, create)
 
@@ -543,6 +555,8 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 record = self.server.gateway.store.get_task(connection, canonical_id)
         if record is None:
             raise NotFound(f"{kind} not found")
+        if kind == "delegation":
+            return self._delegation_projection(record)
         return record
 
     def _list(self, kind: str) -> list[dict[str, Any]]:
@@ -550,7 +564,10 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if kind == "agent":
                 return self.server.gateway.store.list_agents(connection)
             if kind == "delegation":
-                return self.server.gateway.store.list_delegations(connection)
+                return [
+                    self._delegation_projection(item)
+                    for item in self.server.gateway.store.list_delegations(connection)
+                ]
             if kind == "task":
                 return self.server.gateway.store.list_tasks(connection)
             return self.server.gateway.store.list_audit(connection)

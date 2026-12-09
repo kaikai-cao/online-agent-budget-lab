@@ -250,8 +250,20 @@ class WebGatewayTestCase(unittest.TestCase):
         status, fetched, _ = self.request("GET", f"/delegations/{record['id']}")
         self.assertEqual(status, 200)
         self.assertEqual(fetched["scope"]["op"], ["read"])
+        self.assertEqual(fetched, record)
         status, listing, _ = self.request("GET", "/delegations")
         self.assertEqual(len(listing), 1)
+        self.assertEqual(listing[0], record)
+        for payload in (record, fetched, listing[0]):
+            self.assertIs(payload["record_created"], True)
+            self.assertIs(payload["cryptographic_authorization_verified"], False)
+        connection = sqlite3.connect(str(self.db_path))
+        try:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(delegations)")}
+        finally:
+            connection.close()
+        self.assertNotIn("record_created", columns)
+        self.assertNotIn("cryptographic_authorization_verified", columns)
 
     def test_task_parent_assignment_and_commitments(self):
         agent = self.create_agent()

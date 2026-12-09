@@ -44,7 +44,7 @@ python .\run_web.py --host 127.0.0.1 --port 8080
 
 ## Delegation 与 Task 的证明边界
 
-- Delegation 响应同时给出 `record_created: true` 与 `cryptographic_authorization_verified: false`。这表示只创建了 Web 记录，没有声称 R_auth 或任何 proof 已验证。
+- Delegation 的创建、列表与详情响应都给出 `record_created: true` 与 `cryptographic_authorization_verified: false`。这两个字段是 Web-1A 的只读响应投影，不是 SQLite 列：记录已存在即 `record_created=true`；Web-1A 不执行 Delegation 签名验证，因此 `cryptographic_authorization_verified` 恒为 `false`，不表示 R_auth 或任何 proof 已验证。
 - `parent_credential_commitment` 是响应必填字段。若创建请求未提供该字段，Web-1A 生成 `P2_5_1_WEB1A_UNVERIFIED_PARENT_CREDENTIAL_REF_V1` 域下的确定性引用摘要；它不是已验证的 Credential commitment。调用方也可以显式提供外部系统计算的值，但 Web-1A 不验签。
 - Task 的 `root_task_commitment`、`task_commitment`、`subtask_commitment`、`assignment_commitment` 是服务端记录级 SHA-256 摘要，用于记录闭合；它们不是 R_auth public input，也不是 Groth16 证明。
 - 所有写操作记录审计事件，字段包含 actor、request_id、timestamp、operation、entity_id、result；不记录 Token、请求体或敏感参数。

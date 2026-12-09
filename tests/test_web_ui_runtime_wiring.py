@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -135,6 +136,32 @@ const out = cases.map(([label, value]) => {
   }
 });
 process.stdout.write(JSON.stringify(out));
+"""
+
+
+DASHBOARD_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const code = fs.readFileSync(process.argv[2], 'utf8');
+vm.runInThisContext(code, { filename: 'app.js' });
+const columns = globalThis.__p251Dashboard.tableColumns;
+const delegationRow = {
+  parent_agent_id: 'parent-agent',
+  child_agent_id: 'child-agent',
+  path_depth: 0,
+  max_depth: 2,
+  remaining_depth: 2,
+};
+const taskRow = { op: 'read', target: 'dataset' };
+process.stdout.write(JSON.stringify({
+  agents: columns.agents.length,
+  delegations: columns.delegations.length,
+  tasks: columns.tasks.length,
+  audit: columns.audit.length,
+  parentChild: columns.delegations[1].format(delegationRow),
+  depth: columns.delegations[2].format(delegationRow),
+  opTarget: columns.tasks[1].format(taskRow),
+}));
 """
 
 
@@ -377,6 +404,57 @@ class StaticUiWiringTests(unittest.TestCase):
         self.assertIn("clearExecutionResult()", body)
         self.assertIn("clearTaskArgumentsInput()", body)
         self.assertIn("taskArguments.clear()", body)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is required for the dashboard column harness")
+class DashboardTableAlignmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = INDEX_HTML.read_text(encoding="utf-8")
+        cls.js = APP_JS.read_text(encoding="utf-8")
+        directory = Path(tempfile.mkdtemp(prefix="web1a-node-"))
+        cls.addClassCleanup(shutil.rmtree, str(directory), True)
+        harness = directory / "dashboard.js"
+        harness.write_text(DASHBOARD_HARNESS, encoding="utf-8")
+        proc = subprocess.run(
+            ["node", str(harness), str(APP_JS)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(
+                f"node dashboard harness failed ({proc.returncode})\n{proc.stderr[-2000:]}"
+            )
+        cls.contract = json.loads(proc.stdout)
+
+    def _headers(self, kind: str) -> list[str]:
+        start = self.html.index(f'data-table="{kind}"')
+        thead_start = self.html.index("<thead>", start)
+        thead_end = self.html.index("</thead>", thead_start)
+        return re.findall(r"<th>(.*?)</th>", self.html[thead_start:thead_end])
+
+    def test_header_and_render_column_counts_match(self) -> None:
+        for kind in ("agents", "delegations", "tasks", "audit"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.contract[kind], len(self._headers(kind)))
+        self.assertEqual(len(self._headers("delegations")), 6)
+        self.assertEqual(len(self._headers("tasks")), 6)
+
+    def test_merged_cells_use_six_columns(self) -> None:
+        parent_child = self.contract["parentChild"]
+        self.assertIn("parent-agent", parent_child)
+        self.assertIn("child-agent", parent_child)
+        self.assertIn("→", parent_child)
+        self.assertEqual(self.contract["depth"], "path 0 / max 2 / remaining 2")
+        self.assertEqual(self.contract["opTarget"], "read / dataset")
+
+    def test_render_table_supports_formatters_without_html_injection(self) -> None:
+        self.assertIn("definition.format", self.js)
+        self.assertIn("textContent", self.js)
+        self.assertNotIn("innerHTML", self.js)
+        self.assertNotIn("insertAdjacentHTML", self.js)
 
 
 # --------------------------------------------------------------------------- #

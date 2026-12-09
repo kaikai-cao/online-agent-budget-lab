@@ -132,6 +132,52 @@
     validateArgumentsValue,
   });
 
+  // ------------------------------------------------------------------ //
+  // Dashboard table contract (pure definitions, also used by UI tests).
+  // ------------------------------------------------------------------ //
+
+  function cell(value) {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "boolean") return value ? "true" : "false";
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+  }
+
+  function parentChildCell(row) {
+    return `${cell(row.parent_agent_id)} → ${cell(row.child_agent_id)}`;
+  }
+
+  function depthCell(row) {
+    return `path ${cell(row.path_depth)} / max ${cell(row.max_depth)} / remaining ${cell(row.remaining_depth)}`;
+  }
+
+  function opTargetCell(row) {
+    return `${cell(row.op)} / ${cell(row.target)}`;
+  }
+
+  const TABLE_COLUMNS = Object.freeze({
+    agents: Object.freeze(["id", "name", "owner_id", "status", "created_at"]),
+    delegations: Object.freeze([
+      "id",
+      { key: "parent_agent_id", format: parentChildCell },
+      { key: "path_depth", format: depthCell },
+      "cost_cap",
+      "record_created",
+      "cryptographic_authorization_verified",
+    ]),
+    tasks: Object.freeze([
+      "id",
+      { key: "op", format: opTargetCell },
+      "assigned_agent_id",
+      "status",
+      "requested_cost",
+      "arguments_digest",
+    ]),
+    audit: Object.freeze(["timestamp", "actor", "operation", "entity_id", "result", "details", "request_id"]),
+  });
+
+  globalThis.__p251Dashboard = Object.freeze({ tableColumns: TABLE_COLUMNS });
+
   if (typeof document === "undefined") return;
 
   // ------------------------------------------------------------------ //
@@ -196,13 +242,6 @@
     setStatus(`${exc.code || "ERROR"}: ${exc.message}${suffix}`, true);
   }
 
-  function cell(value) {
-    if (value === null || value === undefined) return "—";
-    if (typeof value === "boolean") return value ? "true" : "false";
-    if (typeof value === "object") return JSON.stringify(value);
-    return String(value);
-  }
-
   function renderTable(kind, columns) {
     const table = document.querySelector(`table[data-table="${kind}"]`);
     if (!table) return;
@@ -210,9 +249,14 @@
     body.replaceChildren();
     for (const row of state[kind]) {
       const tr = document.createElement("tr");
-      for (const key of columns) {
+      for (const column of columns) {
+        const definition = typeof column === "string" ? { key: column } : column;
         const td = document.createElement("td");
-        td.textContent = cell(row[key]);
+        const value =
+          typeof definition.format === "function"
+            ? definition.format(row)
+            : row[definition.key];
+        td.textContent = cell(value);
         tr.appendChild(td);
       }
       body.appendChild(tr);
@@ -259,10 +303,10 @@
   }
 
   function renderAll() {
-    renderTable("agents", ["id", "name", "owner_id", "status", "created_at"]);
-    renderTable("delegations", ["id", "parent_agent_id", "child_agent_id", "path_depth", "cost_cap", "record_created", "cryptographic_authorization_verified"]);
-    renderTable("tasks", ["id", "op", "target", "assigned_agent_id", "status", "requested_cost", "arguments_digest"]);
-    renderTable("audit", ["timestamp", "actor", "operation", "entity_id", "result", "details", "request_id"]);
+    renderTable("agents", TABLE_COLUMNS.agents);
+    renderTable("delegations", TABLE_COLUMNS.delegations);
+    renderTable("tasks", TABLE_COLUMNS.tasks);
+    renderTable("audit", TABLE_COLUMNS.audit);
     byId("count-agents").textContent = String(state.agents.length);
     byId("count-delegations").textContent = String(state.delegations.length);
     byId("count-tasks").textContent = String(state.tasks.length);
