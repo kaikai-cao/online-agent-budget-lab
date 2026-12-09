@@ -839,20 +839,22 @@ class RevocationStore:
 
     The store carries an integrity digest over every row.  A pre-existing store
     whose schema, integrity check or digest does not match fails closed instead
-    of being silently re-created.  ``require_existing`` is used once a revision
-    has been accepted: the database may never disappear or be replaced by an
-    empty one.
+    of being silently re-created.  Once an accepted ``registry_revision.json``
+    exists, the database must already exist; this check is derived from the
+    state directory itself and cannot be bypassed by a caller argument.
     """
 
-    def __init__(
-        self, state_dir: str | os.PathLike[str], *, require_existing: bool = False
-    ) -> None:
+    def __init__(self, state_dir: str | os.PathLike[str]) -> None:
         directory = Path(state_dir)
         directory.mkdir(parents=True, exist_ok=True)
         self._path = directory / _REVOCATION_DB_FILE
+        revision_exists = load_registry_revision(directory) is not None
         existed = self._path.exists()
-        if not existed and require_existing:
-            raise _fail(REVOCATION_STATE_MISSING, "the revocations database is missing")
+        if revision_exists and not existed:
+            raise _fail(
+                REVOCATION_STATE_MISSING,
+                "registry revision exists but the revocations database is missing",
+            )
         try:
             with closing(self._connect()) as connection, connection:
                 if existed:
@@ -1077,7 +1079,7 @@ def accept_parent_key_registry(
 
     with _state_lock(state_dir):
         persisted = load_registry_revision(state_dir)
-        store = RevocationStore(state_dir, require_existing=persisted is not None)
+        store = RevocationStore(state_dir)
         if persisted is not None:
             if registry.revision < persisted.revision:
                 raise _fail("REGISTRY_REVISION_ROLLBACK", "registry revision moved backwards")
@@ -1226,8 +1228,7 @@ def apply_parent_serial_revocation(
         )
 
     with _state_lock(state_dir):
-        persisted = load_registry_revision(state_dir)
-        store = RevocationStore(state_dir, require_existing=persisted is not None)
+        store = RevocationStore(state_dir)
         store.record_local(revocation)
     return revocation
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
+import multiprocessing
+import os
 import sqlite3
 import struct
 import tempfile
@@ -18,6 +20,7 @@ from online_budget.parent_delegation import (
     encode_signed_message,
 )
 from online_budget.parent_registry import (
+    _state_lock,
     AGENT_SUBJECT_MISMATCH,
     AUTHORITY_KEY_EXPIRED,
     AUTHORITY_KEY_UNKNOWN,
@@ -1308,6 +1311,58 @@ class RevocationHardeningTests(unittest.TestCase):
             now=NOW,
         )
 
+    def _accept_and_local_revoke(self) -> ParentDelegation:
+        self._accept_fixture()
+        envelope = make_delegation(delegation_serial=SERIAL_2.hex())
+        revocation = RegistryRevocation(
+            AGENT_A, "primary", SERIAL_2, SERIAL_REVOKED_AT + 100, "manual"
+        )
+        signed = encode_parent_serial_revocation_signed_bytes(revocation)
+        revocation_wire = (
+            struct.pack("<I", len(signed)) + signed + _private(KEY_A_SEED).sign(signed)
+        )
+        apply_parent_serial_revocation(
+            revocation_wire, envelope, self.registry, self.state_dir
+        )
+        return envelope
+
+    def test_direct_store_construction_detects_missing_database(self) -> None:
+        # Test A: the failure must be enforced by RevocationStore itself, not
+        # only by accept_parent_key_registry().
+        self._accept_and_local_revoke()
+        self._db_path().unlink()
+        assert_code(self, REVOCATION_STATE_MISSING, RevocationStore, self.state_dir)
+        self.assertFalse(self._db_path().exists())
+
+    def test_store_cannot_bypass_revision_state_with_explicit_argument(self) -> None:
+        # Test B: the removed require_existing argument cannot be used to opt
+        # out, and direct construction still fails closed.
+        self._accept_and_local_revoke()
+        self._db_path().unlink()
+        with self.assertRaises(TypeError):
+            RevocationStore(self.state_dir, require_existing=False)
+        assert_code(self, REVOCATION_STATE_MISSING, RevocationStore, self.state_dir)
+        self.assertFalse(self._db_path().exists())
+
+    def test_deleted_database_cannot_be_recreated_empty(self) -> None:
+        # Test C: no empty database may be created after a revision exists, so
+        # a locally revoked delegation cannot be authorized through a fresh
+        # store.
+        self._accept_and_local_revoke()
+        self._db_path().unlink()
+        assert_code(self, REVOCATION_STATE_MISSING, RevocationStore, self.state_dir)
+        self.assertFalse(self._db_path().exists())
+        assert_code(
+            self,
+            REVOCATION_STATE_MISSING,
+            accept_parent_key_registry,
+            WIRE,
+            authority_pin(),
+            state_dir=self.state_dir,
+            now=NOW,
+        )
+        self.assertFalse(self._db_path().exists())
+
     def test_corrupt_database_fails_closed(self) -> None:
         self._accept_fixture()
         self._db_path().write_bytes(b"this is not a sqlite database")
@@ -1360,30 +1415,40 @@ class RevocationHardeningTests(unittest.TestCase):
         older = sign_registry(dataclasses.replace(fixture_registry(), revision=REVISION - 1))
         newer = sign_registry(dataclasses.replace(fixture_registry(), revision=REVISION + 1))
         barrier = threading.Barrier(2)
-        outcomes: list[str] = []
-        lock = threading.Lock()
+        outcomes: dict[str, str] = {}
+        unexpected: dict[str, str] = {}
 
-        def worker(wire: bytes) -> None:
+        def worker(name: str, wire: bytes) -> None:
             barrier.wait()
             try:
                 accept_parent_key_registry(
                     wire, authority_pin(), state_dir=self.state_dir, now=NOW
                 )
-                result = "accepted"
+                outcomes[name] = "accepted"
             except ParentRegistryError as exc:
-                result = exc.code
-            with lock:
-                outcomes.append(result)
+                outcomes[name] = exc.code
+            except BaseException as exc:  # noqa: BLE001 - surfaced as a test failure
+                unexpected[name] = f"{type(exc).__name__}: {exc}"
 
-        threads = [threading.Thread(target=worker, args=(wire,)) for wire in (older, newer)]
-        for thread in threads:
+        threads = {
+            name: threading.Thread(target=worker, args=(name, wire), name=name)
+            for name, wire in (("older", older), ("newer", newer))
+        }
+        for thread in threads.values():
             thread.start()
-        for thread in threads:
+        for thread in threads.values():
             thread.join(timeout=30)
+        for name, thread in threads.items():
+            self.assertFalse(thread.is_alive(), f"thread {name} did not finish")
+        self.assertEqual(unexpected, {})
+        self.assertEqual(len(outcomes), 2)
+        self.assertTrue(
+            set(outcomes.values()) <= {"accepted", "REGISTRY_REVISION_ROLLBACK"},
+            outcomes,
+        )
         state = load_registry_revision(self.state_dir)
         self.assertIsNotNone(state)
         self.assertEqual(state.revision, REVISION + 1)
-        self.assertLessEqual(len(outcomes), 2)
 
     def test_concurrent_multiple_versions_remain_monotonic(self) -> None:
         revisions = (REVISION, REVISION + 1, REVISION + 2)
@@ -1392,24 +1457,104 @@ class RevocationHardeningTests(unittest.TestCase):
             for revision in revisions
         ]
         barrier = threading.Barrier(len(wires))
+        outcomes: dict[int, str] = {}
+        unexpected: dict[int, str] = {}
 
-        def worker(wire: bytes) -> None:
+        def worker(revision: int, wire: bytes) -> None:
             barrier.wait()
             try:
                 accept_parent_key_registry(
                     wire, authority_pin(), state_dir=self.state_dir, now=NOW
                 )
-            except ParentRegistryError:
-                pass
+                outcomes[revision] = "accepted"
+            except ParentRegistryError as exc:
+                outcomes[revision] = exc.code
+            except BaseException as exc:  # noqa: BLE001 - surfaced as a test failure
+                unexpected[revision] = f"{type(exc).__name__}: {exc}"
 
-        threads = [threading.Thread(target=worker, args=(wire,)) for wire in wires]
-        for thread in threads:
+        threads = {
+            revision: threading.Thread(target=worker, args=(revision, wire))
+            for revision, wire in zip(revisions, wires)
+        }
+        for thread in threads.values():
             thread.start()
-        for thread in threads:
+        for thread in threads.values():
             thread.join(timeout=30)
+        for revision, thread in threads.items():
+            self.assertFalse(thread.is_alive(), f"revision {revision} did not finish")
+        self.assertEqual(unexpected, {})
+        self.assertEqual(len(outcomes), len(revisions))
+        self.assertTrue(
+            set(outcomes.values()) <= {"accepted", "REGISTRY_REVISION_ROLLBACK"},
+            outcomes,
+        )
+        self.assertIn("accepted", outcomes.values())
         state = load_registry_revision(self.state_dir)
         self.assertIsNotNone(state)
         self.assertEqual(state.revision, REVISION + 2)
+
+
+def _cross_process_lock_worker(
+    state_dir: str,
+    start_barrier,
+    release_event,
+    entered_event,
+    active,
+    entries,
+) -> None:
+    start_barrier.wait(timeout=60)
+    with _state_lock(state_dir):
+        with active.get_lock():
+            active.value += 1
+        with entries.get_lock():
+            entries.value += 1
+        entered_event.set()
+        release_event.wait(timeout=60)
+        with active.get_lock():
+            active.value -= 1
+
+
+@unittest.skipUnless(os.name == "nt", "Windows cross-process file-lock evidence")
+class CrossProcessLockTests(unittest.TestCase):
+    def test_windows_file_lock_serializes_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as state_dir:
+            context = multiprocessing.get_context("spawn")
+            start = context.Barrier(2)
+            release = context.Event()
+            entered = context.Event()
+            active = context.Value("i", 0)
+            entries = context.Value("i", 0)
+            processes = [
+                context.Process(
+                    target=_cross_process_lock_worker,
+                    args=(state_dir, start, release, entered, active, entries),
+                )
+                for _ in range(2)
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                self.assertTrue(
+                    entered.wait(timeout=60), "no worker entered the critical section"
+                )
+                with active.get_lock():
+                    self.assertEqual(
+                        active.value, 1, "two processes entered the critical section"
+                    )
+            finally:
+                release.set()
+                for process in processes:
+                    process.join(timeout=60)
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=10)
+            for process in processes:
+                self.assertFalse(process.is_alive(), "worker process timed out")
+                self.assertEqual(process.exitcode, 0)
+            with entries.get_lock():
+                self.assertEqual(entries.value, 2)
+            with active.get_lock():
+                self.assertEqual(active.value, 0)
 
 
 if __name__ == "__main__":
