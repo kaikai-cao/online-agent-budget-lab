@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -29,6 +32,9 @@ from online_budget.parent_registry import (
     REGISTRY_STALE,
     REVOCATION_PRINCIPAL_MISMATCH,
     REVOCATION_ROLLBACK,
+    REVOCATION_STATE_CORRUPT,
+    REVOCATION_STATE_MISSING,
+    REVOCATION_STATE_REQUIRED,
     AgentRecord,
     AuthorityKeyPin,
     KeyRecord,
@@ -692,10 +698,15 @@ class AuthorityAndFreshnessTests(unittest.TestCase):
 class DualTimeKeyValidityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.registry = fixture_registry()
+        self._state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_dir.cleanup)
+        self.store = RevocationStore(self._state_dir.name)
 
     def _verify(self, envelope: ParentDelegation, now: int):
         wire = sign_delegation(envelope, KEY_A_SEED)
-        return verify_parent_delegation_against_registry(wire, self.registry, now=now)
+        return verify_parent_delegation_against_registry(
+            wire, self.registry, now=now, revocations=self.store
+        )
 
     def test_both_times_valid(self) -> None:
         envelope = make_delegation()
@@ -745,9 +756,9 @@ class RevocationTests(unittest.TestCase):
 
     def test_parent_direct_serial_revocation_persists(self) -> None:
         with tempfile.TemporaryDirectory() as state_dir:
-            envelope = make_delegation()
+            envelope = make_delegation(delegation_serial=SERIAL_2.hex())
             revocation = RegistryRevocation(
-                AGENT_A, "primary", SERIAL, SERIAL_REVOKED_AT + 100, "manual"
+                AGENT_A, "primary", SERIAL_2, SERIAL_REVOKED_AT + 100, "manual"
             )
             signed = encode_parent_serial_revocation_signed_bytes(revocation)
             revocation_wire = struct.pack("<I", len(signed)) + signed + _private(KEY_A_SEED).sign(signed)
@@ -755,7 +766,7 @@ class RevocationTests(unittest.TestCase):
 
             restarted = RevocationStore(state_dir)
             self.assertEqual(
-                restarted.serial_revoked_at(AGENT_A, "primary", SERIAL),
+                restarted.serial_revoked_at(AGENT_A, "primary", SERIAL_2),
                 SERIAL_REVOKED_AT + 100,
             )
             delegation_wire = sign_delegation(envelope, KEY_A_SEED)
@@ -885,6 +896,9 @@ class ParentSignatureOrderingTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.registry = fixture_registry()
+        self._state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_dir.cleanup)
+        self.store = RevocationStore(self._state_dir.name)
 
     def test_case_a_invalid_signature_beats_expired_key(self) -> None:
         # issued_at lies after key.not_after, but the signature is invalid.
@@ -897,6 +911,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
 
     def test_case_a_invalid_signature_beats_key_revocation(self) -> None:
@@ -909,6 +924,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=KEY_REVOKED_AT,
+            revocations=self.store,
         )
 
     def test_case_b_valid_signature_but_issuance_outside_key_window(self) -> None:
@@ -921,6 +937,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
         early = make_delegation(issued_at=NOT_BEFORE - 10)
         wire = sign_delegation(early, KEY_A_SEED)
@@ -931,6 +948,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
 
     def test_case_c_valid_signature_but_current_key_expired(self) -> None:
@@ -943,6 +961,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOT_AFTER,
+            revocations=self.store,
         )
 
     def test_case_d_valid_signature_with_key_revocation(self) -> None:
@@ -955,6 +974,7 @@ class ParentSignatureOrderingTests(unittest.TestCase):
             wire,
             self.registry,
             now=KEY_REVOKED_AT,
+            revocations=self.store,
         )
 
 
@@ -963,6 +983,9 @@ class PCT2MappingTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.registry = fixture_registry()
+        self._state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state_dir.cleanup)
+        self.store = RevocationStore(self._state_dir.name)
 
     def test_pc3_parent_substitution(self) -> None:
         unknown_key = make_delegation(parent_key_id="ghost")
@@ -974,6 +997,7 @@ class PCT2MappingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
         substituted = make_delegation(parent_agent_id=AGENT_B)
         wire = sign_delegation(substituted, KEY_A_SEED)
@@ -984,6 +1008,7 @@ class PCT2MappingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
 
     def test_pc7_revoked_serial_rejected(self) -> None:
@@ -1039,7 +1064,9 @@ class PCT2MappingTests(unittest.TestCase):
             delegation_serial=SERIAL_2.hex(),
         )
         wire_b = sign_delegation(envelope_b, KEY_B_SEED)
-        result = verify_parent_delegation_against_registry(wire_b, self.registry, now=NOW)
+        result = verify_parent_delegation_against_registry(
+            wire_b, self.registry, now=NOW, revocations=self.store
+        )
         self.assertEqual(result.parent_agent_id, AGENT_B)
         # Agent A's key must not validate Agent B's delegation.
         wire_a_signature = sign_delegation(envelope_b, KEY_A_SEED)
@@ -1050,6 +1077,7 @@ class PCT2MappingTests(unittest.TestCase):
             wire_a_signature,
             self.registry,
             now=NOW,
+            revocations=self.store,
         )
 
     def test_pc32_revocation_principal_mismatch(self) -> None:
@@ -1076,6 +1104,7 @@ class PCT2MappingTests(unittest.TestCase):
             rotated,
             self.registry,
             now=KEY_REVOKED_AT,
+            revocations=self.store,
         )
         other_delegation = sign_delegation(
             make_delegation(parent_key_id="rotated", delegation_serial=SERIAL_2.hex()),
@@ -1088,12 +1117,15 @@ class PCT2MappingTests(unittest.TestCase):
             other_delegation,
             self.registry,
             now=KEY_REVOKED_AT,
+            revocations=self.store,
         )
         primary = sign_delegation(
             make_delegation(delegation_serial=SERIAL_2.hex()), KEY_A_SEED
         )
         self.assertEqual(
-            verify_parent_delegation_against_registry(primary, self.registry, now=KEY_REVOKED_AT).parent_key_id,
+            verify_parent_delegation_against_registry(
+                primary, self.registry, now=KEY_REVOKED_AT, revocations=self.store
+            ).parent_key_id,
             "primary",
         )
 
@@ -1107,6 +1139,7 @@ class PCT2MappingTests(unittest.TestCase):
             wire,
             self.registry,
             now=NOT_AFTER,
+            revocations=self.store,
         )
 
     def test_pc39_key_not_valid_at_issuance_but_valid_now(self) -> None:
@@ -1126,7 +1159,257 @@ class PCT2MappingTests(unittest.TestCase):
             wire,
             registry,
             now=1760000000,
+            revocations=self.store,
         )
+
+
+class RevocationHardeningTests(unittest.TestCase):
+    """T2-R1 regressions for revocation/revision state hardening."""
+
+    def setUp(self) -> None:
+        self.registry = fixture_registry()
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.state_dir = self._directory.name
+
+    def _accept_fixture(self) -> None:
+        accept_parent_key_registry(
+            WIRE, authority_pin(), state_dir=self.state_dir, now=NOW
+        )
+
+    def _accept_revision(self, revision: int, **overrides) -> None:
+        registry = dataclasses.replace(fixture_registry(), revision=revision, **overrides)
+        accept_parent_key_registry(
+            sign_registry(registry), authority_pin(), state_dir=self.state_dir, now=NOW
+        )
+
+    def _db_path(self) -> Path:
+        return Path(self.state_dir) / "revocations.sqlite3"
+
+    def test_key_revocation_timestamp_moved_later_rejected(self) -> None:
+        self._accept_fixture()
+        keys = tuple(
+            dataclasses.replace(key, revoked_at=KEY_REVOKED_AT + 10)
+            if key.key_id == "rotated"
+            else key
+            for key in self.registry.keys
+        )
+        assert_code(
+            self,
+            REVOCATION_ROLLBACK,
+            self._accept_revision,
+            REVISION + 1,
+            keys=keys,
+        )
+
+    def test_key_revocation_timestamp_moved_earlier_rejected(self) -> None:
+        self._accept_fixture()
+        keys = tuple(
+            dataclasses.replace(key, revoked_at=KEY_REVOKED_AT - 10)
+            if key.key_id == "rotated"
+            else key
+            for key in self.registry.keys
+        )
+        assert_code(
+            self,
+            REVOCATION_ROLLBACK,
+            self._accept_revision,
+            REVISION + 1,
+            keys=keys,
+        )
+
+    def test_key_revocation_restored_to_null_rejected(self) -> None:
+        self._accept_fixture()
+        keys = tuple(
+            dataclasses.replace(key, revoked_at=None)
+            if key.key_id == "rotated"
+            else key
+            for key in self.registry.keys
+        )
+        assert_code(
+            self,
+            REVOCATION_ROLLBACK,
+            self._accept_revision,
+            REVISION + 1,
+            keys=keys,
+        )
+
+    def test_registry_serial_revocation_without_store_fails_closed(self) -> None:
+        wire = sign_delegation(make_delegation(), KEY_A_SEED)
+        assert_code(
+            self,
+            REVOCATION_STATE_REQUIRED,
+            verify_parent_delegation_against_registry,
+            wire,
+            self.registry,
+            now=SERIAL_REVOKED_AT,
+        )
+
+    def test_registry_serial_revocation_enforced_even_with_empty_store(self) -> None:
+        store = RevocationStore(self.state_dir)
+        wire = sign_delegation(make_delegation(), KEY_A_SEED)
+        assert_code(
+            self,
+            DELEGATION_REVOKED,
+            verify_parent_delegation_against_registry,
+            wire,
+            self.registry,
+            now=SERIAL_REVOKED_AT,
+            revocations=store,
+        )
+
+    def test_local_serial_revocation_enforced_before_registry_timestamp(self) -> None:
+        store = RevocationStore(self.state_dir)
+        store.record_local(
+            RegistryRevocation(AGENT_A, "primary", SERIAL, SERIAL_REVOKED_AT - 10, "")
+        )
+        wire = sign_delegation(make_delegation(), KEY_A_SEED)
+        assert_code(
+            self,
+            DELEGATION_REVOKED,
+            verify_parent_delegation_against_registry,
+            wire,
+            self.registry,
+            now=SERIAL_REVOKED_AT - 10,
+            revocations=store,
+        )
+
+    def test_persisted_key_revocation_enforced_for_stale_registry_object(self) -> None:
+        store = RevocationStore(self.state_dir)
+        store.record_registry(self.registry)
+        keys = tuple(
+            dataclasses.replace(key, revoked_at=None)
+            if key.key_id == "rotated"
+            else key
+            for key in self.registry.keys
+        )
+        stale = dataclasses.replace(self.registry, keys=keys)
+        wire = sign_delegation(make_delegation(parent_key_id="rotated"), KEY_A2_SEED)
+        assert_code(
+            self,
+            PARENT_KEY_REVOKED,
+            verify_parent_delegation_against_registry,
+            wire,
+            stale,
+            now=KEY_REVOKED_AT,
+            revocations=store,
+        )
+
+    def test_missing_database_after_acceptance_fails_closed(self) -> None:
+        self._accept_fixture()
+        self._db_path().unlink()
+        assert_code(
+            self,
+            REVOCATION_STATE_MISSING,
+            accept_parent_key_registry,
+            WIRE,
+            authority_pin(),
+            state_dir=self.state_dir,
+            now=NOW,
+        )
+
+    def test_corrupt_database_fails_closed(self) -> None:
+        self._accept_fixture()
+        self._db_path().write_bytes(b"this is not a sqlite database")
+        assert_code(
+            self,
+            REVOCATION_STATE_CORRUPT,
+            accept_parent_key_registry,
+            WIRE,
+            authority_pin(),
+            state_dir=self.state_dir,
+            now=NOW,
+        )
+
+    def test_missing_table_fails_closed(self) -> None:
+        self._accept_fixture()
+        connection = sqlite3.connect(self._db_path())
+        connection.execute("DROP TABLE serial_revocations")
+        connection.commit()
+        connection.close()
+        assert_code(
+            self,
+            REVOCATION_STATE_CORRUPT,
+            accept_parent_key_registry,
+            WIRE,
+            authority_pin(),
+            state_dir=self.state_dir,
+            now=NOW,
+        )
+
+    def test_idempotent_refresh_preserves_revocation_state(self) -> None:
+        self._accept_fixture()
+        RevocationStore(self.state_dir).record_local(
+            RegistryRevocation(AGENT_A, "primary", SERIAL_2, SERIAL_REVOKED_AT, "")
+        )
+        accept_parent_key_registry(
+            WIRE, authority_pin(), state_dir=self.state_dir, now=NOW + 5
+        )
+        restarted = RevocationStore(self.state_dir)
+        self.assertEqual(
+            restarted.serial_revoked_at(AGENT_A, "primary", SERIAL_2), SERIAL_REVOKED_AT
+        )
+        self.assertEqual(
+            restarted.key_revoked_at(AGENT_A, "rotated"), KEY_REVOKED_AT
+        )
+        self.assertEqual(
+            restarted.serial_revoked_at(AGENT_A, "primary", SERIAL), SERIAL_REVOKED_AT
+        )
+
+    def test_concurrent_newer_and_older_revision_does_not_regress(self) -> None:
+        older = sign_registry(dataclasses.replace(fixture_registry(), revision=REVISION - 1))
+        newer = sign_registry(dataclasses.replace(fixture_registry(), revision=REVISION + 1))
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        lock = threading.Lock()
+
+        def worker(wire: bytes) -> None:
+            barrier.wait()
+            try:
+                accept_parent_key_registry(
+                    wire, authority_pin(), state_dir=self.state_dir, now=NOW
+                )
+                result = "accepted"
+            except ParentRegistryError as exc:
+                result = exc.code
+            with lock:
+                outcomes.append(result)
+
+        threads = [threading.Thread(target=worker, args=(wire,)) for wire in (older, newer)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        state = load_registry_revision(self.state_dir)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.revision, REVISION + 1)
+        self.assertLessEqual(len(outcomes), 2)
+
+    def test_concurrent_multiple_versions_remain_monotonic(self) -> None:
+        revisions = (REVISION, REVISION + 1, REVISION + 2)
+        wires = [
+            sign_registry(dataclasses.replace(fixture_registry(), revision=revision))
+            for revision in revisions
+        ]
+        barrier = threading.Barrier(len(wires))
+
+        def worker(wire: bytes) -> None:
+            barrier.wait()
+            try:
+                accept_parent_key_registry(
+                    wire, authority_pin(), state_dir=self.state_dir, now=NOW
+                )
+            except ParentRegistryError:
+                pass
+
+        threads = [threading.Thread(target=worker, args=(wire,)) for wire in wires]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        state = load_registry_revision(self.state_dir)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.revision, REVISION + 2)
 
 
 if __name__ == "__main__":

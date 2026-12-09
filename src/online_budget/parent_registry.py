@@ -16,11 +16,12 @@ import re
 import sqlite3
 import struct
 import tempfile
+import threading
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Iterable, Sequence
+from typing import ClassVar, Iterable, Iterator, Sequence
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -53,6 +54,9 @@ __all__ = [
     "REVOCATION_DOMAIN",
     "REVOCATION_PRINCIPAL_MISMATCH",
     "REVOCATION_ROLLBACK",
+    "REVOCATION_STATE_CORRUPT",
+    "REVOCATION_STATE_MISSING",
+    "REVOCATION_STATE_REQUIRED",
     "AgentRecord",
     "AuthorityKeyPin",
     "DecodedParentKeyRegistry",
@@ -105,6 +109,9 @@ PARENT_SIGNATURE_INVALID = "PARENT_SIGNATURE_INVALID"
 DELEGATION_REVOKED = "DELEGATION_REVOKED"
 REVOCATION_PRINCIPAL_MISMATCH = "REVOCATION_PRINCIPAL_MISMATCH"
 REVOCATION_ROLLBACK = "REVOCATION_ROLLBACK"
+REVOCATION_STATE_REQUIRED = "REVOCATION_STATE_REQUIRED"
+REVOCATION_STATE_MISSING = "REVOCATION_STATE_MISSING"
+REVOCATION_STATE_CORRUPT = "REVOCATION_STATE_CORRUPT"
 
 _LOWER_HEX_RE = re.compile(r"^[0-9a-f]+$")
 _MAX_STR_BYTES = 128
@@ -748,38 +755,178 @@ def persist_registry_revision(
         raise _fail("REGISTRY_STATE_WRITE_FAILED", "failed to persist registry revision") from exc
 
 
-class RevocationStore:
-    """SQLite-backed union of Registry and Parent-submitted revocations."""
+_REVOCATION_SCHEMA_VERSION = "P2_5_1_REVOCATION_STORE_V1"
+_REQUIRED_TABLES: dict[str, tuple[str, ...]] = {
+    "serial_revocations": (
+        "parent_agent_id",
+        "parent_key_id",
+        "delegation_serial",
+        "revoked_at",
+        "reason",
+        "source",
+    ),
+    "key_revocations": ("agent_id", "key_id", "revoked_at"),
+    "store_meta": ("id", "integrity_digest"),
+}
 
-    def __init__(self, state_dir: str | os.PathLike[str]) -> None:
+_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock_for(directory: Path) -> threading.Lock:
+    key = str(directory.resolve())
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THREAD_LOCKS[key] = lock
+    return lock
+
+
+@contextmanager
+def _state_lock(state_dir: str | os.PathLike[str]) -> Iterator[None]:
+    """Serialize Registry accept/revocation updates across threads and processes."""
+
+    directory = Path(state_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    with _thread_lock_for(directory):
+        handle = open(directory / ".registry_accept.lock", "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if os.name == "nt":
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+def _compute_store_digest(connection: sqlite3.Connection) -> str:
+    serial_rows = connection.execute(
+        "SELECT parent_agent_id, parent_key_id, delegation_serial, revoked_at, reason, source "
+        "FROM serial_revocations "
+        "ORDER BY parent_agent_id, parent_key_id, delegation_serial, source"
+    ).fetchall()
+    key_rows = connection.execute(
+        "SELECT agent_id, key_id, revoked_at FROM key_revocations ORDER BY agent_id, key_id"
+    ).fetchall()
+    lines = [_REVOCATION_SCHEMA_VERSION]
+    for row in serial_rows:
+        lines.append("S|" + "|".join(str(value) for value in row))
+    for row in key_rows:
+        lines.append("K|" + "|".join(str(value) for value in row))
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+class RevocationStore:
+    """SQLite-backed union of Registry and Parent-submitted revocations.
+
+    The store carries an integrity digest over every row.  A pre-existing store
+    whose schema, integrity check or digest does not match fails closed instead
+    of being silently re-created.  ``require_existing`` is used once a revision
+    has been accepted: the database may never disappear or be replaced by an
+    empty one.
+    """
+
+    def __init__(
+        self, state_dir: str | os.PathLike[str], *, require_existing: bool = False
+    ) -> None:
         directory = Path(state_dir)
         directory.mkdir(parents=True, exist_ok=True)
         self._path = directory / _REVOCATION_DB_FILE
-        with closing(self._connect()) as connection, connection:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS serial_revocations (
-                    parent_agent_id TEXT NOT NULL,
-                    parent_key_id TEXT NOT NULL,
-                    delegation_serial TEXT NOT NULL,
-                    revoked_at INTEGER NOT NULL,
-                    reason TEXT NOT NULL,
-                    source TEXT NOT NULL CHECK (source IN ('registry', 'local')),
-                    PRIMARY KEY (
-                        parent_agent_id, parent_key_id, delegation_serial, source
-                    )
-                );
-                CREATE TABLE IF NOT EXISTS key_revocations (
-                    agent_id TEXT NOT NULL,
-                    key_id TEXT NOT NULL,
-                    revoked_at INTEGER NOT NULL,
-                    PRIMARY KEY (agent_id, key_id)
-                );
-                """
-            )
+        existed = self._path.exists()
+        if not existed and require_existing:
+            raise _fail(REVOCATION_STATE_MISSING, "the revocations database is missing")
+        try:
+            with closing(self._connect()) as connection, connection:
+                if existed:
+                    self._validate_existing(connection)
+                else:
+                    self._initialize(connection)
+        except ParentRegistryError:
+            raise
+        except (sqlite3.DatabaseError, OSError) as exc:
+            raise _fail(
+                REVOCATION_STATE_CORRUPT, "the revocations database is unreadable"
+            ) from exc
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self._path, timeout=10)
+
+    def _initialize(self, connection: sqlite3.Connection) -> None:
+        connection.executescript(
+            """
+            CREATE TABLE serial_revocations (
+                parent_agent_id TEXT NOT NULL,
+                parent_key_id TEXT NOT NULL,
+                delegation_serial TEXT NOT NULL,
+                revoked_at INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('registry', 'local')),
+                PRIMARY KEY (
+                    parent_agent_id, parent_key_id, delegation_serial, source
+                )
+            );
+            CREATE TABLE key_revocations (
+                agent_id TEXT NOT NULL,
+                key_id TEXT NOT NULL,
+                revoked_at INTEGER NOT NULL,
+                PRIMARY KEY (agent_id, key_id)
+            );
+            CREATE TABLE store_meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                integrity_digest TEXT NOT NULL
+            );
+            """
+        )
+        self._refresh_meta(connection)
+
+    def _validate_existing(self, connection: sqlite3.Connection) -> None:
+        check = connection.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise _fail(REVOCATION_STATE_CORRUPT, "revocations database integrity check failed")
+        for table, columns in _REQUIRED_TABLES.items():
+            info = connection.execute(f"PRAGMA table_info({table})").fetchall()
+            names = {row[1] for row in info}
+            if not set(columns).issubset(names):
+                raise _fail(
+                    REVOCATION_STATE_CORRUPT,
+                    f"revocations database is missing table or columns: {table}",
+                )
+        meta = connection.execute(
+            "SELECT integrity_digest FROM store_meta WHERE id = 1"
+        ).fetchone()
+        if meta is None:
+            raise _fail(REVOCATION_STATE_CORRUPT, "revocations database has no integrity metadata")
+        if meta[0] != _compute_store_digest(connection):
+            raise _fail(
+                REVOCATION_STATE_CORRUPT,
+                "revocations database content does not match its integrity metadata",
+            )
+
+    def _refresh_meta(self, connection: sqlite3.Connection) -> None:
+        digest = _compute_store_digest(connection)
+        connection.execute(
+            "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?) "
+            "ON CONFLICT (id) DO UPDATE SET integrity_digest = excluded.integrity_digest",
+            (digest,),
+        )
 
     def check_registry_monotonic(self, registry: ParentKeyRegistry) -> None:
         with closing(self._connect()) as connection, connection:
@@ -820,6 +967,11 @@ class RevocationStore:
                         REVOCATION_ROLLBACK,
                         "a revoked parent key may not be restored to revoked_at = null",
                     )
+                if record.revoked_at != revoked_at:
+                    raise _fail(
+                        REVOCATION_ROLLBACK,
+                        "a parent key revocation timestamp is not monotonic",
+                    )
 
     def record_registry(self, registry: ParentKeyRegistry) -> None:
         with closing(self._connect()) as connection, connection:
@@ -853,10 +1005,11 @@ class RevocationStore:
                     INSERT INTO key_revocations (agent_id, key_id, revoked_at)
                     VALUES (?, ?, ?)
                     ON CONFLICT (agent_id, key_id) DO UPDATE SET
-                        revoked_at = MIN(revoked_at, excluded.revoked_at)
+                        revoked_at = excluded.revoked_at
                     """,
                     (record.agent_id, record.key_id, record.revoked_at),
                 )
+            self._refresh_meta(connection)
 
     def record_local(self, revocation: RegistryRevocation) -> None:
         with closing(self._connect()) as connection, connection:
@@ -881,6 +1034,7 @@ class RevocationStore:
                     revocation.reason,
                 ),
             )
+            self._refresh_meta(connection)
 
     def serial_revoked_at(
         self, parent_agent_id: str, parent_key_id: str, delegation_serial: bytes
@@ -892,6 +1046,14 @@ class RevocationStore:
                 (parent_agent_id, parent_key_id, delegation_serial.hex()),
             ).fetchone()
         return row[0] if row and row[0] is not None else None
+
+    def key_revoked_at(self, agent_id: str, key_id: str) -> int | None:
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                "SELECT revoked_at FROM key_revocations WHERE agent_id = ? AND key_id = ?",
+                (agent_id, key_id),
+            ).fetchone()
+        return row[0] if row is not None else None
 
 
 def accept_parent_key_registry(
@@ -913,22 +1075,26 @@ def accept_parent_key_registry(
     signed_bytes = encode_registry_signed_bytes(registry)
     digest = parent_key_registry_digest(signed_bytes)
 
-    persisted = load_registry_revision(state_dir)
-    if persisted is not None:
-        if registry.revision < persisted.revision:
-            raise _fail("REGISTRY_REVISION_ROLLBACK", "registry revision moved backwards")
-        if registry.revision == persisted.revision:
-            if digest != persisted.digest:
-                raise _fail(
-                    "REGISTRY_DIGEST_CONFLICT",
-                    "same revision with a different registry digest",
-                )
-            return registry
+    with _state_lock(state_dir):
+        persisted = load_registry_revision(state_dir)
+        store = RevocationStore(state_dir, require_existing=persisted is not None)
+        if persisted is not None:
+            if registry.revision < persisted.revision:
+                raise _fail("REGISTRY_REVISION_ROLLBACK", "registry revision moved backwards")
+            if registry.revision == persisted.revision:
+                if digest != persisted.digest:
+                    raise _fail(
+                        "REGISTRY_DIGEST_CONFLICT",
+                        "same revision with a different registry digest",
+                    )
+                # Idempotent refresh still proves the revocation state is intact.
+                store.check_registry_monotonic(registry)
+                store.record_registry(registry)
+                return registry
 
-    store = RevocationStore(state_dir)
-    store.check_registry_monotonic(registry)
-    store.record_registry(registry)
-    persist_registry_revision(state_dir, registry.revision, digest, now)
+        store.check_registry_monotonic(registry)
+        store.record_registry(registry)
+        persist_registry_revision(state_dir, registry.revision, digest, now)
     return registry
 
 
@@ -1059,8 +1225,10 @@ def apply_parent_serial_revocation(
             "revocation principal does not match the delegation credential",
         )
 
-    store = RevocationStore(state_dir)
-    store.record_local(revocation)
+    with _state_lock(state_dir):
+        persisted = load_registry_revision(state_dir)
+        store = RevocationStore(state_dir, require_existing=persisted is not None)
+        store.record_local(revocation)
     return revocation
 
 
@@ -1080,6 +1248,11 @@ def verify_parent_delegation_against_registry(
 
     if not isinstance(registry, ParentKeyRegistry):
         raise _fail("INVALID_REGISTRY", "registry must be a ParentKeyRegistry")
+    if not isinstance(revocations, RevocationStore):
+        raise _fail(
+            REVOCATION_STATE_REQUIRED,
+            "a RevocationStore proving serial/key revocation state is required",
+        )
     _require_u64("now", now)
 
     decoded = decode_parent_delegation_wire(delegation_wire)
@@ -1109,12 +1282,24 @@ def verify_parent_delegation_against_registry(
 
     if key.revoked_at is not None and now >= key.revoked_at:
         raise _fail(PARENT_KEY_REVOKED, "the parent key is revoked")
-    if revocations is not None:
-        revoked_at = revocations.serial_revoked_at(
-            envelope.parent_agent_id,
-            envelope.parent_key_id,
-            bytes.fromhex(envelope.delegation_serial),
-        )
-        if revoked_at is not None and now >= revoked_at:
+    stored_key_revoked_at = revocations.key_revoked_at(
+        envelope.parent_agent_id, envelope.parent_key_id
+    )
+    if stored_key_revoked_at is not None and now >= stored_key_revoked_at:
+        raise _fail(PARENT_KEY_REVOKED, "the parent key has a persisted revocation")
+
+    delegation_serial = bytes.fromhex(envelope.delegation_serial)
+    for record in registry.revocations:
+        if (
+            record.parent_agent_id == envelope.parent_agent_id
+            and record.parent_key_id == envelope.parent_key_id
+            and record.delegation_serial == delegation_serial
+            and now >= record.revoked_at
+        ):
             raise _fail(DELEGATION_REVOKED, "the delegation serial is revoked")
+    stored_serial_revoked_at = revocations.serial_revoked_at(
+        envelope.parent_agent_id, envelope.parent_key_id, delegation_serial
+    )
+    if stored_serial_revoked_at is not None and now >= stored_serial_revoked_at:
+        raise _fail(DELEGATION_REVOKED, "the delegation serial has a persisted revocation")
     return envelope
