@@ -12,7 +12,7 @@
       <span class="brand-mark">W1A</span>
       <div>
         <h1>Web-1A Dashboard</h1>
-        <p>Agent / Delegation / Task 记录管理 · 本地 MVP</p>
+        <p>Agent / Task 记录管理 · 真实授权执行</p>
       </div>
     </div>
     <div class="auth">
@@ -29,6 +29,7 @@
     <button type="button" class="tab" data-tab="agents" disabled>Agents</button>
     <button type="button" class="tab" data-tab="delegations" disabled>Delegations</button>
     <button type="button" class="tab" data-tab="tasks" disabled>Tasks</button>
+    <button type="button" class="tab" data-tab="execution" disabled>Execution</button>
     <button type="button" class="tab" data-tab="audit" disabled>Audit</button>
   </nav>
 
@@ -41,11 +42,12 @@
         <article class="card"><span>Tasks</span><strong id="count-tasks">—</strong></article>
         <article class="card"><span>Audit events</span><strong id="count-audit">—</strong></article>
       </div>
-      <p class="note">本页显示全部来自后端 API 的真实持久化记录。三证明与 C.1 Trust Adapter 尚未接入，不显示任何密码学验证绿色状态。</p>
+      <p class="note">本页显示全部来自后端 API 的真实持久化记录。授权执行状态只来自后端授权响应与 Audit 记录，前端不会伪造 Proof Gate 决策或密码学验证结果。</p>
     </section>
 
     <section id="agents" class="panel">
       <h2>Agents</h2>
+      <p class="note">Agent 记录创建成功不代表已经具备 Runtime 执行能力。只有服务端配置了 Runtime Profile 的 Agent 才能执行真实授权；Root、VK Set、Executor 身份、私钥与预算均由服务端可信配置决定，本页不能填写或覆盖。</p>
       <form id="agent-form" class="form-grid">
         <label>名称<input name="name" required maxlength="512"></label>
         <label>Owner ID（UUID）<input name="owner_id" required placeholder="00000000-0000-0000-0000-000000000000"></label>
@@ -76,24 +78,44 @@
 
     <section id="tasks" class="panel">
       <h2>Tasks</h2>
+      <p class="note">Arguments 会按 canonical JSON（键排序、紧凑分隔符）计算 SHA-256 摘要并提交到 <code>POST /tasks</code>。Task 的 op、resource、requested_cost 必须与服务端 Runtime Profile 一致，否则 Runtime 会拒绝执行。</p>
       <form id="task-form" class="form-grid">
         <label>Parent task（可选）<select name="parent_task_id" data-task-select><option value="">— root task —</option></select></label>
         <label>Subtask index（可选）<input name="subtask_index" type="number" min="0"></label>
         <label>Assigned agent（可选）<select name="assigned_agent_id" data-agent-select><option value="">— unassigned —</option></select></label>
-        <label>Op<input name="op" required value="read"></label>
-        <label>Target<input name="target" required value="dataset"></label>
-        <label>Resource<input name="resource" required value="default"></label>
+        <label>Op<input name="op" required value="invoice_review"></label>
+        <label>Target<input name="target" required value="invoice"></label>
+        <label>Resource<input name="resource" required value="resource-m12-runtime"></label>
         <label>Role（可选）<input name="role"></label>
         <label>Requested cost<input name="requested_cost" type="number" min="0" value="1" required></label>
-        <label class="wide">Arguments digest（hex）<input name="arguments_digest" required value="aabbccdd"></label>
+        <label class="wide">Arguments（JSON）<textarea name="arguments" rows="4" spellcheck="false" required>{"invoice_id":"INV-M12"}</textarea></label>
+        <div class="wide digest-line">Arguments digest（自动计算，提交用）：<output id="task-arguments-digest" class="mono">—</output></div>
         <button type="submit">创建 Task</button>
       </form>
-      <table data-table="tasks"><thead><tr><th>ID</th><th>Op / Target</th><th>Status</th><th>Cost</th><th>Task commitment</th></tr></thead><tbody></tbody></table>
+      <table data-table="tasks"><thead><tr><th>ID</th><th>Op / Target</th><th>Assigned agent</th><th>Status</th><th>Cost</th><th>Arguments digest</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section id="execution" class="panel">
+      <h2>Task Execution</h2>
+      <p class="note">执行身份、Root、VK Set、工具白名单与预算来自服务端 Runtime Profile，本页不能填写或覆盖。Proof Bundle 仅随本次请求发送，不写入任何浏览器存储。</p>
+      <form id="execute-form" class="form-grid">
+        <label>Task<select name="task_id" id="execute-task-select" required></select></label>
+        <div class="wide task-summary" id="execute-task-summary">未选择 Task</div>
+        <label class="wide">Arguments（JSON，须与创建 Task 时一致）<textarea name="arguments" id="execute-arguments" rows="4" spellcheck="false" autocomplete="off"></textarea></label>
+        <label class="wide">Proof Bundle（JSON，仅本次请求使用）<textarea name="proof_bundle" id="execute-proof-bundle" rows="7" spellcheck="false" autocomplete="off"></textarea></label>
+        <button type="submit" id="execute-submit">提交授权并执行</button>
+      </form>
+      <h3>执行结果</h3>
+      <p id="execute-status" class="status-inline" role="status"></p>
+      <dl id="execute-result" class="result-grid" hidden></dl>
+      <h3>Gate 与 Audit 记录</h3>
+      <p class="note">以下记录来自 <code>GET /audit</code>；Gate 决策与 CLI 拒绝原因只在后端写出对应字段时展示。</p>
+      <table data-table="execution-audit"><thead><tr><th>Timestamp</th><th>Operation</th><th>Result</th><th>Details</th><th>Request ID</th></tr></thead><tbody></tbody></table>
     </section>
 
     <section id="audit" class="panel">
       <h2>Audit</h2>
-      <table data-table="audit"><thead><tr><th>Timestamp</th><th>Actor</th><th>Operation</th><th>Entity</th><th>Result</th><th>Request ID</th></tr></thead><tbody></tbody></table>
+      <table data-table="audit"><thead><tr><th>Timestamp</th><th>Actor</th><th>Operation</th><th>Entity</th><th>Result</th><th>Details</th><th>Request ID</th></tr></thead><tbody></tbody></table>
     </section>
   </main>
 
