@@ -70,6 +70,47 @@
     return sha256Hex(canonicalJson(value));
   }
 
+  // Mirrors online_budget.tool_binding._validate_json_value(): floats are
+  // rejected, integers must be JavaScript safe integers (a strict subset of
+  // the backend's signed 64-bit range) and strings must be well-formed.
+  function isWellFormedString(text) {
+    if (typeof text.isWellFormed === "function") return text.isWellFormed();
+    return !/[\uD800-\uDFFF]/.test(text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""));
+  }
+
+  function validateArgumentsValue(value, path = "$") {
+    if (value === null || typeof value === "boolean") return;
+    if (typeof value === "string") {
+      if (!isWellFormedString(value)) {
+        throw new Error(`Arguments${path}: 字符串包含非法 Unicode 代理项`);
+      }
+      return;
+    }
+    if (typeof value === "number") {
+      if (!Number.isSafeInteger(value)) {
+        throw new Error(
+          `Arguments${path}: 仅支持安全整数（${Number.MIN_SAFE_INTEGER} ~ ${Number.MAX_SAFE_INTEGER}），` +
+            "不接受浮点数、NaN、Infinity 或超出安全范围的整数"
+        );
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => validateArgumentsValue(item, `${path}[${index}]`));
+      return;
+    }
+    if (typeof value === "object") {
+      for (const key of Object.keys(value)) {
+        if (!isWellFormedString(key)) {
+          throw new Error(`Arguments${path}: 对象键包含非法 Unicode 代理项`);
+        }
+        validateArgumentsValue(value[key], `${path}.${key}`);
+      }
+      return;
+    }
+    throw new Error(`Arguments${path}: 不支持的 JSON 值类型`);
+  }
+
   // Mirrors online_budget.tool_binding.arguments_digest(): the stored Task
   // digest commits to the domain, canonicalization version and arguments.
   const ARGUMENTS_DIGEST_DOMAIN = "agent-tool-arguments-v1";
@@ -88,6 +129,7 @@
     canonicalDigest,
     sha256Hex,
     argumentsDigestHex,
+    validateArgumentsValue,
   });
 
   if (typeof document === "undefined") return;
@@ -335,7 +377,9 @@
       return;
     }
     try {
-      output.textContent = await argumentsDigestHex(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      validateArgumentsValue(parsed);
+      output.textContent = await argumentsDigestHex(parsed);
     } catch (exc) {
       output.textContent = `无法计算：${exc.message}`;
       output.classList.add("bad");
@@ -352,6 +396,7 @@
       if (args === null || typeof args !== "object" || Array.isArray(args)) {
         throw new Error("Arguments 必须是 JSON 对象");
       }
+      validateArgumentsValue(args);
       const digest = await argumentsDigestHex(args);
       const body = {
         parent_task_id: form.elements.parent_task_id.value || null,
@@ -452,6 +497,7 @@
       if (args === null || typeof args !== "object" || Array.isArray(args)) {
         throw new Error("Arguments 必须是 JSON 对象");
       }
+      validateArgumentsValue(args);
       const digest = await argumentsDigestHex(args);
       if (digest !== String(task.arguments_digest)) {
         throw new Error("Arguments 摘要与所选 Task 不一致，已拒绝提交");
@@ -501,8 +547,17 @@
     });
   }
 
+  function clearTaskArgumentsInput() {
+    const form = byId("task-form");
+    form.elements.arguments.value = "";
+    const output = byId("task-arguments-digest");
+    output.textContent = "—";
+    output.classList.remove("bad");
+  }
+
   function clearSensitiveExecutionState() {
     taskArguments.clear();
+    clearTaskArgumentsInput();
     byId("execute-arguments").value = "";
     byId("execute-proof-bundle").value = "";
     clearExecutionResult();

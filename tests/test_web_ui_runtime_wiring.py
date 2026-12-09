@@ -81,17 +81,60 @@ const values = JSON.parse(fs.readFileSync(0, 'utf8'));
 (async () => {
   const out = [];
   for (const value of values) {
+    const entry = {};
     try {
-      out.push({
-        digest: await globalThis.__p251Canonical.canonicalDigest(value),
-        argDigest: await globalThis.__p251Canonical.argumentsDigestHex(value),
-      });
+      globalThis.__p251Canonical.validateArgumentsValue(value, "$");
+      entry.valid = true;
     } catch (error) {
-      out.push({ error: String((error && error.message) || error) });
+      entry.valid = false;
+      entry.validationError = String((error && error.message) || error);
     }
+    if (entry.valid) {
+      try {
+        entry.argDigest = await globalThis.__p251Canonical.argumentsDigestHex(value);
+      } catch (error) {
+        entry.error = String((error && error.message) || error);
+      }
+    }
+    try {
+      entry.digest = await globalThis.__p251Canonical.canonicalDigest(value);
+    } catch (error) {
+      entry.error = String((error && error.message) || error);
+    }
+    out.push(entry);
   }
   process.stdout.write(JSON.stringify(out));
 })().catch((error) => { console.error(String(error)); process.exit(1); });
+"""
+
+
+SPECIAL_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const code = fs.readFileSync(process.argv[2], 'utf8');
+vm.runInThisContext(code, { filename: 'app.js' });
+const cases = [
+  ['NaN', NaN],
+  ['Infinity', Infinity],
+  ['-Infinity', -Infinity],
+  ['MAX_SAFE_INTEGER', Number.MAX_SAFE_INTEGER],
+  ['MIN_SAFE_INTEGER', Number.MIN_SAFE_INTEGER],
+  ['2^53', 9007199254740992],
+  ['-2^53', -9007199254740992],
+  ['1.5', 1.5],
+  ['-1.5', -1.5],
+  ['zero', 0],
+  ['negative-zero', -0],
+];
+const out = cases.map(([label, value]) => {
+  try {
+    globalThis.__p251Canonical.validateArgumentsValue(value, '$');
+    return { label, valid: true };
+  } catch (error) {
+    return { label, valid: false, error: String((error && error.message) || error) };
+  }
+});
+process.stdout.write(JSON.stringify(out));
 """
 
 
@@ -137,6 +180,8 @@ class _NodeCanonicalHarness:
         self.directory = Path(tempfile.mkdtemp(prefix="m13a-node-"))
         self.harness = self.directory / "canonical.js"
         self.harness.write_text(NODE_HARNESS, encoding="utf-8")
+        self.special = self.directory / "special.js"
+        self.special.write_text(SPECIAL_HARNESS, encoding="utf-8")
 
     def run(self, values: list[Any]) -> list[dict[str, Any]]:
         proc = subprocess.run(
@@ -152,6 +197,20 @@ class _NodeCanonicalHarness:
                 f"node harness failed ({proc.returncode})\n"
                 f"--- stdout ---\n{proc.stdout[-2000:]}\n"
                 f"--- stderr ---\n{proc.stderr[-2000:]}"
+            )
+        return json.loads(proc.stdout)
+
+    def run_special(self) -> list[dict[str, Any]]:
+        proc = subprocess.run(
+            ["node", str(self.special), str(APP_JS)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(
+                f"node special harness failed ({proc.returncode})\n{proc.stderr[-2000:]}"
             )
         return json.loads(proc.stdout)
 
@@ -186,7 +245,8 @@ class CanonicalJsonCrossLanguageTests(unittest.TestCase):
 
     def test_unsupported_float_magnitude_fails_closed(self) -> None:
         result = self.harness.run([{"tiny": 1e-9}])[0]
-        self.assertIn("error", result)
+        self.assertFalse(result["valid"])
+        self.assertIn("仅支持安全整数", result["validationError"])
         self.assertIn("数量级", result["error"])
 
     def test_arguments_digest_is_lowercase_hex_and_matches_python(self) -> None:
@@ -196,11 +256,77 @@ class CanonicalJsonCrossLanguageTests(unittest.TestCase):
         self.assertEqual(digest, _task_digest(ARGUMENTS))
 
 
+@unittest.skipUnless(shutil.which("node"), "node is required for the JS argument validator harness")
+class ArgumentContractValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.harness = _NodeCanonicalHarness()
+        cls.addClassCleanup(cls.harness.cleanup)
+
+    def test_accepts_supported_values(self) -> None:
+        values = [
+            {"n": 0},
+            {"n": 1},
+            {"n": -1},
+            {"n": 9007199254740991},
+            {"n": -9007199254740991},
+            {"s": "text", "b": True, "z": None},
+            {"nested": {"value": 1}, "items": [1, 2]},
+        ]
+        for value, result in zip(values, self.harness.run(values)):
+            with self.subTest(value=value):
+                self.assertTrue(result["valid"], result)
+                self.assertEqual(result["argDigest"], _task_digest(value))
+
+    def test_rejects_floats_at_any_depth(self) -> None:
+        values = [
+            {"n": 1.5},
+            {"n": -1.5},
+            {"nested": {"value": 1.5}},
+            {"items": [1, 2.5]},
+        ]
+        for value, result in zip(values, self.harness.run(values)):
+            with self.subTest(value=value):
+                self.assertFalse(result["valid"], result)
+                self.assertIn("仅支持安全整数", result["validationError"])
+                self.assertNotIn("argDigest", result)
+
+    def test_special_numbers_and_unsafe_integers(self) -> None:
+        expected = {
+            "NaN": False,
+            "Infinity": False,
+            "-Infinity": False,
+            "MAX_SAFE_INTEGER": True,
+            "MIN_SAFE_INTEGER": True,
+            "2^53": False,
+            "-2^53": False,
+            "1.5": False,
+            "-1.5": False,
+            "zero": True,
+            "negative-zero": True,
+        }
+        results = {item["label"]: item for item in self.harness.run_special()}
+        self.assertEqual(set(results), set(expected))
+        for label, valid in expected.items():
+            with self.subTest(label=label):
+                self.assertEqual(results[label]["valid"], valid, results[label])
+
+    def test_rejects_lone_surrogate_strings(self) -> None:
+        value = {"bad": "\ud800"}
+        result = self.harness.run([value])[0]
+        self.assertFalse(result["valid"], result)
+        self.assertIn("Unicode", result["validationError"])
+
+
 class StaticUiWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.html = INDEX_HTML.read_text(encoding="utf-8")
         cls.js = APP_JS.read_text(encoding="utf-8")
+
+    def test_validation_gates_both_submission_paths(self) -> None:
+        self.assertGreaterEqual(self.js.count("validateArgumentsValue(args)"), 2)
+        self.assertIn("validateArgumentsValue(parsed)", self.js)
 
     def test_execution_controls_are_wired(self) -> None:
         for marker in (
@@ -249,6 +375,7 @@ class StaticUiWiringTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertIn(field, body)
         self.assertIn("clearExecutionResult()", body)
+        self.assertIn("clearTaskArgumentsInput()", body)
         self.assertIn("taskArguments.clear()", body)
 
 
@@ -643,11 +770,37 @@ class RealBrowserUiEndToEndTests(unittest.TestCase):
         ui_agent_id = self._create_agent_via_ui(page)
         self.assertEqual(ui_agent_id, agent_id)
 
+        # Invalid Task arguments (float) are rejected before any HTTP request.
+        page.click('.tab[data-tab="tasks"]')
+        page.fill('#task-form textarea[name="arguments"]', '{"amount": 1.5}')
+        page.click('#task-form button[type="submit"]')
+        page.wait_for_function(
+            "() => document.getElementById('task-arguments-digest').textContent.includes('仅支持安全整数')"
+        )
+        self.assertEqual(
+            page.evaluate("() => document.querySelectorAll('table[data-table=tasks] tbody tr').length"),
+            0,
+        )
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self._budget_used(), 0)
+
         # Task creation with client-side canonical digest.
         task_id = self._create_task_via_ui(page, agent_id, 1)
         self.assertTrue(task_id)
         self.assertIn("INV-M12", page.input_value("#execute-arguments"))
         self.assertIn(task_id, page.inner_text("#execute-task-summary"))
+
+        # Invalid Execution arguments are rejected before any HTTP request.
+        page.click('.tab[data-tab="execution"]')
+        page.fill("#execute-arguments", '{"amount": 1.5}')
+        page.click("#execute-submit")
+        page.wait_for_function(
+            "() => document.getElementById('execute-status').textContent.includes('仅支持安全整数')"
+        )
+        self.assertEqual(self.counting_cli.calls, 0)
+        self.assertEqual(self._budget_used(), 0)
+        self.assertTrue(page.eval_on_selector("#execute-result", "element => element.hidden"))
+        page.fill("#execute-arguments", json.dumps(ARGUMENTS))
 
         # Success path: real bundle, real CLI, real Coordinator, real tool.
         self._execute_via_ui(page, bundle)
@@ -714,17 +867,49 @@ class RealBrowserUiEndToEndTests(unittest.TestCase):
         )
         self.assertIn("AUTHORIZE_TASK", page.inner_text('table[data-table="audit"] tbody'))
 
-        # Logout scrubs token and sensitive execution inputs.
+        # Leave sensitive input in the Task form before logging out.
+        page.click('.tab[data-tab="tasks"]')
+        page.fill('#task-form textarea[name="arguments"]', '{"invoice_id":"LEAK-CHECK"}')
+        page.wait_for_function(
+            "() => document.getElementById('task-arguments-digest').textContent.length === 64"
+        )
+
+        # Logout scrubs token and all sensitive task/execution inputs.
         page.click("#logout")
         self.assertEqual(page.input_value("#token"), "")
+        self.assertEqual(page.input_value('#task-form textarea[name="arguments"]'), "")
+        self.assertEqual(page.inner_text("#task-arguments-digest"), "—")
         self.assertEqual(page.input_value("#execute-arguments"), "")
         self.assertEqual(page.input_value("#execute-proof-bundle"), "")
+        self.assertEqual(page.inner_text("#execute-status"), "")
         self.assertTrue(page.eval_on_selector("#execute-result", "element => element.hidden"))
         self.assertEqual(
             page.evaluate("() => document.querySelectorAll('tbody tr').length"), 0
         )
         self.assertEqual(self.counting_cli.calls, 2)
         self.assertEqual(self._budget_used(), 1)
+
+        # Re-login must not restore old inputs but must show persisted records.
+        page.fill("#token", TOKEN)
+        page.click("#login")
+        page.wait_for_function(
+            "() => document.getElementById('status').textContent.includes('已从后端加载最新记录')"
+        )
+        self.assertGreater(
+            page.evaluate("() => document.querySelectorAll('table[data-table=tasks] tbody tr').length"),
+            0,
+        )
+        self.assertGreater(
+            page.evaluate("() => document.querySelectorAll('table[data-table=agents] tbody tr').length"),
+            0,
+        )
+        self.assertEqual(page.input_value('#task-form textarea[name="arguments"]'), "")
+        self.assertEqual(page.inner_text("#task-arguments-digest"), "—")
+        self.assertEqual(page.input_value("#execute-arguments"), "")
+        self.assertEqual(page.input_value("#execute-proof-bundle"), "")
+        self.assertEqual(
+            page.evaluate("() => localStorage.length + sessionStorage.length"), 0
+        )
 
 
 if __name__ == "__main__":

@@ -186,3 +186,188 @@ Backend/API changes, online Agent Profile management, multi-user accounts,
 production authorization management, client-side proof construction,
 Parent → Child Credential Chain, Coordinator State Machine, Nova / folding /
 recursive proofs. Browser-based acceptance of the wider UI remains in M1.3-B.
+
+---
+
+# PAPER-M1.3-A-R1 — Arguments Type Contract and Logout Scrub
+
+**Status:** `PAPER_M1_3_A_R1 = READY_FOR_INDEPENDENT_REVIEW`
+
+## R1.1 Parent SHA
+
+`409a32bef7791d60f7317ce536a4cad0a2501d39` (verified with `git show --no-patch
+--format=fuller`; message `PAPER-M1.3-A: wire the web dashboard to real runtime
+authorization`).
+
+## R1.2 Commit SHA
+
+Reported in the delivery message after `git push` (the commit cannot embed its
+own SHA).
+
+## R1.3 Branch
+
+`i1-3-paper-m1-3-a-r1-argument-profile-logout-scrub`
+
+## R1.4 Worktree
+
+`D:\Research\online-agent-budget-lab-paper-m1-3-a-r1-argument-profile-logout-scrub`
+
+## R1.5 Changed files
+
+Only the three whitelist files:
+
+- `web/app/app.js`
+- `tests/test_web_ui_runtime_wiring.py`
+- `docs/research/PAPER_M1_3_A_WEB_UI_RUNTIME_WIRING_REPORT.md`
+
+`index.html`, `style.css`, all backend files, Rust, Coordinator and Runtime
+Profile configuration are unchanged.
+
+## R1.6 Arguments 类型校验修复
+
+Read from the Parent source (`src/online_budget/tool_binding.py`):
+
+- `arguments_digest()` calls `snapshot_arguments()`, which enforces
+  `_validate_json_value()`: `null` / string / bool / integer, arrays and
+  string-keyed objects only; **every float is rejected**, integers must be
+  signed 64-bit, and strings/keys must be strict UTF-8 encodable.
+- `canonical_json_bytes()` uses `sort_keys=True`, compact separators and
+  UTF-8, wrapped in `agent-tool-arguments-v1` /
+  `python-canonical-json-v1`.
+
+`app.js` now ships `validateArgumentsValue(value, path = "$")`, exported on
+`__p251Canonical`:
+
+| Input | Behaviour |
+| --- | --- |
+| string (well-formed) | accept |
+| boolean / null | accept |
+| safe integer (−(2^53−1) … 2^53−1) | accept |
+| any float (`1.5`, `-1.5`) | reject |
+| `NaN`, `Infinity`, `-Infinity` | reject |
+| `9007199254740992` / `-9007199254740992` | reject |
+| arrays / nested objects | recursive validation |
+| nested float in object/array | reject |
+| lone-surrogate string or key | reject |
+
+Rejection happens before `POST /tasks` and before
+`POST /tasks/{id}/authorize`; the same validator gates the digest preview, Task
+creation and authorization. Invalid input never produces a digest, never
+reaches the network and is never coerced into an integer or string.
+
+Note: `1.0` parsed by `JSON.parse` is indistinguishable from `1`, so it is
+accepted as the integer `1` and sent as `1`; this is the documented JSON data
+model limitation from the task brief.
+
+## R1.7 Logout 清理修复
+
+`clearSensitiveExecutionState()` now also calls `clearTaskArgumentsInput()`,
+which empties `#task-form textarea[name="arguments"]` and resets the digest
+preview to `—`. Logout therefore clears:
+
+- Task creation Arguments and digest preview;
+- Execution Arguments;
+- Proof Bundle;
+- execution result rows and status text;
+- the in-memory Task → Arguments map;
+- execution-audit rows and every table body.
+
+Server-side Agents, Tasks and Audit records are untouched; after re-login they
+are loaded again, while all previously typed Arguments and Proof Bundle remain
+empty.
+
+## R1.8 新增测试及覆盖范围
+
+`tests/test_web_ui_runtime_wiring.py`:
+
+- `ArgumentContractValidationTests`: supported values (0, ±1, ±MAX_SAFE_INTEGER,
+  strings/bools/null, nested), floats at any depth, special numbers and ±2^53,
+  lone surrogates; all executed through Node against the shipped `app.js`.
+- `StaticUiWiringTests.test_validation_gates_both_submission_paths`: the same
+  validator is called by the digest preview, Task creation and authorization.
+- `StaticUiWiringTests.test_logout_scrubs_sensitive_execution_state`: logout
+  body clears Task Arguments, Execution Arguments, Proof Bundle and results.
+- Browser E2E additions: invalid Task Arguments produce no Task and no
+  CLI/budget activity; invalid Execution Arguments produce no request; a
+  pre-logout Task Arguments value is scrubbed; re-login shows persisted records
+  but no restored input.
+
+## R1.9 定向测试结果
+
+| Command | Result |
+| --- | --- |
+| `python -m unittest tests.test_web_ui_runtime_wiring -v` | `Ran 17 tests in 0.366s … OK (skipped=1)` (browser skipped) |
+| `$env:P2_5_1_WEB_UI_E2E="1"; python -m unittest tests.test_web_ui_runtime_wiring -v` | `Ran 17 tests in 79.550s … OK` |
+
+## R1.10 浏览器 E2E 结果
+
+Real stack (fresh exported three-proof fixture, official CLI, Coordinator,
+Gateway) driven in headless Chromium:
+
+- Task form with `{"amount": 1.5}` → digest shows `仅支持安全整数`, Task count
+  stays `0`, CLI calls `0`, budget `0`, no HTTP Task creation.
+- Execution form with `{"amount": 1.5}` → error displayed, CLI calls `0`,
+  budget `0`, result grid stays hidden, no authorize request.
+- Valid bundle → HTTP 200, CLI `VALID`, budget `1`, tool `APPROVED`, audit
+  `AUTHORIZE_TASK / EXECUTED`.
+- Tampered `approval_tag` → 403 `EXECUTION_DENIED` with `request_id`, CLI
+  `PROOF_INVALID`, no extra budget, no `APPROVED`.
+- Root mismatch via real HTTP → 403, CLI count unchanged, audit reason
+  `resource_edge_root_id does not match`.
+- Logout: Task Arguments `""`, digest `—`, Execution Arguments `""`, Proof
+  Bundle `""`, status `""`, result hidden, all `tbody` rows `0`,
+  `localStorage + sessionStorage = 0`.
+- Re-login: Agent/Task rows reloaded from the backend; Task Arguments, digest,
+  Execution Arguments and Proof Bundle remain empty.
+
+## R1.11 全量测试结果
+
+| Command | Result |
+| --- | --- |
+| `python -m unittest tests.test_web_task_authorize tests.test_web_runtime_execution -v` | `Ran 35 tests in 4.580s … OK` |
+| `.\run-tests.ps1` | `Ran 1651 tests in 96.549s … OK (skipped=76)` |
+
+## R1.12 Git 门禁结果
+
+`git diff --check` exit 0; `git status --short` lists only the three whitelist
+files after removing the untracked `cargo` `target/` directory; staging is
+explicit (no `git add -A`); one commit
+`PAPER-M1.3-A-R1: align argument validation and logout cleanup`; worktree clean
+after push; local HEAD equals the remote branch SHA (reported in the delivery
+message).
+
+## R1.13 Publish Root 检查结果
+
+`D:\Research\_publish\online-agent-budget-lab` remains at
+`84fbb342910015acfdc2d293c4f6b5e37a3995a2` with a clean `git status`.
+
+## R1.14 历史 Worktree 检查结果
+
+F1 `c6e2115`, F1-R1 `ad753ff9`, M1.2-A `a47f2ed`, M1.2-B `6ee438e`,
+M1.3-A `409a32b`: all clean and unchanged (checked before and after delivery).
+
+## R1.15 Classification
+
+| Item | Class |
+| --- | --- |
+| Frontend validator rejects floats / NaN / Infinity / unsafe integers / lone surrogates | VERIFIED |
+| Same validator gates preview, Task creation and authorization | VERIFIED |
+| Invalid input issues no HTTP request (Task and authorize) | VERIFIED |
+| Valid digests unchanged; cross-language equality still passes | VERIFIED |
+| Logout clears Task Arguments, digest preview, Execution Arguments, Proof Bundle, results, map and audit rows | VERIFIED |
+| Re-login keeps server records but restores no input | VERIFIED |
+| Browser E2E executed on a real page | VERIFIED |
+| Regression suites | VERIFIED |
+| Commit/remote SHA equality | REPORTED (delivery message) |
+| Independent review | NOT_VERIFIED |
+
+## R1.16 Known limitations
+
+- `JSON.parse("1.0")` and `JSON.parse("1")` are identical, so `1.0` is accepted
+  as integer `1`; the backend receives `1`.
+- The frontend enforces JavaScript safe integers (±(2^53−1)), a strict subset
+  of the backend's signed 64-bit range; unsupported large integers are rejected
+  rather than rounded.
+- The browser E2E needs a local `playwright` package and a cached Playwright
+  Chromium executable; both are test-environment dependencies only and are not
+  vendored into the repository.
