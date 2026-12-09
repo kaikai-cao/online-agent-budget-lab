@@ -528,6 +528,12 @@ class RuntimeExecutionService:
             delegated_identity = DelegatedAgentIdentity(
                 parent_agent_commitment=delegation_context.trusted_parent_agent_commitment,
                 child_agent_commitment=delegation_context.trusted_child_agent_commitment,
+                # PI2 target: only the Parent-signed, T1/T2-verified Envelope is
+                # trusted here; never the HTTP body, Proof Bundle or Web CRUD.
+                child_terminal_credential_commitment=bytes.fromhex(
+                    delegation_context.verified_envelope
+                    .child_terminal_credential_commitment
+                ),
             )
         elif delegation_credential_wire is not None:
             raise ParentDelegationDenied(

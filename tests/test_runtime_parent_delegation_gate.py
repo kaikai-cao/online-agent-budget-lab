@@ -90,6 +90,9 @@ OTHER_DELEGATION_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 PARENT_COMMIT = terminal_exec_agent_commit(PARENT_SUBJECT)
 CHILD_COMMIT = terminal_exec_agent_commit(CHILD_SUBJECT)
+# PI2 target: matches the default ``child_terminal_credential_commitment`` of
+# ``DelegationFixture.delegation`` (big-endian canonical Fr).
+PI2_COMMIT = bytes.fromhex("02" + "00" * 31)
 SCHEMA_HASH = LocalToolRegistry().schema_hash(TOOL_NAME)
 _UNSET = object()
 
@@ -163,6 +166,7 @@ def build_gate_payload(
     requested_cost: int = 1,
     pi7: bytes = PARENT_COMMIT,
     pi16: bytes | None = None,
+    pi2: bytes = PI2_COMMIT,
 ) -> dict:
     arguments = arguments or {"invoice_id": "INV-T4A"}
     return {
@@ -183,6 +187,7 @@ def build_gate_payload(
                 CHILD_COMMIT if pi16 is None else pi16
             ),
             "terminal_resource_commit": _wire_fr(terminal_resource_commit(RESOURCE_ID)),
+            "terminal_credential_commitment": _wire_fr(pi2),
             "parent_agent_commit": _wire_fr(pi7),
         },
     }
@@ -781,16 +786,16 @@ class DelegationTrustConfigTests(unittest.TestCase):
 
 class DelegatedProofGateTests(unittest.TestCase):
     def _identity(self) -> DelegatedAgentIdentity:
-        return DelegatedAgentIdentity(PARENT_COMMIT, CHILD_COMMIT)
+        return DelegatedAgentIdentity(PARENT_COMMIT, CHILD_COMMIT, PI2_COMMIT)
 
-    def _runtime(self, verifier: FastVerifier, identity=None):
+    def _runtime(self, verifier: FastVerifier, identity=_UNSET):
         gate = RuntimeProofGate(
             verifier=verifier,
             resource_id=RESOURCE_ID,
             requested_cost=1,
             vk_set_id=VK_SET_ID,
             trusted_root_id=ROOT_ID,
-            delegated_identity=self._identity() if identity is None else identity,
+            delegated_identity=self._identity() if identity is _UNSET else identity,
         )
         gateway = FastGateway()
         executor = FastExecutor()
@@ -864,13 +869,76 @@ class DelegatedProofGateTests(unittest.TestCase):
         self.assert_rejected(payload, "PI7_MISMATCH")
 
     def test_identity_rejects_non_canonical_or_wrong_length_values(self) -> None:
-        for parent, child in (
-            (b"short", CHILD_COMMIT),
-            (PARENT_COMMIT, b"short"),
+        for parent, child, pi2 in (
+            (b"short", CHILD_COMMIT, PI2_COMMIT),
+            (PARENT_COMMIT, b"short", PI2_COMMIT),
+            (PARENT_COMMIT, CHILD_COMMIT, b"short"),
+            (PARENT_COMMIT, CHILD_COMMIT, b"\xff" * 32),
         ):
-            with self.subTest(parent=len(parent), child=len(child)):
+            with self.subTest(parent=len(parent), child=len(child), pi2=len(pi2)):
                 with self.assertRaises(ValueError):
-                    DelegatedAgentIdentity(parent, child)
+                    DelegatedAgentIdentity(parent, child, pi2)
+
+    # ---------- T4b: PI2 equality binding (PC-10) ----------
+
+    def test_pi2_positive_binding_reaches_verifier_budget_and_dispatch(self) -> None:
+        verifier = FastVerifier()
+        runtime, gateway, executor = self._runtime(verifier)
+        payload = build_gate_payload()
+        self.assertEqual(
+            payload["r_auth_public_inputs"]["terminal_credential_commitment"],
+            PI2_COMMIT[::-1].hex(),
+        )
+        result = self._run(runtime, payload)
+        self.assertEqual(result["payload"]["status"], "SUCCEEDED")
+        self.assertEqual(len(verifier.calls), 1)
+        self.assertEqual(gateway.consumed, ["op-t4a"])
+        self.assertEqual(len(executor.executed), 1)
+
+    def test_pc10_pi2_mismatch_is_rejected_before_verifier_budget_dispatch(self) -> None:
+        payload = build_gate_payload(pi2=bytes.fromhex("05" + "00" * 31))
+        self.assert_rejected(payload, "PI2_MISMATCH")
+
+    def test_missing_pi2_is_rejected(self) -> None:
+        payload = build_gate_payload()
+        payload["r_auth_public_inputs"].pop("terminal_credential_commitment")
+        self.assert_rejected(payload, "PI2_MISMATCH")
+
+    def test_malformed_or_noncanonical_pi2_is_rejected(self) -> None:
+        cases = {
+            "short": "ab" * 16,
+            "uppercase": "AB" * 32,
+            "non-hex": "0" * 63 + "g",
+            "over-modulus": "f" * 64,
+            "not-a-string": 123,
+        }
+        for name, value in cases.items():
+            payload = build_gate_payload()
+            payload["r_auth_public_inputs"]["terminal_credential_commitment"] = value
+            with self.subTest(name=name):
+                self.assert_rejected(payload, "PI2_MISMATCH")
+
+    def test_identity_rejects_invalid_pi2(self) -> None:
+        cases = {
+            "wrong-length": b"short",
+            "wrong-type": "02" + "00" * 31,
+            "noncanonical": b"\xff" * 32,
+        }
+        for name, value in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    DelegatedAgentIdentity(PARENT_COMMIT, CHILD_COMMIT, value)
+
+    def test_non_delegated_identity_does_not_require_pi2(self) -> None:
+        verifier = FastVerifier()
+        runtime, gateway, executor = self._runtime(verifier, identity=None)
+        payload = build_gate_payload()
+        payload["r_auth_public_inputs"].pop("terminal_credential_commitment")
+        result = self._run(runtime, payload)
+        self.assertEqual(result["payload"]["status"], "SUCCEEDED")
+        self.assertEqual(len(verifier.calls), 1)
+        self.assertEqual(gateway.consumed, ["op-t4a"])
+        self.assertEqual(len(executor.executed), 1)
 
 
 class RuntimeServiceDelegatedFailClosedTests(unittest.TestCase):

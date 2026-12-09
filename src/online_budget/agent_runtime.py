@@ -112,18 +112,31 @@ def _decode_cli_wire_fr_hex(value: Any, field: str) -> bytes:
 
 @dataclass(frozen=True)
 class DelegatedAgentIdentity:
-    """Trusted PI7/PI16 values produced by the Runtime delegation preflight.
+    """Trusted PI2/PI7/PI16 values produced by the Runtime delegation preflight.
 
-    Both values are 32-byte big-endian canonical Fr encoded Agent Commitments.
-    They must come from verified Registry AgentRecords, never from the Proof
-    Bundle, HTTP request, Agent ID string or a delegation digest.
+    All three values are 32-byte big-endian canonical Fr encoded commitments:
+
+    * ``parent_agent_commitment`` (PI7) comes from the verified Registry
+      Parent AgentRecord;
+    * ``child_agent_commitment`` (PI16) comes from the verified Registry Child
+      AgentRecord;
+    * ``child_terminal_credential_commitment`` (PI2) comes from the Parent-signed
+      ``VerifiedParentDelegationContext.verified_envelope``.
+
+    They must come from those verified structures only, never from the Proof
+    Bundle, HTTP request, Web CRUD state, Agent ID string or a delegation digest.
     """
 
     parent_agent_commitment: bytes
     child_agent_commitment: bytes
+    child_terminal_credential_commitment: bytes
 
     def __post_init__(self) -> None:
-        for field in ("parent_agent_commitment", "child_agent_commitment"):
+        for field in (
+            "parent_agent_commitment",
+            "child_agent_commitment",
+            "child_terminal_credential_commitment",
+        ):
             value = getattr(self, field)
             if not isinstance(value, bytes) or len(value) != 32:
                 raise ValueError(f"{field} must be exactly 32 bytes")
@@ -215,6 +228,18 @@ class RuntimeProofGate:
 
         delegated = self.delegated_identity
         if delegated is not None:
+            # PI2: the Proof's terminal credential commitment must equal the
+            # Parent-signed Envelope target commitment. The wire value is
+            # little-endian and the Envelope value is big-endian canonical Fr.
+            actual_pi2 = self._decode_pi(
+                r_auth_inputs, "terminal_credential_commitment", "PI2_MISMATCH"
+            )
+            if actual_pi2 != delegated.child_terminal_credential_commitment:
+                raise ToolExecutionDenied(
+                    "Runtime Proof Gate rejected: PI2_MISMATCH: "
+                    "terminal_credential_commitment does not match the "
+                    "Parent-signed Envelope"
+                )
             # PI7: direct Parent Agent Commitment from the verified Registry.
             actual_pi7 = self._decode_pi(
                 r_auth_inputs, "parent_agent_commit", "PI7_MISMATCH"

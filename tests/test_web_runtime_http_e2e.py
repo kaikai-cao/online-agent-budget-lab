@@ -276,7 +276,12 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(len(matches), 1, f"expected one AUTHORIZE_TASK audit, got {matches}")
         return matches[0]
 
-    def _bootstrap(self, *, delegation_variant: str | None = None) -> dict[str, Any]:
+    def _bootstrap(
+        self,
+        *,
+        delegation_variant: str | None = None,
+        pi2_override: str | None = None,
+    ) -> dict[str, Any]:
         fixture = self.scenario / "fixture"
         shutil.copytree(self.fixture_root, fixture)
         state_dir = self.scenario / "state"
@@ -373,7 +378,9 @@ class RealHttpEndToEndTests(unittest.TestCase):
         self.assertEqual(status, 201, agent)
         agent_id = agent["id"]
         delegation = (
-            self._build_delegation(agent_id, delegation_variant)
+            self._build_delegation(
+                agent_id, delegation_variant, request_bundle, pi2_be=pi2_override
+            )
             if delegation_variant is not None
             else None
         )
@@ -463,8 +470,20 @@ class RealHttpEndToEndTests(unittest.TestCase):
             "delegation": delegation,
         }
 
-    def _build_delegation(self, agent_id: str, variant: str) -> dict[str, Any]:
-        """Build a signed Registry + ParentDelegation for a real HTTP scenario."""
+    def _build_delegation(
+        self,
+        agent_id: str,
+        variant: str,
+        request_bundle: dict[str, Any],
+        *,
+        pi2_be: str | None = None,
+    ) -> dict[str, Any]:
+        """Build a signed Registry + ParentDelegation for a real HTTP scenario.
+
+        PI2 is taken from the exported real proof bundle: the CLI wire form is
+        32-byte little-endian Fr, while the Envelope stores big-endian canonical
+        Fr. The value is reversed here; the proof bundle itself is never edited.
+        """
 
         authority = Ed25519PrivateKey.generate()
         parent_key = Ed25519PrivateKey.generate()
@@ -558,7 +577,15 @@ class RealHttpEndToEndTests(unittest.TestCase):
             parent_key_id="primary",
             child_agent_id=agent_id,
             child_agent_commitment=child_commit.hex(),
-            child_terminal_credential_commitment="02" + "00" * 31,
+            child_terminal_credential_commitment=(
+                pi2_be
+                if pi2_be is not None
+                else bytes.fromhex(
+                    request_bundle["r_auth_public_inputs"][
+                        "terminal_credential_commitment"
+                    ]
+                )[::-1].hex()
+            ),
             root_id=TRUSTED_ROOT_ID,
             root_authorization_commit="03" + "00" * 31,
             scope=Scope(
@@ -1061,6 +1088,14 @@ class RealHttpEndToEndTests(unittest.TestCase):
             terminal_exec_agent_commit(context["agent_id"])[::-1].hex()
         )
         self._assert_delegated_denied(context, bundle, "PI16_MISMATCH")
+
+    def test_delegated_pi2_mismatch_is_rejected_before_real_cli(self) -> None:
+        context = self._bootstrap(
+            delegation_variant="valid", pi2_override="05" + "00" * 31
+        )
+        self._assert_delegated_denied(
+            context, self._delegated_bundle(context), "PI2_MISMATCH"
+        )
 
     def test_delegated_key_revoked_is_rejected_before_real_cli(self) -> None:
         context = self._bootstrap(delegation_variant="key_revoked")
