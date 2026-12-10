@@ -161,7 +161,7 @@ $env:PYTHONPATH="$PWD\src"; python -m unittest discover -s tests -p "test_p252_*
 Ran 49 tests ... OK
 
 $env:PYTHONPATH="$PWD\src"; python -m unittest discover -s tests
-Ran 2167 tests ... OK (skipped=193)
+Ran 2168 tests ... OK (skipped=193)
 
 cargo test --release
 1 passed; 0 failed
@@ -194,6 +194,12 @@ cargo test --release
 
 ## 16. 证据标记
 
-- **VERIFIED**：固定产物验证、49 项 P252 测试、全量 2167 项测试、Rust 固定产物测试、哈希对照、Git 差异。
+- **VERIFIED**：固定产物验证、49 项 P252 测试、全量 2168 项测试、Rust 固定产物测试、哈希对照、Git 差异。
 - **REPORTED**：性能数字由本机 `bench.py` 采集，未做多机重复。
 - **NOT IMPLEMENTED**：P3-B 及第 15 节列出的内容。
+
+## 17. Commit
+
+实现提交：`c3285053b8ee9a33e345134c8c9765f83fadaa8a`（`feat(p2.5.2): add P3-A runtime proof admission`）。
+
+本报告以单独 docs 提交记录；最终 HEAD 以 `git log -1` 为准。未 push，未 merge。
