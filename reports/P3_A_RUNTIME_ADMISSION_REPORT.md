@@ -203,3 +203,12 @@ cargo test --release
 实现提交：`c3285053b8ee9a33e345134c8c9765f83fadaa8a`（`feat(p2.5.2): add P3-A runtime proof admission`）。
 
 本报告以单独 docs 提交记录；最终 HEAD 以 `git log -1` 为准。未 push，未 merge。
+
+## 18. P3-A-R1 加固
+
+后续 `P3-A-R1` 在父提交 `20f181d` 上修复了两个边界问题：
+
+- Invocation 五个参数、`cost`、`policy_version`、`proof_now`、`tool_id`、`schema_id` 现在严格限制在 u64 范围；`bool`、负数、浮点、字符串、超范围整数与域别名均在承诺重算前拒绝，Groth16 不会被调用。
+- `CredentialRevocationStore.is_revoked()` 现在在同一读取事务内重新执行 `PRAGMA integrity_check` 与摘要校验，摘要不匹配、`store_meta` 缺失或数据库不可读时 fail closed。
+
+实现提交：`f2c3982eb0dde07ec0c4ffd1ea4299c8a9be325f`。详见 `reports/P3_A_R1_HARDENING_REPORT.md`。
