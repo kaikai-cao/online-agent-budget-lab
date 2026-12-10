@@ -25,7 +25,7 @@ explicitly `REPORTED` row below, it is removed or demoted.
 | C1.3 | Parent keys and revocation live in an independent Registry with revision and validity state. | `src/online_budget/parent_registry.py` | `tests/test_parent_registry.py` (93 tests) | Sun et al. credential-level revocation [R5] | Not a production PKI | VERIFIED |
 | C1.4 | The Runtime Gate checks PI2, PI7 and PI16 equality in the delegated path. | `src/online_budget/agent_runtime.py` `RuntimeProofGate`; `web/runtime_execution.py` | T4a/T4b real-HTTP tests; `tests/test_web_runtime_http_e2e.py` | CVA binds request/context but not these runtime checks [R1] | Not circuit-enforced PI equality | VERIFIED |
 | C1.5 | v1 accepts only Parent → Child (`path_depth=1`); deeper chains are rejected. | depth policy in `parent_delegation_runtime.py` | `test_runtime_parent_delegation_gate.py` depth tests | AIP-02 supports multi-hop [R3]; PC-1A does not | No multi-hop performance or safety claim | VERIFIED |
-| C1.6 | PI1 is not bound to a deployed Anchor in the current Runtime path. | `root_authorization_anchor.py` docstring; `agent_runtime.py` `_check_root_id` binds a bundle root, not PI1 | Anchor module tests only | P-2B open | Never claim integrated PI1 enforcement | BLOCKED |
+| C1.6 | The current Runtime path does not bind PI1 to a deployed Anchor; this non-integration is verified. Completing PI1 integration and deployment remains blocked (P-2B). | `root_authorization_anchor.py` docstring; `agent_runtime.py` `_check_root_id` binds a bundle root, not PI1 | Anchor module tests; no Runtime integration test | P-2B open | Never claim integrated PI1 enforcement; PI1 integration remains blocked | VERIFIED (non-integration); BLOCKED (integration) |
 
 ## C2 — Authorization and dispatch failure semantics
 

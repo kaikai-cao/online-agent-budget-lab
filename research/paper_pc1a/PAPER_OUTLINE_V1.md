@@ -115,8 +115,9 @@ proof of absence. The table must retain evidence-level marks.
 
 **Key claims.**
 
-- K8: The model has six roles: Parent, Child, Registry, Coordinator, Runtime
-  (Web + Gate), Executor + external tool.
+- K8: The model has seven roles: Parent, Child, Registry, Coordinator, Runtime
+  (Web + Gate), Executor, External Tool. Executor and External Tool are distinct
+  trust subjects; the boundary between them is part of the paper's contribution.
 - K9: Trust is asymmetric: the circuit is trusted for its relation; the Registry
   for key state; the Coordinator for budget; the Executor for local admission;
   the external tool is untrusted and unobserved.
@@ -266,8 +267,10 @@ and dispatch latency not measured; no second-machine replication; no sink oracle
 
 - K30: The boundary between circuit and runtime is the actual design object; PI1
   shows how easily that boundary can be overstated.
-- K31: At-most-once authorization/dispatch is a deliberate choice; exactly-once
-  would require sink participation.
+- K31: At-most-once authorization/dispatch is a deliberate choice. A robust
+  exactly-once external-effect guarantee generally requires sink-side
+  idempotency or deduplication, transactional coordination, or an equivalent
+  target-side mechanism; sink participation alone is not sufficient.
 - K32: Evidence granularity matters: control-flow facts, signed receipts and
   sink observations are different evidence classes.
 
