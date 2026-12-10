@@ -16,9 +16,9 @@ Relation: Design, Failure Semantics, and Evidence*
 **Research question (verbatim from P1):**
 
 > How can an agent runtime enforce an authentic, currently valid Parent-to-Child
-> delegation around an unchanged zero-knowledge authorization relation, while
-> maintaining auditable authorization and dispatch semantics under partial
-> failures?
+> delegation around an **unchanged** zero-knowledge authorization relation,
+> while keeping trust boundaries explicit and maintaining auditable, at-most-once
+> semantics when budget consumption or tool dispatch fails partway?
 
 Three sub-questions:
 

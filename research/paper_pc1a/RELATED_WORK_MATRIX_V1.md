@@ -205,8 +205,9 @@ Title:    MCP-Secure: A Runtime Access Control Layer for Privilege-Aware LLM
 Authors:  Gamini Singh; Vijay K. Madisetti
 Venue:    IEEE Open Journal of the Computer Society, Vol. 7, pp. 504–513, 2026
 Status:   Peer-reviewed journal
-DOI:      not resolved on the retrieved public index
-Link:     https://store.computer.org/csdl/journal/oj/2026/01/11394790/2e3da5BN2wg
+DOI:      10.1109/OJCS.2026.3664314
+Link:     https://doi.org/10.1109/OJCS.2026.3664314
+          https://store.computer.org/csdl/journal/oj/2026/01/11394790/2e3da5BN2wg
 ```
 
 - Problem: static allowlists and isolation are insufficient for evolving
@@ -217,6 +218,8 @@ Link:     https://store.computer.org/csdl/journal/oj/2026/01/11394790/2e3da5BN2w
 - Overlap: runtime mediation of every tool invocation.
 - Difference: MCP access control, not ZK authorization or signed parent
   delegation; no budget ledger, durable consumption or effect-evidence model.
+- DOI verified against the IEEE Computer Society CSDL record and the dblp entry;
+  both agree on title, authors, venue (Vol. 7, pp. 504–513, 2026) and DOI.
 - Evidence status: `REPORTED`.
 
 ### R9 — PACT
@@ -242,26 +245,30 @@ Link:     https://arxiv.org/abs/2605.11039
   authenticity; no ZK proof, registry or budget ledger.
 - Evidence status: `REPORTED`.
 
-### R10 — CaMeL / FIDES
+### R10 — CaMeL
 
 ```text
-Titles:   CaMeL — Defeating Prompt Injections by Design (arXiv:2503.18813)
-          FIDES — agent information-flow defense (arXiv:2505.22852)
-Authors:  CaMeL: Debenedetti et al.; FIDES: Costa et al.
-Status:   Preprints
-Links:    https://arxiv.org/abs/2503.18813
-          https://arxiv.org/abs/2505.22852
+Title:    Defeating Prompt Injections by Design
+Authors:  Edoardo Debenedetti; Ilia Shumailov; Tianqi Fan; Jamie Hayes;
+          Nicholas Carlini; Daniel Fabian; Christoph Kern; Chongyang Shi;
+          Andreas Terzis; Florian Tramèr
+Venue:    arXiv:2503.18813, v2 (revised 24 Jun 2025)
+Status:   Preprint
+DOI:      10.48550/arXiv.2503.18813
+Link:     https://arxiv.org/abs/2503.18813
 ```
 
-- Problem: prompt injection and unsafe data flows in tool-using agents.
-- Mechanism: explicit control/data-flow extraction with an interpreter and
-  capabilities (CaMeL); planner with redacted tool outputs (FIDES).
-- Evaluation: AgentDojo-style benchmarks (CaMeL reports 67% of tasks solved with
-  provable security).
+- Problem: prompt injection and unsafe control or data flow in tool-using
+  agents.
+- Mechanism: explicit control and data flow extracted from the trusted query, a
+  custom interpreter, and capabilities that enforce security policies on tool
+  calls.
+- Evaluation: AgentDojo; the current version reports 77% of tasks solved with
+  provable security (the earlier version reported 67%). `REPORTED`.
 - Overlap: runtime information-flow and capability enforcement.
 - Difference: no cryptographic delegation chain, no ZK authorization, no
   budget/dispatch effect ledger.
-- Evidence status: `REPORTED`.
+- Evidence status: `REPORTED`; metadata verified against the arXiv abstract page.
 
 ### R11 — CapLease
 
@@ -340,6 +347,31 @@ Link:     https://doi.org/10.1007/s10207-026-01343-w
 - Difference: review/methodology, not an implemented delegation system.
 - Evidence status: `REPORTED`.
 
+### R14 — FIDES
+
+```text
+Title:    Securing AI Agents with Information-Flow Control
+Authors:  Manuel Costa; Boris Köpf; Aashish Kolluri; Andrew Paverd;
+          Mark Russinovich; Ahmed Salem; Shruti Tople; Lukas Wutschitz;
+          Santiago Zanella-Béguelin
+Venue:    arXiv:2505.23643, v2 (revised 3 Sep 2025)
+Status:   Preprint
+DOI:      10.48550/arXiv.2505.23643
+Link:     https://arxiv.org/abs/2505.23643
+```
+
+- Problem: prompt injection and unsafe information flows in agent planners.
+- Mechanism: a formal model of planner security, deterministic enforcement of
+  confidentiality and integrity labels, and primitives for selectively hiding
+  information (the Fides planner).
+- Evaluation: AgentDojo; the abstract reports a broad task range completed with
+  security guarantees. `REPORTED` (per abstract).
+- Overlap: runtime information-flow enforcement around the model.
+- Difference: no cryptographic delegation chain, no ZK authorization, no
+  budget/dispatch effect ledger; enforcement is at the planner level rather
+  than in a signed parent-to-child delegation.
+- Evidence status: `REPORTED`; metadata verified against the arXiv abstract page.
+
 ### R2-note — Delegation Ancestry (adjacent, not a substitute for R2)
 
 ```text
@@ -370,7 +402,8 @@ or out of scope; ? unresolved reference. `○` means `NOT_REPORTED`, not
 | R7 Progent | ○ | ○ | ○ | ○ | ● | ○ | ○ | ○ | ○ | ○ |
 | R8 MCP-Secure | ○ | ○ | ○ | ○ | ● | ○ | ◐ | ○ | ○ | ○ |
 | R9 PACT | ○ | ○ | ○ | ○ | ● | ○ | ○ | ◐ | ○ | ○ |
-| R10 CaMeL/FIDES | ○ | ○ | ○ | ◐ | ● | ○ | ○ | ○ | ○ | ○ |
+| R10 CaMeL | ○ | ○ | ○ | ◐ | ● | ○ | ○ | ○ | ○ | ○ |
+| R14 FIDES | ○ | ○ | ○ | ◐ | ● | ○ | ○ | ○ | ○ | ○ |
 | R11 CapLease | ○ | ◐ | ○ | ○ | ● | ● | ● | ◐ | ● | ● |
 | R12 Idempotency | ○ | ○ | ○ | ○ | ● | ○ | ◐ | ● | ● | ● |
 | R13 Assurance Review | ○ | ○ | ○ | ○ | ◐ | ○ | ○ | ◐ | ○ | ○ |
@@ -488,3 +521,20 @@ classification under lost confirmation.
   accounting and at-most-once authorization/dispatch evidence, validated through real HTTP,
   official CLI, and fault-injection experiments.
 - Unresolved comparator: R2 Lineage; must not be cited until a DOI is supplied.
+
+## 7. Reference numbering map
+
+- R1 CVA; R2 Lineage (`REFERENCE_UNRESOLVED`); R3 AIP-02; R4 SUDP;
+  R5 Sun et al.; R6 zk-creds; R7 Progent; R8 MCP-Secure
+  (DOI `10.1109/OJCS.2026.3664314`); R9 PACT; R10 CaMeL; R11 CapLease;
+  R12 Idempotency Is Not Recovery; R13 Authorization Assurance Review;
+  R14 FIDES.
+- R2 remains unresolved and is not a validated comparator. R2-note
+  (arXiv:2608.30387) is an adjacent work and is not a substitute identity for R2.
+- R10 and R14 are distinct records: CaMeL is arXiv:2503.18813 and FIDES is
+  arXiv:2505.23643. The earlier combined `R10 — CaMeL / FIDES` entry and the
+  incorrect FIDES identifier arXiv:2505.22852 are withdrawn.
+- Open item, manuscript outside this task's whitelist: `MANUSCRIPT_DRAFT_V0.md`
+  cites `[R10]` for the CaMeL/FIDES pair in two places in Related Work. Those
+  citations must later be split into `[R10]` (CaMeL) and `[R14]` (FIDES). No
+  manuscript edit is made in this task.
