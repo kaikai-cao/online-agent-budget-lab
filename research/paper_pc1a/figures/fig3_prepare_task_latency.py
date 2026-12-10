@@ -108,6 +108,9 @@ def main():
                     fontsize=8, color=colors[name])
 
     ax.set_xscale("log")
+    ax.set_xticks([0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0])
+    ax.set_xticklabels(["0.1", "0.2", "0.5", "1", "2", "5", "10"])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.set_xlabel("prepare_task latency per sample (ms, log scale)")
     ax.set_ylabel("empirical CDF over raw samples")
     ax.set_title("Direct vs delegated prepare_task, 400 raw samples (200 per group)")
@@ -120,6 +123,8 @@ def main():
              fontsize=7, color="#555")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT, format="svg")
+    cleaned = "\n".join(line.rstrip() for line in OUT.read_text(encoding="utf-8").splitlines())
+    OUT.write_text(cleaned + "\n", encoding="utf-8")
     print("wrote", OUT.relative_to(ROOT))
 
 
