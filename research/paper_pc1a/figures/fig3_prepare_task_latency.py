@@ -103,11 +103,18 @@ def main():
         p95 = summary[FROZEN_KEYS[name]]["p95_ms"]
         ax.axvline(median, color=colors[name], linestyle="--", linewidth=0.9, alpha=0.8)
         ax.axvline(p95, color=colors[name], linestyle=":", linewidth=0.9, alpha=0.8)
+        if name == "delegated":
+            label_xy, align = (median * 0.97, 0.80), "right"
+        else:
+            label_xy, align = (median * 1.35, 0.34), "left"
         ax.annotate("median %.5f ms\np95 %.4f ms (nearest-rank)" % (median, p95),
-                    xy=(median, 0.5), xytext=(median * 1.35, 0.24 + 0.1 * (name == "direct")),
+                    xy=(median, 0.5), xytext=label_xy, ha=align,
                     fontsize=8, color=colors[name])
 
     ax.set_xscale("log")
+    ax.set_xticks([0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0])
+    ax.set_xticklabels(["0.1", "0.2", "0.5", "1", "2", "5", "10"])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     ax.set_xlabel("prepare_task latency per sample (ms, log scale)")
     ax.set_ylabel("empirical CDF over raw samples")
     ax.set_title("Direct vs delegated prepare_task, 400 raw samples (200 per group)")
@@ -120,6 +127,8 @@ def main():
              fontsize=7, color="#555")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT, format="svg")
+    cleaned = "\n".join(line.rstrip() for line in OUT.read_text(encoding="utf-8").splitlines())
+    OUT.write_text(cleaned + "\n", encoding="utf-8")
     print("wrote", OUT.relative_to(ROOT))
 
 
