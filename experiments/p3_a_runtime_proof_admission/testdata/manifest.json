@@ -1,0 +1,10 @@
+{
+  "circuit_version": "p2-5-2-private-invocation-v1",
+  "generator_version": "p3-a-runtime-admission-v1",
+  "parent_p2a_commit": "76a27707c56aea7ae63d7d1ee08ce8ac7636c6ec",
+  "proof_sha256": "d12fe0767f4bb6cdc672664b731e508cdef0984e4f1448797330fd40331eb1c5",
+  "public_inputs_sha256": "032e6b1f18753b9406ca5b95f1a52b1b79dfe8263ce22948b3a145a2d92359b0",
+  "setup_generation_method": "CSPRNG one-shot test setup; not a production trusted setup",
+  "setup_timestamp": 1796913055,
+  "verification_key_sha256": "4f879bb7d8b100de4467946a554a8fce12f4755b37e606d496f9009ba0151018"
+}
