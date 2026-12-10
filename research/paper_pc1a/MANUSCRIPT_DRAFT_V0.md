@@ -157,9 +157,9 @@ this style of proof but do not address agent runtime behaviour at all.
 
 The distinction matters for positioning. We do not propose another authorization
 relation. The R_auth relation, its circuit, setup, verification key and public
-input layout are reused unchanged. What CVA leaves outside its relation — who
-delegated to whom, whether that delegation is still current, and what happened
-after authorization — is exactly the layer we study. In that sense our work is
+input layout are reused unchanged. What remains outside this relation in our
+setting is the runtime enforcement of delegation and the recording of
+dispatch-state evidence after authorization. In that sense our work is
 complementary rather than competing: a CVA-style relation could sit underneath
 the runtime layer we describe, and our design would still be needed to decide
 whether a given child may act on a given parent's authority now.
@@ -184,8 +184,9 @@ authorization. The protocol reports sub-millisecond overhead and offline
 verification, and it explicitly separates policy evaluation from secret release.
 This is a different object from agent authorization: SUDP protects a secret, not
 a tool invocation, and its redemption counter is not a budget ledger. Its
-single-use discipline is nonetheless instructive for our dispatch semantics,
-because it shows how a durable counter can outlive the token that created it.
+single-use redemption discipline is nonetheless instructive for our dispatch
+semantics, because it illustrates how authorization consumption can be separated
+from the lifetime of the presented grant.
 
 Credential-level delegation and revocation are addressed by delegatable
 attribute credentials such as the construction of Sun et al. [R5], which supports
@@ -193,7 +194,8 @@ partial attribute delegation, revocation and updates, and is evaluated at the
 credential layer. Such work tells us how a child can hold a narrower credential
 than its parent and how revocation propagates. It does not tell us how a runtime
 should treat a credential that is valid as a signature but presented after the
-parent key has been revoked, nor how a budget should be charged exactly once.
+parent key has been revoked, nor how runtime budget consumption should be
+accounted for consistently under retries and partial failures.
 Our registry and preflight exist to answer those runtime questions; they do not
 replace credential-layer revocation.
 
@@ -222,8 +224,10 @@ information-flow view, tracking how untrusted content influences model decisions
 and restricting where that influence may flow [R10].
 
 These systems share our concern with the gap between what an agent is allowed to
-do and what it actually invokes. Their trust anchor, however, is a policy or a
-data-flow label, not a signature over a delegation envelope. A policy engine can
+do and what it actually invokes. Their primary enforcement mechanisms are policy
+constraints, capability checks or information-flow controls. The reviewed works
+do not report the specific combination of a Parent-signed delegation envelope and
+an independent Parent Key Registry used in PC-1A. A policy engine can
 say "this agent may call this tool with these arguments"; it does not by itself
 establish that the caller is the child named in a parent's signed delegation, or
 that the parent key was valid at signing time. Conversely, a signature over an
