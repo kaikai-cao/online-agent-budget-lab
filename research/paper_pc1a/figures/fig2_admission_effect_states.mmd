@@ -21,5 +21,6 @@ flowchart TB
     S3 -->|"confirmation lost"| S10["UNKNOWN - terminal, no automatic retry, not evidence of no effect"]
     S5 -->|"confirmation lost"| S10
   end
-  S10 --- C["CONFIRMED_NOT_APPLIED requires all of: state DISPATCH_SUBMITTING; budget CONFIRMED_APPLIED; dispatch INTENT_RECORDED; typed denial bound to this task_id and operation_id; no applied dispatch evidence; no unknown dispatch evidence; rejection before execute_once"]
+  S9 --- C["CONFIRMED_NOT_APPLIED (FAILED_TERMINAL) requires all of: state DISPATCH_SUBMITTING; budget CONFIRMED_APPLIED; dispatch INTENT_RECORDED; a typed final-admission denial is raised; the committed dispatch-intent evidence is bound to this task_id and operation_id; no applied dispatch evidence; no unknown dispatch evidence; rejection before execute_once"]
+  S9 --- B["FAILED_TERMINAL confirms that dispatch was not applied; it does not imply that the budget was not consumed"]
   ST --- N["PI2, PI7 and PI16 are host-side equality checks; PI1 anchor module is standalone and not wired; P-1 (PI2 opening vs envelope scope) remains open"]

@@ -7,7 +7,7 @@ Statistics are asserted against explicit fields of `summary.json`:
   summary["prepare_task_direct"]["median_ms"] / ["p95_ms"]
   summary["prepare_task_delegated"]["median_ms"] / ["p95_ms"]
 Median is the arithmetic middle of the sorted samples; p95 uses the nearest-rank
-definition, ordered[ceil(0.95 * n) - 1], which is the definition frozen in
+definition, ordered[ceil(0.95 * n) - 1], which reproduces the frozen values in
 summary.json. Linear interpolation is not used for p95.
 """
 

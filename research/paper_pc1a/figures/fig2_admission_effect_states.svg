@@ -60,8 +60,9 @@
     <circle cx="60" cy="627" r="9" fill="#f7e3da" stroke="#c0714f"/><text x="60" y="631" font-size="9.5" text-anchor="middle">11</text>
   </g>
 
-  <text x="44" y="668" font-size="10.3" fill="#555">Steps 1–7 return a typed denial before the proof CLI, coordinator or executor.</text>
-  <text x="44" y="684" font-size="10.3" fill="#555">The gate compares commitments; it does not prove the PI2 opening's semantics (P-1).</text>
+  <text x="44" y="662" font-size="10.3" fill="#555">Steps 1–7 return delegation preflight denials before the proof CLI, coordinator</text>
+  <text x="44" y="678" font-size="10.3" fill="#555">or executor. DispatchAdmissionDenied is a different type, raised later at the</text>
+  <text x="44" y="694" font-size="10.3" fill="#555">final executor admission (step 11), not by steps 1–7.</text>
 
   <!-- (b) state machine -->
   <rect x="450" y="24" width="606" height="676" rx="8" fill="#fbfaf6" stroke="#b9a26a" stroke-width="1.2"/>
@@ -103,21 +104,23 @@
   <polyline points="860,270 876,270 876,372 882,372" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#m2d)"/>
 
   <!-- strict condition box -->
-  <rect x="466" y="424" width="574" height="152" rx="6" fill="#ffffff" stroke="#c9bb92"/>
-  <text x="480" y="444" font-size="10.8" font-weight="600" fill="#333">CONFIRMED_NOT_APPLIED is written only when every condition holds:</text>
-  <text x="480" y="463" font-size="10.3" fill="#333">1. state is DISPATCH_SUBMITTING and not terminal</text>
-  <text x="480" y="480" font-size="10.3" fill="#333">2. budget_effect_status is CONFIRMED_APPLIED</text>
-  <text x="480" y="497" font-size="10.3" fill="#333">3. dispatch_effect_status is INTENT_RECORDED</text>
-  <text x="480" y="514" font-size="10.3" fill="#333">4. a typed DispatchAdmissionDenied is bound to this task_id and operation_id</text>
-  <text x="480" y="531" font-size="10.3" fill="#333">5. no dispatch evidence other than the committed intent exists</text>
-  <text x="480" y="548" font-size="10.3" fill="#333">6. no applied or unknown dispatch evidence exists</text>
-  <text x="480" y="565" font-size="10.3" fill="#333">7. the rejection is raised before ExecutionStore.execute_once</text>
+  <rect x="466" y="424" width="574" height="162" rx="6" fill="#ffffff" stroke="#c9bb92"/>
+  <text x="480" y="444" font-size="10.8" font-weight="600" fill="#333">CONFIRMED_NOT_APPLIED (FAILED_TERMINAL) is written only when every condition holds:</text>
+  <text x="480" y="462" font-size="10.3" fill="#333">1. state is DISPATCH_SUBMITTING and not terminal</text>
+  <text x="480" y="478" font-size="10.3" fill="#333">2. budget_effect_status is CONFIRMED_APPLIED</text>
+  <text x="480" y="494" font-size="10.3" fill="#333">3. dispatch_effect_status is INTENT_RECORDED</text>
+  <text x="480" y="510" font-size="10.3" fill="#333">4. a typed final-admission denial is raised; the committed dispatch-intent</text>
+  <text x="480" y="526" font-size="10.3" fill="#333">   evidence is bound to this task_id and operation_id</text>
+  <text x="480" y="542" font-size="10.3" fill="#333">5. no dispatch evidence other than the committed intent exists</text>
+  <text x="480" y="558" font-size="10.3" fill="#333">6. no applied or unknown dispatch evidence exists</text>
+  <text x="480" y="574" font-size="10.3" fill="#333">7. the rejection is raised before ExecutionStore.execute_once</text>
 
   <!-- notes -->
-  <rect x="466" y="590" width="574" height="98" rx="6" fill="#ffffff" stroke="#c9bb92"/>
-  <text x="480" y="610" font-size="10.3" fill="#333">PI2, PI7 and PI16 are host-side equality checks, not circuit constraints.</text>
+  <rect x="466" y="594" width="574" height="104" rx="6" fill="#ffffff" stroke="#c9bb92"/>
+  <text x="480" y="612" font-size="10.3" fill="#333">PI2, PI7 and PI16 are host-side equality checks, not circuit constraints.</text>
   <text x="480" y="628" font-size="10.3" fill="#333">PI1 anchor module is standalone and not wired into the runtime gate.</text>
-  <text x="480" y="646" font-size="10.3" fill="#333">P-1: equivalence between the PI2 opening and the envelope scope is not proven.</text>
-  <text x="480" y="664" font-size="10.3" fill="#333">UNKNOWN records the attempt, not an observation of the external effect.</text>
-  <text x="480" y="681" font-size="10.3" fill="#333">FAILED_TERMINAL does not imply that the budget was not consumed.</text>
+  <text x="480" y="644" font-size="10.3" fill="#333">P-1: equivalence between the PI2 opening and the envelope scope is not proven.</text>
+  <text x="480" y="660" font-size="10.3" fill="#333">UNKNOWN records the attempt, not an observation of the external effect.</text>
+  <text x="480" y="676" font-size="10.3" fill="#333">FAILED_TERMINAL confirms that dispatch was not applied; it does not imply</text>
+  <text x="480" y="692" font-size="10.3" fill="#333">that the budget was not consumed.</text>
 </svg>
