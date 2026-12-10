@@ -11,7 +11,7 @@ Source snapshot:   bb6bb9ef338f7e30ff44c3c6a14e2e8772898fc2
 Status:            OUTLINE V0 (not a manuscript draft)
 ```
 
-## Abstract (preliminary, 208 words)
+## Abstract (preliminary, 150–250 words)
 
 Zero-knowledge authorization proofs can establish that an agent's credential
 chain satisfies a circuit-defined relation, but they do not by themselves
@@ -31,10 +31,10 @@ We evaluate the prototype through paired runtime-overhead measurements, a
 42-case attack-evidence audit, crash/recovery experiments, and a refinement that
 classifies a final local admission denial as a definite non-effect. Results
 show that delegation preflight dominates measured preparation latency, that
-specified attacks are rejected before proof-CLI, budget and dispatch, and that
-unknown effects remain conservative. Three limitations remain open: PI2 opening
-consistency, the first root-anchor deployment ceremony, and the scope-label
-mapping.
+selected attack cases with corresponding real-HTTP evidence are rejected before
+proof-CLI, budget and dispatch, and that unknown effects remain conservative.
+Three limitations remain open: PI2 opening consistency, the first root-anchor
+deployment ceremony, and the scope-label mapping.
 
 ## 1. Introduction
 
@@ -88,7 +88,8 @@ mapping.
 - 4.2 Registry: AgentRecord/KeyRecord, PoP, revision, revocation, freshness.
 - 4.3 Root Authorization Anchor: document format and rotation (mechanism only;
   ceremony pending — P-2B).
-- 4.4 Identity commitments and the four PI bindings.
+- 4.4 Identity commitments: circuit PI1 relation; Runtime PI2/PI7/PI16
+  bindings; the standalone Anchor module and its unintegrated PI1 boundary.
 - 4.5 Runtime admission order: the frozen eight steps; signature-first
   semantics; pre-signature fields treated as untrusted selectors.
 - 4.6 Authorization state machine and external-effect evidence:
@@ -96,16 +97,20 @@ mapping.
   effect-status fields, append-only evidence.
 - 4.7 Component responsibilities:
   - Circuit-enforced: witness consistency and PI14–PI17 bindings.
-  - Host-enforced: PI1/PI2/PI7/PI16 equality, signature, time, revocation,
-    scope/cost/depth.
-  - Trusted services: Registry, Anchor, Coordinator.
+  - Host-enforced by the Runtime Gate: PI2/PI7/PI16 equality, signature,
+    time, revocation, scope/cost/depth. PI1 external-Anchor binding is not
+    integrated.
+  - Standalone Anchor module: signed Anchor verification and persistence; not
+    consumed by the Runtime Gate.
+  - Trusted services: Registry, Coordinator; Anchor deployment pending (P-2B).
   - Execution evidence: Executor admission, `execute_once`, dispatch, receipts.
 
 ## 5. Implementation
 
 - 5.1 What is implemented: Web state machine, Runtime delegated preflight,
-  Proof Gate PI equality, Registry/Anchor modules, Executor typed admission
-  denial, SQLite evidence store with CAS and monotonic triggers.
+  Proof Gate PI2/PI7/PI16 equality, standalone Anchor protocol module,
+  Registry, Executor typed admission denial, SQLite evidence store with CAS
+  and monotonic triggers.
 - 5.2 What is protocol design only: normative admission order text, anchor
   deployment ceremony, scope-label mapping.
 - 5.3 What is deliberately unchanged: R_auth circuit, Groth16 setup, VK,
@@ -130,12 +135,18 @@ mapping.
 
 - RQ: are specified delegation attacks rejected before CLI, budget and
   dispatch?
-- Setup: real HTTP + official Rust CLI for the added cases; isolated
-  Registry/revocation state; test-only keys.
+- Setup: real HTTP gateway and Runtime path; official Rust CLI toolchain is
+  built/available as part of the suite; isolated Registry/revocation state;
+  test-only keys.
 - Metrics: 42-row matrix with 19 real-HTTP-real-CLI, 7 real-HTTP-pre-CLI,
-  6 unit, 2 source, 6 blocked, 2 not verified; 35 E2E tests OK; 370 regression
-  tests OK with 75 skipped.
+  6 unit, 2 source, 6 blocked, 2 not verified. E2E: 35 executed / 35 passed /
+  0 skipped / 0 failed. Regression: DISCOVERED=370, EXECUTED=295, PASSED=295,
+  SKIPPED=75, FAILED=0.
 - Evidence: `REAL_HTTP_E2E_VERIFIED` per row, `REPORTED` for the distribution.
+- CLI wording: the real HTTP Runtime path is exercised, and the official CLI is
+  available in the suite; the negative cases assert CLI calls = 0. This is
+  evidence of pre-CLI rejection, not proof that every negative case invoked the
+  CLI.
 - Limits: mixed evidence levels; blocked cases remain blocked; PC-2 required a
   persisted-field tamper after real task creation.
 
@@ -187,6 +198,9 @@ mapping.
   measurement.
 - Unverified or blocked security cases (PC-17/19/20/25/26/36 and others in the
   matrix).
+- PI1 runtime binding: the standalone Anchor module exists, but consumption by
+  the Runtime Proof Gate is not demonstrated; the first deployment ceremony is
+  pending (P-2B).
 - No production deployment evidence.
 
 ## 9. Related Work
@@ -214,7 +228,7 @@ security claim.
 | Fig. 2 | Runtime authorization sequence (8-step preflight + Gate + budget + dispatch) | Protocol design §9.4/§11; `parent_delegation_runtime.py`; `web/server.py` |
 | Fig. 3 | State transition and effect-evidence diagram | `web/store.py` state graph and triggers; S1.5-P2/P2.1 tests |
 | Table 1 | R_auth 17 public inputs and which layer checks them | Protocol design §3.6; `native.rs`/`circuit.rs` references |
-| Table 2 | PI1/PI2/PI7/PI16 binding semantics and evidence class | Protocol design §3.9; T4a/T4b tests |
+| Table 2 | PI1 circuit/Anchor boundary and PI2/PI7/PI16 Runtime binding semantics with evidence class | Protocol design §3.9, §7.6; T4a/T4b tests; `root_authorization_anchor.py` |
 | Table 3 | Security evidence matrix (42 rows summarized by level) | `PC_MATRIX.csv`; S1.5-P1 report |
 | Fig. 4 | Runtime overhead: direct vs delegated distributions and paired delta | `summary.json`; `prepare_task_raw.csv` |
 | Fig. 5 | PC-40-A/B and PC-42 failure/recovery timeline | S1.5-P2 and P2.1-R2 test output; `PC_MATRIX_DELTA.csv` |

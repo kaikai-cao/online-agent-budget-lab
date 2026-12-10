@@ -30,14 +30,18 @@ source. Design proposals are never promoted to implemented facts.
 |---|---|---|---|
 | F1 | R_auth is an existing 17-public-input relation; the paper reuses it without a new SNARK, circuit or setup. | `SOURCE_VERIFIED` | `docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md` §3.6, §4 |
 | F2 | The four delegation-relevant public inputs are PI1 `root_authorization_commit`, PI2 `terminal_credential_commitment`, PI7 `parent_agent_commit`, PI16 `terminal_exec_agent_commit`. | `SOURCE_VERIFIED` | protocol design §3.9 |
-| F3 | PI1 is checked against the deployed Trusted Root Authorization Anchor and the Envelope root commitment. | `SOURCE_VERIFIED` | protocol design §3.9; `src/online_budget/agent_runtime.py` |
+| F3 | R_auth PI1 is the root authorization commitment. The standalone `root_authorization_anchor` module verifies signed Anchor wire, trust pins, freshness and revision. The Runtime Proof Gate does **not** currently consume this module to compare PI1 with a deployed Anchor; `_check_root_id` binds bundle `resource_edge_root_id` to the configured `trusted_root_id`, which is not a PI1 `root_authorization_commit` check. | Module: `SOURCE_VERIFIED` / `TEST_VERIFIED`; integrated PI1 binding: `NOT_VERIFIED`; deployment: `BLOCKED` (P-2B) | `src/online_budget/root_authorization_anchor.py`; `tests/test_root_authorization_anchor.py`; `src/online_budget/agent_runtime.py:305-319`; protocol design §3.9, §7.6 |
 | F4 | PI2 is checked by host-side equality against the Parent-signed `child_terminal_credential_commitment`. | `SOURCE_VERIFIED` | `src/online_budget/agent_runtime.py` (`RuntimeProofGate`); T4b test |
 | F5 | PI7 is checked against the Registry `(parent_agent_id, parent_key_id)` AgentRecord commitment. | `SOURCE_VERIFIED` | `src/online_budget/parent_delegation_runtime.py`; T4a tests |
 | F6 | PI16 is checked against the Registry AgentRecord of the terminal execution agent and the deployment Profile subject mapping. | `SOURCE_VERIFIED` | `src/online_budget/parent_delegation_runtime.py`; T4a tests |
 | F7 | ParentDelegation is a canonical, Parent-signed Envelope, separate from the ZK credential and the Grant v2 execution grant. | `SOURCE_VERIFIED` | protocol design §6; `src/online_budget/parent_delegation.py` |
 | F8 | An independent Parent Key Registry records AgentRecord and KeyRecord, with PoP, revision, validity and revocation. | `SOURCE_VERIFIED` | `src/online_budget/parent_registry.py`; protocol design §7 |
-| F9 | A Root Authorization Anchor document is specified separately from the Registry trust path. | `DESIGN_ONLY` | protocol design §7.6 (mechanism fixed; first ceremony not executed) |
-| F10 | Runtime validation order is frozen as: Registry Trust → unauthenticated parse → compound key lookup → Parent Signature → issuance-time validity → current validity → revocation → authorization binding. | `SOURCE_VERIFIED` (implementation order in T4a) / `DESIGN_ONLY` (normative text) | protocol design §9.4, §11; `src/online_budget/parent_delegation_runtime.py` |
+| F9a | A standalone Root Authorization Anchor protocol module is implemented: canonical encoding/decoding, Root Authority key pin and signature verification, freshness/validity checks, monotonic revision and persistent state. | `SOURCE_VERIFIED` / `TEST_VERIFIED` | `src/online_budget/root_authorization_anchor.py`; `tests/test_root_authorization_anchor.py` |
+| F9b | The Anchor module is deliberately not wired into the Runtime Gate, CLI, Budget, Dispatch, Web endpoints or ParentDelegation integration. | `SOURCE_VERIFIED` | module docstring; `agent_runtime.py:305-319` |
+| F9c | The first production Root Authorization Anchor deployment ceremony has not been executed. | `BLOCKED` (P-2B) | protocol design §7.6.2 |
+| F10 | The normative eight-step authorization order (Registry Trust → unauthenticated parse → compound key lookup → Parent Signature → issuance-time validity → current validity → revocation → authorization binding) is frozen as protocol text. | `DESIGN_ONLY` (normative) | protocol design §9.4, §11 |
+| F10a | T4a implements Registry, Parent-signature, key-validity, revocation, identity and Scope/Cost checks in the delegated preflight. This is implementation evidence for those steps, not for all eight steps and not for PI1. | `SOURCE_VERIFIED` / `REAL_HTTP_E2E_VERIFIED` | `src/online_budget/parent_delegation_runtime.py`; T4a tests |
+| F10b | T4b implements host-side PI2 equality; PI7/PI16 runtime bindings are implemented and tested. PI1 binding to an external deployed Anchor is not part of these checks. | `SOURCE_VERIFIED` / `REAL_HTTP_E2E_VERIFIED` | `agent_runtime.py:229-260`; T4a/T4b tests |
 | F11 | v1 accepts only direct Parent → Child delegation: `path_depth=1`, `max_depth=1`, `remaining_depth=0`; a child cannot delegate further at runtime. | `SOURCE_VERIFIED` | protocol design §10; runtime depth check |
 | F12 | Authorization is **at-most-once**, not exactly-once: after `BUDGET_SUBMITTING` or `DISPATCH_SUBMITTING`, automatic retry is forbidden; `UNKNOWN` is terminal for retry purposes. | `SOURCE_VERIFIED` | `web/store.py` terminal states; `web/server.py`; protocol design §9.5 |
 | F13 | Authorization state and external-effect evidence are separate fields: `budget_effect_status` and `dispatch_effect_status`, backed by append-only `authorization_effect_evidence`. | `SOURCE_VERIFIED` | `web/store.py` schema, triggers, `transition_authorization` |
@@ -63,17 +67,22 @@ as catalogued in protocol design §3.6:
 | 16 | `terminal_exec_agent_commit` | terminal subject | checked |
 | 17 | `terminal_resource_commit` | binding | checked |
 
-The legacy Gate checks PI14–PI17 only. PC-1A therefore adds host-side checks for
-PI1, PI2, PI7 and PI16 **outside** the circuit. That separation is the central
-system contribution and must remain visible in the manuscript.
+The legacy Gate checks PI14–PI17 only. The delegated Runtime Gate adds host-side
+checks for PI2, PI7 and PI16 **outside** the circuit. PI1 is a separate boundary:
+the circuit produces the root authorization commitment, and a standalone Anchor
+module can verify a signed Anchor document, but the Runtime Gate does not
+currently consume that module to bind PI1 to a deployed Anchor. That separation
+is the central system contribution and must remain visible in the manuscript.
 
 ## 3. Trust-boundary layers
 
 | Layer | Responsibility | Not responsible for |
 |---|---|---|
 | R_auth circuit | Witness consistency for the credential chain, scope/state commitments and PI14–PI17 bindings. | Delegation authenticity, Registry freshness, budget state, dispatch. |
-| Runtime host checks | PI1/PI2/PI7/PI16 equality and identity mapping; Delegation signature, validity, revocation, Scope/Cost/Tool limits; depth policy. | Proving that the PI2 opening's Scope equals the Envelope Scope (P-1). |
-| Trusted Registry / Anchor services | AgentRecord/KeyRecord, revision, revocation, Root Anchor. | Executing tools or charging budget. |
+| Runtime Proof Gate (delegated path) | PI2, PI7 and PI16 equality and identity mapping; Delegation signature, validity, revocation, Scope/Cost/Tool limits; depth policy. | PI1-to-deployed-Anchor binding (not integrated). |
+| Anchor protocol module | Standalone signed Anchor wire verification, Root Authority trust pin, freshness, monotonic revision and persistent state. | Runtime Gate, CLI, Budget, Dispatch, Web endpoints or ParentDelegation integration. |
+| Root Authorization Anchor deployment | Format and ceremony procedure specified (P-2A). | First production generation/signing/deployment ceremony (P-2B, pending). |
+| Trusted Registry services | AgentRecord/KeyRecord, revision, revocation. | Executing tools or charging budget. |
 | Coordinator | Budget reservation/consume and signed receipts; read-only Lookup. | Tool dispatch. |
 | Executor | Final admission, one-shot dispatch capability, execution receipt, local registry dispatch. | Proving global exactly-once semantics. |
 | Web state machine | Authorization states, effect evidence, recovery and terminal decisions. | Cryptographic proof verification. |
@@ -101,6 +110,13 @@ The formal mapping from Web `op`/`target` labels to circuit IDs is not frozen:
 the repository uses numeric domains `{1,2}` and `{1,2,3}` without a production
 label table. PC-17 and PC-20 remain blocked. Evidence: `BLOCKED`; protocol
 design §9.2, §14.
+
+```text
+PI1_RUNTIME_BINDING:
+The Anchor protocol module exists, but its consumption by the
+ParentDelegation Runtime Proof Gate is not demonstrated.
+Do not claim integrated PI1-to-deployed-Anchor enforcement.
+```
 
 ## 5. Runtime-overhead evidence (S1.4)
 
@@ -149,9 +165,12 @@ Source: `experiments/s1_5_pc1a_t5_security_coverage/PC_MATRIX.csv`,
 P1-run counts (as reported at that revision):
 
 ```text
-Real HTTP E2E:      35 tests OK
-Regressions:        370 tests OK, 75 skipped
-Failures:           0
+Real HTTP E2E:      35 executed / 35 passed / 0 skipped / 0 failed
+Regressions:        DISCOVERED=370
+                    EXECUTED=295
+                    PASSED=295
+                    SKIPPED=75
+                    FAILED=0
 ```
 
 Skipped tests are not counted as passed. The 42-row matrix mixes evidence
@@ -245,6 +264,7 @@ dispatch. Limitations:
 | C18 | Scope label mapping is not frozen. | `BLOCKED` | "numeric domains used in tests" | "formal label mapping complete" |
 | C19 | PI2 opening-to-Envelope Scope consistency is unverified. | `BLOCKED` | "unresolved boundary" | "delegation/ZKP binding closed" |
 | C20 | The prototype demonstrates system-level failure semantics. | `REAL_HTTP_E2E_VERIFIED` | "prototype evidence" | "production-proven guarantees" |
+| C21 | A standalone Anchor protocol module verifies signed Anchor documents, trust pins and revision. | `SOURCE_VERIFIED` / `TEST_VERIFIED` | "standalone Anchor verification module" | "Runtime enforces PI1 against a deployed Anchor" |
 
 ## 9. Negative claims (must not appear in the manuscript)
 
@@ -258,6 +278,9 @@ dispatch. Limitations:
 8. No new SNARK construction, new relation or formal soundness proof.
 9. No claim that PC-42 establishes a full cold-process restart.
 10. No claim that `ExecutionReceipt FAILED` implies no dispatch.
+11. No claim that the current ParentDelegation Runtime binds PI1 to a
+    deployed Root Authorization Anchor; only the standalone module is
+    implemented, and the first deployment ceremony is pending (P-2B).
 
 ## 10. Source index
 
@@ -266,6 +289,9 @@ docs/research/PAPER_PC_1A_PARENT_DELEGATION_PROTOCOL_DESIGN.md
 research/p2_5_1_multi_agent_minimal_relation/MINIMAL_AUTHORIZATION_RELATION.md
 research/p2_5_1_multi_agent_minimal_relation/PROOF_RELATION_AND_SYSTEM_INTEGRATION.md
 research/p2_5_1_multi_agent_minimal_relation/TRUST_BOUNDARY_AND_HOLDER_BINDING.md
+
+src/online_budget/root_authorization_anchor.py
+tests/test_root_authorization_anchor.py
 
 experiments/s1_4_runtime_benchmark/{EXPERIMENT_PROTOCOL.md,results/REPORT.md,
   results/summary.json,results/negative_controls.json}
