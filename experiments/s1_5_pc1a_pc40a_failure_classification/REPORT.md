@@ -146,10 +146,25 @@ is appended, and no `DEFINITE_REJECTION` evidence exists. Re-authorize returns
 ## 11. Regression
 
 ```
-Real HTTP E2E class (official Rust CLI, Cargo build)   48 tests OK
-Specified regressions                                   378 tests OK, 83 skipped
-Failures                                                 0
+Real HTTP E2E (official Rust CLI, Cargo build):
+    DISCOVERED = 48
+    EXECUTED   = 48
+    PASSED     = 48
+    SKIPPED    = 0
+    FAILED     = 0
+
+Specified regressions:
+    DISCOVERED = 378
+    EXECUTED   = 295
+    PASSED     = 295
+    SKIPPED    = 83
+    FAILED     = 0
+
+378 = 295 executed + 83 skipped; skipped is not counted as passed.
 ```
+
+These counts come from the preserved R1 log (`Ran 378 tests`, `OK (skipped=83)`);
+R2 did not re-execute the test suite.
 
 Full raw output: `results/test_output.txt`; machine and toolchain:
 `results/environment.json`.
@@ -182,3 +197,16 @@ E1_FAILURE_CLASSIFICATION=UNCHANGED_CONSERVATIVE
 
 P-1 (PC-26/36), P-2B (PC-19/25) and P-3 (PC-17/20) remain blocked and were not
 modified by this phase.
+
+## 16. R2 Delivery Record Correction
+
+R2 does not change production code or test logic.
+
+Corrections:
+- PC_MATRIX_DELTA.csv records Resume CLI count as 2.
+- Run manifest distinguishes R2 delivery parent from original content parent.
+- environment.json is restored byte-for-byte to the R1 parent version.
+- Regression statistics distinguish discovered, executed, passed and skipped tests.
+
+R2 is an evidence and delivery-record correction only.
+The R1 implementation and test execution evidence remain unchanged.

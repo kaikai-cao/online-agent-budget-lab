@@ -13,9 +13,9 @@
   "proof_cli": "official Rust proof CLI built by Cargo during RealAuthorizationStateMachineE2E setup",
   "e2e_command": "python -m unittest tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E -v",
   "regression_command": "python -m unittest tests.test_parent_delegation tests.test_parent_registry tests.test_runtime_parent_delegation_gate tests.test_web_authorization_state_machine tests.test_web_delegated_budget_lookup_recovery -v",
-  "e2e_tests": 48,
-  "regression_tests": 378,
-  "regression_skipped": 83,
+  "e2e_tests": 46,
+  "regression_tests": 376,
+  "regression_skipped": 81,
   "failures": 0,
-  "timestamp": "2026-12-10T09:23:59.3573101+08:00"
+  "timestamp": "2026-12-10T09:10:31.1338087+08:00"
 }

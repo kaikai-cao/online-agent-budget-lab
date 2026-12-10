@@ -1,14 +1,48 @@
 {
-  "task": "S1.5-P2.1",
-  "parent_sha": "81e4d9672d647e95a370ab94a0bb6ae2ab5bebad",
+  "task": "S1.5-P2.1-R2",
+  "parent_sha": "c071e73b08b36ef3747a775013ab4b440727500e",
+  "delivery_parent_sha": "c071e73b08b36ef3747a775013ab4b440727500e",
+  "content_parent_sha": "81e4d9672d647e95a370ab94a0bb6ae2ab5bebad",
   "parent_parent_sha": "8e944e0115bb59e8e7e15d4586a53ea0b1b5ee71",
   "branch": "s1-5-pc1a-pc40a-failure-classification",
   "worktree": "D:\\Research\\_publish\\online-agent-budget-lab-s1-5-pc40a-failure-classification",
-  "modified_files": [
-    "src/online_budget/executor.py",
-    "web/server.py",
-    "tests/test_web_authorization_state_machine.py"
+  "revision_history": [
+    {
+      "revision": "S1.5-P2.1",
+      "parent_sha": "81e4d9672d647e95a370ab94a0bb6ae2ab5bebad",
+      "commit_sha": "ca8ee3d94326dfc584307de4324c59d29dd55120"
+    },
+    {
+      "revision": "S1.5-P2.1-R1",
+      "parent_sha": "ca8ee3d94326dfc584307de4324c59d29dd55120",
+      "commit_sha": "c071e73b08b36ef3747a775013ab4b440727500e"
+    },
+    {
+      "revision": "S1.5-P2.1-R2",
+      "parent_sha": "c071e73b08b36ef3747a775013ab4b440727500e",
+      "purpose": "final evidence and manifest consistency correction"
+    }
   ],
+  "modified_files": [
+    "experiments/s1_5_pc1a_pc40a_failure_classification/PC_MATRIX_DELTA.csv",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/REPORT.md",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/results/run_manifest.json",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/results/environment.json"
+  ],
+  "r2_delivery_record": {
+    "scope": "evidence metadata only",
+    "production_code_changed": false,
+    "test_logic_changed": false,
+    "tests_reexecuted": false,
+    "original_test_output_preserved": true,
+    "environment_restored_to": "ca8ee3d94326dfc584307de4324c59d29dd55120",
+    "matrix_resume_cli_count": 2,
+    "regression_discovered": 378,
+    "regression_executed": 295,
+    "regression_passed": 295,
+    "regression_skipped": 83,
+    "regression_failed": 0
+  },
   "added_files": [
     "experiments/s1_5_pc1a_pc40a_failure_classification/PC_MATRIX_DELTA.csv",
     "experiments/s1_5_pc1a_pc40a_failure_classification/REPORT.md",
@@ -48,11 +82,16 @@
   },
   "real_cli": {
     "suite": "tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E",
-    "tests": 48,
+    "discovered": 48,
+    "executed": 48,
+    "passed": 48,
+    "skipped": 0,
     "failures": 0
   },
   "regressions": {
-    "tests": 378,
+    "discovered": 378,
+    "executed": 295,
+    "passed": 295,
     "skipped": 83,
     "failures": 0
   },
