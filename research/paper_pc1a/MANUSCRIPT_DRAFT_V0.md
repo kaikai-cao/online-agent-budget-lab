@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.1 (Section 1 and Section 3 only)
-Status:   FIRST DRAFT — sections 2 and 4–9 intentionally absent
+Draft:    PAPER-PC1A-P3.2 (Sections 1–3)
+Status:   FIRST DRAFT — sections 4–9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -133,6 +133,184 @@ concludes.
 
 ---
 
+## 2. Related Work
+
+Four research threads meet at the problem we study: zero-knowledge authorization
+for agents, credential-based delegation, runtime enforcement of tool use, and
+failure semantics for external effects. We compare them by the question each
+thread answers, not by paper-by-paper summary. The comparison also marks where a
+thread does not discuss a property; absence of discussion is not evidence that
+the property is unsupported.
+
+### 2.1 Zero-Knowledge Authorization for AI Agents
+
+CVA is the closest framing to ours [R1]. It models an agent request as a
+cryptographically verifiable relation among a principal, the request itself, the
+execution context and policy satisfaction, and reports a proof-of-concept
+implementation. Its contribution is to make the authorization statement itself
+checkable without disclosing the underlying attributes. It discusses delegation
+conceptually, but it does not report implementing or evaluating a complete
+parent/child delegation chain, and its abstract does not report a key registry,
+budget accounting, dispatch evidence or fault injection. Generic anonymous
+credential systems such as zk-creds [R6] provide the cryptographic substrate for
+this style of proof but do not address agent runtime behaviour at all.
+
+The distinction matters for positioning. We do not propose another authorization
+relation. The R_auth relation, its circuit, setup, verification key and public
+input layout are reused unchanged. What CVA leaves outside its relation — who
+delegated to whom, whether that delegation is still current, and what happened
+after authorization — is exactly the layer we study. In that sense our work is
+complementary rather than competing: a CVA-style relation could sit underneath
+the runtime layer we describe, and our design would still be needed to decide
+whether a given child may act on a given parent's authority now.
+
+### 2.2 Delegation and Credential-Based Agent Authorization
+
+Delegation has been studied mainly at the credential and chain layers. AIP-02,
+an Internet-Draft rather than an adopted standard, specifies how an agent's
+authority can be attenuated across multiple hops without an authorization server
+on the request path [R3]. It defines per-hop budget limits and scope narrowing,
+but it does not define cumulative spend accounting across a chain, and it does
+not report a runtime implementation that enforces a remaining balance before
+each action. That difference is concrete: a per-hop ceiling constrains what one
+hop may request, whereas a cumulative ledger constrains what the whole chain has
+already spent. Our v1 does not attempt the multi-hop case at all; it accepts one
+parent-to-child hop and rejects deeper chains.
+
+SUDP approaches delegation from the secret-use side [R4]. A user authorizes a
+bounded use of a secret; a custodian holds the secret and releases derived
+material only if a policy check succeeds; a requester redeems a single-use
+authorization. The protocol reports sub-millisecond overhead and offline
+verification, and it explicitly separates policy evaluation from secret release.
+This is a different object from agent authorization: SUDP protects a secret, not
+a tool invocation, and its redemption counter is not a budget ledger. Its
+single-use discipline is nonetheless instructive for our dispatch semantics,
+because it shows how a durable counter can outlive the token that created it.
+
+Credential-level delegation and revocation are addressed by delegatable
+attribute credentials such as the construction of Sun et al. [R5], which supports
+partial attribute delegation, revocation and updates, and is evaluated at the
+credential layer. Such work tells us how a child can hold a narrower credential
+than its parent and how revocation propagates. It does not tell us how a runtime
+should treat a credential that is valid as a signature but presented after the
+parent key has been revoked, nor how a budget should be charged exactly once.
+Our registry and preflight exist to answer those runtime questions; they do not
+replace credential-layer revocation.
+
+Across this thread, three comparisons recur. First, multi-hop attenuation is
+better specified than single-hop runtime admission; our work treats the
+single-hop case rigorously and does not generalize. Second, delegation
+constraints are usually expressed statically, whereas budget consumption is
+dynamic and cumulative. Third, credential validity and runtime admission are
+different checks: a credential can be well formed and still be unusable at a
+given moment. PC-1A binds these layers by checking signature, registry state,
+validity window and revocation in a fixed order before any execution, but it
+does not claim to resolve the relationship between the envelope's scope and the
+credential's scope, which remains an open boundary.
+
+### 2.3 Runtime Authorization and Tool Enforcement
+
+A second thread enforces policy at the point of tool use. Progent constrains
+which tool calls an agent may make through a policy language with deterministic
+enforcement, and evaluates privilege-control attacks across agent benchmarks
+[R7]. MCP-Secure mediates MCP tool invocations with scoped access control,
+approval-gated elevation and host-side enforcement, evaluated over a large
+number of host-mediated executions [R8]. PACT adds argument-level provenance so
+that capability constraints can be enforced on the data that actually reaches a
+tool, rather than only on the tool name [R9]. CaMeL and FIDES take an
+information-flow view, tracking how untrusted content influences model decisions
+and restricting where that influence may flow [R10].
+
+These systems share our concern with the gap between what an agent is allowed to
+do and what it actually invokes. Their trust anchor, however, is a policy or a
+data-flow label, not a signature over a delegation envelope. A policy engine can
+say "this agent may call this tool with these arguments"; it does not by itself
+establish that the caller is the child named in a parent's signed delegation, or
+that the parent key was valid at signing time. Conversely, a signature over an
+envelope does not decide whether a particular argument is policy-compliant. Our
+design combines both: a parent-signed envelope for authenticity, an independent
+registry for key validity and revocation, and a runtime gate for identity binding
+and admission order. We do not claim to be the first runtime enforcement system,
+and we do not replace policy engines; the two layers are complementary.
+
+A further difference is observability. Runtime enforcement work typically
+assumes the mediator sees the tool call and can block it. That assumption holds
+for the executor's local admission in our system, but it stops at the external
+tool boundary. Once a dispatch leaves the executor, neither a policy engine nor
+our gate observes the tool's internal completion. This is why Section 2.4 is a
+separate thread rather than a corollary of runtime enforcement.
+
+### 2.4 Failure Semantics and External-Effect Evidence
+
+CapLease studies durable authorization state [R11]. Its Issue–Prepare–Commit
+protocol separates a durable consumption step from the retryable work around it
+and uses a stable idempotency key to close replay, retry, concurrency, crash and
+semantic-replay windows. Critically, it reports that preventing duplicate
+external effects also depends on an idempotent sink: durable state alone removes
+some windows, but the target must still deduplicate. A fault-injection study of
+agent tool actions reaches a compatible conclusion from a different direction
+[R12]. Across ten fault classes and thousands of trials on two operating systems,
+it observes that crash-after-effect cases are not resolved by retrying; in its
+crash/replay pairs, the naive replay path produced duplicate effects in 117 of
+200 pairs, while a reconciliation path produced none. The paper's title states
+the lesson directly: idempotency is not recovery.
+
+Both results shape our failure model. We distinguish three things that are easy
+to conflate. A **dispatch intent** records that the runtime decided to invoke a
+tool. A **dispatch-state** record captures whether the executor started the
+dispatch and whether success evidence was persisted. An **external effect** is
+what the tool actually did, which we cannot observe. Keeping an intent does not
+mean the tool ran; losing a success record does not mean the tool did not run.
+
+Accordingly, PC-1A exposes two explicitly different outcomes. `CONFIRMED_NOT_APPLIED`
+is recorded only when the rejection is provably local and occurs before
+`execute_once`, for example a final admission denial that is typed at the exact
+boundary where no dispatch capability has been created. `UNKNOWN` is recorded
+whenever execution may have reached the tool but confirmation was lost, including
+a crash after dispatch or an unverifiable budget lookup. `UNKNOWN` is not a
+synonym for failure, and it is terminal for automatic retry purposes.
+
+The boundary is equally explicit. PC-1A has no sink oracle, no sink-side
+deduplication and no reconciliation loop. It does not provide exactly-once
+execution and cannot prove that a tool did not perform an action after an
+`UNKNOWN` outcome. What it provides is at-most-once authorization and dispatch,
+together with evidence that is sufficient to avoid unsafe retry. Closing the
+remaining gap would require target-side participation of the kind CapLease and
+[R12] describe; that is future work, not a capability we claim.
+
+### 2.5 Security Assurance and Research Positioning
+
+The final thread concerns how security claims are supported. An authorization
+assurance review proposes separating a claim, the artifact that supports it, the
+assumption it depends on and the evidence that the artifact behaves as claimed
+[R13]. This is directly relevant to a system assembled from a circuit, a
+signature layer, trusted services and effect records, because a single "verified"
+label would hide which component establishes which fact. We therefore grade
+claims rather than systems: source-verified behaviour, unit-test evidence,
+real-HTTP pre-CLI evidence, real-HTTP plus real-CLI evidence, blocked items and
+unverified items are reported separately, and a claim that lacks its required
+evidence is removed rather than softened.
+
+This discipline also determines how we present our contributions. C1 is a
+runtime delegation layer with explicit trust boundaries; its evidence is the
+signature-first preflight, the registry state machine and the PI2/PI7/PI16 host
+checks exercised over real HTTP. C2 is a failure-semantics contribution; its
+evidence is the budget and dispatch state machine, the `UNKNOWN` versus
+`CONFIRMED_NOT_APPLIED` distinction, and fault-injection experiments. C3 is an
+evidence contribution; its value lies in pairing a 42-case attack audit and
+paired latency measurements with explicit levels, not in the raw count of tests.
+None of these contributions redefines the research question, and none closes the
+open boundaries around PI1, the PI2 opening, multi-hop delegation or sink-side
+effects.
+
+Taken together, the four threads leave a specific space: an unchanged ZK
+relation, an authentic and current single-hop delegation, and a conservative
+account of what is known after budget consumption or dispatch. Section 3 fixes
+the entities and trust boundaries needed to reason about that space; Section 4
+then presents the design that occupies it.
+
+---
+
 ## 3. System Model and Threat Model
 
 This section fixes the entities, the trust boundaries and the adversary. The
@@ -256,6 +434,6 @@ Section 8.
 
 ---
 
-*Sections 2, 4–9 are intentionally omitted from this revision. Citations use
+*Sections 4–9 are intentionally omitted from this revision. Citations use
 the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
 introduced.*
