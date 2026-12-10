@@ -2347,8 +2347,8 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
 
     def test_pc40_a_executor_final_admission_rejects_before_execute_once(self) -> None:
         """Budget is consumed; Executor's second admission check rejects before
-        ExecutionStore.execute_once(). The Web state machine persists UNKNOWN
-        rather than the protocol's FAILED_TERMINAL / CONFIRMED_NOT_APPLIED."""
+        ExecutionStore.execute_once(). The typed denial is classified as
+        FAILED_TERMINAL / CONFIRMED_NOT_APPLIED."""
         from online_budget.executor import ToolExecutionDenied
 
         context = self._bootstrap()
@@ -2584,6 +2584,92 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
             for item in self._evidence(context)
         ))
 
+    def _run_malformed_dispatch_intent_case(self, mode: str) -> None:
+        from online_budget.executor import ToolExecutionDenied
+
+        context = self._bootstrap()
+        profile = self.runtime_service.profiles[context["agent_id"]]
+        _client, _adapter, executor = self.runtime_service._components(profile)
+        execute_once_calls: list[int] = []
+        real_execute_once = executor.store.execute_once
+
+        def counted_execute_once(**kwargs):
+            execute_once_calls.append(1)
+            return real_execute_once(**kwargs)
+
+        executor.store.execute_once = counted_execute_once
+        coordinator = self.gateway.authorization
+        real_append = coordinator.append_evidence
+        injected: list[dict[str, Any]] = []
+
+        def tampering_append(
+            connection, *, authorization_id, effect_type, effect_status,
+            evidence_kind, payload, verification_status="VERIFIED",
+            lookup_operation_id=None,
+        ):
+            if effect_type == "DISPATCH" and effect_status == "INTENT_RECORDED":
+                payload = dict(payload)
+                injected.append(dict(payload))
+                if mode == "missing_task_id":
+                    payload.pop("task_id", None)
+                else:
+                    payload["operation_id"] = "mismatched-operation-id"
+            return real_append(
+                connection, authorization_id=authorization_id,
+                effect_type=effect_type, effect_status=effect_status,
+                evidence_kind=evidence_kind, payload=payload,
+                verification_status=verification_status,
+                lookup_operation_id=lookup_operation_id,
+            )
+
+        coordinator.append_evidence = tampering_append
+        real_admission = executor._verify_admission
+
+        def deny_final_admission(*args, **kwargs):
+            raise ToolExecutionDenied("PC-40-A-R1 final admission denied")
+
+        executor._verify_admission = deny_final_admission
+        try:
+            status, body = self._authorize(context["task"]["id"], context["request"])
+        finally:
+            executor._verify_admission = real_admission
+            coordinator.append_evidence = real_append
+
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(self.counting_cli.calls, 1)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(execute_once_calls, [])
+        self.assertEqual(self.dispatch_calls, [])
+        attempt = self._attempt(context)
+        self.assertEqual(attempt["state"], "UNKNOWN")
+        self.assertEqual(attempt["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(attempt["dispatch_effect_status"], "UNKNOWN")
+        dispatch_evidence = [
+            item for item in self._evidence(context)
+            if item["effect_type"] == "DISPATCH"
+        ]
+        statuses = [item["effect_status"] for item in dispatch_evidence]
+        self.assertIn("INTENT_RECORDED", statuses)
+        self.assertIn("UNKNOWN", statuses)
+        self.assertNotIn("CONFIRMED_NOT_APPLIED", statuses)
+        self.assertFalse(any(
+            item["evidence_kind"] == "DEFINITE_REJECTION"
+            for item in dispatch_evidence
+        ))
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, [])
+
+    def test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown(self) -> None:
+        self._run_malformed_dispatch_intent_case("missing_task_id")
+
+    def test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown(
+        self,
+    ) -> None:
+        self._run_malformed_dispatch_intent_case("mismatched_operation_id")
+
     def test_pc40_a_post_dispatch_receipt_denial_remains_unknown(self) -> None:
         """Dispatch really happened; a post-dispatch receipt failure is unknown."""
         import online_budget.executor as executor_module
@@ -2673,6 +2759,7 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
             service.execute_prepared = original_execute_prepared
 
         self.assertEqual(crashes, ["before_dispatch"])
+        self.assertEqual(self.counting_cli.calls, 1)
         self.assertEqual(len(consume_calls), 1)
         before_resume = self._attempt(context)
         self.assertEqual(before_resume["state"], "BUDGET_CONSUMED")
@@ -2697,6 +2784,7 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(status, 403, body)
         self.assertEqual(len(consume_calls), 1)
         self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self.counting_cli.calls, 2)
         resumed = self._attempt(context)
         self.assertEqual(resumed["state"], "FAILED_TERMINAL")
         self.assertEqual(resumed["budget_effect_status"], "CONFIRMED_APPLIED")
@@ -2706,6 +2794,7 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(status, 409, body)
         self.assertEqual(len(consume_calls), 1)
         self.assertEqual(self.dispatch_calls, [])
+        self.assertEqual(self.counting_cli.calls, 2)
 
 
 class _SimulatedWebCrash(BaseException):

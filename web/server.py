@@ -1328,9 +1328,11 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     payload = json.loads(intent.get("evidence_payload") or "{}")
                 except (TypeError, ValueError):
                     return "FALLBACK_TO_UNKNOWN"
-                if payload.get("task_id") not in (None, task_id):
+                if payload.get("event") != "DISPATCH_INTENT_COMMITTED":
                     return "FALLBACK_TO_UNKNOWN"
-                if payload.get("operation_id") not in (None, current["operation_id"]):
+                if payload.get("task_id") != task_id:
+                    return "FALLBACK_TO_UNKNOWN"
+                if payload.get("operation_id") != current["operation_id"]:
                     return "FALLBACK_TO_UNKNOWN"
             ok = store.transition_authorization(
                 connection, task_id=task_id,

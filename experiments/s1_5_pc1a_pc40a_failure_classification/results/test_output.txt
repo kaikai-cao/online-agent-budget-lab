@@ -1,11 +1,11 @@
-S1.5-P2.1 real HTTP E2E: python -m unittest tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E -v
+S1.5-P2.1-R1 real HTTP E2E: python -m unittest tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E -v
 test_arguments_digest_mismatch_is_rejected_before_runtime (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_arguments_digest_mismatch_is_rejected_before_runtime) ... ok
 test_authorized_http_request_executes_real_tool (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_authorized_http_request_executes_real_tool) ... ok
-test_concurrent_replay_does_not_duplicate_side_effects (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_concurrent_replay_does_not_duplicate_side_effects) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:845: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C4F0>
-  con.execute(
+test_concurrent_replay_does_not_duplicate_side_effects (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_concurrent_replay_does_not_duplicate_side_effects) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:780: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBCA90>
+  scope_row = con.execute("SELECT * FROM allocation_scopes WHERE scope_id=?", (scope_id,)).fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:845: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C9A0>
-  con.execute(
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:780: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBCE50>
+  scope_row = con.execute("SELECT * FROM allocation_scopes WHERE scope_id=?", (scope_id,)).fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 test_cryptographic_rejection_reaches_cli_without_budget (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_cryptographic_rejection_reaches_cli_without_budget) ... ok
@@ -16,32 +16,32 @@ test_delegated_pi16_from_agent_id_is_rejected (tests.test_web_authorization_stat
 test_delegated_pi16_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi16_mismatch_rejected_before_real_cli) ... ok
 test_delegated_pi2_mismatch_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi2_mismatch_is_rejected_before_real_cli) ... ok
 test_delegated_pi7_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi7_mismatch_rejected_before_real_cli) ... ok
-test_delegated_stale_registry_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_stale_registry_is_rejected_before_real_cli) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
-  connection.execute("PRAGMA busy_timeout = 30000")
+test_delegated_stale_registry_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_stale_registry_is_rejected_before_real_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2AC63100>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304D300>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBD4E0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304DA80>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBDF30>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C130>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBC400>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304E2F0>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBE7A0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EA70>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBEF20>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EF20>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBF3D0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304F790>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBFC40>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350C7C0>
-  connection.execute("PRAGMA busy_timeout = 30000")
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BCC70>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 test_delegated_tampered_registry_signature_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_tampered_registry_signature_is_rejected) ... ok
@@ -54,44 +54,44 @@ test_pc14_role_required_is_rejected_before_cli (tests.test_web_authorization_sta
 test_pc1_forged_parent_signature_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc1_forged_parent_signature_is_rejected_before_cli) ... ok
 test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume) ... ok
 test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch) ... ok
-test_pc28_agent_subject_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
-  **dict(details),
+test_pc28_agent_subject_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2ACBF3D0>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EA70>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2AC63100>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350DB70>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BCC70>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350E110>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BE5C0>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350E200>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BEA70>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350EA70>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BEF20>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350F880>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BFE20>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350FF10>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FC4F0>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35584F0>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FC6D0>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3559210>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FD6C0>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3558A90>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FCF40>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35598A0>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FDD50>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35596C0>
-  **dict(details),
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:308: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FDB70>
+  row = connection.execute("PRAGMA synchronous").fetchone()
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
 test_pc2_child_agent_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc2_child_agent_substitution_is_rejected_before_cli) ... ok
@@ -99,12 +99,14 @@ test_pc30_alternate_parent_identity_is_rejected_at_gate (tests.test_web_authoriz
 test_pc3_parent_commitment_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... ok
 test_pc40_a_executor_final_admission_rejects_before_execute_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_executor_final_admission_rejects_before_execute_once)
 Budget is consumed; Executor's second admission check rejects before ... ok
+test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown) ... ok
+test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown) ... ok
 test_pc40_a_post_dispatch_receipt_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_post_dispatch_receipt_denial_remains_unknown)
 Dispatch really happened; a post-dispatch receipt failure is unknown. ... ok
 test_pc40_a_pre_execute_plain_tool_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_pre_execute_plain_tool_denial_remains_unknown)
 Same DISPATCH_SUBMITTING state, plain ToolExecutionDenied: unknown. ... ok
 test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied)
-BUDGET_CONSUMED resume path also classifies typed admission denial. ... Exception in thread Thread-238 (process_request_thread):
+BUDGET_CONSUMED resume path also classifies typed admission denial. ... Exception in thread Thread-260 (process_request_thread):
 Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
     self._context.run(self.run)
@@ -127,13 +129,13 @@ Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
     method()
     ~~~~~~^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1860, in do_POST
     self._handle("POST")
     ~~~~~~~~~~~~^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1826, in _handle
     self._dispatch_post(parts, request_id)
     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1801, in _dispatch_post
     self._authorize_task(parts[1], request_id)
     ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
   File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
@@ -161,7 +163,7 @@ Traceback (most recent call last):
     outcome = service.execute_prepared(
         prepared, arguments=arguments, proof_bundle=proof_bundle, lifecycle=lifecycle,
     )
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2657, in crash_before_dispatch
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2743, in crash_before_dispatch
     return original_execute_prepared(
         prepared,
     ...<4 lines>...
@@ -176,13 +178,52 @@ Traceback (most recent call last):
   File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\agent_runtime.py", line 523, in run_tool_call
     before_dispatch()
     ~~~~~~~~~~~~~~~^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2654, in before_dispatch
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2740, in before_dispatch
     raise _SimulatedWebCrash(
         "PC-40-A resume setup crash after budget applied")
 tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-40-A resume setup crash after budget applied
 ok
 test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch)
-The tool really dispatches, then the after_dispatch evidence commit ... Exception in thread Thread-251 (process_request_thread):
+The tool really dispatches, then the after_dispatch evidence commit ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BEF20>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2AC63100>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FE2F0>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FC4F0>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FEB60>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FEF20>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FCF40>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FF4C0>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FF5B0>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FF790>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FFB50>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FFF10>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\feedparser.py:59: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B258310>
+  self._lines = deque()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+Exception in thread Thread-273 (process_request_thread):
 Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
     self._context.run(self.run)
@@ -205,13 +246,13 @@ Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
     method()
     ~~~~~~^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1860, in do_POST
     self._handle("POST")
     ~~~~~~~~~~~~^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1826, in _handle
     self._dispatch_post(parts, request_id)
     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1801, in _dispatch_post
     self._authorize_task(parts[1], request_id)
     ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
   File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
@@ -260,7 +301,7 @@ Traceback (most recent call last):
 tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-40-B crash before dispatch success evidence commit
 ok
 test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt)
-The Coordinator really consumes budget, then Web processing of the ... Exception in thread Thread-263 (process_request_thread):
+The Coordinator really consumes budget, then Web processing of the ... Exception in thread Thread-285 (process_request_thread):
 Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
     self._context.run(self.run)
@@ -283,13 +324,13 @@ Traceback (most recent call last):
   File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
     method()
     ~~~~~~^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1860, in do_POST
     self._handle("POST")
     ~~~~~~~~~~~~^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1826, in _handle
     self._dispatch_post(parts, request_id)
     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1801, in _dispatch_post
     self._authorize_task(parts[1], request_id)
     ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
   File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
@@ -349,46 +390,7 @@ Traceback (most recent call last):
         "PC-42 crash after real consume, before receipt persistence")
 tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-42 crash after real consume, before receipt persistence
 ok
-test_pc4_scope_expansion_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc4_scope_expansion_is_rejected_before_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350F880>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3559F30>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355A5C0>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355A6B0>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355AA70>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3558A90>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355B010>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355B2E0>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355BD30>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4400>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D44F0>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4C70>
-  @property
-ResourceWarning: Enable tracemalloc to get the object allocation traceback
-ok
+test_pc4_scope_expansion_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc4_scope_expansion_is_rejected_before_cli) ... ok
 test_pc5_cost_cap_exceeded_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc5_cost_cap_exceeded_is_rejected_before_cli) ... ok
 test_pc6_expired_delegation_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc6_expired_delegation_is_rejected_before_cli) ... ok
 test_pc7_revoked_delegation_serial_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc7_revoked_delegation_serial_is_rejected_before_cli) ... ok
@@ -397,55 +399,64 @@ test_r1_real_http_evidence_receipt_resume_without_adapter_cache (tests.test_web_
 Real Coordinator consume, lost local cache, Web Evidence recovery. ... ok
 test_real_http_state_machine_completes_and_replays (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_real_http_state_machine_completes_and_replays) ... ok
 test_replay_with_different_idempotency_keys_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_different_idempotency_keys_does_not_double_execute) ... ok
-test_replay_with_same_idempotency_key_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_same_idempotency_key_does_not_double_execute) ... ok
-test_rolled_back_config_is_rejected_by_anchor_config_binding (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... ok
-test_root_mismatch_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_root_mismatch_is_rejected_before_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D49A0>
-  @property
+test_replay_with_same_idempotency_key_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_same_idempotency_key_does_not_double_execute) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FF4C0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4D60>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FF790>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5E40>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1BEF20>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D53F0>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B1FE2F0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5990>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B258A90>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D54E0>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B258F40>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D6020>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B2598A0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D6B60>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B2597B0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5D50>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25AE30>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D62F0>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25AD40>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D72E0>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25A3E0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D7100>
-  @property
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25A7A0>
+  _iterencode = c_make_encoder(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25B6A0>
+  _iterencode = c_make_encoder(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25B2E0>
+  _iterencode = c_make_encoder(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\json\encoder.py:254: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EA2B25B1F0>
+  _iterencode = c_make_encoder(
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
+test_rolled_back_config_is_rejected_by_anchor_config_binding (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... ok
+test_root_mismatch_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_root_mismatch_is_rejected_before_cli) ... ok
 test_stale_root_record_is_rejected_by_freshness_anchor (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_stale_root_record_is_rejected_by_freshness_anchor) ... ok
 test_task_cost_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_cost_mismatch_is_rejected_by_runtime_profile) ... ok
 test_task_resource_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_resource_mismatch_is_rejected_by_runtime_profile) ... ok
 
 ----------------------------------------------------------------------
-Ran 46 tests in 68.339s
+Ran 48 tests in 109.199s
 
 OK
 
-S1.5-P2.1 regressions
+S1.5-P2.1-R1 regressions
 test_fr_equal_to_modulus (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_fr_equal_to_modulus) ... ok
 test_invalid_utf8 (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_invalid_utf8) ... ok
 test_length_prefix_too_large (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_length_prefix_too_large) ... ok
@@ -667,13 +678,13 @@ test_c7_direct_sql_legal_safe_retry_passes (tests.test_web_authorization_state_m
 test_c8_trigger_survives_reopen_and_preserves_rows (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c8_trigger_survives_reopen_and_preserves_rows) ... ok
 test_c9_attempt_no_is_monotonic (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c9_attempt_no_is_monotonic) ... ok
 test_direct_sql_cannot_reset_dispatch_effect_after_intent (tests.test_web_authorization_state_machine.DispatchIntentMonotonicityTests.test_direct_sql_cannot_reset_dispatch_effect_after_intent) ... ok
-test_concurrent_requests_execute_once (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_concurrent_requests_execute_once) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E1916E30>
+test_concurrent_requests_execute_once (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_concurrent_requests_execute_once) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002249464F2E0>
   feedparser = FeedParser(self._class, policy=self.policy)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E1917010>
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002249464F4C0>
   feedparser = FeedParser(self._class, policy=self.policy)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
-C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E19174C0>
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000002249464F970>
   feedparser = FeedParser(self._class, policy=self.policy)
 ResourceWarning: Enable tracemalloc to get the object allocation traceback
 ok
@@ -734,6 +745,8 @@ test_pc30_alternate_parent_identity_is_rejected_at_gate (tests.test_web_authoriz
 test_pc3_parent_commitment_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
 test_pc40_a_executor_final_admission_rejects_before_execute_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_executor_final_admission_rejects_before_execute_once)
 Budget is consumed; Executor's second admission check rejects before ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
 test_pc40_a_post_dispatch_receipt_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_post_dispatch_receipt_denial_remains_unknown)
 Dispatch really happened; a post-dispatch receipt failure is unknown. ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
 test_pc40_a_pre_execute_plain_tool_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_pre_execute_plain_tool_denial_remains_unknown)
@@ -841,6 +854,6 @@ test_c8_non_delegated_task_recovery_still_works (tests.test_web_delegated_budget
 test_c9_recovery_api_has_no_execution_side_effects (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c9_recovery_api_has_no_execution_side_effects) ... ok
 
 ----------------------------------------------------------------------
-Ran 376 tests in 23.420s
+Ran 378 tests in 31.008s
 
-OK (skipped=81)
+OK (skipped=83)

@@ -51,7 +51,9 @@ budget_effect_status == CONFIRMED_APPLIED
 dispatch_effect_status == INTENT_RECORDED
 at least one DISPATCH INTENT_RECORDED evidence row
 no DISPATCH evidence with any other status (no CONFIRMED_APPLIED, no UNKNOWN)
-intent payload task_id/operation_id matches the attempt (when present)
+intent payload event == DISPATCH_INTENT_COMMITTED
+intent payload task_id exactly equals the current Task
+intent payload operation_id exactly equals the current attempt operation
 ```
 
 Then, in one `BEGIN IMMEDIATE` transaction with CAS on state/state_version:
@@ -112,7 +114,23 @@ the first request crashes before `before_dispatch`, leaving
 `BUDGET_CONSUMED / CONFIRMED_APPLIED / NOT_ATTEMPTED` and consume=1. A second
 authorize enters `_resume_dispatch`, where the final admission denial is
 classified as `FAILED_TERMINAL / CONFIRMED_NOT_APPLIED`; consume stays 1,
-dispatch stays 0. A third authorize returns 409.
+dispatch stays 0, Proof CLI calls go 1 -> 2. A third authorize returns 409 and
+the CLI count stays 2 (terminal state does not reach the Proof Gate).
+
+## 9a. Strict evidence binding (R1)
+
+The classifier now requires the intent evidence payload to carry
+`event=DISPATCH_INTENT_COMMITTED`, the exact current `task_id`, and the exact
+current `operation_id`. Two tests tamper only the DISPATCH intent payload at
+append time:
+
+- `test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown`
+- `test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown`
+
+Both observe HTTP 403, CLI=1, budget +1, `execute_once=0`, dispatch=0, but the
+result is `UNKNOWN` with dispatch `UNKNOWN`; a `UNKNOWN` diagnostic evidence row
+is appended, and no `DEFINITE_REJECTION` evidence exists. Re-authorize returns
+409 with no extra consume or dispatch.
 
 ## 10. Observed counts
 
@@ -121,13 +139,15 @@ dispatch stays 0. A third authorize returns 409.
 | forward | 1 | 1 | 0 | 0 | 403 |
 | plain pre-execute | 1 | 1 | 0 | 0 | 403 |
 | post-dispatch | 1 | 1 | 1 | 1 | 403 |
-| resume | 1 | 1 | 0 | 0 | 403 |
+| resume (initial -> resume -> terminal reauth) | 1 -> 2 -> 2 | 1 | 0 | 0 | 403 / 403 / 409 |
+| missing task_id | 1 | 1 | 0 | 0 | 403 |
+| mismatched operation_id | 1 | 1 | 0 | 0 | 403 |
 
 ## 11. Regression
 
 ```
-Real HTTP E2E class (official Rust CLI, Cargo build)   46 tests OK
-Specified regressions                                   376 tests OK, 81 skipped
+Real HTTP E2E class (official Rust CLI, Cargo build)   48 tests OK
+Specified regressions                                   378 tests OK, 83 skipped
 Failures                                                 0
 ```
 

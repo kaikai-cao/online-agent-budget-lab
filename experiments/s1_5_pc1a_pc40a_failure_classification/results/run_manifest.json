@@ -38,7 +38,9 @@
     "test_pc40_a_executor_final_admission_rejects_before_execute_once",
     "test_pc40_a_pre_execute_plain_tool_denial_remains_unknown",
     "test_pc40_a_post_dispatch_receipt_denial_remains_unknown",
-    "test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied"
+    "test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied",
+    "test_pc40_a_missing_dispatch_intent_task_id_falls_back_to_unknown",
+    "test_pc40_a_mismatched_dispatch_intent_operation_id_falls_back_to_unknown"
   ],
   "environment_variables": {
     "E2E": "P2_5_1_RUNTIME_HTTP_E2E=1; P2_5_1_WEB_AUTH_E2E=1",
@@ -46,12 +48,12 @@
   },
   "real_cli": {
     "suite": "tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E",
-    "tests": 46,
+    "tests": 48,
     "failures": 0
   },
   "regressions": {
-    "tests": 376,
-    "skipped": 81,
+    "tests": 378,
+    "skipped": 83,
     "failures": 0
   },
   "not_run": [
