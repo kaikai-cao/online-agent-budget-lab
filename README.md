@@ -74,12 +74,12 @@ build; the 42 cases are graded 19 / 7 / 6 / 2 / 6 / 2 across six evidence levels
 | Fig. 3 plotting script | [`research/paper_pc1a/figures/fig3_prepare_task_latency.py`](research/paper_pc1a/figures/fig3_prepare_task_latency.py) |
 
 Primary implementation files: [`src/online_budget/parent_delegation.py`](src/online_budget/parent_delegation.py),
-[`parent_registry.py`](src/online_budget/parent_registry.py),
-[`parent_delegation_runtime.py`](src/online_budget/parent_delegation_runtime.py),
-[`agent_runtime.py`](src/online_budget/agent_runtime.py),
-[`root_authorization_anchor.py`](src/online_budget/root_authorization_anchor.py),
-[`executor.py`](src/online_budget/executor.py),
-[`execution_store.py`](src/online_budget/execution_store.py),
+[`src/online_budget/parent_registry.py`](src/online_budget/parent_registry.py),
+[`src/online_budget/parent_delegation_runtime.py`](src/online_budget/parent_delegation_runtime.py),
+[`src/online_budget/agent_runtime.py`](src/online_budget/agent_runtime.py),
+[`src/online_budget/root_authorization_anchor.py`](src/online_budget/root_authorization_anchor.py),
+[`src/online_budget/executor.py`](src/online_budget/executor.py),
+[`src/online_budget/execution_store.py`](src/online_budget/execution_store.py),
 and the web state machine in [`web/server.py`](web/server.py) and [`web/store.py`](web/store.py).
 Tests of record: [`tests/test_parent_delegation.py`](tests/test_parent_delegation.py),
 [`tests/test_parent_registry.py`](tests/test_parent_registry.py),
