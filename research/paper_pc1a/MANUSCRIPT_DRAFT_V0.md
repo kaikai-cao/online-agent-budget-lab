@@ -1204,7 +1204,11 @@ uses isolated fixtures with test-only deterministic keys; cold component
 initialization of 22.7649 ms is recorded separately and excluded from the warm
 samples.
 
-Evidence is labelled as in Section 6.1. `OBSERVED` refers to raw samples in the
+The chapter-level evidence grades are defined in Section 6.1. The
+benchmark-specific labels used below (`OBSERVED`, `ASSERTED_BY_TEST`,
+`SOURCE_VERIFIED` and `NOT_MEASURED`) follow the terminology of the S1.4
+benchmark artifacts and describe the provenance and scope of the measurements.
+`OBSERVED` refers to raw samples in the
 `*_raw.csv` files, `ASSERTED_BY_TEST` to negative controls and unit assertions,
 `SOURCE_VERIFIED` to behaviour read from the pinned modules, and `NOT_MEASURED` to
 quantities the experiments did not time. Real proof-system verification,
