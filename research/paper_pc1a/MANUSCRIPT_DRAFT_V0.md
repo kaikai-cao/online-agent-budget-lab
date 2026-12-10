@@ -1576,8 +1576,9 @@ be built and measured without changing the existing R_auth relation, its Groth16
 setup, verification key or public-input layout (Section 5.2; Section 7.2). Second,
 ParentDelegation, the parent key registry and runtime admission provide auditable
 runtime control over delegated authority: each rejection has a stable code at a
-known checkpoint, and identity binding is checked before verification (Sections
-6.2–6.4). Third, the conservative failure semantics distinguish a confirmed local
+known checkpoint, and host-side identity and commitment bindings are checked
+before proof verification (Sections 6.2–6.4). Third, the conservative failure
+semantics distinguish a confirmed local
 rejection from a dispatch whose outcome is unknown, and the system records the
 latter as `UNKNOWN` rather than as success or failure (Sections 6.5–6.6; Section
 7.4).
@@ -1587,10 +1588,12 @@ latter as `UNKNOWN` rather than as success or failure (Sections 6.5–6.6; Secti
 The evaluation measured a small but consistent difference between direct and
 delegated `prepare_task`, concentrated in the preflight, on one machine and one
 build; the gate measurement is host-side only and is not a proof-system timing.
-Attack coverage is graded rather than uniform: 19 of 42 cases were exercised
-through real HTTP with the official CLI, and six remain blocked by the open
-boundaries. The failure experiments showed recovery from a signed budget receipt
-after a Web-side response-processing crash, `UNKNOWN` without redispatch after
+Attack coverage is graded rather than uniform: 19 of 42 cases carry the
+`REAL_HTTP_REAL_CLI_VERIFIED` evidence label; within this group, some rejection
+cases deliberately assert that the CLI is not invoked. Six cases remain blocked
+by the open boundaries. The failure experiments showed recovery from a signed
+budget receipt after a Web-side response-processing crash, `UNKNOWN` without
+redispatch after
 lost post-dispatch evidence, and a narrow typed admission denial that is
 reclassified as a confirmed local rejection only under exact evidence binding.
 Section 7 reports the numbers and their limits.
