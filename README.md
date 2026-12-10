@@ -1,155 +1,135 @@
-
 # Online Agent Budget Lab
 
-A standalone research prototype for single-node Online Global Budget Coordination (D9).
+Research prototype on **authorization and execution boundaries for delegated
+tool-using agents**. The current work is PC-1A: a runtime delegation layer built
+around an existing zero-knowledge authorization relation, with explicit failure
+semantics for budget consumption and tool dispatch.
 
-## Project status
+This repository is a research artifact, not a production system. Each claim below
+is tied to a manuscript section, an experiment directory or a test file.
 
-The repository implements and validates a single-node Online Budget Coordinator and an E4.8.3-compatible Gateway adapter.
+## Research overview
 
-| Stage | Result |
+Agents increasingly act on behalf of a parent principal: they receive a
+delegation, carry a credential, consume a budget and call external tools. A
+zero-knowledge authorization relation can prove that a request satisfies a
+circuit-defined predicate, but it does not by itself establish:
+
+- that a *parent* actually issued the delegation carried by a child;
+- that the delegation is still valid, unrevoked and current *now*;
+- what the system knows when budget consumption or tool dispatch fails partway.
+
+PC-1A studies how far these questions can be answered by a runtime layer that
+leaves the proof relation untouched.
+
+## PC-1A (current work)
+
+**Research question.** How can an agent runtime enforce an authentic, currently
+valid Parent-to-Child delegation around an *unchanged* zero-knowledge
+authorization relation, while keeping trust boundaries explicit and maintaining
+auditable, at-most-once semantics when budget consumption or tool dispatch fails
+partway?
+
+**Reused unchanged.** The `R_auth` relation, its Groth16 setup and verification
+key, the manifest, Grant v2 and the 17-public-input layout are reused as they
+are. PC-1A does not introduce a new SNARK, circuit or trusted setup.
+
+**Added at runtime.** A `ParentDelegation` envelope signed over a canonical
+encoding, a parent key registry with revision, validity and revocation state, an
+ordered signature-first admission preflight, host-side public-input equalities
+(PI2, PI7, PI16), and an authorization state machine that records budget and
+dispatch evidence separately.
+
+**What is evaluated.** Task-preparation latency (direct vs delegated), a 42-case
+attack/evidence matrix, and fault-injection scenarios for local admission
+rejection, lost post-dispatch confirmation and response-processing crash
+recovery. Headline numbers: `prepare_task` median 0.1586 ms direct versus
+5.28315 ms delegated (p95 0.2176 / 5.9801 ms, nearest-rank) on one host and one
+build; the 42 cases are graded 19 / 7 / 6 / 2 / 6 / 2 across six evidence levels.
+
+## Paper
+
+| Item | Path |
 |---|---|
-| D9.0 — Design baseline | Completed |
-| D9.1 — Single-node Coordinator implementation | Completed |
-| D9.2 — Adversarial and recovery tests | Completed |
-| D9.3 — Security boundary review | Completed |
-| D9.3.1 — Bounded hardening | Completed |
-| D9.4 — Online v1 integration acceptance | Acceptance recorded; see the D9.4 report |
+| Manuscript draft (Sections 1–9) | [`research/paper_pc1a/MANUSCRIPT_DRAFT_V0.md`](research/paper_pc1a/MANUSCRIPT_DRAFT_V0.md) |
+| Read-only PDF | [`research/paper_pc1a/export/PC-1A_Manuscript_Draft.pdf`](research/paper_pc1a/export/PC-1A_Manuscript_Draft.pdf) |
+| Editable DOCX | [`research/paper_pc1a/export/PC-1A_Manuscript_Draft.docx`](research/paper_pc1a/export/PC-1A_Manuscript_Draft.docx) |
+| Export validation record | [`research/paper_pc1a/export/export_validation_report.md`](research/paper_pc1a/export/export_validation_report.md) |
+| Export build script | [`research/paper_pc1a/export/build_manuscript_export.py`](research/paper_pc1a/export/build_manuscript_export.py) |
+| Frozen outline | [`research/paper_pc1a/PAPER_OUTLINE_V1.md`](research/paper_pc1a/PAPER_OUTLINE_V1.md) |
+| Claim–evidence map | [`research/paper_pc1a/CONTRIBUTION_EVIDENCE_MAP_V1.md`](research/paper_pc1a/CONTRIBUTION_EVIDENCE_MAP_V1.md) |
+| Related-work matrix | [`research/paper_pc1a/RELATED_WORK_MATRIX_V1.md`](research/paper_pc1a/RELATED_WORK_MATRIX_V1.md) |
+| Contribution positioning | [`research/paper_pc1a/CONTRIBUTION_POSITIONING_V1.md`](research/paper_pc1a/CONTRIBUTION_POSITIONING_V1.md) |
+| Evidence baseline | [`research/paper_pc1a/PAPER_EVIDENCE_BASELINE.md`](research/paper_pc1a/PAPER_EVIDENCE_BASELINE.md) |
 
-Current validated baseline: `69dac31` (`fix: harden single-node online budget coordinator`).
+## Evidence
 
-The D9.4 validation run on the Windows development environment reported **31 tests passing**. It also completed a separate HTTP smoke test using an isolated worktree, generated development keys, and a temporary SQLite database.
+| Evidence | Location |
+|---|---|
+| Runtime latency benchmark (raw 400 samples, summary, report) | [`experiments/s1_4_runtime_benchmark/`](experiments/s1_4_runtime_benchmark/) |
+| 42-case security coverage matrix | [`experiments/s1_5_pc1a_t5_security_coverage/`](experiments/s1_5_pc1a_t5_security_coverage/) |
+| Failure and effect-evidence coverage (PC-42, PC-40-B) | [`experiments/s1_5_pc1a_t5_effect_failure_coverage/`](experiments/s1_5_pc1a_t5_effect_failure_coverage/) |
+| Failure classification (PC-40-A) | [`experiments/s1_5_pc1a_pc40a_failure_classification/`](experiments/s1_5_pc1a_pc40a_failure_classification/) |
+| Figure sources (Fig. 1–3) | [`research/paper_pc1a/figures/`](research/paper_pc1a/figures/) |
+| Fig. 3 plotting script | [`research/paper_pc1a/figures/fig3_prepare_task_latency.py`](research/paper_pc1a/figures/fig3_prepare_task_latency.py) |
 
-This is a research reference implementation, not a production-ready distributed service.
+Primary implementation files: [`src/online_budget/parent_delegation.py`](src/online_budget/parent_delegation.py),
+[`parent_registry.py`](src/online_budget/parent_registry.py),
+[`parent_delegation_runtime.py`](src/online_budget/parent_delegation_runtime.py),
+[`agent_runtime.py`](src/online_budget/agent_runtime.py),
+[`root_authorization_anchor.py`](src/online_budget/root_authorization_anchor.py),
+[`executor.py`](src/online_budget/executor.py),
+[`execution_store.py`](src/online_budget/execution_store.py),
+and the web state machine in [`web/server.py`](web/server.py) and [`web/store.py`](web/store.py).
+Tests of record: [`tests/test_parent_delegation.py`](tests/test_parent_delegation.py),
+[`tests/test_parent_registry.py`](tests/test_parent_registry.py),
+[`tests/test_runtime_parent_delegation_gate.py`](tests/test_runtime_parent_delegation_gate.py),
+[`tests/test_root_authorization_anchor.py`](tests/test_root_authorization_anchor.py),
+[`tests/test_web_authorization_state_machine.py`](tests/test_web_authorization_state_machine.py).
 
-## Architecture
+## Limitations and non-claims
 
-- One logical Coordinator process owns the authoritative SQLite WAL ledger.
-- Gateways communicate with the Coordinator over the HTTP API. Gateways do not access the authoritative database directly.
-- Online Lease Grant v4 and Execution Grant v2 are Issuer-signed.
-- Gateway requests are authenticated using Ed25519.
-- The Coordinator atomically admits new budget consumption and issues signed Budget Receipts.
-- The Gateway-side Online adapter verifies and caches Coordinator receipts and can construct a receipt chain linking a Gateway execution receipt to a Coordinator budget receipt.
+These are current boundaries, not planned features described as done:
 
-The Coordinator is the authority for **new** budget consumption. If it is unavailable, a new operation cannot obtain a budget authorization. An exact replay of an already committed operation may be served from a locally cached, verified receipt.
+- **Single-hop only.** Direct Parent → Child delegation. No multi-hop chains and
+  no cumulative multi-hop budget accounting.
+- **PI1 is not wired.** The root authorization anchor module exists as a
+  standalone component; it is not integrated into the runtime proof gate.
+- **P-1 open.** The equivalence between the PI2 opening and the envelope scope is
+  not proven; PI2, PI7 and PI16 are host-side equality checks, not circuit
+  constraints.
+- **P-2B open.** The first production anchor generation/signing/deployment
+  ceremony has not been executed.
+- **P-3 open.** The mapping from web operation/target labels to circuit IDs is not
+  frozen.
+- **No sink-side guarantees.** There is no sink oracle, no sink-side
+  idempotency or deduplication, and no reconciliation loop. The system does not
+  claim exactly-once external effects; `UNKNOWN` is terminal for automatic retry
+  but does not mean the external effect did not happen.
+- **Measurement scope.** `prepare_task` latency excludes proof verification,
+  coordinator network time and dispatch latency. Results come from one machine
+  and one build; there is no cross-machine replication.
+- **Not a new proof system.** No new SNARK, circuit or trusted setup is claimed.
 
-## Core accounting invariants
+## Repository structure
 
-For each Lease \(i\):
-
-- `0 <= U_i <= Q_i`
-- `S = SUM(U_i)`
-- `0 <= S <= G`
-
-Where:
-
-- `U_i` is the committed usage of Lease `i`.
-- `Q_i` is the Lease quota.
-- `S` is the global committed usage.
-- `G` is the global budget limit.
-
-Each committed operation consumes one unit. The operation record count and receipt count must match committed global usage, and global sequence numbers must be unique and contiguous.
-
-Lease quotas are per-Lease hard caps, not global reservations. The sum of Lease quota limits may exceed the global budget limit.
-
-## Repository layout
-
-```text
-online-agent-budget-lab/
-├── README.md
-├── requirements.txt
-├── pyproject.toml
-├── run_coordinator.py
-├── run-tests.ps1
-├── scripts/
-│   └── create_dev_config.py
-├── examples/
-│   └── demo_online_flow.py
-├── src/
-│   └── online_budget/
-├── tests/
-└── docs/
+```
+research/paper_pc1a/    manuscript, frozen outline/evidence documents, figures, export
+experiments/            benchmark and fault-injection evidence; earlier phase folders retained for provenance
+src/online_budget/      runtime authorization, delegation, registry, executor, receipts
+web/                    web gateway, runtime execution service, proof CLI bridge, SQLite state
+tests/                  unit and end-to-end tests (75 files)
+docs/                   protocol and design notes from earlier phases
 ```
 
-## Local development
+Earlier folders in `experiments/` and the D9 coordinator material in `docs/`
+belong to prior project phases (D9–D11, P2.x, I1.x). They are kept for
+provenance and are not part of the PC-1A claim set.
 
-Python 3.10+ is required.
+## Status
 
-Install dependencies:
-
-```powershell
-python -m pip install -r requirements.txt
-```
-
-Generate development configuration and keys:
-
-```powershell
-python scripts/create_dev_config.py
-```
-
-Start the Coordinator:
-
-```powershell
-python run_coordinator.py --config coordinator-config.json --host 127.0.0.1 --port 8765
-```
-
-In a second PowerShell window, run the HTTP demonstration:
-
-```powershell
-python examples/demo_online_flow.py
-```
-
-The demonstration exercises the HTTP Coordinator and Client path: Lease Grant registration, authenticated budget consumption, receipt retrieval, and Coordinator receipt signature verification. It does **not** invoke an external tool or demonstrate a complete Agent tool-execution workflow.
-
-The generated `coordinator-config.json` and `dev-client-keys.json` contain private development keys. They are test-only, git-ignored, and must never be committed or reused.
-
-## Run tests
-
-Preferred PowerShell entry point:
-
-```powershell
-.\run-tests.ps1
-```
-
-Equivalent direct command:
-
-```powershell
-$env:PYTHONPATH = (Join-Path (Get-Location) "src")
-python -m unittest discover -s tests -v
-```
-
-The D9.4 Windows acceptance run completed with:
-
-```text
-Ran 31 tests
-OK
-```
-
-The run was performed with:
-
-```powershell
-$env:PYTHONWARNINGS = "error::ResourceWarning"
-```
-
-No ResourceWarning interrupted the test run. See `docs/D9.4_ONLINE_V1_ACCEPTANCE.md` for the acceptance scope and evidence.
-
-## Security and deployment boundaries
-
-- **Single node only:** this implementation does not provide Coordinator replication, consensus, leader election, or high availability.
-- **Coordinator availability:** new budget consumption fails closed when the Coordinator cannot be reached. There is no local spending fallback.
-- **Database scope:** SQLite WAL is local to the Coordinator host. Do not place the authoritative database on a network share or let remote Gateways open it directly.
-- **HTTP deployment:** the built-in HTTP server is intended for local development and loopback binding. A remote deployment requires a separately hardened network boundary and TLS termination.
-- **Gateway and adapter trust:** the Coordinator authenticates the Gateway and binds an opaque request digest into its operation record and receipt. It does not independently prove that the digest corresponds to a particular tool name, schema, and canonical argument tuple. That semantic validation remains the responsibility of the trusted Gateway/Tool Adapter.
-- **Receipt meaning:** a signed Coordinator receipt attests to the Coordinator's budget admission and recorded request binding. It is not, by itself, proof that an external tool actually executed or produced a particular result.
-- **Rollback boundary:** internal invariant checks can detect many inconsistent database states, but cannot detect restoration of an older, internally consistent database snapshot without an external monotonic anchor.
-- **Key lifecycle:** production-grade key rotation, a complete authenticated administration plane, KMS/HSM integration, and hardware-backed anti-rollback are not implemented.
-- **Other exclusions:** multi-region writes, fair scheduling, variable-cost accounting, refunds, and arbitrary external-tool exactly-once effects are outside the current scope.
-
-The Offline baseline is maintained separately in [`kaikai-cao/offline-agent-budget-lab`](https://github.com/kaikai-cao/offline-agent-budget-lab). This repository does not modify that frozen project.
-
-## Design and acceptance records
-
-- `docs/D9.0_ONLINE_GLOBAL_BUDGET_DESIGN.md` — protocol and design baseline.
-- `docs/D9.1_SINGLE_NODE_COORDINATOR_IMPLEMENTATION.md` — initial implementation record.
-- `docs/D9.3_ONLINE_V1_SECURITY_BOUNDARY_REVIEW.md` — security boundary review and findings.
-- `docs/D9.4_ONLINE_V1_ACCEPTANCE.md` — integration acceptance evidence and freeze assessment.
+- Manuscript draft V0 (Sections 1–9, abstract, keywords, references) complete;
+  stage-by-stage internal review completed through the final export.
+- DOCX native visual inspection is still pending (no Word/LibreOffice on the
+  build machine); the PDF has been rendered and checked page by page.
+- Mentor review and journal formatting remain to be done.
