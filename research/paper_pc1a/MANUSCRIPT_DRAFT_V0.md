@@ -2,12 +2,41 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.8 (Sections 1–9)
-Status:   FIRST DRAFT — Sections 1–9 complete
+Draft:    PAPER-PC1A-P3.9-R4 (Sections 1–9, front matter)
+Status:   FIRST DRAFT — abstract, keywords and references added; awaiting review
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
 Authorization Relation: Design, Failure Semantics, and Evidence*
+
+---
+
+## Abstract
+
+Zero-knowledge authorization can prove that an agent request satisfies a
+circuit-defined relation without revealing private attributes, but it does not
+establish that a parent issued a child's delegation, that the delegation is still
+valid at runtime, or what happened when confirmation of an external effect was
+lost. We study a runtime layer built around an unchanged relation: the same
+circuit, Groth16 setup, verification key and seventeen public inputs are reused,
+while a signed ParentDelegation envelope, an independent parent key registry and
+an ordered admission preflight are enforced on the host. Verification is followed
+by separate budget consumption and tool dispatch, each with its own
+effect-evidence dimension; a typed final-admission denial is reported as a
+confirmed local non-effect only under exact evidence binding, and any weaker case
+is recorded as `UNKNOWN` and never redispatched automatically. Delegated task
+preparation adds about 5.1 ms to a 0.16 ms direct median on one host and build,
+concentrated in the preflight. A 42-case audit mixes real HTTP and CLI evidence
+with pre-CLI, unit, source, blocked and unverified cases, and fault-injection
+experiments cover receipt-based recovery, post-dispatch confirmation loss and
+crash recovery. The design does not provide exactly-once external effects,
+sink-side idempotency or reconciliation; PI1 integration, the PI2
+opening-to-scope equivalence, production anchor deployment and the
+label-to-circuit mapping remain open, and delegation is single-hop.
+
+**Keywords:** zero-knowledge authorization; AI agent security; delegated
+authorization; runtime enforcement; authorization state machine; failure
+semantics; effect evidence
 
 ---
 
@@ -1694,5 +1723,62 @@ policy, and how far each layer's guarantee extends will keep mattering.
 
 ---
 
-*Citations use the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new
-references are introduced.*
+## References
+
+[R1] M. Llambí-Morillas and D. Fernández-Fernández, "Cryptographically verifiable
+authorization for autonomous AI agents: a falsifiable hypothesis and proof of
+concept," Frontiers in Computer Science, vol. 8, 2026.
+DOI: 10.3389/fcomp.2026.1966725. Preprint: arXiv:2607.21325.
+
+[R3] S. Prakash, "Agent Identity Protocol (AIP): Verifiable Delegation for AI
+Agent Systems," IETF Internet-Draft, draft-prakash-aip-02, October 2026.
+https://datatracker.ietf.org/doc/draft-prakash-aip/
+
+[R4] X. Yu, H. Geng, X. Zeng and W. Knottenbelt, "SUDP: Secret-Use Delegation
+Protocol for Agentic Systems," arXiv:2604.24920, 2026.
+
+[R5] M. Sun, J. Lai, W. Wu, Y. Yang, C.-K. Chu and R. H. Deng, "How to Securely
+Delegate and Revoke Partial Authorization Credentials," IEEE Transactions on
+Dependable and Secure Computing, vol. 22, no. 2, pp. 979–996, 2025.
+DOI: 10.1109/TDSC.2024.3424520.
+
+[R6] M. Rosenberg, J. White, C. Garman and I. Miers, "zk-creds: Flexible
+Anonymous Credentials from zkSNARKs and Existing Identity Infrastructure," in
+IEEE Symposium on Security and Privacy (S&P), 2023.
+DOI: 10.1109/SP46215.2023.10179430.
+
+[R7] T. Shi, J. He, Z. Wang, H. Li, L. Wu, W. Guo and D. Song, "Progent:
+Securing AI Agents with Privilege Control," arXiv:2504.11703, 2025.
+
+[R8] G. Singh and V. K. Madisetti, "MCP-Secure: A Runtime Access Control Layer
+for Privilege-Aware LLM Agent Tooling," IEEE Open Journal of the Computer
+Society, vol. 7, pp. 504–513, 2026. DOI: 10.1109/OJCS.2026.3664314.
+
+[R9] L. Fan, Z. Li, Y. Tian, Y. Wang, R. Li and X. Wang, "The Granularity
+Mismatch in Agent Security: Argument-Level Provenance Solves Enforcement and
+Isolates the LLM Reasoning Bottleneck," arXiv:2605.11039, 2026.
+DOI: 10.48550/arXiv.2605.11039.
+
+[R10] E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini, D. Fabian,
+C. Kern, C. Shi, A. Terzis and F. Tramèr, "Defeating Prompt Injections by
+Design," arXiv:2503.18813, v2, 2025.
+
+[R11] J. Xu, L. Fan, Z. Wang, X. Li and H. Liu, "Beyond Single-Use Tokens:
+Durable Authorization State for Replay-Resistant LLM Agent Actions,"
+arXiv:2608.01710, 2026.
+
+[R12] S. Xu, "Idempotency Is Not Recovery: A Fault-Injection Study of
+Language-Model Agent Tool Actions," arXiv:2611.23353, 2026.
+
+[R13] M. A. Elmasry, "Authorization assurance for tool-using LLM agents: a
+structured review of enforcement semantics and effect-level security evidence,"
+International Journal of Information Security, 2026.
+DOI: 10.1007/s10207-026-01343-w.
+
+[R14] M. Costa, B. Köpf, A. Kolluri, A. Paverd, M. Russinovich, A. Salem,
+S. Tople, L. Wutschitz and S. Zanella-Béguelin, "Securing AI Agents with
+Information-Flow Control," arXiv:2505.23643, v2, 2025.
+
+R2 (Lineage) remains `REFERENCE_UNRESOLVED`: no verified public record was
+retrieved, it is retained only as an unresolved row in Table 1, and it is not
+listed here.
