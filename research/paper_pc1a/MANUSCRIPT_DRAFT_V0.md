@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.7 (Sections 1–8)
-Status:   FIRST DRAFT — section 9 intentionally absent
+Draft:    PAPER-PC1A-P3.8 (Sections 1–9)
+Status:   FIRST DRAFT — Sections 1–9 complete
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -1556,6 +1556,62 @@ read as bounded rather than provisional.
 
 ---
 
-*Section 9 is intentionally omitted from this revision. Citations use
-the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
-introduced.*
+## 9. Conclusion
+
+### 9.1 Research problem and approach
+
+This paper asked how delegated authority can be constrained at runtime when a
+parent agent authorizes a child agent to act on its behalf, and how the resulting
+execution can be recorded without overstating what the system observes. The
+approach was not to design a new SNARK. It was to build a runtime delegation layer
+around an existing zero-knowledge authorization relation: the circuit, its setup,
+its verification key, the proof manifest and the 17-input layout are consumed as
+they were, and delegation constraints are enforced by the host before and around
+verification.
+
+### 9.2 Main findings
+
+Three findings have evidence in this draft. First, a runtime delegation layer can
+be built and measured without changing the existing R_auth relation, its Groth16
+setup, verification key or public-input layout (Section 5.2; Section 7.2). Second,
+ParentDelegation, the parent key registry and runtime admission provide auditable
+runtime control over delegated authority: each rejection has a stable code at a
+known checkpoint, and identity binding is checked before verification (Sections
+6.2–6.4). Third, the conservative failure semantics distinguish a confirmed local
+rejection from a dispatch whose outcome is unknown, and the system records the
+latter as `UNKNOWN` rather than as success or failure (Sections 6.5–6.6; Section
+7.4).
+
+### 9.3 Evaluation summary
+
+The evaluation measured a small but consistent difference between direct and
+delegated `prepare_task`, concentrated in the preflight, on one machine and one
+build; the gate measurement is host-side only and is not a proof-system timing.
+Attack coverage is graded rather than uniform: 19 of 42 cases were exercised
+through real HTTP with the official CLI, and six remain blocked by the open
+boundaries. The failure experiments showed recovery from a signed budget receipt
+after a Web-side response-processing crash, `UNKNOWN` without redispatch after
+lost post-dispatch evidence, and a narrow typed admission denial that is
+reclassified as a confirmed local rejection only under exact evidence binding.
+Section 7 reports the numbers and their limits.
+
+### 9.4 Limitations and closing statement
+
+The boundaries stated throughout the paper also bound this conclusion. PI1 is not
+integrated into the runtime gate; P-1, P-2B and P-3 remain open; only a single
+parent-to-child hop is supported; and there is no sink oracle, no sink-side
+deduplication and no reconciliation. The evaluation is not multi-machine, and no
+exactly-once guarantee for external effects is claimed. These are not caveats
+attached to a finished system; they mark where the current evidence stops.
+
+What the work does establish is a disciplined separation between what a
+zero-knowledge proof shows, what a runtime checkpoint enforces, and what an
+external effect can be known to have happened. That boundary, rather than any
+single mechanism, is the part of the design we expect to remain relevant: agent
+security systems will keep combining cryptographic authorization with runtime
+policy, and how far each layer's guarantee extends will keep mattering.
+
+---
+
+*Citations use the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new
+references are introduced.*
