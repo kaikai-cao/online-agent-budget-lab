@@ -379,5 +379,146 @@ class RevocationFailureModeTests(unittest.TestCase):
         self.assertLess(query, commit)
 
 
+class RevocationWriteIntegrityTests(unittest.TestCase):
+    """A tampered store must never be re-blessed by a normal revoke() write."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "rev.db"
+        self.store = CredentialRevocationStore(self.path)
+        self.issuer = "issuer-1"
+        self.key = "issuer-key-1"
+        self.nonce = "a" * 32
+        self.store.revoke(self.issuer, self.key, self.nonce, revoked_at=1, reason="seed")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def snapshot(self) -> tuple[tuple[str, int] | None, list[tuple]]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            meta = connection.execute(
+                "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
+            ).fetchone()
+            rows = connection.execute(
+                "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
+                "FROM credential_revocations ORDER BY issuer_id, issuer_key_id, credential_nonce"
+            ).fetchall()
+        return meta, rows
+
+    def stored_digest(self) -> str:
+        with closing(sqlite3.connect(self.path)) as connection:
+            return self.store._digest(connection)
+
+    def assert_write_rejected(self, before: tuple) -> None:
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="new")
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        # Neither the digest nor the records may be rewritten by a failed write.
+        self.assertEqual(self.snapshot(), before)
+
+    def test_normal_revoke_succeeds_and_refreshes_digest(self) -> None:
+        inserted = self.store.revoke(
+            "issuer-2", "key-2", "c" * 32, revoked_at=2, reason="second"
+        )
+        self.assertTrue(inserted)
+        self.assertTrue(self.store.is_revoked("issuer-2", "key-2", "c" * 32))
+        meta, rows = self.snapshot()
+        self.assertEqual(meta[1], 2)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(meta[0], self.stored_digest())
+
+    def test_duplicate_revoke_stays_idempotent(self) -> None:
+        self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="first")
+        duplicate = self.store.revoke(
+            "issuer-2", "key-2", "c" * 32, revoked_at=99, reason="ignored"
+        )
+        self.assertFalse(duplicate)
+        meta, rows = self.snapshot()
+        self.assertEqual(len(rows), 2)
+        self.assertIn(("issuer-2", "key-2", "c" * 32, 2, "first"), rows)
+        self.assertEqual(meta[0], self.stored_digest())
+        self.assertTrue(self.store.is_revoked("issuer-2", "key-2", "c" * 32))
+
+    def test_deleted_record_without_digest_update_blocks_write(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "DELETE FROM credential_revocations WHERE credential_nonce=?", (self.nonce,)
+            )
+        self.assert_write_rejected(self.snapshot())
+
+    def test_modified_record_without_digest_update_blocks_write(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "UPDATE credential_revocations SET reason='tampered' WHERE credential_nonce=?",
+                (self.nonce,),
+            )
+        self.assert_write_rejected(self.snapshot())
+
+    def test_modified_digest_blocks_write(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                "UPDATE store_meta SET integrity_digest=? WHERE id=1",
+                ("sha256:" + "00" * 32,),
+            )
+        self.assert_write_rejected(self.snapshot())
+
+    def test_missing_store_meta_blocks_write(self) -> None:
+        before = self.snapshot()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE store_meta")
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="new")
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        with closing(sqlite3.connect(self.path)) as connection:
+            rows = connection.execute(
+                "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
+                "FROM credential_revocations ORDER BY issuer_id, issuer_key_id, credential_nonce"
+            ).fetchall()
+            meta_exists = self.store._table_exists(connection, "store_meta")
+        self.assertEqual(rows, before[1])
+        self.assertFalse(meta_exists)
+
+    def test_downgraded_digest_version_blocks_write(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("UPDATE store_meta SET digest_version=1 WHERE id=1")
+        self.assert_write_rejected(self.snapshot())
+
+    def test_unreadable_database_blocks_write(self) -> None:
+        with patch.object(
+            self.store, "_connect", side_effect=sqlite3.OperationalError("injected failure")
+        ):
+            with self.assertRaises(P252CredentialError) as ctx:
+                self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="new")
+        self.assertEqual(ctx.exception.code, "REVOCATION_WRITE_FAILED")
+
+    def test_corrupt_database_file_blocks_write(self) -> None:
+        self.path.write_bytes(b"this is not a sqlite database")
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="new")
+        self.assertEqual(ctx.exception.code, "REVOCATION_WRITE_FAILED")
+        self.assertEqual(self.path.read_bytes(), b"this is not a sqlite database")
+
+    def test_write_survives_restart(self) -> None:
+        self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="second")
+        meta, _ = self.snapshot()
+        reopened = CredentialRevocationStore(self.path)
+        self.assertTrue(reopened.is_revoked("issuer-2", "key-2", "c" * 32))
+        self.assertTrue(reopened.is_revoked(self.issuer, self.key, self.nonce))
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(meta[0], reopened._digest(connection))
+
+    def test_write_transaction_order_is_preserved(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "src" / "online_budget" / "p252_credential.py"
+        ).read_text(encoding="utf-8")
+        begin = source.index('connection.execute("BEGIN IMMEDIATE")')
+        validate = source.index("self._validate(connection)", begin)
+        insert = source.index("INSERT OR IGNORE INTO credential_revocations", validate)
+        refresh = source.index("self._refresh_meta(connection)", insert)
+        self.assertLess(begin, validate)
+        self.assertLess(validate, insert)
+        self.assertLess(insert, refresh)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -178,6 +178,10 @@ class CredentialRevocationStore:
 
     _DIGEST_VERSION = 2
     _DIGEST_DOMAIN = b"p252-revocation-digest-v2\n"
+    _REQUIRED_REVOCATION_COLUMNS = frozenset(
+        {"issuer_id", "issuer_key_id", "credential_nonce", "revoked_at", "reason"}
+    )
+    _REQUIRED_META_COLUMNS = frozenset({"id", "integrity_digest", "digest_version"})
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -260,8 +264,33 @@ class CredentialRevocationStore:
         elif meta[0] != self._digest(connection):
             raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
 
+    def _require_schema(self, connection: sqlite3.Connection) -> None:
+        """Fail closed unless both tables and their required columns exist."""
+        if not self._table_exists(connection, "credential_revocations"):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "credential revocation table is missing"
+            )
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(credential_revocations)").fetchall()
+        }
+        if not self._REQUIRED_REVOCATION_COLUMNS.issubset(columns):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "credential revocation table is malformed"
+            )
+        if not self._table_exists(connection, "store_meta"):
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta table is missing")
+        meta_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
+        }
+        if not self._REQUIRED_META_COLUMNS.issubset(meta_columns):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "store_meta table is malformed"
+            )
+
     def _validate(self, connection: sqlite3.Connection) -> None:
         try:
+            self._require_schema(connection)
             self._check_integrity(connection)
             meta = connection.execute(
                 "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
@@ -376,7 +405,13 @@ class CredentialRevocationStore:
             raise P252CredentialError("INVALID_FIELD", "credential_nonce must be 32 lowercase hex")
         try:
             with closing(self._connect()) as connection, connection:
+                # BEGIN IMMEDIATE takes the write lock before validation, so no
+                # other connection can change the store between the integrity
+                # check and the insert. Validation must precede every write:
+                # a tampered store may never be re-blessed by refreshing its
+                # digest.
                 connection.execute("BEGIN IMMEDIATE")
+                self._validate(connection)
                 cursor = connection.execute(
                     "INSERT OR IGNORE INTO credential_revocations "
                     "(issuer_id, issuer_key_id, credential_nonce, revoked_at, reason) "
