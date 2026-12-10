@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.5 (Sections 1–6)
-Status:   FIRST DRAFT — sections 7–9 intentionally absent
+Draft:    PAPER-PC1A-P3.6 (Sections 1–7)
+Status:   FIRST DRAFT — sections 8–9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -1175,6 +1175,227 @@ when the external effect is unknown.
 
 ---
 
-*Sections 7–9 are intentionally omitted from this revision. Citations use
+## 7. Evaluation
+
+This section evaluates the implementation in Section 5 through four evidence
+groups: E1 runtime delegation overhead, E2 attack-coverage evidence, E3 budget and
+dispatch failure/recovery, and E4 the later refinement of one admission-denial
+classification. The experiments are the committed artifacts of the project; no
+new experiment was run for this manuscript.
+
+### 7.1 Experimental setup and evidence scope
+
+The evaluation combines a paired latency benchmark with three security
+experiments. E1 measures `prepare_task` with and without a delegation on one
+machine. E2 audits 42 attack cases and assigns each an evidence level. E3 reports
+fault-injection runs for a lost budget response and for a dispatch whose success
+evidence was lost. E4 reports a later refinement of the classification of a final
+local admission denial. E2 and E3/E4 come from different phases and are never
+pooled into a single pass count.
+
+The benchmark environment is recorded in the committed artifacts: an Intel Core
+i7-14700 (28 logical processors), a Windows 11 build recorded in
+`results/environment.json`, Python 3.14.7, cryptography 50.0.2 and OpenSSL 4.0.3.
+Timing uses `time.perf_counter_ns()` under a fixed clock of `1800000000`, a fixed
+seed of `20261209`, 20 warm-up samples per group and 200 measured samples per
+group. Direct and delegated runs are paired with randomized order inside each
+pair. The benchmark imports the frozen runtime modules without modification and
+uses isolated fixtures with test-only deterministic keys; cold component
+initialization of 22.7649 ms is recorded separately and excluded from the warm
+samples.
+
+Evidence is labelled as in Section 6.1. `OBSERVED` refers to raw samples in the
+`*_raw.csv` files, `ASSERTED_BY_TEST` to negative controls and unit assertions,
+`SOURCE_VERIFIED` to behaviour read from the pinned modules, and `NOT_MEASURED` to
+quantities the experiments did not time. Real proof-system verification,
+Coordinator network latency and tool dispatch latency are not measured anywhere in
+this chapter.
+
+*Claims supported: none directly; this subsection fixes the evidence scope for
+K25–K29 and C3.1–C3.4.*
+
+### 7.2 Runtime delegation overhead (E1)
+
+The benchmark measures a single-hop delegation. `prepare_task` covers task
+preparation and the delegation preflight; it excludes proof-gate verification,
+budget consumption and dispatch.
+
+Median and p95 values over the 200 pairs are:
+
+| Measurement | Median | p95 |
+|---|---|---|
+| Direct `prepare_task` | 0.1586 ms | 0.2176 ms |
+| Delegated `prepare_task` | 5.28315 ms | 5.9801 ms |
+| Paired delta (delegated − direct) | 5.12185 ms | 5.8211 ms |
+| Parent preflight (component of delegated) | 5.0259 ms | 5.7025 ms |
+
+The preflight accounts for about 98% of the paired delta in this setup
+(5.0259 / 5.12185). This is a statement about one measured decomposition, not a
+claim that the preflight is the only possible source of overhead. The preflight
+is already part of delegated `prepare_task`; the two medians must not be added
+together.
+
+> **Figure 3.** Distribution of `prepare_task` latency, direct versus delegated
+> (200 measured pairs per group; 20 warm-ups and cold initialization excluded).
+> Source data: `experiments/s1_4_runtime_benchmark/results/prepare_task_raw.csv`;
+> summary statistics: `results/summary.json` and `results/REPORT.md`. The figure
+> reports measured preparation time on one machine and build, not production
+> latency.
+
+The proof gate is measured separately and is labelled `HOST_GATE_ONLY`. With the
+Verifier Spy returning VALID without any cryptographic verification, the paired
+delta median is 0.0046 ms (direct 0.021 ms, delegated 0.026 ms, p95 delta
+0.0132 ms, 640 spy calls). This value measures host-side gate work in the spy
+setup. It is not Groth16 verification time, not real ZKP verification overhead and
+not end-to-end authorization latency, and it should not be compared with
+proof-system benchmarks.
+
+Six negative controls guard the benchmark: `BAD_PARENT_SIGNATURE`,
+`SCOPE_VIOLATION`, `COST_EXCEEDED`, `PI2_MISMATCH`, `PI7_MISMATCH` and
+`PI16_MISMATCH`. All six passed. For the three preflight cases the invalid task
+was rejected before a prepared task was returned and before runtime component
+initialization. For the three gate cases the experiment asserted zero verifier
+invocations, zero Coordinator consume calls and zero executor dispatch calls.
+These are correctness assertions, not six additional performance measurements.
+
+The limitations are part of the result: one machine and one software
+environment; no production latency guarantee; no multi-hop measurement; no
+concurrency or scaling experiment; real ZKP verification, Coordinator network and
+tool dispatch latency not measured; no cross-machine replication.
+
+*Claims supported: K25 / C3.1 and C3.2.*
+
+### 7.3 Attack-coverage evidence (E2)
+
+The original `PC_MATRIX.csv` contains 42 cases. Its evidence distribution is:
+
+| Evidence level | Cases |
+|---|---|
+| `REAL_HTTP_REAL_CLI_VERIFIED` | 19 |
+| `REAL_HTTP_PRECLI_VERIFIED` | 7 |
+| `UNIT_TEST_VERIFIED` | 6 |
+| `SOURCE_VERIFIED` | 2 |
+| `BLOCKED` | 6 |
+| `NOT_VERIFIED` | 2 |
+| Total | 42 |
+
+The levels mean different things. For a real-HTTP plus real-CLI row, the real
+HTTP stack and the official Rust proof CLI are part of the tested path; for
+rejection cases the CLI is deliberately not invoked, because rejection before the
+CLI is the property under test. A real-HTTP pre-CLI row exercises the HTTP server
+and state machine without the real proof CLI. A unit row covers module behaviour
+only. A source row is established by inspection, not by a complete HTTP
+execution. A blocked row depends on P-1, P-2B or P-3. An unverified row has no
+demonstrated evidence at that stage.
+
+The original P1 run reported 35 real-HTTP end-to-end tests executed and passed.
+The accompanying regression run is reported as 370 discovered, 295
+executed/passed, 75 skipped and 0 failed. Discovered, executed and skipped counts
+are kept separate; skipped tests are not counted as passed. The matrix is a
+mixed-evidence audit, not a uniform real-HTTP campaign, and this paper never
+describes it as "all 42 attacks tested over real HTTP" or as a completeness
+result.
+
+The six blocked cases remain open and map to the stated boundaries: PC-26 and
+PC-36 to P-1, PC-19 and PC-25 to P-2B, and PC-17 and PC-20 to P-3. PC-40 and
+PC-42 were supplemented later; they are reported in Section 7.4 and are not
+folded into the distribution above.
+
+*Claims supported: K26 / C3.3.*
+
+### 7.4 Failure and recovery experiments (E3, E4)
+
+The failure experiments inject one fault at a time into an otherwise real path.
+Table 4 summarises the scenarios; the text states what each one establishes.
+
+| Scenario | Window | `execute_once` | Dispatch | Persisted result | Evidence | Key limitation |
+|---|---|---|---|---|---|---|
+| PC-42 budget response-processing crash | real consume completed, Web response discarded | 0 before restart | 1 total | `BUDGET_CONSUMED` via Lookup, then `COMPLETED` | `REAL_HTTP_COORDINATOR_FAULT_INJECTED` | Web-side processing crash, not packet loss or cold restart |
+| PC-40-B lost post-dispatch evidence | success evidence commit after real dispatch | 1 | 1 | `UNKNOWN`, no redispatch, re-auth 409 | `REAL_HTTP_REAL_CLI_VERIFIED` | Does not show the external effect failed |
+| PC-40-A typed final admission denial | final `_verify_admission`, before `execute_once` | 0 | 0 | `FAILED_TERMINAL`, `CONFIRMED_NOT_APPLIED` | `REAL_HTTP_REAL_CLI_VERIFIED` | Local trusted-chain observation (`NOT_VERIFIED`) |
+| Plain pre-`execute_once` denial | `prepare_tool_call` in `DISPATCH_SUBMITTING` | 0 | 0 | `UNKNOWN` | test evidence | Not classified as non-effect |
+| Post-dispatch receipt denial | `verify_execution_receipt` after dispatch | 1 | 1 | `UNKNOWN` | test evidence | May have taken effect |
+| Malformed intent evidence | intent payload tampered | 0 | 0 | `UNKNOWN` | test evidence | Fails closed to uncertainty |
+
+**PC-42.** The real Coordinator consume request completed and budget usage became
+1. The injected crash occurred in the Web response path after the request
+completed but before the successful response was persisted. On restart the
+gateway performed a read-only Lookup, verified a signed receipt bound to the task
+operation id, and recovered the attempt from `BUDGET_SUBMITTING` to
+`BUDGET_CONSUMED`. Recovery performed no second consume, and the task completed
+with one consume and one dispatch. This is a Web-side successful-response
+processing crash. It is not a demonstration that the network dropped a packet,
+and not a full cold-process gateway restart. A lookup establishes budget-charge
+evidence; it does not prove that the external tool did not execute.
+
+**PC-40-B.** The tool dispatched once and the budget was consumed once. The
+persistence path for dispatch success failed after the dispatch. Before restart
+the attempt was `DISPATCH_SUBMITTING` with `INTENT_RECORDED`; after restart it
+became `UNKNOWN`. Re-authorization returned HTTP 409, with no second consume and
+no second dispatch. The state machine preserves uncertainty and refuses unsafe
+redispatch; this is a conservative at-most-once authorization/dispatch property,
+not proof of the external tool's final effect, and the system does not claim that
+the external action failed.
+
+**PC-40-A, original observation.** The earlier experiment observed HTTP 403, one
+CLI call returning VALID, a budget increase of one, zero `execute_once` calls and
+zero dispatch calls, while the persisted state remained `UNKNOWN`. That gap
+motivated E4 and is reported here rather than erased.
+
+**PC-40-A, refined behaviour.** P2.1 introduced a typed `DispatchAdmissionDenied`
+raised only at the final `_verify_admission` call in `execute()`, before the
+one-shot capability and `execute_once`. The Web classifier requires strict
+evidence binding before it reclassifies: the exact `DISPATCH_INTENT_COMMITTED`
+event, the exact current task id, the exact operation id, the expected state and
+effect statuses, and no conflicting dispatch evidence. Only then does the attempt
+move to `FAILED_TERMINAL` with `budget_effect_status=CONFIRMED_APPLIED` and
+`dispatch_effect_status=CONFIRMED_NOT_APPLIED`, appending `DEFINITE_REJECTION`
+evidence with `verification_status=NOT_VERIFIED`. Any missing or mismatched
+binding falls back to `UNKNOWN`. The `NOT_VERIFIED` label is deliberate: this is a
+local trusted-execution-chain observation, not a Coordinator receipt, a signature
+or an independent sink observation.
+
+The resume path exercises the same boundary from a different entry point: the
+first request crashes before dispatch, the second is classified at the final
+admission denial, and the third returns 409 in the terminal state. Proof CLI
+calls go 1 → 2 → 2, consume stays 1, dispatch stays 0, and the terminal state
+does not re-enter the proof gate.
+
+The P2.1-R1 run reported 48 end-to-end tests discovered, executed and passed with
+0 skipped and 0 failed, and a regression run of 378 discovered, 295
+executed/passed, 83 skipped and 0 failed. P2.1-R2 corrected evidence and manifest
+consistency only; it did not rerun tests or change test logic.
+
+The refinement applies to the ordinary `TrustedToolExecutor.execute()` path. The
+E1 execution path remains outside this scope and conservative, and
+`CONFIRMED_NOT_APPLIED` is not generalised to every `ToolExecutionDenied`, every
+pre-execute exception or every external effect.
+
+*Claims supported: K27, K28 and K29; C3.4, C2.5 and C2.6.*
+
+### 7.5 Evaluation summary
+
+Four results summarise the chapter. First, the delegation preflight is the
+dominant measured overhead in the tested preparation path, with the paired delta
+concentrated in that component. Second, the attack matrix provides graded rather
+than uniform evidence, and its blocked cases are the same boundaries that
+Sections 3 and 6 leave open. Third, the recovery experiments show conservative
+handling of selected budget and dispatch failure windows, including a
+charge-then-crash case that recovers from signed evidence and a
+dispatch-then-lost-evidence case that stays `UNKNOWN`. Fourth, the typed admission
+refinement improves one narrow local classification without weakening `UNKNOWN`
+for ambiguous or post-dispatch failures.
+
+The evaluation does not establish production-scale performance, multi-hop
+delegation, real ZK verification overhead, cross-machine reproducibility, a
+sink-side observation oracle, exactly-once external effects, closure of P-1,
+P-2B or P-3, or a formal machine-checked security proof. It also does not
+establish that the reported numbers transfer to another machine or build.
+
+*Claims supported: K25–K29 taken together; no new claim is introduced.*
+
+---
+
+*Sections 8–9 are intentionally omitted from this revision. Citations use
 the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
 introduced.*
