@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.3 (Sections 1–4)
-Status:   FIRST DRAFT — sections 5–9 intentionally absent
+Draft:    PAPER-PC1A-P3.4 (Sections 1–4, 6)
+Status:   FIRST DRAFT — Section 5 and sections 7–9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -693,6 +693,300 @@ states them as limitations rather than as future capabilities already present.
 
 ---
 
-*Sections 5–9 are intentionally omitted from this revision. Citations use
+## 5. Implementation
+
+*Intentionally absent in this revision. Under the frozen outline, Section 5 is
+reserved for the implementation chapter; Section 6 below argues security against
+the implementation as it exists at this revision.*
+
+---
+
+## 6. Security Analysis
+
+### 6.1 Security goals and analysis method
+
+This section argues the five objectives fixed in Section 3.5 against the
+adversary of Section 3.3. It is not an inventory of mechanisms. For each
+objective we state the intended property, the adversary capability that
+threatens it, the enforcement point, the evidence class and the residual
+limitation that survives enforcement. The order follows the objectives rather
+than the code layout, because one code path can serve two objectives while
+leaving different residuals, and because a mechanism that looks strong in
+isolation may depend on a trusted party that the objective does not assume.
+
+Evidence is graded rather than pooled. `SOURCE_VERIFIED` means the behaviour was
+read from the pinned source tree; `TEST_VERIFIED` means a unit or integration
+test asserts it; `REAL_HTTP_E2E_VERIFIED` means the case was exercised through
+the real gateway, runtime, coordinator and executor, with the official proof CLI
+where stated. `BLOCKED` and `NOT_VERIFIED` items are reported as such and are
+never counted as passed. A case that was not executed is not evidence that the
+attack is impossible.
+
+| Objective | Adversary | Enforcement point | Evidence | Residual |
+|---|---|---|---|---|
+| O1 authentic delegation | A1 | signature-first preflight | real HTTP pre-CLI, unit | signature covers envelope, not credential scope (P-1) |
+| O2 current validity | A5 | registry trust, key and envelope windows, revocation | real HTTP, unit | trusted registry; anchor ceremony pending (P-2B) |
+| O3 identity binding | A2, A6 | host PI2/PI7/PI16 equality | real HTTP, unit | host-level comparison, not a circuit constraint |
+| O4 at-most-once | A3, A4, A9 | scope/cost checks, intent, capability, CAS | mixed | at-most-once authorization and dispatch only |
+| O5 auditable uncertainty | A7, A8 | effect evidence, terminal `UNKNOWN` | fault injection | `UNKNOWN` is not a non-effect observation |
+
+Two boundaries cut across all five rows and are stated once. First, the circuit
+enforces its own relation and nothing about delegation: placing a host check next
+to a verifier does not move that check inside the circuit. Second, the system
+never observes the external tool: no state record becomes an observation of what
+the tool did. Each subsection returns to these boundaries where the objective
+touches them.
+
+### 6.2 Authentic delegation (O1)
+
+**Intended property.** A delegation is accepted only when it is signed by the
+claimed parent key over the exact child commitment and envelope constraints, and
+only when the accepted envelope is the one stored for the task.
+
+**Enforcement.** The envelope is a canonical TLV structure prefixed with the
+domain string `P2_5_1_PARENT_DELEGATION_V1`; the parent signs the encoded signed
+message with Ed25519 and the wire appends the 64-byte signature. The decoder
+rejects non-canonical UUIDs, non-canonical field elements and any encoding that
+does not round-trip, so a valid signature cannot be attached to a structure the
+verifier would read differently from the signer. At admission the runtime selects
+the key by the pair (`parent_agent_id`, `parent_key_id`) from the already-trusted
+registry, verifies the signature, and only then treats envelope fields as
+selectors for the remaining checks. The stored `delegation_id` is compared with
+the envelope and the task record after this point, not before. The web gateway
+never accepts an envelope from the HTTP request body; it reads the single
+persisted `credential_wire`, so a caller cannot substitute a delegation at
+request time.
+
+**Attack paths and checkpoints.** A1 covers modification of any signed field,
+signature substitution and presentation of a delegation signed by another key.
+Modification breaks the signature and is rejected as `PARENT_SIGNATURE_INVALID`
+before scope, cost, identity or tool checks run. A substituted key resolves to a
+different `KeyRecord`, and verification fails against that key. A substituted
+envelope cannot enter through the request body; a task whose stored wire carries
+a different `delegation_id` is rejected as `DELEGATION_ID_MISMATCH`.
+Non-canonical encodings are rejected at decode.
+
+**Evidence.** Signature, delegation-id and envelope-substitution cases are part
+of the preflight unit suite and of the pre-CLI rows of the 42-case matrix; they
+are rejected before the proof CLI, the coordinator or the executor is reached.
+
+**Residual.** A signature establishes that the holder of `parent_key_id` signed
+this byte string. It does not establish that the scope in the envelope equals the
+scope inside the ZK credential; that is the P-1 boundary. It also does not
+survive compromise of the parent key, which is outside the base model. The
+mapping from web `op` and `target` labels to circuit identifiers is not frozen
+(P-3), so scope enforcement is meaningful at the label level that the envelope
+signs, not as a statement about circuit identifiers.
+
+### 6.3 Current validity and revocation (O2)
+
+**Intended property.** A delegation that is expired, not yet valid, signed by a
+key outside its validity window, or revoked is rejected before any execution.
+
+**Enforcement.** Three clocks are checked in a fixed order. The registry is
+accepted only through a deployment-pinned authority key: pins come from the
+operator configuration, never from the registry wire, the HTTP request or agent
+CRUD. The registry signature is verified; a pinned key past its own `not_after`
+is rejected; the registry must satisfy `issued_at <= now < valid_until` and must
+not exceed `MAX_REGISTRY_AGE` of 300 seconds. The accepted revision is persisted
+atomically with a digest, and a later read rejects a lower revision
+(`REGISTRY_REVISION_ROLLBACK`) or the same revision with a different digest
+(`REGISTRY_DIGEST_CONFLICT`), so a restart cannot silently accept an older
+registry. Revocation state lives in a store whose persisted integrity digest is
+validated on construction, so a corrupted store fails closed rather than
+appearing empty. The registry wire is re-read for each delegated authorization
+instead of being cached indefinitely.
+
+Within that trusted registry the parent key must have been valid at issuance and
+must be valid now, and the key must not carry a revocation timestamp that has
+passed, either in the registry record or in the persisted revocation store. The
+delegation serial is checked against serial revocations in both places. The
+envelope's own `not_before` and `expires_at` are checked, with a 60-second skew
+allowance for `issued_at`.
+
+**Attack paths and checkpoints.** A5 covers expired, not-yet-valid and revoked
+presentations. Each maps to a distinct rejection: `CREDENTIAL_EXPIRED`,
+`CREDENTIAL_NOT_YET_VALID`, `CREDENTIAL_ISSUED_IN_FUTURE`,
+`PARENT_KEY_EXPIRED`, `PARENT_KEY_NOT_YET_VALID`, `PARENT_KEY_REVOKED`,
+`DELEGATION_REVOKED` and `REGISTRY_STALE`. None of these paths reaches the
+verifier, the coordinator or the executor.
+
+**Evidence.** Revision rollback, digest conflict and revocation-store integrity
+are covered by unit tests; expired, not-yet-valid and revoked delegations are
+covered over real HTTP in the 42-case matrix.
+
+**Residual.** The registry is a trusted service. The protocol does not resist a
+Byzantine registry, and freshness is bounded by `MAX_REGISTRY_AGE` and by how
+quickly a revocation becomes visible; a deployment that delays registry updates
+widens the window, which is a deployment property rather than a protocol
+guarantee. Root-authority authenticity currently rests on deployment-pinned
+registry keys. A standalone anchor module verifies signed anchor documents,
+trust pins, freshness and monotonic revision, but it is not consumed by the
+runtime gate, the CLI, the budget path or dispatch, and the first production
+anchor ceremony has not been executed (P-2B). For the same reason O2 says nothing
+about PI1: the runtime does not compare the circuit's root authorization
+commitment with a deployed anchor.
+
+### 6.4 Identity binding (O3)
+
+**Intended property.** A proof is accepted only when the terminal identity it
+commits to is the child named by the signed envelope and recorded in the
+registry, and when the parent commitment in the proof is the parent that signed.
+
+**Enforcement.** The preflight establishes a chain of equalities before the
+verifier is invoked: the parent agent record and commitment equal the envelope
+fields; the child agent record equals the task's assigned agent and the runtime
+profile's `agent_id`; the profile's `subject_id` equals the registry
+`zkp_subject_id`; the envelope's child commitment equals the registry commitment;
+and `AgentCommit(profile.subject_id)` equals that same registry commitment. The
+proof gate then performs three byte-level comparisons on the public inputs: PI2
+equals the signed `child_terminal_credential_commitment`, PI7 equals the registry
+parent commitment, and PI16 equals the child agent-record commitment that the
+preflight has already tied to the profile subject. All three run after the
+delegation is trusted and before the verifier, the coordinator and the executor
+are reached.
+
+**Attack paths and checkpoints.** A2 covers identity substitution and A6 covers
+public-input tampering. A child swap is rejected as `CHILD_MISMATCH` or
+`CHILD_COMMITMENT_MISMATCH`; a profile-to-registry mismatch is
+`AGENT_SUBJECT_MISMATCH`; a parent mismatch is `PARENT_COMMITMENT_MISMATCH`; and
+substituted proof values are rejected as `PI2_MISMATCH`, `PI7_MISMATCH` or
+`PI16_MISMATCH` before the proof verifier is called.
+
+**Evidence.** The identity chain is covered by T4a tests and the PI2 binding by
+T4b; identity and PI substitution cases appear in the 42-case matrix, including
+real-HTTP executions.
+
+**Residual.** These are host-side equalities. They do not become circuit
+constraints because they run next to the verifier, and they check a commitment,
+not the semantics of its opening. In particular, PI2 equality does not prove that
+the credential scope inside the opening equals the envelope scope (P-1). The gate
+is also not a PI1 check: `_check_root_id` compares the bundle's resource-edge
+root identifier with a configured root, which is not a comparison of
+`root_authorization_commit` against an anchor. PI1 therefore remains outside the
+runtime path.
+
+### 6.5 At-most-once authorization and dispatch (O4)
+
+**Intended property.** The system does not automatically retry after an operation
+that may have taken effect, and a second submission of the same authorization
+cannot silently produce a second consume or a second dispatch.
+
+**Enforcement.** Three layers must be separated, because O4 covers only the first
+two. An *authorization attempt* is the state-machine record; a *dispatch
+decision* is the runtime's intent to invoke the tool; an *external effect* is
+what the tool did. Intent is monotonic: before execution it is `NOT_ATTEMPTED`,
+it becomes `INTENT_RECORDED` when the runtime decides to dispatch, and a
+store-level trigger forbids regression to `NOT_ATTEMPTED`. The executor performs
+a final local admission and raises a typed `DispatchAdmissionDenied` at the exact
+boundary before the one-shot capability is created; the capability is bound to
+the executor, the tool-call binding digest and the budget receipt digest, and can
+be consumed once. Every authorization transition is a compare-and-set against
+the expected state and version, so concurrent or replayed writers cannot move an
+attempt twice. `COMPLETED`, `FAILED_TERMINAL` and `UNKNOWN` are terminal;
+resubmitting a task in a terminal state returns HTTP 409 with
+`AUTHORIZATION_IN_TERMINAL_STATE`, and resubmitting while in flight returns the
+existing attempt rather than starting a new consume.
+
+**Attack paths and checkpoints.** A9 covers repeated submissions after failure.
+A completed task returns the stored result without a new consume; an in-flight
+task returns its current attempt; a terminal task is refused. A rejection at the
+typed final-admission boundary is recorded as `FAILED_TERMINAL` with
+`CONFIRMED_NOT_APPLIED`; a failure after `execute_once` may have started is
+recorded as `UNKNOWN` and is not retried.
+
+**Evidence.** Fault-injection experiments cover the typed pre-dispatch rejection
+(PC-40-A), the loss of success evidence after a real dispatch (PC-40-B) and the
+recovery of a signed budget receipt after a web-side crash (PC-42); the
+real-HTTP suite executes 48 cases with no failures at the delivered revision.
+
+**Residual.** The property is scoped to one authorization attempt. The system
+does not prevent a client from submitting a different task that the parent has
+separately authorized, and it does not prevent the same operation from being
+performed twice outside this path. It has no sink oracle, no sink-side
+deduplication and no reconciliation, so it cannot show that an external effect
+occurred at most once; [R11] and [R12] make the same point from the durable-state
+and fault-injection sides. What is claimed is at-most-once authorization and
+dispatch, not exactly-once execution.
+
+### 6.6 Auditable uncertainty (O5)
+
+**Intended property.** When an outcome may have occurred but cannot be confirmed,
+the system records `UNKNOWN` rather than inventing success or failure.
+
+**Enforcement.** Budget and dispatch are separate effect dimensions with separate
+status fields, backed by append-only evidence rows that reject update and delete.
+The budget status distinguishes `NOT_ATTEMPTED`, `INTENT_RECORDED`,
+`CONFIRMED_APPLIED` and `UNKNOWN`; the dispatch status additionally admits
+`CONFIRMED_NOT_APPLIED`. Recovery after a crash during budget submission is a
+read-only lookup bound to the stored operation id. A verified receipt with a
+matching operation id establishes `CONFIRMED_APPLIED` and restores
+`BUDGET_CONSUMED` only when no dispatch intent has been recorded. If a dispatch
+intent already exists, the attempt becomes `UNKNOWN`, because the dispatch
+outcome cannot be inferred from budget evidence and must not be resumed. A
+missing receipt, an invalid signature, an operation-id mismatch or a lookup error
+also produce `UNKNOWN`, and a previously confirmed effect is never downgraded.
+
+`CONFIRMED_NOT_APPLIED` has a deliberately narrow admission condition: the
+attempt is `DISPATCH_SUBMITTING`, the budget is `CONFIRMED_APPLIED`, dispatch is
+`INTENT_RECORDED`, the intent evidence names the exact task and operation, and no
+successful or unknown dispatch evidence exists. Any mismatch falls back to
+`UNKNOWN`. This is why the classification applies only to a typed local rejection
+before `execute_once`, and not to a generic execution failure.
+
+**Attack paths and checkpoints.** A7 covers a consumed budget whose response is
+lost; A8 covers a crash after dispatch. Neither can be converted into a
+non-effect claim: a missing response is not evidence of no charge, and a failed
+execution receipt is not evidence of no dispatch. `UNKNOWN` is terminal for
+automatic retry, so ambiguity is not resolved by trying again.
+
+**Evidence.** PC-40-A/B and PC-42 exercise these paths over real HTTP; PC-42
+additionally records one consume and one dispatch across recovery.
+
+**Residual.** `UNKNOWN` is a state of the authorization attempt, not an
+observation of the external tool; the attempt's uncertainty is precisely a
+statement that the effect is unobserved. PC-42 simulates a web
+response-processing crash over the same environment rather than a full
+cold-process restart, so the recovery evidence is narrower than crash-safe
+recovery. The audit trail records what the runtime decided and persisted, not
+what the tool did.
+
+### 6.7 Security limitations
+
+The objectives above are constrained by four open boundaries and one
+architectural choice. Each delimits a claim rather than merely qualifying it.
+
+- **P-1 — PI2 opening versus envelope scope.** Host-side PI2 equality binds the
+  proof input to the signed commitment. It does not prove that the credential
+  scope inside the opening equals the envelope scope. O1 and O3 therefore
+  support envelope-scope enforcement, not credential-scope enforcement.
+- **P-2B — Root Authorization Anchor deployment.** The anchor module verifies
+  signed documents, but it is not wired into the runtime and the first
+  production ceremony has not run. Authority authenticity currently rests on
+  deployment-pinned registry keys, and PI1 is not enforced at runtime.
+- **P-3 — Scope label mapping.** The mapping from web `op` and `target` labels to
+  circuit identifiers is not frozen. Scope checks are meaningful for the labels
+  the envelope signs; they are not a statement about circuit-level identifiers.
+- **Single-hop delegation.** Only direct parent-to-child delegation is accepted;
+  deeper paths are rejected. Nothing in this section supports chained
+  attenuation, and the budget model is per attempt rather than cumulative across
+  hops.
+- **No sink participation.** The system has no sink oracle, no idempotency
+  contract with the tool and no reconciliation loop. O4 and O5 are therefore
+  statements about authorization and evidence, not about external effects.
+
+These boundaries also fix what the section does not claim. It does not claim
+exactly-once execution, absence of duplicate external effects, resistance to a
+compromised host, registry or coordinator, or a formal soundness proof of the
+composition. The evidence is system-level and graded: some behaviour is
+source-verified, some is unit-tested, some is exercised over real HTTP with fault
+injection, and some remains blocked. Taken together, the objectives support a
+bounded statement: around an unchanged ZK relation, PC-1A rejects forged, stale
+and mis-bound delegations before execution, and it refuses to invent an outcome
+when the external effect is unknown.
+
+---
+
+*Sections 7–9 are intentionally omitted from this revision. Citations use
 the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
 introduced.*
