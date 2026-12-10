@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
-from online_budget.executor import ToolExecutionDenied
+from online_budget.executor import DispatchAdmissionDenied, ToolExecutionDenied
 from online_budget.parent_delegation import (
     ParentDelegationError,
     decode_parent_delegation_wire,
@@ -1082,6 +1082,17 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         except AuthorizationEffectDenied as exc:
             self._mark_unknown(gateway, canonical_id, attempt, str(exc))
             raise Conflict(f"authorization effect guard: {exc}") from None
+        except DispatchAdmissionDenied as exc:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": str(exc)},
+            )
+            classified = self._mark_dispatch_admission_denied(
+                gateway, canonical_id, exc
+            )
+            if classified != "CLASSIFIED_NOT_APPLIED":
+                self._mark_unknown(gateway, canonical_id, attempt, "GATE_DENIED")
+            raise ExecutionDenied(str(exc)) from None
         except ToolExecutionDenied as exc:
             self._record_execution_audit(
                 request_id=request_id, task=task, result="DENIED",
@@ -1197,6 +1208,17 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         except AuthorizationEffectDenied as exc:
             self._mark_unknown(gateway, canonical_id, attempt, str(exc))
             raise Conflict(f"authorization effect guard: {exc}") from None
+        except DispatchAdmissionDenied as exc:
+            self._record_execution_audit(
+                request_id=request_id, task=task, result="DENIED",
+                details={"reason": str(exc)},
+            )
+            classified = self._mark_dispatch_admission_denied(
+                gateway, canonical_id, exc
+            )
+            if classified != "CLASSIFIED_NOT_APPLIED":
+                self._mark_unknown(gateway, canonical_id, attempt, "RESUME_GATE_DENIED")
+            raise ExecutionDenied(str(exc)) from None
         except ToolExecutionDenied as exc:
             self._record_execution_audit(
                 request_id=request_id, task=task, result="DENIED",
@@ -1265,6 +1287,80 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         if state == "DISPATCH_SUBMITTING" and current["dispatch_effect_status"] == "INTENT_RECORDED":
             updates["dispatch_effect_status"] = "UNKNOWN"
         return updates
+
+    def _mark_dispatch_admission_denied(self, gateway, task_id, exc) -> str:
+        """Classify a typed final-admission denial as definitely not applied.
+
+        The write is allowed only when persisted state and the append-only
+        evidence prove that the dispatch intent exists, the budget is confirmed,
+        and no dispatch result (applied or unknown) was ever recorded. Any
+        mismatch falls back to the conservative UNKNOWN path.
+        """
+        store = gateway.store
+        with store.connection(immediate=True) as connection:
+            current = store.get_authorization_attempt(connection, task_id)
+            if current is None or current["state"] in _TERMINAL_STATES:
+                return "FALLBACK_TO_UNKNOWN"
+            if (
+                current["state"] != "DISPATCH_SUBMITTING"
+                or current["budget_effect_status"] != "CONFIRMED_APPLIED"
+                or current["dispatch_effect_status"] != "INTENT_RECORDED"
+            ):
+                return "FALLBACK_TO_UNKNOWN"
+            dispatch_evidence = [
+                item
+                for item in store.list_effect_evidence(
+                    connection, current["authorization_id"]
+                )
+                if item["effect_type"] == "DISPATCH"
+            ]
+            intents = [
+                item
+                for item in dispatch_evidence
+                if item["effect_status"] == "INTENT_RECORDED"
+            ]
+            if not intents:
+                return "FALLBACK_TO_UNKNOWN"
+            if any(item["effect_status"] != "INTENT_RECORDED" for item in dispatch_evidence):
+                return "FALLBACK_TO_UNKNOWN"
+            for intent in intents:
+                try:
+                    payload = json.loads(intent.get("evidence_payload") or "{}")
+                except (TypeError, ValueError):
+                    return "FALLBACK_TO_UNKNOWN"
+                if payload.get("task_id") not in (None, task_id):
+                    return "FALLBACK_TO_UNKNOWN"
+                if payload.get("operation_id") not in (None, current["operation_id"]):
+                    return "FALLBACK_TO_UNKNOWN"
+            ok = store.transition_authorization(
+                connection, task_id=task_id,
+                expected_state="DISPATCH_SUBMITTING",
+                expected_version=current["state_version"],
+                new_state="FAILED_TERMINAL",
+                dispatch_effect_status="CONFIRMED_NOT_APPLIED",
+                last_error_code="DISPATCH_ADMISSION_DENIED",
+            )
+            if not ok:
+                return "FALLBACK_TO_UNKNOWN"
+            gateway.authorization.append_evidence(
+                connection, authorization_id=current["authorization_id"],
+                effect_type="DISPATCH", effect_status="CONFIRMED_NOT_APPLIED",
+                evidence_kind="DEFINITE_REJECTION",
+                payload={
+                    "event": "FINAL_EXECUTOR_ADMISSION_DENIED",
+                    "task_id": task_id,
+                    "operation_id": current["operation_id"],
+                    "exception_type": type(exc).__name__,
+                    "failure_boundary": "TrustedToolExecutor.execute._verify_admission",
+                    "effect_boundary": "before ExecutionStore.execute_once",
+                    "classification_reason": (
+                        "Final Admission rejected before any execute_once or "
+                        "registry.dispatch call"
+                    ),
+                },
+                verification_status="NOT_VERIFIED",
+            )
+            return "CLASSIFIED_NOT_APPLIED"
 
     def _mark_unknown(self, gateway, task_id, attempt, error_code) -> None:
         store = gateway.store

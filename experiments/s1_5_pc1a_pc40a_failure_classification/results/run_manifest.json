@@ -1,0 +1,61 @@
+{
+  "task": "S1.5-P2.1",
+  "parent_sha": "81e4d9672d647e95a370ab94a0bb6ae2ab5bebad",
+  "parent_parent_sha": "8e944e0115bb59e8e7e15d4586a53ea0b1b5ee71",
+  "branch": "s1-5-pc1a-pc40a-failure-classification",
+  "worktree": "D:\\Research\\_publish\\online-agent-budget-lab-s1-5-pc40a-failure-classification",
+  "modified_files": [
+    "src/online_budget/executor.py",
+    "web/server.py",
+    "tests/test_web_authorization_state_machine.py"
+  ],
+  "added_files": [
+    "experiments/s1_5_pc1a_pc40a_failure_classification/PC_MATRIX_DELTA.csv",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/REPORT.md",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/results/environment.json",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/results/run_manifest.json",
+    "experiments/s1_5_pc1a_pc40a_failure_classification/results/test_output.txt"
+  ],
+  "frozen_paths_untouched": [
+    "web/store.py",
+    "web/runtime_execution.py",
+    "src/online_budget/agent_runtime.py",
+    "src/**/circuits/**",
+    "circuits/**",
+    "proofs/**",
+    "docs/**",
+    "openapi/**",
+    "experiments/s1_5_pc1a_t5_security_coverage/**",
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/**"
+  ],
+  "change": {
+    "exception": "DispatchAdmissionDenied(ToolExecutionDenied) in src/online_budget/executor.py",
+    "conversion_site": "TrustedToolExecutor.execute -> _verify_admission only",
+    "web": "_execute_fresh and _resume_dispatch catch DispatchAdmissionDenied before ToolExecutionDenied; _mark_dispatch_admission_denied performs CAS FAILED_TERMINAL + CONFIRMED_NOT_APPLIED with DEFINITE_REJECTION evidence",
+    "e1_path": "OUT_OF_SCOPE; E1_FAILURE_CLASSIFICATION=UNCHANGED_CONSERVATIVE"
+  },
+  "tests": [
+    "test_pc40_a_executor_final_admission_rejects_before_execute_once",
+    "test_pc40_a_pre_execute_plain_tool_denial_remains_unknown",
+    "test_pc40_a_post_dispatch_receipt_denial_remains_unknown",
+    "test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied"
+  ],
+  "environment_variables": {
+    "E2E": "P2_5_1_RUNTIME_HTTP_E2E=1; P2_5_1_WEB_AUTH_E2E=1",
+    "regressions": "both removed"
+  },
+  "real_cli": {
+    "suite": "tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E",
+    "tests": 46,
+    "failures": 0
+  },
+  "regressions": {
+    "tests": 376,
+    "skipped": 81,
+    "failures": 0
+  },
+  "not_run": [
+    "execute_e1 admission classification (out of scope)",
+    "P-1 / P-2B / P-3 unblocking"
+  ]
+}

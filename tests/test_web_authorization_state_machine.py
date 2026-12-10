@@ -2379,14 +2379,33 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(execute_once_calls, [])
         self.assertEqual(self.dispatch_calls, [])
         attempt = self._attempt(context)
-        # Observed production behaviour: the final local admission denial at
-        # the dispatch boundary is classified as an indeterminate dispatch
-        # effect, not CONFIRMED_NOT_APPLIED.
-        self.assertEqual(attempt["state"], "UNKNOWN")
+        # S1.5-P2.1: the typed final-admission denial is now classified as a
+        # definite non-effect while the confirmed budget effect is preserved.
+        self.assertEqual(attempt["state"], "FAILED_TERMINAL")
         self.assertEqual(attempt["budget_effect_status"], "CONFIRMED_APPLIED")
-        self.assertEqual(attempt["dispatch_effect_status"], "UNKNOWN")
-        self.assertEqual(attempt["last_error_code"], "GATE_DENIED")
+        self.assertEqual(attempt["dispatch_effect_status"], "CONFIRMED_NOT_APPLIED")
+        self.assertEqual(attempt["last_error_code"], "DISPATCH_ADMISSION_DENIED")
         self.assertEqual(self._audit_for(context["task"]["id"])["result"], "DENIED")
+        dispatch_evidence = [
+            item for item in self._evidence(context)
+            if item["effect_type"] == "DISPATCH"
+        ]
+        self.assertEqual(
+            sorted(item["effect_status"] for item in dispatch_evidence),
+            ["CONFIRMED_NOT_APPLIED", "INTENT_RECORDED"],
+        )
+        rejection = next(
+            item for item in dispatch_evidence
+            if item["effect_status"] == "CONFIRMED_NOT_APPLIED"
+        )
+        self.assertEqual(rejection["evidence_kind"], "DEFINITE_REJECTION")
+        self.assertEqual(rejection["verification_status"], "NOT_VERIFIED")
+        self.assertIn("FINAL_EXECUTOR_ADMISSION_DENIED", rejection["evidence_payload"])
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, [])
 
     def test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch(
         self,
@@ -2518,6 +2537,175 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(self._budget_used(), 1)
         self.assertEqual(len(consume_calls), 1)
         self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+
+    def test_pc40_a_pre_execute_plain_tool_denial_remains_unknown(self) -> None:
+        """Same DISPATCH_SUBMITTING state, plain ToolExecutionDenied: unknown."""
+        from online_budget.executor import ToolExecutionDenied
+
+        context = self._bootstrap()
+        profile = self.runtime_service.profiles[context["agent_id"]]
+        _client, _adapter, executor = self.runtime_service._components(profile)
+        execute_once_calls: list[int] = []
+        real_execute_once = executor.store.execute_once
+
+        def counted_execute_once(**kwargs):
+            execute_once_calls.append(1)
+            return real_execute_once(**kwargs)
+
+        executor.store.execute_once = counted_execute_once
+        real_prepare = executor.prepare_tool_call
+        prepare_calls: list[int] = []
+
+        def deny_second_prepare(*args, **kwargs):
+            prepare_calls.append(1)
+            if len(prepare_calls) == 2:
+                raise ToolExecutionDenied("PC-40-A plain denial in second preflight")
+            return real_prepare(*args, **kwargs)
+
+        executor.prepare_tool_call = deny_second_prepare
+        try:
+            status, body = self._authorize(context["task"]["id"], context["request"])
+        finally:
+            executor.prepare_tool_call = real_prepare
+
+        self.assertEqual(status, 403, body)
+        self.assertGreaterEqual(len(prepare_calls), 2)
+        self.assertEqual(self.counting_cli.calls, 1)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(execute_once_calls, [])
+        self.assertEqual(self.dispatch_calls, [])
+        attempt = self._attempt(context)
+        self.assertEqual(attempt["state"], "UNKNOWN")
+        self.assertEqual(attempt["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(attempt["dispatch_effect_status"], "UNKNOWN")
+        self.assertFalse(any(
+            item["evidence_kind"] == "DEFINITE_REJECTION"
+            for item in self._evidence(context)
+        ))
+
+    def test_pc40_a_post_dispatch_receipt_denial_remains_unknown(self) -> None:
+        """Dispatch really happened; a post-dispatch receipt failure is unknown."""
+        import online_budget.executor as executor_module
+
+        context = self._bootstrap()
+        profile = self.runtime_service.profiles[context["agent_id"]]
+        _client, _adapter, executor = self.runtime_service._components(profile)
+        execute_once_calls: list[int] = []
+        real_execute_once = executor.store.execute_once
+
+        def counted_execute_once(**kwargs):
+            execute_once_calls.append(1)
+            return real_execute_once(**kwargs)
+
+        executor.store.execute_once = counted_execute_once
+        real_verify = executor_module.verify_execution_receipt
+        executor_module.verify_execution_receipt = lambda *args, **kwargs: False
+        try:
+            status, body = self._authorize(context["task"]["id"], context["request"])
+        finally:
+            executor_module.verify_execution_receipt = real_verify
+
+        self.assertEqual(status, 403, body)
+        self.assertEqual(execute_once_calls, [1])
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+        self.assertEqual(self._budget_used(), 1)
+        attempt = self._attempt(context)
+        self.assertEqual(attempt["state"], "UNKNOWN")
+        self.assertEqual(attempt["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(attempt["dispatch_effect_status"], "UNKNOWN")
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+    def test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied(
+        self,
+    ) -> None:
+        """BUDGET_CONSUMED resume path also classifies typed admission denial."""
+        from online_budget.client import OnlineBudgetClient
+        from online_budget.executor import ToolExecutionDenied
+
+        context = self._bootstrap()
+        service = self.runtime_service
+        consume_calls: list[str] = []
+        real_post = OnlineBudgetClient._post
+
+        def counting_post(client_self, path, payload):
+            if path in ("/v1/budget/consume", "/v1/allocation/consume"):
+                consume_calls.append(path)
+            return real_post(client_self, path, payload)
+
+        OnlineBudgetClient._post = counting_post
+        original_execute_prepared = service.execute_prepared
+        crashes: list[str] = []
+
+        def crash_before_dispatch(
+            prepared, *, arguments, proof_bundle, lifecycle=None,
+            preverified_budget_receipt=None, **kwargs,
+        ):
+            class CrashingLifecycle:
+                def __getattr__(self, name):
+                    return getattr(lifecycle, name)
+
+                def before_dispatch(self):
+                    crashes.append("before_dispatch")
+                    raise _SimulatedWebCrash(
+                        "PC-40-A resume setup crash after budget applied")
+
+            return original_execute_prepared(
+                prepared,
+                arguments=arguments,
+                proof_bundle=proof_bundle,
+                lifecycle=CrashingLifecycle(),
+                preverified_budget_receipt=preverified_budget_receipt,
+                **kwargs,
+            )
+
+        service.execute_prepared = crash_before_dispatch
+        try:
+            try:
+                self._authorize(context["task"]["id"], context["request"])
+            except Exception:
+                pass
+        finally:
+            service.execute_prepared = original_execute_prepared
+
+        self.assertEqual(crashes, ["before_dispatch"])
+        self.assertEqual(len(consume_calls), 1)
+        before_resume = self._attempt(context)
+        self.assertEqual(before_resume["state"], "BUDGET_CONSUMED")
+        self.assertEqual(before_resume["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(before_resume["dispatch_effect_status"], "NOT_ATTEMPTED")
+        self.assertEqual(self.dispatch_calls, [])
+
+        profile = service.profiles[context["agent_id"]]
+        _client, _adapter, executor = service._components(profile)
+        real_admission = executor._verify_admission
+
+        def deny_final_admission(*args, **kwargs):
+            raise ToolExecutionDenied("PC-40-A resume final admission denied")
+
+        executor._verify_admission = deny_final_admission
+        try:
+            status, body = self._authorize(context["task"]["id"], context["request"])
+        finally:
+            executor._verify_admission = real_admission
+            OnlineBudgetClient._post = real_post
+
+        self.assertEqual(status, 403, body)
+        self.assertEqual(len(consume_calls), 1)
+        self.assertEqual(self.dispatch_calls, [])
+        resumed = self._attempt(context)
+        self.assertEqual(resumed["state"], "FAILED_TERMINAL")
+        self.assertEqual(resumed["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(resumed["dispatch_effect_status"], "CONFIRMED_NOT_APPLIED")
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(len(consume_calls), 1)
+        self.assertEqual(self.dispatch_calls, [])
 
 
 class _SimulatedWebCrash(BaseException):

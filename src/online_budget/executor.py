@@ -42,6 +42,10 @@ class ToolExecutionDenied(ValueError):
     pass
 
 
+class DispatchAdmissionDenied(ToolExecutionDenied):
+    """Final admission rejected before execute_once or tool dispatch."""
+
+
 # --------------------------------------------------------------------------- #
 # Dispatch capability (E1.5 review fix)
 # --------------------------------------------------------------------------- #
@@ -437,10 +441,18 @@ class TrustedToolExecutor:
             binding=binding, arguments=arguments, online_lease_grant=online_lease_grant,
             execution_grant=execution_grant, executor_authorization=executor_authorization,
         )
-        receipt = self._verify_admission(
-            binding, online_lease_grant, execution_grant, budget_receipt,
-            executor_authorization=executor_authorization,
-        )
+        try:
+            receipt = self._verify_admission(
+                binding, online_lease_grant, execution_grant, budget_receipt,
+                executor_authorization=executor_authorization,
+            )
+        except ToolExecutionDenied as exc:
+            # This is the exact boundary after which the one-shot dispatch
+            # capability is created. A denial here proves no execute_once or
+            # registry.dispatch call has happened.
+            raise DispatchAdmissionDenied(
+                "final Executor admission denied before execute_once"
+            ) from exc
         # D10.7: the receipt must commit to the exact ExecutorAuthorization that
         # was actually verified and used for this execution. Callers never
         # supply a digest themselves.

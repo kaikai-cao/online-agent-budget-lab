@@ -1,0 +1,21 @@
+{
+  "commit_sha": "81e4d9672d647e95a370ab94a0bb6ae2ab5bebad",
+  "git_status": "CLEAN at fixed Parent before S1.5-P2.1 changes",
+  "os_version": "Microsoft Windows 10.0.26320",
+  "cpu_model": "Intel(R) Core(TM) i7-14700",
+  "logical_processors": 28,
+  "physical_memory_bytes": 34031325184,
+  "python_version": "3.14.7",
+  "cryptography_version": "50.0.2",
+  "openssl_version": "OpenSSL 4.0.3 29 Sep 2026",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "cargo_version": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "proof_cli": "official Rust proof CLI built by Cargo during RealAuthorizationStateMachineE2E setup",
+  "e2e_command": "python -m unittest tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E -v",
+  "regression_command": "python -m unittest tests.test_parent_delegation tests.test_parent_registry tests.test_runtime_parent_delegation_gate tests.test_web_authorization_state_machine tests.test_web_delegated_budget_lookup_recovery -v",
+  "e2e_tests": 46,
+  "regression_tests": 376,
+  "regression_skipped": 81,
+  "failures": 0,
+  "timestamp": "2026-12-10T09:10:31.1338087+08:00"
+}

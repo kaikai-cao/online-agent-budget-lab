@@ -1,0 +1,846 @@
+S1.5-P2.1 real HTTP E2E: python -m unittest tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E -v
+test_arguments_digest_mismatch_is_rejected_before_runtime (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_arguments_digest_mismatch_is_rejected_before_runtime) ... ok
+test_authorized_http_request_executes_real_tool (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_authorized_http_request_executes_real_tool) ... ok
+test_concurrent_replay_does_not_duplicate_side_effects (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_concurrent_replay_does_not_duplicate_side_effects) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:845: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C4F0>
+  con.execute(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\coordinator.py:845: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C9A0>
+  con.execute(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_cryptographic_rejection_reaches_cli_without_budget (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_cryptographic_rejection_reaches_cli_without_budget) ... ok
+test_delegated_key_expired_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_expired_is_rejected_before_real_cli) ... ok
+test_delegated_key_not_yet_valid_at_issuance_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_not_yet_valid_at_issuance_is_rejected) ... ok
+test_delegated_key_revoked_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_revoked_is_rejected_before_real_cli) ... ok
+test_delegated_pi16_from_agent_id_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi16_from_agent_id_is_rejected) ... ok
+test_delegated_pi16_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi16_mismatch_rejected_before_real_cli) ... ok
+test_delegated_pi2_mismatch_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi2_mismatch_is_rejected_before_real_cli) ... ok
+test_delegated_pi7_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi7_mismatch_rejected_before_real_cli) ... ok
+test_delegated_stale_registry_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_stale_registry_is_rejected_before_real_cli) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304D300>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304DA80>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304C130>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304E2F0>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EA70>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EF20>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304F790>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\store.py:305: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350C7C0>
+  connection.execute("PRAGMA busy_timeout = 30000")
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_delegated_tampered_registry_signature_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_tampered_registry_signature_is_rejected) ... ok
+test_delegated_valid_executes_with_real_proof_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_valid_executes_with_real_proof_cli) ... ok
+test_expired_publisher_key_is_rejected_by_real_trust_adapter (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_expired_publisher_key_is_rejected_by_real_trust_adapter) ... ok
+test_forged_agent_commit_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_forged_agent_commit_is_rejected_before_cli) ... ok
+test_forged_vk_set_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_forged_vk_set_is_rejected_before_cli) ... ok
+test_pc13_delegation_not_yet_valid_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc13_delegation_not_yet_valid_is_rejected_before_cli) ... ok
+test_pc14_role_required_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc14_role_required_is_rejected_before_cli) ... ok
+test_pc1_forged_parent_signature_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc1_forged_parent_signature_is_rejected_before_cli) ... ok
+test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume) ... ok
+test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch) ... ok
+test_pc28_agent_subject_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA304EA70>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350DB70>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350E110>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350E200>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350EA70>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350F880>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350FF10>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35584F0>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3559210>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3558A90>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35598A0>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py:1432: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35596C0>
+  **dict(details),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_pc2_child_agent_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc2_child_agent_substitution_is_rejected_before_cli) ... ok
+test_pc30_alternate_parent_identity_is_rejected_at_gate (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc30_alternate_parent_identity_is_rejected_at_gate) ... ok
+test_pc3_parent_commitment_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... ok
+test_pc40_a_executor_final_admission_rejects_before_execute_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_executor_final_admission_rejects_before_execute_once)
+Budget is consumed; Executor's second admission check rejects before ... ok
+test_pc40_a_post_dispatch_receipt_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_post_dispatch_receipt_denial_remains_unknown)
+Dispatch really happened; a post-dispatch receipt failure is unknown. ... ok
+test_pc40_a_pre_execute_plain_tool_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_pre_execute_plain_tool_denial_remains_unknown)
+Same DISPATCH_SUBMITTING state, plain ToolExecutionDenied: unknown. ... ok
+test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied)
+BUDGET_CONSUMED resume path also classifies typed admission denial. ... Exception in thread Thread-238 (process_request_thread):
+Traceback (most recent call last):
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1024, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+    self._handle("POST")
+    ~~~~~~~~~~~~^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+    self._dispatch_post(parts, request_id)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+    self._authorize_task(parts[1], request_id)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
+    self._run_authorization(
+    ~~~~~~~~~~~~~~~~~~~~~~~^
+        gateway=gateway, service=service, task=task, arguments=arguments,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        AuthorizationEffectDenied=AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1042, in _run_authorization
+    self._execute_fresh(
+    ~~~~~~~~~~~~~~~~~~~^
+        gateway, service, task, arguments, proof_bundle,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        perform_initial_binding=(action == "EXECUTE_FRESH"),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1068, in _execute_fresh
+    outcome = service.execute_prepared(
+        prepared, arguments=arguments, proof_bundle=proof_bundle, lifecycle=lifecycle,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2657, in crash_before_dispatch
+    return original_execute_prepared(
+        prepared,
+    ...<4 lines>...
+        **kwargs,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\runtime_execution.py", line 595, in execute_prepared
+    result = runtime.run_tool_call(
+        tool_name=str(prepared.task.get("op")), arguments=arguments,
+        proof_bundle=proof_bundle,
+        preverified_budget_receipt=preverified_budget_receipt,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\agent_runtime.py", line 523, in run_tool_call
+    before_dispatch()
+    ~~~~~~~~~~~~~~~^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2654, in before_dispatch
+    raise _SimulatedWebCrash(
+        "PC-40-A resume setup crash after budget applied")
+tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-40-A resume setup crash after budget applied
+ok
+test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch)
+The tool really dispatches, then the after_dispatch evidence commit ... Exception in thread Thread-251 (process_request_thread):
+Traceback (most recent call last):
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1024, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+    self._handle("POST")
+    ~~~~~~~~~~~~^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+    self._dispatch_post(parts, request_id)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+    self._authorize_task(parts[1], request_id)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
+    self._run_authorization(
+    ~~~~~~~~~~~~~~~~~~~~~~~^
+        gateway=gateway, service=service, task=task, arguments=arguments,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        AuthorizationEffectDenied=AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1042, in _run_authorization
+    self._execute_fresh(
+    ~~~~~~~~~~~~~~~~~~~^
+        gateway, service, task, arguments, proof_bundle,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        perform_initial_binding=(action == "EXECUTE_FRESH"),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1068, in _execute_fresh
+    outcome = service.execute_prepared(
+        prepared, arguments=arguments, proof_bundle=proof_bundle, lifecycle=lifecycle,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2434, in execute_with_after_dispatch_crash
+    return original_execute_prepared(
+        prepared,
+    ...<4 lines>...
+        **kwargs,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\runtime_execution.py", line 595, in execute_prepared
+    result = runtime.run_tool_call(
+        tool_name=str(prepared.task.get("op")), arguments=arguments,
+        proof_bundle=proof_bundle,
+        preverified_budget_receipt=preverified_budget_receipt,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\agent_runtime.py", line 531, in run_tool_call
+    after_dispatch(result)
+    ~~~~~~~~~~~~~~^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2431, in after_dispatch
+    raise _SimulatedWebCrash(
+        "PC-40-B crash before dispatch success evidence commit")
+tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-40-B crash before dispatch success evidence commit
+ok
+test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt)
+The Coordinator really consumes budget, then Web processing of the ... Exception in thread Thread-263 (process_request_thread):
+Traceback (most recent call last):
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1082, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\threading.py", line 1024, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1858, in do_POST
+    self._handle("POST")
+    ~~~~~~~~~~~~^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1824, in _handle
+    self._dispatch_post(parts, request_id)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1799, in _dispatch_post
+    self._authorize_task(parts[1], request_id)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 929, in _authorize_task
+    self._run_authorization(
+    ~~~~~~~~~~~~~~~~~~~~~~~^
+        gateway=gateway, service=service, task=task, arguments=arguments,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        AuthorizationEffectDenied=AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1042, in _run_authorization
+    self._execute_fresh(
+    ~~~~~~~~~~~~~~~~~~~^
+        gateway, service, task, arguments, proof_bundle,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        canonical_id, request_id, RuntimeProfileError, AuthorizationEffectDenied,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        perform_initial_binding=(action == "EXECUTE_FRESH"),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\server.py", line 1068, in _execute_fresh
+    outcome = service.execute_prepared(
+        prepared, arguments=arguments, proof_bundle=proof_bundle, lifecycle=lifecycle,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\web\runtime_execution.py", line 595, in execute_prepared
+    result = runtime.run_tool_call(
+        tool_name=str(prepared.task.get("op")), arguments=arguments,
+        proof_bundle=proof_bundle,
+        preverified_budget_receipt=preverified_budget_receipt,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\agent_runtime.py", line 504, in run_tool_call
+    self.gateway_adapter.consume_with_allocation(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        self.execution_grant, operation_id=operation_id,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        amount=allocation.amount, **hook_kwargs,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\adapter.py", line 541, in consume_with_allocation
+    receipts = self.client.consume_with_allocation(
+        pair[1], execution, operation_id=operation_id, request_digest=request_digest,
+        resource_root_id=resource_root_id, scope_id=scope_id, amount=amount,
+    )
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\src\online_budget\client.py", line 190, in consume_with_allocation
+    result = self._post("/v1/allocation/consume", {
+        "online_lease_grant": online_grant.as_dict(),
+    ...<5 lines>...
+        "amount": amount,
+    })
+  File "D:\Research\_publish\online-agent-budget-lab-s1-5-pc40a-failure-classification\tests\test_web_authorization_state_machine.py", line 2494, in crashing_post
+    raise _SimulatedWebCrash(
+        "PC-42 crash after real consume, before receipt persistence")
+tests.test_web_authorization_state_machine._SimulatedWebCrash: PC-42 crash after real consume, before receipt persistence
+ok
+test_pc4_scope_expansion_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc4_scope_expansion_is_rejected_before_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA350F880>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA2FBFE20>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3559F30>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355A5C0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355A6B0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355AA70>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA3558A90>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355B010>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355B2E0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA355BD30>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4400>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D44F0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4C70>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_pc5_cost_cap_exceeded_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc5_cost_cap_exceeded_is_rejected_before_cli) ... ok
+test_pc6_expired_delegation_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc6_expired_delegation_is_rejected_before_cli) ... ok
+test_pc7_revoked_delegation_serial_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc7_revoked_delegation_serial_is_rejected_before_cli) ... ok
+test_pc8_pc18_real_http_concurrent_requests_effect_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc8_pc18_real_http_concurrent_requests_effect_once) ... ok
+test_r1_real_http_evidence_receipt_resume_without_adapter_cache (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_r1_real_http_evidence_receipt_resume_without_adapter_cache)
+Real Coordinator consume, lost local cache, Web Evidence recovery. ... ok
+test_real_http_state_machine_completes_and_replays (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_real_http_state_machine_completes_and_replays) ... ok
+test_replay_with_different_idempotency_keys_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_different_idempotency_keys_does_not_double_execute) ... ok
+test_replay_with_same_idempotency_key_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_same_idempotency_key_does_not_double_execute) ... ok
+test_rolled_back_config_is_rejected_by_anchor_config_binding (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... ok
+test_root_mismatch_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_root_mismatch_is_rejected_before_cli) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D49A0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D4D60>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5E40>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D53F0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5990>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D54E0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D6020>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D6B60>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D5D50>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D62F0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D72E0>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\pathlib\__init__.py:330: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000011CA35D7100>
+  @property
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_stale_root_record_is_rejected_by_freshness_anchor (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_stale_root_record_is_rejected_by_freshness_anchor) ... ok
+test_task_cost_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_cost_mismatch_is_rejected_by_runtime_profile) ... ok
+test_task_resource_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_resource_mismatch_is_rejected_by_runtime_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 46 tests in 68.339s
+
+OK
+
+S1.5-P2.1 regressions
+test_fr_equal_to_modulus (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_fr_equal_to_modulus) ... ok
+test_invalid_utf8 (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_invalid_utf8) ... ok
+test_length_prefix_too_large (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_length_prefix_too_large) ... ok
+test_list_count_over_limit (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_list_count_over_limit) ... ok
+test_non_bytes_wire (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_non_bytes_wire) ... ok
+test_non_canonical_uuid (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_non_canonical_uuid) ... ok
+test_role_invalid_marker (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_role_invalid_marker) ... ok
+test_scope_duplicate (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_scope_duplicate) ... ok
+test_scope_empty_list (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_scope_empty_list) ... ok
+test_scope_unsorted (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_scope_unsorted) ... ok
+test_short_signature (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_short_signature) ... ok
+test_trailing_byte (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_trailing_byte) ... ok
+test_trailing_bytes_inside_signed_message (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_trailing_bytes_inside_signed_message) ... ok
+test_truncated_wire (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_truncated_wire) ... ok
+test_wrong_domain (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_wrong_domain) ... ok
+test_wrong_nonce_length (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_wrong_nonce_length) ... ok
+test_wrong_schema (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_wrong_schema) ... ok
+test_wrong_serial_length (tests.test_parent_delegation.ParentDelegationDecoderRejectionTests.test_wrong_serial_length) ... ok
+test_digest_is_not_fr_commitment (tests.test_parent_delegation.ParentDelegationDigestTests.test_digest_is_not_fr_commitment) ... ok
+test_digest_shape (tests.test_parent_delegation.ParentDelegationDigestTests.test_digest_shape) ... ok
+test_modified_message_changes_digest (tests.test_parent_delegation.ParentDelegationDigestTests.test_modified_message_changes_digest) ... ok
+test_non_bytes_digest_input (tests.test_parent_delegation.ParentDelegationDigestTests.test_non_bytes_digest_input) ... ok
+test_reference_digest (tests.test_parent_delegation.ParentDelegationDigestTests.test_reference_digest) ... ok
+test_signature_not_included (tests.test_parent_delegation.ParentDelegationDigestTests.test_signature_not_included) ... ok
+test_wire_prefix_not_included (tests.test_parent_delegation.ParentDelegationDigestTests.test_wire_prefix_not_included) ... ok
+test_boolean_integer_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_boolean_integer_rejected) ... ok
+test_cost_cap_zero_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_cost_cap_zero_rejected) ... ok
+test_empty_and_long_strings_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_empty_and_long_strings_rejected) ... ok
+test_fixed_depth_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_fixed_depth_rejected) ... ok
+test_float_integer_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_float_integer_rejected) ... ok
+test_fr_case_and_length_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_fr_case_and_length_rejected) ... ok
+test_hex_case_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_hex_case_rejected) ... ok
+test_negative_integer_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_negative_integer_rejected) ... ok
+test_non_utf8_surrogate_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_non_utf8_surrogate_rejected) ... ok
+test_scope_item_count_limit (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_scope_item_count_limit) ... ok
+test_scope_type_and_rules (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_scope_type_and_rules) ... ok
+test_sha256_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_sha256_rejected) ... ok
+test_short_uuid_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_short_uuid_rejected) ... ok
+test_time_window_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_time_window_rejected) ... ok
+test_uint64_overflow_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_uint64_overflow_rejected) ... ok
+test_uuid_case_rejected (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_uuid_case_rejected) ... ok
+test_wrong_field_types (tests.test_parent_delegation.ParentDelegationModelValidationTests.test_wrong_field_types) ... ok
+test_decode_reference_wire (tests.test_parent_delegation.ParentDelegationPositiveTests.test_decode_reference_wire) ... ok
+test_fr_zero_and_max_boundary (tests.test_parent_delegation.ParentDelegationPositiveTests.test_fr_zero_and_max_boundary) ... ok
+test_null_role_reference (tests.test_parent_delegation.ParentDelegationPositiveTests.test_null_role_reference) ... ok
+test_reference_digest_role (tests.test_parent_delegation.ParentDelegationPositiveTests.test_reference_digest_role) ... ok
+test_reference_public_key (tests.test_parent_delegation.ParentDelegationPositiveTests.test_reference_public_key) ... ok
+test_reference_signature_role (tests.test_parent_delegation.ParentDelegationPositiveTests.test_reference_signature_role) ... ok
+test_reference_signed_message_role (tests.test_parent_delegation.ParentDelegationPositiveTests.test_reference_signed_message_role) ... ok
+test_reference_wire_role (tests.test_parent_delegation.ParentDelegationPositiveTests.test_reference_wire_role) ... ok
+test_roundtrip_reencodes_identically (tests.test_parent_delegation.ParentDelegationPositiveTests.test_roundtrip_reencodes_identically) ... ok
+test_scope_layout_markers (tests.test_parent_delegation.ParentDelegationPositiveTests.test_scope_layout_markers) ... ok
+test_u64_max_boundary (tests.test_parent_delegation.ParentDelegationPositiveTests.test_u64_max_boundary) ... ok
+test_verify_reference_wire (tests.test_parent_delegation.ParentDelegationPositiveTests.test_verify_reference_wire) ... ok
+test_zero_u64_boundary (tests.test_parent_delegation.ParentDelegationPositiveTests.test_zero_u64_boundary) ... ok
+test_covered_fields_reject_original_signature (tests.test_parent_delegation.ParentDelegationSignatureAttackTests.test_covered_fields_reject_original_signature) ... ok
+test_scope_replacement_rejects_original_signature (tests.test_parent_delegation.ParentDelegationSignatureAttackTests.test_scope_replacement_rejects_original_signature) ... ok
+test_signature_bit_flip (tests.test_parent_delegation.ParentDelegationSignatureAttackTests.test_signature_bit_flip) ... ok
+test_wrong_public_key (tests.test_parent_delegation.ParentDelegationSignatureAttackTests.test_wrong_public_key) ... ok
+test_agent_id_is_not_a_subject_input (tests.test_parent_registry.AgentCommitmentTests.test_agent_id_is_not_a_subject_input) ... ok
+test_duplicate_subject_rejected (tests.test_parent_registry.AgentCommitmentTests.test_duplicate_subject_rejected) ... ok
+test_multiple_keys_share_one_agent_record (tests.test_parent_registry.AgentCommitmentTests.test_multiple_keys_share_one_agent_record) ... ok
+test_one_agent_cannot_map_two_subjects (tests.test_parent_registry.AgentCommitmentTests.test_one_agent_cannot_map_two_subjects) ... ok
+test_wrong_commitment_is_rejected (tests.test_parent_registry.AgentCommitmentTests.test_wrong_commitment_is_rejected) ... ok
+test_accept_persists_revision_and_is_idempotent (tests.test_parent_registry.AuthorityAndFreshnessTests.test_accept_persists_revision_and_is_idempotent) ... ok
+test_authority_signature_and_reference_wire (tests.test_parent_registry.AuthorityAndFreshnessTests.test_authority_signature_and_reference_wire) ... ok
+test_corrupt_revision_state_fails_closed (tests.test_parent_registry.AuthorityAndFreshnessTests.test_corrupt_revision_state_fails_closed) ... ok
+test_dual_authority_pin_rotation_window (tests.test_parent_registry.AuthorityAndFreshnessTests.test_dual_authority_pin_rotation_window) ... ok
+test_expired_authority_key_rejected (tests.test_parent_registry.AuthorityAndFreshnessTests.test_expired_authority_key_rejected) ... ok
+test_persist_failure_does_not_report_acceptance (tests.test_parent_registry.AuthorityAndFreshnessTests.test_persist_failure_does_not_report_acceptance) ... ok
+test_registry_signature_tampering_rejected (tests.test_parent_registry.AuthorityAndFreshnessTests.test_registry_signature_tampering_rejected) ... ok
+test_registry_stale_when_expired_not_yet_valid_or_too_old (tests.test_parent_registry.AuthorityAndFreshnessTests.test_registry_stale_when_expired_not_yet_valid_or_too_old) ... ok
+test_revision_rollback_rejected (tests.test_parent_registry.AuthorityAndFreshnessTests.test_revision_rollback_rejected) ... ok
+test_revision_state_survives_restart (tests.test_parent_registry.AuthorityAndFreshnessTests.test_revision_state_survives_restart) ... ok
+test_same_revision_different_digest_rejected (tests.test_parent_registry.AuthorityAndFreshnessTests.test_same_revision_different_digest_rejected) ... ok
+test_unknown_authority_key_rejected (tests.test_parent_registry.AuthorityAndFreshnessTests.test_unknown_authority_key_rejected) ... ok
+test_windows_file_lock_serializes_processes (tests.test_parent_registry.CrossProcessLockTests.test_windows_file_lock_serializes_processes) ... ok
+test_both_times_valid (tests.test_parent_registry.DualTimeKeyValidityTests.test_both_times_valid) ... ok
+test_issuance_invalid_but_current_valid (tests.test_parent_registry.DualTimeKeyValidityTests.test_issuance_invalid_but_current_valid) ... ok
+test_issuance_valid_but_current_expired (tests.test_parent_registry.DualTimeKeyValidityTests.test_issuance_valid_but_current_expired) ... ok
+test_key_expired_now (tests.test_parent_registry.DualTimeKeyValidityTests.test_key_expired_now) ... ok
+test_key_not_yet_valid_now (tests.test_parent_registry.DualTimeKeyValidityTests.test_key_not_yet_valid_now) ... ok
+test_compound_lookup_resolves_each_key (tests.test_parent_registry.KeyRegistryTests.test_compound_lookup_resolves_each_key) ... ok
+test_duplicate_compound_key_rejected (tests.test_parent_registry.KeyRegistryTests.test_duplicate_compound_key_rejected) ... ok
+test_invalid_key_window_rejected (tests.test_parent_registry.KeyRegistryTests.test_invalid_key_window_rejected) ... ok
+test_invalid_public_key_length_rejected (tests.test_parent_registry.KeyRegistryTests.test_invalid_public_key_length_rejected) ... ok
+test_public_key_reuse_across_agents_rejected (tests.test_parent_registry.KeyRegistryTests.test_public_key_reuse_across_agents_rejected) ... ok
+test_same_key_id_across_agents_is_distinct (tests.test_parent_registry.KeyRegistryTests.test_same_key_id_across_agents_is_distinct) ... ok
+test_unknown_agent_or_key_rejected (tests.test_parent_registry.KeyRegistryTests.test_unknown_agent_or_key_rejected) ... ok
+test_pc15_registry_revision_rollback (tests.test_parent_registry.PCT2MappingTests.test_pc15_registry_revision_rollback) ... ok
+test_pc16_stale_registry (tests.test_parent_registry.PCT2MappingTests.test_pc16_stale_registry) ... ok
+test_pc28_agent_subject_mismatch (tests.test_parent_registry.PCT2MappingTests.test_pc28_agent_subject_mismatch) ... ok
+test_pc31_cross_agent_key_id_uses_compound_lookup (tests.test_parent_registry.PCT2MappingTests.test_pc31_cross_agent_key_id_uses_compound_lookup) ... ok
+test_pc32_revocation_principal_mismatch (tests.test_parent_registry.PCT2MappingTests.test_pc32_revocation_principal_mismatch) ... ok
+test_pc37_key_wide_revocation (tests.test_parent_registry.PCT2MappingTests.test_pc37_key_wide_revocation) ... ok
+test_pc38_key_expiry_with_live_delegation (tests.test_parent_registry.PCT2MappingTests.test_pc38_key_expiry_with_live_delegation) ... ok
+test_pc39_key_not_valid_at_issuance_but_valid_now (tests.test_parent_registry.PCT2MappingTests.test_pc39_key_not_valid_at_issuance_but_valid_now) ... ok
+test_pc3_parent_substitution (tests.test_parent_registry.PCT2MappingTests.test_pc3_parent_substitution) ... ok
+test_pc7_revoked_serial_rejected (tests.test_parent_registry.PCT2MappingTests.test_pc7_revoked_serial_rejected) ... ok
+test_case_a_invalid_signature_beats_expired_key (tests.test_parent_registry.ParentSignatureOrderingTests.test_case_a_invalid_signature_beats_expired_key) ... ok
+test_case_a_invalid_signature_beats_key_revocation (tests.test_parent_registry.ParentSignatureOrderingTests.test_case_a_invalid_signature_beats_key_revocation) ... ok
+test_case_b_valid_signature_but_issuance_outside_key_window (tests.test_parent_registry.ParentSignatureOrderingTests.test_case_b_valid_signature_but_issuance_outside_key_window) ... ok
+test_case_c_valid_signature_but_current_key_expired (tests.test_parent_registry.ParentSignatureOrderingTests.test_case_c_valid_signature_but_current_key_expired) ... ok
+test_case_d_valid_signature_with_key_revocation (tests.test_parent_registry.ParentSignatureOrderingTests.test_case_d_valid_signature_with_key_revocation) ... ok
+test_invalid_pop_signature_length_rejected (tests.test_parent_registry.ProofOfPossessionTests.test_invalid_pop_signature_length_rejected) ... ok
+test_noncanonical_pop_fields_rejected (tests.test_parent_registry.ProofOfPossessionTests.test_noncanonical_pop_fields_rejected) ... ok
+test_pop_agent_must_exist_in_registry (tests.test_parent_registry.ProofOfPossessionTests.test_pop_agent_must_exist_in_registry) ... ok
+test_reference_pop_vector (tests.test_parent_registry.ProofOfPossessionTests.test_reference_pop_vector) ... ok
+test_tampered_agent_key_or_public_key_fails (tests.test_parent_registry.ProofOfPossessionTests.test_tampered_agent_key_or_public_key_fails) ... ok
+test_wrong_private_key_fails (tests.test_parent_registry.ProofOfPossessionTests.test_wrong_private_key_fails) ... ok
+test_wrong_public_key_fails (tests.test_parent_registry.ProofOfPossessionTests.test_wrong_public_key_fails) ... ok
+test_decode_reference_wire_round_trips (tests.test_parent_registry.RegistryEncodingTests.test_decode_reference_wire_round_trips) ... ok
+test_domain_prefix_is_required (tests.test_parent_registry.RegistryEncodingTests.test_domain_prefix_is_required) ... ok
+test_invalid_status_byte_rejected (tests.test_parent_registry.RegistryEncodingTests.test_invalid_status_byte_rejected) ... ok
+test_key_referencing_unknown_agent_rejected (tests.test_parent_registry.RegistryEncodingTests.test_key_referencing_unknown_agent_rejected) ... ok
+test_noncanonical_uuid_and_fr_rejected (tests.test_parent_registry.RegistryEncodingTests.test_noncanonical_uuid_and_fr_rejected) ... ok
+test_reference_agent_commitment (tests.test_parent_registry.RegistryEncodingTests.test_reference_agent_commitment) ... ok
+test_reference_vector_signed_bytes_wire_and_digest (tests.test_parent_registry.RegistryEncodingTests.test_reference_vector_signed_bytes_wire_and_digest) ... ok
+test_schema_version_must_match (tests.test_parent_registry.RegistryEncodingTests.test_schema_version_must_match) ... ok
+test_signed_message_trailing_bytes_rejected (tests.test_parent_registry.RegistryEncodingTests.test_signed_message_trailing_bytes_rejected) ... ok
+test_status_bytes_encode_both_key_states (tests.test_parent_registry.RegistryEncodingTests.test_status_bytes_encode_both_key_states) ... ok
+test_unsorted_agents_rejected (tests.test_parent_registry.RegistryEncodingTests.test_unsorted_agents_rejected) ... ok
+test_wire_length_prefix_and_signature_length_are_strict (tests.test_parent_registry.RegistryEncodingTests.test_wire_length_prefix_and_signature_length_are_strict) ... ok
+test_concurrent_multiple_versions_remain_monotonic (tests.test_parent_registry.RevocationHardeningTests.test_concurrent_multiple_versions_remain_monotonic) ... ok
+test_concurrent_newer_and_older_revision_does_not_regress (tests.test_parent_registry.RevocationHardeningTests.test_concurrent_newer_and_older_revision_does_not_regress) ... ok
+test_corrupt_database_fails_closed (tests.test_parent_registry.RevocationHardeningTests.test_corrupt_database_fails_closed) ... ok
+test_deleted_database_cannot_be_recreated_empty (tests.test_parent_registry.RevocationHardeningTests.test_deleted_database_cannot_be_recreated_empty) ... ok
+test_direct_store_construction_detects_missing_database (tests.test_parent_registry.RevocationHardeningTests.test_direct_store_construction_detects_missing_database) ... ok
+test_idempotent_refresh_preserves_revocation_state (tests.test_parent_registry.RevocationHardeningTests.test_idempotent_refresh_preserves_revocation_state) ... ok
+test_key_revocation_restored_to_null_rejected (tests.test_parent_registry.RevocationHardeningTests.test_key_revocation_restored_to_null_rejected) ... ok
+test_key_revocation_timestamp_moved_earlier_rejected (tests.test_parent_registry.RevocationHardeningTests.test_key_revocation_timestamp_moved_earlier_rejected) ... ok
+test_key_revocation_timestamp_moved_later_rejected (tests.test_parent_registry.RevocationHardeningTests.test_key_revocation_timestamp_moved_later_rejected) ... ok
+test_local_serial_revocation_enforced_before_registry_timestamp (tests.test_parent_registry.RevocationHardeningTests.test_local_serial_revocation_enforced_before_registry_timestamp) ... ok
+test_missing_database_after_acceptance_fails_closed (tests.test_parent_registry.RevocationHardeningTests.test_missing_database_after_acceptance_fails_closed) ... ok
+test_missing_table_fails_closed (tests.test_parent_registry.RevocationHardeningTests.test_missing_table_fails_closed) ... ok
+test_persisted_key_revocation_enforced_for_stale_registry_object (tests.test_parent_registry.RevocationHardeningTests.test_persisted_key_revocation_enforced_for_stale_registry_object) ... ok
+test_registry_serial_revocation_enforced_even_with_empty_store (tests.test_parent_registry.RevocationHardeningTests.test_registry_serial_revocation_enforced_even_with_empty_store) ... ok
+test_registry_serial_revocation_without_store_fails_closed (tests.test_parent_registry.RevocationHardeningTests.test_registry_serial_revocation_without_store_fails_closed) ... ok
+test_store_cannot_bypass_revision_state_with_explicit_argument (tests.test_parent_registry.RevocationHardeningTests.test_store_cannot_bypass_revision_state_with_explicit_argument) ... ok
+test_larger_local_revoked_at_not_overwritten (tests.test_parent_registry.RevocationTests.test_larger_local_revoked_at_not_overwritten) ... ok
+test_local_and_registry_revocations_are_unioned (tests.test_parent_registry.RevocationTests.test_local_and_registry_revocations_are_unioned) ... ok
+test_other_delegations_of_same_key_unaffected (tests.test_parent_registry.RevocationTests.test_other_delegations_of_same_key_unaffected) ... ok
+test_other_key_of_same_agent_unaffected (tests.test_parent_registry.RevocationTests.test_other_key_of_same_agent_unaffected) ... ok
+test_parent_direct_revocation_wrong_signature_rejected (tests.test_parent_registry.RevocationTests.test_parent_direct_revocation_wrong_signature_rejected) ... ok
+test_parent_direct_serial_revocation_persists (tests.test_parent_registry.RevocationTests.test_parent_direct_serial_revocation_persists) ... ok
+test_registry_key_revocation (tests.test_parent_registry.RevocationTests.test_registry_key_revocation) ... ok
+test_registry_serial_revocation (tests.test_parent_registry.RevocationTests.test_registry_serial_revocation) ... ok
+test_registry_serial_revocation_disappearing_is_rollback (tests.test_parent_registry.RevocationTests.test_registry_serial_revocation_disappearing_is_rollback) ... ok
+test_revocation_principal_mismatch_rejected (tests.test_parent_registry.RevocationTests.test_revocation_principal_mismatch_rejected) ... ok
+test_revocations_survive_restart (tests.test_parent_registry.RevocationTests.test_revocations_survive_restart) ... ok
+test_revoked_key_restored_to_null_is_rollback (tests.test_parent_registry.RevocationTests.test_revoked_key_restored_to_null_is_rollback) ... ok
+test_scheduled_key_revocation_not_early (tests.test_parent_registry.RevocationTests.test_scheduled_key_revocation_not_early) ... ok
+test_identity_rejects_invalid_pi2 (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_identity_rejects_invalid_pi2) ... ok
+test_identity_rejects_non_canonical_or_wrong_length_values (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_identity_rejects_non_canonical_or_wrong_length_values) ... ok
+test_malformed_or_noncanonical_pi2_is_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_malformed_or_noncanonical_pi2_is_rejected) ... ok
+test_missing_and_malformed_pi_fields_are_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_missing_and_malformed_pi_fields_are_rejected) ... ok
+test_missing_pi2_is_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_missing_pi2_is_rejected) ... ok
+test_non_delegated_identity_does_not_require_pi2 (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_non_delegated_identity_does_not_require_pi2) ... ok
+test_noncanonical_pi_is_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_noncanonical_pi_is_rejected) ... ok
+test_pc10_pi2_mismatch_is_rejected_before_verifier_budget_dispatch (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pc10_pi2_mismatch_is_rejected_before_verifier_budget_dispatch) ... ok
+test_pc11_pi7_mismatch (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pc11_pi7_mismatch) ... ok
+test_pc12_pi16_mismatch (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pc12_pi16_mismatch) ... ok
+test_pc29_agent_id_instead_of_subject_id_is_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pc29_agent_id_instead_of_subject_id_is_rejected) ... ok
+test_pc30_pi7_pointing_to_wrong_parent_record_is_rejected (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pc30_pi7_pointing_to_wrong_parent_record_is_rejected) ... ok
+test_pi2_positive_binding_reaches_verifier_budget_and_dispatch (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_pi2_positive_binding_reaches_verifier_budget_and_dispatch) ... ok
+test_valid_pi7_pi16_reaches_verifier_budget_and_dispatch (tests.test_runtime_parent_delegation_gate.DelegatedProofGateTests.test_valid_pi7_pi16_reaches_verifier_budget_and_dispatch) ... ok
+test_absent_environment_returns_none (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_absent_environment_returns_none) ... ok
+test_bad_not_after_is_rejected (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_bad_not_after_is_rejected) ... ok
+test_duplicate_and_malformed_pins_are_rejected (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_duplicate_and_malformed_pins_are_rejected) ... ok
+test_missing_registry_file_is_rejected (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_missing_registry_file_is_rejected) ... ok
+test_unknown_and_missing_fields_are_rejected (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_unknown_and_missing_fields_are_rejected) ... ok
+test_valid_config_resolves_relative_paths (tests.test_runtime_parent_delegation_gate.DelegationTrustConfigTests.test_valid_config_resolves_relative_paths) ... ok
+test_child_commitment_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_child_commitment_mismatch) ... ok
+test_corrupt_revocation_database_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_corrupt_revocation_database_is_rejected) ... ok
+test_cost_cap_exceeded (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_cost_cap_exceeded) ... ok
+test_credential_delegation_id_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_credential_delegation_id_mismatch) ... ok
+test_delegation_expired (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_delegation_expired) ... ok
+test_delegation_issued_in_future_beyond_skew (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_delegation_issued_in_future_beyond_skew) ... ok
+test_delegation_not_yet_valid (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_delegation_not_yet_valid) ... ok
+test_invalid_authority_signature_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_invalid_authority_signature_is_rejected) ... ok
+test_invalid_parent_signature_wins_over_key_time (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_invalid_parent_signature_wins_over_key_time) ... ok
+test_key_expired_at_runtime_but_valid_at_issuance (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_key_expired_at_runtime_but_valid_at_issuance) ... ok
+test_key_id_registered_under_another_agent_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_key_id_registered_under_another_agent_is_rejected) ... ok
+test_key_not_yet_valid_at_issuance_but_valid_now (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_key_not_yet_valid_at_issuance_but_valid_now) ... ok
+test_key_wide_revocation_rejects_all_delegations (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_key_wide_revocation_rejects_all_delegations) ... ok
+test_malformed_credential_wire_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_malformed_credential_wire_is_rejected) ... ok
+test_missing_credential_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_missing_credential_is_rejected) ... ok
+test_missing_revocation_database_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_missing_revocation_database_is_rejected) ... ok
+test_missing_trust_config_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_missing_trust_config_is_rejected) ... ok
+test_other_key_of_same_parent_is_not_harmed_by_key_revocation (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_other_key_of_same_parent_is_not_harmed_by_key_revocation) ... ok
+test_parent_commitment_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_parent_commitment_mismatch) ... ok
+test_profile_agent_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_profile_agent_mismatch) ... ok
+test_profile_subject_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_profile_subject_mismatch) ... ok
+test_registry_revision_rollback_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_registry_revision_rollback_is_rejected) ... ok
+test_role_required_and_scope_violation (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_role_required_and_scope_violation) ... ok
+test_same_revision_different_digest_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_same_revision_different_digest_is_rejected) ... ok
+test_scope_violation (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_scope_violation) ... ok
+test_serial_revocation_only_rejects_that_serial (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_serial_revocation_only_rejects_that_serial) ... ok
+test_stale_registry_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_stale_registry_is_rejected) ... ok
+test_task_assigned_agent_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_task_assigned_agent_mismatch) ... ok
+test_tool_name_and_schema_mismatch (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_tool_name_and_schema_mismatch) ... ok
+test_unknown_compound_key_is_rejected (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_unknown_compound_key_is_rejected) ... ok
+test_valid_delegation_returns_trusted_context (tests.test_runtime_parent_delegation_gate.RuntimeDelegationPreflightTests.test_valid_delegation_returns_trusted_context) ... ok
+test_credential_without_delegation_id_fails_closed (tests.test_runtime_parent_delegation_gate.RuntimeServiceDelegatedFailClosedTests.test_credential_without_delegation_id_fails_closed) ... ok
+test_missing_credential_fails_closed (tests.test_runtime_parent_delegation_gate.RuntimeServiceDelegatedFailClosedTests.test_missing_credential_fails_closed) ... ok
+test_no_trust_config_fails_closed (tests.test_runtime_parent_delegation_gate.RuntimeServiceDelegatedFailClosedTests.test_no_trust_config_fails_closed) ... ok
+test_preflight_rejection_stops_before_proof_cli (tests.test_runtime_parent_delegation_gate.RuntimeServiceDelegatedFailClosedTests.test_preflight_rejection_stops_before_proof_cli) ... ok
+test_missing_trust_config_is_rejected_by_web (tests.test_runtime_parent_delegation_gate.WebDelegatedHttpTests.test_missing_trust_config_is_rejected_by_web) ... ok
+test_pi7_mismatch_is_rejected_by_web_before_cli_and_budget (tests.test_runtime_parent_delegation_gate.WebDelegatedHttpTests.test_pi7_mismatch_is_rejected_by_web_before_cli_and_budget) ... ok
+test_valid_delegation_executes_with_budget_and_dispatch (tests.test_runtime_parent_delegation_gate.WebDelegatedHttpTests.test_valid_delegation_executes_with_budget_and_dispatch) ... ok
+test_c10_existing_state_machine_behaviour_unchanged (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c10_existing_state_machine_behaviour_unchanged) ... ok
+test_c1_python_rejects_safe_retry_without_increment (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c1_python_rejects_safe_retry_without_increment) ... ok
+test_c2_python_allows_exactly_one_increment (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c2_python_allows_exactly_one_increment) ... ok
+test_c3_python_rejects_increment_on_normal_transition (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c3_python_rejects_increment_on_normal_transition) ... ok
+test_c4_direct_sql_safe_retry_without_increment_rejected (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c4_direct_sql_safe_retry_without_increment_rejected) ... ok
+test_c5_direct_sql_safe_retry_jump_rejected (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c5_direct_sql_safe_retry_jump_rejected) ... ok
+test_c6_direct_sql_normal_transition_increment_rejected (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c6_direct_sql_normal_transition_increment_rejected) ... ok
+test_c7_direct_sql_legal_safe_retry_passes (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c7_direct_sql_legal_safe_retry_passes) ... ok
+test_c8_trigger_survives_reopen_and_preserves_rows (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c8_trigger_survives_reopen_and_preserves_rows) ... ok
+test_c9_attempt_no_is_monotonic (tests.test_web_authorization_state_machine.AttemptNoInvariantTests.test_c9_attempt_no_is_monotonic) ... ok
+test_direct_sql_cannot_reset_dispatch_effect_after_intent (tests.test_web_authorization_state_machine.DispatchIntentMonotonicityTests.test_direct_sql_cannot_reset_dispatch_effect_after_intent) ... ok
+test_concurrent_requests_execute_once (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_concurrent_requests_execute_once) ... C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E1916E30>
+  feedparser = FeedParser(self._class, policy=self.policy)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E1917010>
+  feedparser = FeedParser(self._class, policy=self.policy)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\dell\AppData\Local\Programs\Python\Python314\Lib\email\parser.py:49: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x00000222E19174C0>
+  feedparser = FeedParser(self._class, policy=self.policy)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_credential_bind_and_digest_in_payload (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_credential_bind_and_digest_in_payload) ... ok
+test_credential_field_pair_required (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_credential_field_pair_required) ... ok
+test_credential_transport_rejects_malformed_inputs_and_child_mismatch (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_credential_transport_rejects_malformed_inputs_and_child_mismatch) ... ok
+test_credential_wire_never_leaks_or_becomes_trusted (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_credential_wire_never_leaks_or_becomes_trusted) ... ok
+test_different_payload_returns_conflict (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_different_payload_returns_conflict) ... ok
+test_full_authorization_reaches_completed_with_ordered_evidence (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_full_authorization_reaches_completed_with_ordered_evidence) ... ok
+test_http_event_order_includes_response_commit (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_http_event_order_includes_response_commit) ... ok
+test_pc23_budget_consumed_resume_dispatches_once_without_reconsume (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_pc23_budget_consumed_resume_dispatches_once_without_reconsume) ... ok
+test_pc35_retry_with_budget_effect_is_rejected (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_pc35_retry_with_budget_effect_is_rejected) ... ok
+test_pc35_safe_retry_keeps_identity_and_skips_rebind (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_pc35_safe_retry_keeps_identity_and_skips_rebind) ... ok
+test_pc40_post_budget_dispatch_denial_stays_unknown (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_pc40_post_budget_dispatch_denial_stays_unknown) ... ok
+test_r1_evidence_digest_mismatch_fails_closed (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r1_evidence_digest_mismatch_fails_closed) ... ok
+test_r1_evidence_receipt_resumes_dispatch_when_adapter_cache_missing (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r1_evidence_receipt_resumes_dispatch_when_adapter_cache_missing) ... ok
+test_r1_receipt_operation_id_mismatch_fails_closed (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r1_receipt_operation_id_mismatch_fails_closed) ... ok
+test_r1_weak_evidence_never_resumes_dispatch (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r1_weak_evidence_never_resumes_dispatch) ... ok
+test_r4_historical_dispatch_intent_blocks_safe_retry (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r4_historical_dispatch_intent_blocks_safe_retry) ... ok
+test_r4_unknown_with_dispatch_intent_never_redispatches (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_r4_unknown_with_dispatch_intent_never_redispatches) ... ok
+test_repeat_request_returns_saved_result_no_double_effect (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_repeat_request_returns_saved_result_no_double_effect) ... ok
+test_same_arguments_different_proof_bundle_is_conflict (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_same_arguments_different_proof_bundle_is_conflict) ... ok
+test_unknown_terminal_rejects_new_side_effects (tests.test_web_authorization_state_machine.HttpAuthorizationTests.test_unknown_terminal_rejects_new_side_effects) ... ok
+test_exact_effect_boundary_event_order (tests.test_web_authorization_state_machine.LifecycleHookOrderTests.test_exact_effect_boundary_event_order)
+§16.4 full observable order through the real AgentToolRuntime. ... ok
+test_hook_event_order (tests.test_web_authorization_state_machine.LifecycleHookOrderTests.test_hook_event_order) ... ok
+test_no_hooks_preserves_behaviour (tests.test_web_authorization_state_machine.LifecycleHookOrderTests.test_no_hooks_preserves_behaviour) ... ok
+test_preverified_receipt_skips_consume (tests.test_web_authorization_state_machine.LifecycleHookOrderTests.test_preverified_receipt_skips_consume) ... ok
+test_existing_database_migration_restores_wal_and_preserves_rows (tests.test_web_authorization_state_machine.PersistenceConfigurationTests.test_existing_database_migration_restores_wal_and_preserves_rows) ... ok
+test_fresh_database_uses_wal_full_and_expected_connection_pragmas (tests.test_web_authorization_state_machine.PersistenceConfigurationTests.test_fresh_database_uses_wal_full_and_expected_connection_pragmas) ... ok
+test_immediate_connection_also_uses_full (tests.test_web_authorization_state_machine.PersistenceConfigurationTests.test_immediate_connection_also_uses_full) ... ok
+test_wal_configuration_failure_aborts_initialize (tests.test_web_authorization_state_machine.PersistenceConfigurationTests.test_wal_configuration_failure_aborts_initialize) ... ok
+test_arguments_digest_mismatch_is_rejected_before_runtime (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_arguments_digest_mismatch_is_rejected_before_runtime) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_authorized_http_request_executes_real_tool (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_authorized_http_request_executes_real_tool) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_concurrent_replay_does_not_duplicate_side_effects (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_concurrent_replay_does_not_duplicate_side_effects) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_cryptographic_rejection_reaches_cli_without_budget (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_cryptographic_rejection_reaches_cli_without_budget) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_key_expired_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_expired_is_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_key_not_yet_valid_at_issuance_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_not_yet_valid_at_issuance_is_rejected) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_key_revoked_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_key_revoked_is_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_pi16_from_agent_id_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi16_from_agent_id_is_rejected) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_pi16_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi16_mismatch_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_pi2_mismatch_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi2_mismatch_is_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_pi7_mismatch_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_pi7_mismatch_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_stale_registry_is_rejected_before_real_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_stale_registry_is_rejected_before_real_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_tampered_registry_signature_is_rejected (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_tampered_registry_signature_is_rejected) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_delegated_valid_executes_with_real_proof_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_delegated_valid_executes_with_real_proof_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_expired_publisher_key_is_rejected_by_real_trust_adapter (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_expired_publisher_key_is_rejected_by_real_trust_adapter) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_forged_agent_commit_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_forged_agent_commit_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_forged_vk_set_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_forged_vk_set_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc13_delegation_not_yet_valid_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc13_delegation_not_yet_valid_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc14_role_required_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc14_role_required_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc1_forged_parent_signature_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc1_forged_parent_signature_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc23_pc33_real_http_budget_intent_crash_lookup_no_reconsume) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc24_pc34_pc41_real_http_dispatch_intent_crash_no_redispatch) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc28_agent_subject_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc2_child_agent_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc2_child_agent_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc30_alternate_parent_identity_is_rejected_at_gate (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc30_alternate_parent_identity_is_rejected_at_gate) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc3_parent_commitment_substitution_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_executor_final_admission_rejects_before_execute_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_executor_final_admission_rejects_before_execute_once)
+Budget is consumed; Executor's second admission check rejects before ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_post_dispatch_receipt_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_post_dispatch_receipt_denial_remains_unknown)
+Dispatch really happened; a post-dispatch receipt failure is unknown. ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_pre_execute_plain_tool_denial_remains_unknown (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_pre_execute_plain_tool_denial_remains_unknown)
+Same DISPATCH_SUBMITTING state, plain ToolExecutionDenied: unknown. ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_a_resume_dispatch_final_admission_denial_is_confirmed_not_applied)
+BUDGET_CONSUMED resume path also classifies typed admission denial. ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch)
+The tool really dispatches, then the after_dispatch evidence commit ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt)
+The Coordinator really consumes budget, then Web processing of the ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc4_scope_expansion_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc4_scope_expansion_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc5_cost_cap_exceeded_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc5_cost_cap_exceeded_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc6_expired_delegation_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc6_expired_delegation_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc7_revoked_delegation_serial_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc7_revoked_delegation_serial_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_pc8_pc18_real_http_concurrent_requests_effect_once (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_pc8_pc18_real_http_concurrent_requests_effect_once) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_r1_real_http_evidence_receipt_resume_without_adapter_cache (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_r1_real_http_evidence_receipt_resume_without_adapter_cache)
+Real Coordinator consume, lost local cache, Web Evidence recovery. ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_real_http_state_machine_completes_and_replays (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_real_http_state_machine_completes_and_replays) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_replay_with_different_idempotency_keys_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_different_idempotency_keys_does_not_double_execute) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_replay_with_same_idempotency_key_does_not_double_execute (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_replay_with_same_idempotency_key_does_not_double_execute) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_rolled_back_config_is_rejected_by_anchor_config_binding (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_root_mismatch_is_rejected_before_cli (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_root_mismatch_is_rejected_before_cli) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_stale_root_record_is_rejected_by_freshness_anchor (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_stale_root_record_is_rejected_by_freshness_anchor) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_task_cost_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_cost_mismatch_is_rejected_by_runtime_profile) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_task_resource_mismatch_is_rejected_by_runtime_profile (tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E.test_task_resource_mismatch_is_rejected_by_runtime_profile) ... skipped 'set P2_5_1_WEB_AUTH_E2E=1 or P2_5_1_RUNTIME_HTTP_E2E=1 to run the real T3 authorization state-machine E2E'
+test_budget_submitting_lookup_found_recovers_to_consumed (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_budget_submitting_lookup_found_recovers_to_consumed) ... ok
+test_budget_submitting_lookup_not_found_becomes_unknown (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_budget_submitting_lookup_not_found_becomes_unknown) ... ok
+test_dispatch_submitting_recovery_becomes_unknown_no_redispatch (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_dispatch_submitting_recovery_becomes_unknown_no_redispatch) ... ok
+test_dispatched_with_response_recovers_completed (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_dispatched_with_response_recovers_completed) ... ok
+test_dispatched_without_response_becomes_unknown (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_dispatched_without_response_becomes_unknown) ... ok
+test_failed_terminal_lookup_conflict_keeps_state_and_records_review (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_failed_terminal_lookup_conflict_keeps_state_and_records_review) ... ok
+test_lookup_with_dispatch_intent_stays_unknown (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_lookup_with_dispatch_intent_stays_unknown) ... ok
+test_pc42_lookup_operation_mismatch_fails_closed (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_pc42_lookup_operation_mismatch_fails_closed) ... ok
+test_pc42_lookup_timeout_and_disconnect_stay_unknown (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_pc42_lookup_timeout_and_disconnect_stay_unknown) ... ok
+test_received_and_gate_passed_become_retryable (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_received_and_gate_passed_become_retryable) ... ok
+test_server_constructor_runs_recovery_before_accepting_requests (tests.test_web_authorization_state_machine.RecoveryAndLookupTests.test_server_constructor_runs_recovery_before_accepting_requests) ... ok
+test_all_ten_states_are_defined (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_all_ten_states_are_defined) ... ok
+test_attempt_immutable_fields_cannot_be_overwritten (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_attempt_immutable_fields_cannot_be_overwritten) ... ok
+test_credential_duplicate_identical_is_noop (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_credential_duplicate_identical_is_noop) ... ok
+test_credential_rows_are_immutable (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_credential_rows_are_immutable) ... ok
+test_credential_serial_conflict_rejected (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_credential_serial_conflict_rejected) ... ok
+test_credential_wire_roundtrip_exact_bytes (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_credential_wire_roundtrip_exact_bytes) ... ok
+test_migration_from_legacy_schema_preserves_rows (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_migration_from_legacy_schema_preserves_rows) ... ok
+test_migration_is_idempotent (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_migration_is_idempotent) ... ok
+test_operation_id_global_unique (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_operation_id_global_unique) ... ok
+test_payload_digest_stable_and_payload_sensitive (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_payload_digest_stable_and_payload_sensitive) ... ok
+test_task_delegation_link_is_immutable (tests.test_web_authorization_state_machine.SchemaMigrationAndCredentialTests.test_task_delegation_link_is_immutable) ... ok
+test_all_legal_transitions_persist (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_all_legal_transitions_persist) ... ok
+test_cas_conflict_on_stale_version (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_cas_conflict_on_stale_version) ... ok
+test_confirmed_effect_cannot_be_downgraded (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_confirmed_effect_cannot_be_downgraded) ... ok
+test_effect_statuses_distinct (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_effect_statuses_distinct) ... ok
+test_evidence_and_state_atomic (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_evidence_and_state_atomic) ... ok
+test_evidence_append_only_update_delete_rejected (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_evidence_append_only_update_delete_rejected) ... ok
+test_evidence_operation_binding_is_enforced (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_evidence_operation_binding_is_enforced) ... ok
+test_illegal_state_cannot_be_persisted (tests.test_web_authorization_state_machine.StateMachineAndEvidenceTests.test_illegal_state_cannot_be_persisted) ... ok
+test_direct_sql_illegal_edge_is_rejected_by_trigger (tests.test_web_authorization_state_machine.StateTransitionGraphTests.test_direct_sql_illegal_edge_is_rejected_by_trigger) ... ok
+test_normal_transition_never_increments_attempt_no (tests.test_web_authorization_state_machine.StateTransitionGraphTests.test_normal_transition_never_increments_attempt_no) ... ok
+test_python_store_rejects_illegal_edges (tests.test_web_authorization_state_machine.StateTransitionGraphTests.test_python_store_rejects_illegal_edges) ... ok
+test_safe_retry_is_the_only_attempt_no_increment (tests.test_web_authorization_state_machine.StateTransitionGraphTests.test_safe_retry_is_the_only_attempt_no_increment) ... ok
+test_trigger_survives_reopen_and_reinitialization (tests.test_web_authorization_state_machine.StateTransitionGraphTests.test_trigger_survives_reopen_and_reinitialization) ... ok
+test_arguments_digest_mismatch_is_rejected_before_runtime (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_arguments_digest_mismatch_is_rejected_before_runtime) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_authorized_http_request_executes_real_tool (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_authorized_http_request_executes_real_tool) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_concurrent_replay_does_not_duplicate_side_effects (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_concurrent_replay_does_not_duplicate_side_effects) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_cryptographic_rejection_reaches_cli_without_budget (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_cryptographic_rejection_reaches_cli_without_budget) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_key_expired_is_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_expired_is_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_key_not_yet_valid_at_issuance_is_rejected (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_not_yet_valid_at_issuance_is_rejected) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_key_revoked_is_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_key_revoked_is_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_pi16_from_agent_id_is_rejected (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi16_from_agent_id_is_rejected) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_pi16_mismatch_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi16_mismatch_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_pi2_mismatch_is_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi2_mismatch_is_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_pi7_mismatch_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_pi7_mismatch_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_stale_registry_is_rejected_before_real_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_stale_registry_is_rejected_before_real_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_tampered_registry_signature_is_rejected (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_tampered_registry_signature_is_rejected) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_delegated_valid_executes_with_real_proof_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_delegated_valid_executes_with_real_proof_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_expired_publisher_key_is_rejected_by_real_trust_adapter (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_expired_publisher_key_is_rejected_by_real_trust_adapter) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_forged_agent_commit_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_forged_agent_commit_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_forged_vk_set_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_forged_vk_set_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc13_delegation_not_yet_valid_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc13_delegation_not_yet_valid_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc14_role_required_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc14_role_required_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc1_forged_parent_signature_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc1_forged_parent_signature_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc28_agent_subject_substitution_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc28_agent_subject_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc2_child_agent_substitution_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc2_child_agent_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc30_alternate_parent_identity_is_rejected_at_gate (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc30_alternate_parent_identity_is_rejected_at_gate) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc3_parent_commitment_substitution_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc3_parent_commitment_substitution_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc4_scope_expansion_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc4_scope_expansion_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc5_cost_cap_exceeded_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc5_cost_cap_exceeded_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc6_expired_delegation_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc6_expired_delegation_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_pc7_revoked_delegation_serial_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_pc7_revoked_delegation_serial_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_replay_with_different_idempotency_keys_does_not_double_execute (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_replay_with_different_idempotency_keys_does_not_double_execute) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_replay_with_same_idempotency_key_does_not_double_execute (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_replay_with_same_idempotency_key_does_not_double_execute) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_rolled_back_config_is_rejected_by_anchor_config_binding (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_rolled_back_config_is_rejected_by_anchor_config_binding) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_root_mismatch_is_rejected_before_cli (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_root_mismatch_is_rejected_before_cli) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_stale_root_record_is_rejected_by_freshness_anchor (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_stale_root_record_is_rejected_by_freshness_anchor) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_task_cost_mismatch_is_rejected_by_runtime_profile (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_task_cost_mismatch_is_rejected_by_runtime_profile) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_task_resource_mismatch_is_rejected_by_runtime_profile (test_web_runtime_http_e2e.RealHttpEndToEndTests.test_task_resource_mismatch_is_rejected_by_runtime_profile) ... skipped 'set P2_5_1_RUNTIME_HTTP_E2E=1 to run the real HTTP end-to-end acceptance'
+test_c10_concurrent_recovery_is_idempotent (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c10_concurrent_recovery_is_idempotent) ... ok
+test_c1_key_revoked_recovery_uses_read_only_lookup (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c1_key_revoked_recovery_uses_read_only_lookup) ... ok
+test_c2_key_expired_recovery_uses_read_only_lookup (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c2_key_expired_recovery_uses_read_only_lookup) ... ok
+test_c3_historical_effect_is_independent_of_current_authority (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c3_historical_effect_is_independent_of_current_authority) ... ok
+test_c4_failed_terminal_inspection_is_read_only (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c4_failed_terminal_inspection_is_read_only) ... ok
+test_c5_fresh_authorization_still_requires_full_preflight (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c5_fresh_authorization_still_requires_full_preflight) ... ok
+test_c6_lookup_not_found_does_not_infer_no_effect (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c6_lookup_not_found_does_not_infer_no_effect) ... ok
+test_c7_operation_id_mismatch_is_rejected (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c7_operation_id_mismatch_is_rejected) ... ok
+test_c8_non_delegated_task_recovery_still_works (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c8_non_delegated_task_recovery_still_works) ... ok
+test_c9_recovery_api_has_no_execution_side_effects (tests.test_web_delegated_budget_lookup_recovery.ReadOnlyBudgetLookupRecoveryTests.test_c9_recovery_api_has_no_execution_side_effects) ... ok
+
+----------------------------------------------------------------------
+Ran 376 tests in 23.420s
+
+OK (skipped=81)
