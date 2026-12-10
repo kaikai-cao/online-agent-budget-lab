@@ -1,0 +1,26 @@
+flowchart TB
+  subgraph AD["Admission sequence"]
+    direction TB
+    A1["Task lookup"] --> A2["Delegation resolution"]
+    A2 --> A3["Registry trust / revision"]
+    A3 --> A4["Parent signature"]
+    A4 --> A5["Validity window"]
+    A5 --> A6["Key / serial revocation"]
+    A6 --> A7["Identity binding"]
+    A7 --> A8["Scope / cost / tool"]
+    A8 --> A9["Host gate: PI2, PI7, PI16"]
+    A9 --> A10["Rust Proof CLI"]
+    A10 --> A11["Budget consumption"]
+    A11 --> A12["Dispatch"]
+  end
+  subgraph ST["Authorization state"]
+    direction TB
+    S1["RECEIVED"] --> S2["GATE_PASSED"] --> S3["BUDGET_SUBMITTING"]
+    S3 --> S4["BUDGET_CONSUMED"] --> S5["DISPATCH_SUBMITTING"]
+    S5 --> S6["DISPATCHED"] --> S7["COMPLETED"]
+    S8["FAILED_RETRYABLE"] -->|"retry"| S1
+    S9["FAILED_TERMINAL"]
+    S10["UNKNOWN<br/>no automatic retry"]
+  end
+  A12 -.-> S7
+  ST --- EF["Effect status, separate dimensions:<br/>budget_effect_status | dispatch_effect_status"]

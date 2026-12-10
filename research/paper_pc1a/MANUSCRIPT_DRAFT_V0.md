@@ -164,6 +164,30 @@ complementary rather than competing: a CVA-style relation could sit underneath
 the runtime layer we describe, and our design would still be needed to decide
 whether a given child may act on a given parent's authority now.
 
+Table 1 summarises the comparison across the ten dimensions used in this chapter.
+Symbols follow the frozen matrix: ● means discussed and evaluated, ◐ discussed
+only, ○ not discussed, and ? marks an entry that remains unresolved.
+
+**Table 1.** Related work against the ten comparison dimensions. `R2` is retained
+as unresolved and is not scored.
+
+| Work | ZK auth. | Deleg. | Multi-hop | Privacy | Runtime | Budget | Durable | Dispatch evid. | Sink idem. | Fault inj. |
+|---|---|---|---|---|---|---|---|---|---|---|
+| R1 CVA | ● | ◐ | ○ | ◐ | ◐ | ○ | ○ | ○ | ○ | ○ |
+| R2 Lineage | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? |
+| R3 AIP-02 | ○ | ● | ● | ◐ | ◐ | ● (per-hop) | ○ | ○ | ○ | ○ |
+| R4 SUDP | ○ | ◐ | ○ | ◐ | ● | ◐ | ● | ○ | ○ | ◐ |
+| R5 Sun et al. | ● | ● | ◐ | ● | ○ | ○ | ○ | ○ | ○ | ○ |
+| R6 zk-creds | ● | ○ | ○ | ● | ○ | ○ | ○ | ○ | ○ | ○ |
+| R7 Progent | ○ | ○ | ○ | ○ | ● | ○ | ○ | ○ | ○ | ○ |
+| R8 MCP-Secure | ○ | ○ | ○ | ○ | ● | ○ | ◐ | ○ | ○ | ○ |
+| R9 PACT | ○ | ○ | ○ | ○ | ● | ○ | ○ | ◐ | ○ | ○ |
+| R10 CaMeL | ○ | ○ | ○ | ◐ | ● | ○ | ○ | ○ | ○ | ○ |
+| R14 FIDES | ○ | ○ | ○ | ◐ | ● | ○ | ○ | ○ | ○ | ○ |
+| R11 CapLease | ○ | ◐ | ○ | ○ | ● | ● | ● | ◐ | ● | ● |
+| R12 Idempotency | ○ | ○ | ○ | ○ | ● | ○ | ◐ | ● | ● | ● |
+| R13 Assurance Review | ○ | ○ | ○ | ○ | ◐ | ○ | ○ | ◐ | ○ | ○ |
+
 ### 2.2 Delegation and Credential-Based Agent Authorization
 
 Delegation has been studied mainly at the credential and chain layers. AIP-02,
@@ -459,6 +483,16 @@ admission order and persists authorization state. The executor performs the fina
 local dispatch admission and creates a one-shot dispatch capability. The external
 tool receives the operation and is not observed by the system.
 
+![Figure 1](figures/fig1_system_trust_boundaries.svg)
+
+**Figure 1.** Components and trust boundaries. The parent signing authority and
+the deployment-pinned registry keys form one boundary; the runtime host, which
+performs the delegation preflight and the host-side PI2/PI7/PI16 comparisons,
+forms another. The R_auth relation and the Rust proof CLI are reused unchanged.
+The anchor module is drawn as implemented but not wired: PI1 remains outside the
+runtime gate. The external tool is shown separately because its effect is not
+observed by the system.
+
 A task moves through five stages:
 
 ```text
@@ -594,6 +628,29 @@ The R_auth relation itself is unchanged: same circuit, same setup, same
 verification key, same public-input layout. The design adds checks around the
 relation, not inside it.
 
+Figure 2 relates the admission order to the authorization state machine. Table 2
+records which public inputs the gate touches and what each check does and does
+not establish.
+
+![Figure 2](figures/fig2_admission_effect_states.svg)
+
+**Figure 2.** (a) The signature-first admission sequence: a typed denial at any
+step returns before the proof CLI, the coordinator or the executor is reached.
+(b) The authorization state machine and the two effect-evidence dimensions.
+`UNKNOWN` is terminal for automatic retry; `CONFIRMED_NOT_APPLIED` is reserved for
+a local rejection with exact evidence binding. The two dimensions are recorded
+separately, and neither is an observation of the external effect itself.
+
+**Table 2.** Public-input bindings touched by the runtime gate. Only PI2, PI7 and
+PI16 are host-side equality checks.
+
+| PI | Bound object | Checked where | Boundary |
+|---|---|---|---|
+| PI1 | Root authorization anchor | not checked by the runtime gate | standalone module; P-2B open |
+| PI2 | `terminal_credential_commitment` | host-side equality before verification | commitment only; P-1 open |
+| PI7 | `parent_agent_commit` | host-side equality before verification | registry binding |
+| PI16 | `terminal_exec_agent_commit` | host-side equality before verification | child identity binding |
+
 ### 4.5 Budget consumption and dispatch failure semantics
 
 Budget and dispatch are modelled as separate effect dimensions, each with its own
@@ -707,23 +764,35 @@ HTTP API and binds to a loopback address only; task, delegation and authorizatio
 records live in a local SQLite database. A runtime execution service loads
 server-side runtime profiles, and each proof verification runs the existing Rust
 proof CLI as one bounded subprocess. The parent-delegation layer is implemented
-entirely in Python around these components. Table 3 lists the artifacts and
-whether each is reused, reused and extended, or added.
+entirely in Python around these components. The artifacts are listed below with
+their status; the list is not a numbered table.
 
-| Component | Primary artifact | Role | Status |
-|---|---|---|---|
-| Web gateway | `web/server.py` | token-guarded HTTP API, record storage, authorization endpoint | reused, extended |
-| Runtime execution service | `web/runtime_execution.py` | loads runtime profiles; orchestrates preflight, gate, CLI, budget and executor | added |
-| Proof CLI adapter | `web/proof_cli.py` | one Rust process per verification with fixed input, output and time bounds | added |
-| Coordinator client | `src/online_budget/client.py` | signed budget reserve/consume and read-only lookup | reused |
-| R_auth relation and proof CLI | `experiments/p2_5_1_b3_3_1_auth_scope_chain`, Rust adapter | 17-input relation and Groth16 proof | reused unchanged |
-| ParentDelegation codec | `src/online_budget/parent_delegation.py` | canonical encoding, domain separation, Ed25519 sign/verify | added |
-| Parent key registry | `src/online_budget/parent_registry.py` | agent and key records, revision, revocation store | added |
-| Delegation preflight | `src/online_budget/parent_delegation_runtime.py` | ordered admission checks; trusted identity context | added |
-| Proof gate | `src/online_budget/agent_runtime.py` | PI2/PI7/PI16 host comparisons; PI14–PI17 bindings; VK-set pin | reused, extended |
-| Executor | `src/online_budget/executor.py`, `execution_store.py` | final admission, one-shot capability, single execution record | reused, extended |
-| Authorization state | `web/store.py`, `web/server.py` | states, compare-and-set transitions, effect evidence, recovery | added |
-| Root anchor module | `src/online_budget/root_authorization_anchor.py` | standalone anchor verification | added, not wired |
+- **Web gateway** (`web/server.py`): token-guarded HTTP API, record storage and
+  the authorization endpoint; reused and extended.
+- **Runtime execution service** (`web/runtime_execution.py`): loads runtime
+  profiles and orchestrates preflight, gate, CLI, budget and executor; added.
+- **Proof CLI adapter** (`web/proof_cli.py`): one Rust process per verification
+  with fixed input, output and time bounds; added.
+- **Coordinator client** (`src/online_budget/client.py`): signed budget
+  reserve/consume and read-only lookup; reused.
+- **R_auth relation and proof CLI**
+  (`experiments/p2_5_1_b3_3_1_auth_scope_chain`, Rust adapter): 17-input
+  relation and Groth16 proof; reused unchanged.
+- **ParentDelegation codec** (`src/online_budget/parent_delegation.py`): canonical
+  encoding, domain separation and Ed25519 sign/verify; added.
+- **Parent key registry** (`src/online_budget/parent_registry.py`): agent and key
+  records, revision and revocation store; added.
+- **Delegation preflight** (`src/online_budget/parent_delegation_runtime.py`):
+  ordered admission checks and the trusted identity context; added.
+- **Proof gate** (`src/online_budget/agent_runtime.py`): PI2/PI7/PI16 host
+  comparisons, PI14–PI17 bindings and the VK-set pin; reused and extended.
+- **Executor** (`src/online_budget/executor.py`, `execution_store.py`): final
+  admission, one-shot capability and a single execution record; reused and
+  extended.
+- **Authorization state** (`web/store.py`, `web/server.py`): states,
+  compare-and-set transitions, effect evidence and recovery; added.
+- **Root anchor module** (`src/online_budget/root_authorization_anchor.py`):
+  standalone anchor verification; added, not wired.
 
 A delegated authorization proceeds in one pass. The gateway accepts
 `POST /tasks/{id}/authorize` with only `arguments` and `proof_bundle`; agent
@@ -1239,12 +1308,20 @@ claim that the preflight is the only possible source of overhead. The preflight
 is already part of delegated `prepare_task`; the two medians must not be added
 together.
 
-> **Figure 3.** Distribution of `prepare_task` latency, direct versus delegated
-> (200 measured pairs per group; 20 warm-ups and cold initialization excluded).
-> Source data: `experiments/s1_4_runtime_benchmark/results/prepare_task_raw.csv`;
-> summary statistics: `results/summary.json` and `results/REPORT.md`. The figure
-> reports measured preparation time on one machine and build, not production
-> latency.
+Figure 3 plots the full distribution of both groups rather than summary bars.
+
+![Figure 3](figures/fig3_prepare_task_latency.svg)
+
+**Figure 3.** Empirical CDF of `prepare_task` latency per raw sample, direct
+versus delegated (200 samples per group; horizontal axis on a log scale). Warm-up
+iterations and cold initialization are excluded. Medians and p95 values shown in
+the figure are read from `results/summary.json`, and
+`figures/fig3_prepare_task_latency.py` recomputes them from the raw CSV before
+plotting. Source data:
+`experiments/s1_4_runtime_benchmark/results/prepare_task_raw.csv`. The figure
+reports measured preparation time on one machine and build; it excludes proof
+verification, coordinator network time and dispatch time, and it is not a
+production-latency claim.
 
 The proof gate is measured separately and is labelled `HOST_GATE_ONLY`. With the
 Verifier Spy returning VALID without any cryptographic verification, the paired
@@ -1271,7 +1348,10 @@ tool dispatch latency not measured; no cross-machine replication.
 
 ### 7.3 Attack-coverage evidence (E2)
 
-The original `PC_MATRIX.csv` contains 42 cases. Its evidence distribution is:
+The original `PC_MATRIX.csv` contains 42 cases. Table 3 gives their evidence
+distribution; the six levels are not interchangeable.
+
+**Table 3.** Evidence distribution across the 42 attack cases.
 
 | Evidence level | Cases |
 |---|---|

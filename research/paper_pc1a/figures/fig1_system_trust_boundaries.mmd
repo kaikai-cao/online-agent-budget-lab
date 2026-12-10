@@ -1,0 +1,25 @@
+flowchart LR
+  subgraph PT["Parent trust domain"]
+    PA["Parent Agent<br/>signing key"]
+    PKR["Parent Key Registry<br/>revision, revocation"]
+  end
+  subgraph RH["Runtime host"]
+    WG["Web Gateway<br/>+ SQLite"]
+    RES["Runtime Execution Service"]
+    PF["Delegation Preflight"]
+    GATE["Runtime Proof Gate<br/>PI2 / PI7 / PI16 host checks"]
+  end
+  subgraph ZK["Existing ZK stack (unchanged)"]
+    RA["R_auth relation<br/>17 public inputs"]
+    CLI["Rust Proof CLI"]
+  end
+  CO["Coordinator<br/>signed budget receipt"]
+  EX["Executor<br/>one-shot capability"]
+  TOOL["External Tool<br/>unobserved"]
+  AN["Anchor module<br/>standalone, not wired"]
+  PA -->|"signed envelope, stored as credential_wire"| WG
+  PKR -->|"agent + key records"| PF
+  WG --> RES --> PF --> GATE --> CLI
+  RA --- CLI
+  GATE -->|"verified result"| CO --> EX --> TOOL
+  AN -.->|"PI1 not integrated"| GATE
