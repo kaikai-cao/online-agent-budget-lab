@@ -359,7 +359,7 @@ Legend: ● explicit mechanism/evaluation; ◐ partial or adjacent; ○ not addr
 or out of scope; ? unresolved reference. `○` means `NOT_REPORTED`, not
 `NOT_SUPPORTED`.
 
-| Work | ZK auth | Parent/child delegation | Multi-hop | Credential privacy | Runtime enforcement | Budget ceiling | Durable auth consumption | External effect evidence | Sink idempotency | Fault injection/recovery |
+| Work | ZK auth | Parent/child delegation | Multi-hop | Credential privacy | Runtime enforcement | Budget ceiling | Durable auth consumption | External-effect / dispatch evidence | Sink idempotency | Fault injection/recovery |
 |---|---|---|---|---|---|---|---|---|---|---|
 | R1 CVA | ● | ◐ | ○ | ◐ | ◐ | ○ | ○ | ○ | ○ | ○ |
 | R2 Lineage | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? |
@@ -381,9 +381,10 @@ Reading notes:
 - PC-1A's ZK marker refers to reusing R_auth, not to a new circuit.
 - PC-1A's credential privacy is partial: the credential relation is ZK, but the
   delegation envelope contains plaintext scope and identity fields.
-- PC-1A's external-effect evidence is partial: it records budget and dispatch
-  intent/evidence and a typed local non-effect, but it has no sink oracle, no
-  reconciliation loop and no target-side observation of the external system.
+- PC-1A's dispatch-state evidence is partial: it records budget and dispatch
+  intent/evidence and a typed local non-effect, but it has no sink-observed
+  effect evidence, no sink oracle, no reconciliation loop and no target-side
+  observation of the external system.
 - PC-1A's sink idempotency is explicitly open; it does not claim it.
 - R2 is unresolved, so every cell is `?`; it must not be used as a comparator.
 
@@ -405,11 +406,12 @@ relation rather than a bearer token.
 3. PC-1A adds runtime budget consumption and dispatch-effect evidence with
    at-most-once semantics.
 
-**What cannot be claimed.** CVA's abstract does not report parent/child
-delegation, multi-hop chains, a registry, budget ceilings, dispatch evidence or
-fault injection. That is `NOT_REPORTED`, not evidence that CVA cannot support
-them. PC-1A must not be framed as "the first cryptographically verifiable agent
-authorization"; CVA occupies that space.
+**What cannot be claimed.** CVA discusses delegation conceptually, but does not
+report implementing or evaluating a complete parent/child delegation chain. Its
+abstract also does not report multi-hop chain evaluation, a registry, budget
+ceilings, dispatch evidence or fault injection. That is `NOT_REPORTED`, not
+evidence that CVA cannot support them. PC-1A must not be framed as "the first
+cryptographically verifiable agent authorization"; CVA occupies that space.
 
 **Evidence status.** PC-1A differences are `SOURCE_VERIFIED` and
 `REAL_HTTP_E2E_VERIFIED`; CVA details are `REPORTED` from the published abstract

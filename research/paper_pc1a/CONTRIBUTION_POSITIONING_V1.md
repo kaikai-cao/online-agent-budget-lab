@@ -75,7 +75,10 @@ permits `CONFIRMED_NOT_APPLIED` only when the rejection is provably before
 `execute_once`. Strict intent-evidence binding (event, task ID, operation ID)
 prevents over-classification; any mismatch falls back to `UNKNOWN`. The claim is
 at-most-once **authorization admission and dispatch**, not exactly-once and not
-sink-level duplicate-effect prevention.
+sink-level duplicate-effect prevention. Two evidence classes must stay separate:
+**dispatch-state evidence** (what PC-1A persists about intent, execution and
+local rejection) and **sink-observed effect evidence** (what the external target
+confirms). PC-1A provides the former only; it has no sink observation.
 
 **Cannot claim.**
 
@@ -169,7 +172,7 @@ Reasons:
 3. The closest neighbors occupy distinct spaces: CVA formalizes the relation,
    CapLease covers durable consumption, Idempotency Is Not Recovery covers
    reconciliation. PC-1A's defensible space is the boundary accounting and
-   at-most-once effect evidence around a reused ZK relation.
+   at-most-once authorization/dispatch evidence around a reused ZK relation.
 4. A pure case-study framing would invite "so what?" questions; a formal-methods
    framing would be unsupported because there is no machine-checked model. The
    empirical systems-security framing matches the evidence actually collected.
