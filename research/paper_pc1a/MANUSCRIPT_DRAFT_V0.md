@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.2 (Sections 1–3)
-Status:   FIRST DRAFT — sections 4–9 intentionally absent
+Draft:    PAPER-PC1A-P3.3 (Sections 1–4)
+Status:   FIRST DRAFT — sections 5–9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -438,6 +438,252 @@ Section 8.
 
 ---
 
-*Sections 4–9 are intentionally omitted from this revision. Citations use
+## 4. Design
+
+### 4.1 Design overview
+
+ParentDelegation sits between an existing zero-knowledge authorization relation
+and the runtime that executes an agent action. The relation answers whether a
+credential satisfies a circuit-defined predicate for a request; ParentDelegation
+answers whether this child may act on this parent's authority now, and what the
+system knows after budget is consumed and a tool is dispatched.
+
+The seven roles from Section 3 divide the work as follows. The parent issues and
+signs a delegation envelope. The child submits a task that references the stored
+envelope. The registry supplies parent agent records, key records, revision and
+revocation state. The coordinator owns budget and returns signed receipts. The
+runtime, a web gateway plus a runtime gate, verifies the delegation, fixes the
+admission order and persists authorization state. The executor performs the final
+local dispatch admission and creates a one-shot dispatch capability. The external
+tool receives the operation and is not observed by the system.
+
+A task moves through five stages:
+
+```text
+issuance:  parent signs envelope -> stored as the task's credential_wire
+admission: signature-first preflight -> identity binding -> gate decision
+budget:    reserve/consume at the coordinator -> signed receipt
+dispatch:  intent -> final local admission -> execute_once -> tool call
+evidence:  budget status, dispatch status and audit trail persisted
+```
+
+Two separations define the design. First, the circuit and the runtime are
+distinct: the circuit is not modified, and the runtime does not claim to prove
+what the circuit proves. Second, authorization state, dispatch state and external
+effect are distinct: recording that a charge occurred does not imply that a tool
+ran, and recording that a dispatch started does not imply that the tool finished.
+Section 4.5 turns this second separation into explicit states.
+
+The web gateway is the only component that reads the stored credential. A task
+record carries the delegation id, the assigned agent id, the requested cost and
+the operation name, while the envelope itself is stored once as the task's
+`credential_wire`. Envelopes are never accepted from the HTTP request body. This
+prevents a caller from substituting a different delegation at request time and
+makes the preflight's `delegation_id` binding a comparison against persisted
+state rather than against client input.
+
+### 4.2 The ParentDelegation envelope
+
+The envelope is a canonical, domain-separated structure signed by the parent key.
+Its fields fall into five groups:
+
+- **Identity.** `delegation_id`, `delegation_serial`, `parent_agent_id`,
+  `parent_agent_commitment`, `parent_key_id`, `child_agent_id`,
+  `child_agent_commitment`, `child_terminal_credential_commitment`.
+- **Root binding.** `root_id`, `root_authorization_commit`.
+- **Scope.** `scope` with `op`, `target`, `resource` and an optional `role`, plus
+  `tool_name` and `tool_schema_hash`.
+- **Depth and policy.** `path_depth`, `max_depth`, `remaining_depth`,
+  `policy_version`.
+- **Validity and cost.** `cost_cap`, `issued_at`, `not_before`, `expires_at`,
+  `credential_nonce`.
+
+The signature covers the canonical encoding of these fields under a fixed domain
+and schema version. The child commitment ties the envelope to a specific child
+agent, and `child_terminal_credential_commitment` ties it to the terminal
+credential that the proof will present. This is what allows the gate to compare a
+proof's terminal identity against a signed value rather than against an
+unauthenticated request field.
+
+In v1, `path_depth` is one: a parent delegates directly to a child, and deeper
+chains are rejected by the preflight. The envelope nonetheless carries
+`max_depth` and `remaining_depth` so that the rejection is explicit rather than
+implicit. `root_id` and `root_authorization_commit` are carried and signed, but
+they are not checked against a deployed root anchor; that boundary is discussed
+in Section 4.4 and remains open.
+
+The signature establishes that the claimed parent authorised these exact
+constraints. It does not establish that these constraints are equivalent to the
+scope of the ZK credential presented later. The two scopes are related by
+construction, not by a proof, and the equivalence is an open boundary rather than
+a claimed property.
+
+### 4.3 Parent key registry
+
+The registry is a signed, revisioned document plus a local revocation store. A
+`ParentKeyRegistry` instance contains a monotonic `revision`, an
+`authority_key_id`, an `issued_at`/`valid_until` window, and three record sets:
+agent records (agent id, ZK subject id, commitment), key records (agent id, key
+id, public key, `not_before`, `not_after`, `revoked_at`) and registry revocations
+(parent agent, parent key, delegation serial, revocation time).
+
+At runtime the verifier is configured with a pinned trust configuration: the
+registry authority key, an expected digest, a maximum age and a state directory.
+Validation proceeds in a fixed order. The registry signature, revision and
+freshness are checked against the trust configuration; envelope parsing and the
+compound `(parent_agent_id, parent_key_id)` lookup follow only after that
+succeeds. The parent key must be valid at issuance and at verification time, and
+both key-wide revocation (`revoked_at`) and serial-level revocation are checked
+against the revocation store. The revision is persisted so that a rollback to an
+older registry document is rejected rather than silently accepted.
+
+Two boundaries are explicit. First, the registry is trusted for key state, not
+for honesty under Byzantine compromise; Section 3 already excludes that case.
+Second, the anchor that would authorise the registry's own trust root in a
+production deployment has not been deployed. The standalone anchor module can
+verify a signed anchor document, its trust pins, freshness and monotonic
+revision, and it is unit tested, but it is not consumed by the runtime gate, the
+CLI, the budget or the dispatch path. Provisioning the first deployment anchor
+remains an open item.
+
+### 4.4 Runtime admission and identity binding
+
+Admission is signature-first. Untrusted request fields are selectors until the
+parent signature verifies; only then are they used to bind the stored task to the
+envelope. The ordered preflight is:
+
+1. deployment trust configuration present, credential wire present, delegation
+   id available, runtime time valid;
+2. registry trust, revision, freshness and revocation-store integrity;
+3. envelope parse, compound-key lookup, parent signature, key validity at
+   issuance and now, key and serial revocation;
+4. stored `delegation_id` equal to the envelope and to the task's record;
+5. delegation self time window (`not_before`, `expires_at`, issuance skew);
+6. parent agent record and parent commitment match the registry;
+7. child agent record, child commitment, runtime profile `agent_id` and
+   `subject_id` match the registry, and the registry commitment equals the
+   terminal commitment derived from the profile subject;
+8. scope, cost cap, tool name and tool schema hash match the signed values.
+
+Failures at any step return a typed denial and do not reach the proof CLI, the
+coordinator or the executor. This ordering is the mechanism behind the
+pre-CLI attack cases in Section 7.
+
+After the delegation is trusted, the runtime gate performs three host-side
+equality checks on the proof's public inputs:
+
+- **PI2** — the proof's `terminal_credential_commitment` must equal the signed
+  `child_terminal_credential_commitment`;
+- **PI7** — the proof's `parent_agent_commit` must equal the parent commitment
+  recorded in the registry;
+- **PI16** — the proof's profile binding must equal the child agent identity
+  derived from the runtime profile.
+
+These are byte-level comparisons performed by the host before the verifier,
+budget or dispatch is reached. They are not circuit constraints, and they do not
+prove that the PI2 opening corresponds to the envelope's scope. That equivalence
+is the P-1 boundary: the gate checks a commitment, not the opening's semantics.
+The gate is also not a PI1 check. `_check_root_id` compares a resource-edge root
+identifier with a configured `trusted_root_id`; it does not compare the R_auth
+PI1 value with a deployed anchor. PI1 therefore remains outside the runtime path.
+
+The R_auth relation itself is unchanged: same circuit, same setup, same
+verification key, same public-input layout. The design adds checks around the
+relation, not inside it.
+
+### 4.5 Budget consumption and dispatch failure semantics
+
+Budget and dispatch are modelled as separate effect dimensions, each with its own
+status and evidence.
+
+Budget has three relevant states: not started, submitting, and consumed. A
+consumption produces a signed receipt bound to the operation id. If the runtime
+crashes after the coordinator charged but before the receipt was persisted, the
+task remains in `BUDGET_SUBMITTING`; on restart the runtime performs a read-only
+lookup bound to the stored operation id. A valid receipt restores
+`BUDGET_CONSUMED` with `CONFIRMED_APPLIED`. A missing receipt, an invalid
+signature, an operation-id mismatch or a lookup failure leaves the state
+`UNKNOWN`. The system never infers "not charged" from a missing response, and it
+never issues a second consumption to resolve the ambiguity.
+
+Dispatch has a monotonic intent. Before any execution the intent is
+`NOT_ATTEMPTED`; once the runtime decides to dispatch it becomes
+`INTENT_RECORDED`, and a store-level trigger forbids regression to
+`NOT_ATTEMPTED`. The executor then performs a final local admission, creates a
+one-shot dispatch capability and calls `execute_once`, which invokes the tool
+adapter.
+
+Three outcomes are distinguished:
+
+- **Definite local non-effect.** If the final admission rejects before
+  `execute_once`, no capability has been created and no tool call can have
+  occurred. The executor raises a typed denial at exactly that boundary. The
+  runtime records `FAILED_TERMINAL`, keeps `budget_effect_status` at
+  `CONFIRMED_APPLIED`, and sets `dispatch_effect_status` to
+  `CONFIRMED_NOT_APPLIED`. This classification is applied only when the intent
+  evidence belongs to the current task and operation and when no successful or
+  unknown dispatch evidence exists; otherwise the runtime falls back to
+  `UNKNOWN`.
+- **Ambiguous after dispatch.** If the process fails after `execute_once` may
+  have run, or after dispatch but before success evidence is persisted, the task
+  becomes `UNKNOWN` with `dispatch_effect_status=UNKNOWN`. `UNKNOWN` is not a
+  claim that the tool did not run.
+- **Definite completion.** With persisted dispatch success evidence the task
+  reaches `COMPLETED`.
+
+`UNKNOWN` is terminal for retry purposes. A re-authorization of the same task is
+rejected; the system does not automatically re-dispatch, and it does not perform
+a compensating action. This is at-most-once authorization and dispatch. The
+design has no sink oracle, no sink-side deduplication and no reconciliation
+loop, and it does not claim exactly-once external effects.
+
+Every state transition is written with a compare-and-set against the expected
+state, and effect changes append audit records rather than overwriting earlier
+ones. A rejected admission, a lookup result and an uncertain terminal therefore
+leave a trail that can be inspected after the fact. That trail records what the
+runtime decided and persisted; it does not record what the external tool did.
+The distinction is what allows the security analysis in Section 6 to reason about
+safety without relying on an observation the system does not possess.
+
+### 4.6 Design rationale and security boundaries
+
+Four choices follow from the boundary analysis.
+
+*Keep the ZK relation unchanged.* Reusing the circuit avoids a new setup and
+keeps the existing verification story intact. It also makes the contribution
+falsifiable: any enforcement we claim must be visible outside the relation, in
+the host checks and in the state machine.
+
+*Enforce delegation in the runtime.* Registry freshness, key validity,
+revocation, child identity and tool schema are stateful facts. They cannot be
+established by a signature over a credential alone, and they change after
+issuance. A runtime layer is the only place where they can be checked at the
+moment of action.
+
+*Separate authorization, dispatch and external effect.* A single "success"
+flag would conflate a charge, a dispatch decision and an observed effect. Three
+states allow the system to say precisely what it knows and to avoid the unsafe
+inference that a missing receipt means no effect.
+
+*Treat recovery as evidence-gated, not as re-execution.* When the outcome is
+uncertain, re-running is the risky action. The design therefore prefers a
+terminal `UNKNOWN` with an audit trail over an automatic retry that might
+duplicate an effect.
+
+Supported by implementation and experiment: signature-first preflight and its
+ordered rejections; registry revision, freshness and revocation checks; host-side
+PI2/PI7/PI16 equality; single-hop depth rejection; budget receipt persistence and
+lookup-based recovery; monotonic dispatch intent; typed pre-dispatch
+non-effect classification; terminal `UNKNOWN` without re-dispatch.
+
+Open boundaries: PI1 is not bound to a deployed anchor; the PI2 opening is not
+proven equivalent to the envelope scope; multi-hop delegation is not supported;
+the external tool is not observed and no sink-side deduplication exists. Section
+6 analyses what these boundaries imply for each security objective, and Section 8
+states them as limitations rather than as future capabilities already present.
+
+---
+
+*Sections 5–9 are intentionally omitted from this revision. Citations use
 the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
 introduced.*
