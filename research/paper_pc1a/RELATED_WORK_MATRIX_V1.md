@@ -231,7 +231,7 @@ Authors:  Linfeng Fan; Ziwei Li; Yuan Tian; Yichen Wang; Rongsheng Li;
           Xiong Wang
 Venue:    arXiv:2605.11039, 2026
 Status:   Preprint
-DOI:      none (arXiv)
+DOI:      10.48550/arXiv.2605.11039
 Link:     https://arxiv.org/abs/2605.11039
 ```
 
@@ -243,6 +243,9 @@ Link:     https://arxiv.org/abs/2605.11039
 - Overlap: runtime tool-call enforcement with structural constraints.
 - Difference: argument provenance, not credential authorization or delegation
   authenticity; no ZK proof, registry or budget ledger.
+- DOI and metadata verified against the arXiv abstract page (title, six authors,
+  cs.CR). Mechanism and evaluation remain `REPORTED` from the abstract, not from
+  a full-text review.
 - Evidence status: `REPORTED`.
 
 ### R10 — CaMeL
@@ -526,7 +529,8 @@ classification under lost confirmation.
 
 - R1 CVA; R2 Lineage (`REFERENCE_UNRESOLVED`); R3 AIP-02; R4 SUDP;
   R5 Sun et al.; R6 zk-creds; R7 Progent; R8 MCP-Secure
-  (DOI `10.1109/OJCS.2026.3664314`); R9 PACT; R10 CaMeL; R11 CapLease;
+  (DOI `10.1109/OJCS.2026.3664314`); R9 PACT
+  (DOI `10.48550/arXiv.2605.11039`); R10 CaMeL; R11 CapLease;
   R12 Idempotency Is Not Recovery; R13 Authorization Assurance Review;
   R14 FIDES.
 - R2 remains unresolved and is not a validated comparator. R2-note
@@ -534,7 +538,6 @@ classification under lost confirmation.
 - R10 and R14 are distinct records: CaMeL is arXiv:2503.18813 and FIDES is
   arXiv:2505.23643. The earlier combined `R10 — CaMeL / FIDES` entry and the
   incorrect FIDES identifier arXiv:2505.22852 are withdrawn.
-- Open item, manuscript outside this task's whitelist: `MANUSCRIPT_DRAFT_V0.md`
-  cites `[R10]` for the CaMeL/FIDES pair in two places in Related Work. Those
-  citations must later be split into `[R10]` (CaMeL) and `[R14]` (FIDES). No
-  manuscript edit is made in this task.
+- Resolved in P3.9-R2: `MANUSCRIPT_DRAFT_V0.md` now cites `[R10]` for CaMeL and
+  `[R14]` for FIDES separately in both Related Work locations; no other citation
+  numbers changed.

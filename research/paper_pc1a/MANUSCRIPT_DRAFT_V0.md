@@ -53,11 +53,11 @@ revocation at the credential layer [R5]. Runtime-enforcement work takes a
 different angle: Progent controls which tool calls an agent may make [R7],
 MCP-Secure mediates MCP tool invocations with scoped access and approval-gated
 elevation [R8], PACT constrains which arguments may be bound by untrusted data
-[R9], and CaMeL/FIDES enforce information-flow policies around the model
-[R10]. On the failure side, CapLease shows that durable authorization state,
-rather than token representation alone, is needed to resist semantic replay,
-and that preventing duplicate external effects additionally depends on an
-idempotent sink [R11]. A fault-injection study of agent tool actions shows that
+[R9], and CaMeL and FIDES enforce information-flow policies around the model
+[R10], [R14]. On the failure side, CapLease shows that durable authorization
+state, rather than token representation alone, is needed to resist semantic
+replay, and that preventing duplicate external effects additionally depends on
+an idempotent sink [R11]. A fault-injection study of agent tool actions shows that
 idempotency is not recovery: without reconciliation, crash-after-effect cases
 remain ambiguous [R12].
 
@@ -221,7 +221,7 @@ number of host-mediated executions [R8]. PACT adds argument-level provenance so
 that capability constraints can be enforced on the data that actually reaches a
 tool, rather than only on the tool name [R9]. CaMeL and FIDES take an
 information-flow view, tracking how untrusted content influences model decisions
-and restricting where that influence may flow [R10].
+and restricting where that influence may flow [R10], [R14].
 
 These systems share our concern with the gap between what an agent is allowed to
 do and what it actually invokes. Their primary enforcement mechanisms are policy
