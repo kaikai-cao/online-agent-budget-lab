@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 from svglib.svglib import svg2rlg
@@ -304,6 +305,20 @@ def build_docx(blocks, images):
     normal = doc.styles["Normal"]
     normal.font.name = BODY_FONT
     normal.font.size = Pt(10.5)
+
+    footer_para = section.footer.paragraphs[0]
+    footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    label = footer_para.add_run("PC-1A manuscript draft — page ")
+    label.font.size = Pt(8)
+    label.font.name = TABLE_FONT
+    field = OxmlElement("w:fldSimple")
+    field.set(qn("w:instr"), "PAGE")
+    field_run = OxmlElement("w:r")
+    field_text = OxmlElement("w:t")
+    field_text.text = "1"
+    field_run.append(field_text)
+    field.append(field_run)
+    footer_para._p.append(field)
 
     for block in blocks:
         kind = block["type"]
