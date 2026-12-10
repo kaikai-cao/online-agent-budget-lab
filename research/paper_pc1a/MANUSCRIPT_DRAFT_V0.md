@@ -71,9 +71,9 @@ that combination.
 **Research question.**
 
 > How can an agent runtime enforce an authentic, currently valid Parent-to-Child
-> delegation around an unchanged zero-knowledge authorization relation, while
-> maintaining auditable authorization and dispatch semantics under partial
-> failures?
+> delegation around an **unchanged** zero-knowledge authorization relation,
+> while keeping trust boundaries explicit and maintaining auditable, at-most-once
+> semantics when budget consumption or tool dispatch fails partway?
 
 We answer it with ParentDelegation, a runtime layer that wraps an existing
 R_auth relation. The circuit, setup, verification key and public-input layout are
@@ -110,9 +110,10 @@ sink-level duplicate-effect prevention.
 **C3 — Graded evidence from implementation and experiment.** We report paired
 task-preparation measurements that separate delegation preflight from the proof
 gate, a 42-case attack-evidence audit with explicit evidence levels, and real
-HTTP/CLI fault-injection experiments covering lost Coordinator responses,
-dispatch-without-confirmation, and a typed pre-dispatch rejection. Each claim is
-tied to its evidence class rather than pooled into a single "verified" label.
+HTTP/CLI fault-injection experiments covering lost Coordinator responses and
+dispatch-without-confirmation, plus a verified typed pre-dispatch rejection
+test. Each claim is tied to its evidence class rather than pooled into a single
+"verified" label [R13].
 
 **Scope and non-claims.** The prototype supports direct parent-to-child
 delegation only; multi-hop chains are rejected in v1. PI1 is not bound to a
@@ -228,12 +229,16 @@ boundary-level behaviour, not full host integrity.
 The design aims at five objectives. Section 6 argues each one against the
 adversary above and states what remains unproven.
 
-- **O1 — Authentic delegation.** Only a delegation signed by the claimed parent,
-  over the exact child commitment and constraints, is accepted.
+- **O1 — Authentic delegation.** A delegation is accepted only when it is signed
+  by the claimed parent over the exact child commitment and envelope constraints.
+  This authenticates the envelope's contents; it does not prove that those
+  constraints equal the scope of the ZK credential.
 - **O2 — Current validity.** Expired, not-yet-valid and revoked delegations are
   rejected before execution.
 - **O3 — Identity binding.** PI2, PI7 and PI16 must match the signed envelope and
-  the registry records before the verifier, budget or dispatch is reached.
+  the registry records before the verifier, budget or dispatch is reached. This
+  is a host-side equality check; equivalence between the PI2 opening and the
+  delegation envelope scope is **not** established (open boundary).
 - **O4 — At-most-once authorization and dispatch.** The system does not
   automatically retry after a possibly effective operation, and a second
   authorization attempt cannot silently produce a second consume or dispatch.
