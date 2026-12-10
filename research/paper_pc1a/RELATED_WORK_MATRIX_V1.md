@@ -36,14 +36,17 @@ Link:     https://doi.org/10.3389/fcomp.2026.1966725
   abstraction plus a proof-of-concept implementation.
 - Evaluation: hypothesis/theory paper with a PoC; candidate security properties
   include authorization soundness and principal binding (per abstract).
-- Overlap with PC-1A: ZK-based authorization for agent actions.
+- Overlap with PC-1A: ZK-based authorization for agent actions; CVA also
+  discusses delegation at the conceptual level, but it does not report
+  implementing or evaluating a complete parent/child delegation chain.
 - Difference: PC-1A reuses an existing R_auth relation and adds an independent
   ParentDelegation layer, Parent Key Registry, budget consumption and
-  dispatch-effect evidence. CVA's abstract does not report a parent/child
-  delegation chain, registry, budget ceiling or external-effect ledger.
+  dispatch-effect evidence. CVA does not report a registry, budget ceiling or
+  external-effect ledger.
 - Evidence status of the difference: PC-1A side is `SOURCE_VERIFIED` /
-  `REAL_HTTP_E2E_VERIFIED`; CVA side is `NOT_REPORTED` (absence of discussion,
-  not proof of absence).
+  `REAL_HTTP_E2E_VERIFIED`; CVA delegation discussion is `REPORTED` as partial
+  (conceptual, not a full implemented chain); absence of budget/effect ledgers
+  is `NOT_REPORTED` (not proof of absence).
 
 ### R2 — Lineage
 
@@ -75,7 +78,7 @@ substitute identity.
 ```text
 Title:    Agent Identity Protocol (AIP): Verifiable Delegation for AI Agent
           Systems
-Authors:  individual IETF submission (author list not independently retrieved)
+Authors:  Sunil Prakash
 Venue:    IETF Internet-Draft, draft-prakash-aip-02, October 2026
 Status:   Internet-Draft (not peer reviewed)
 DOI:      none (IETF draft)
@@ -88,10 +91,14 @@ Link:     https://datatracker.ietf.org/doc/draft-prakash-aip/
   invariant; each hop must not widen what it received; intended to compose with
   AIMS.
 - Evaluation: specification text; no empirical security evaluation.
-- Overlap: multi-hop delegation, scope attenuation.
-- Difference: PC-1A v1 is deliberately single-hop, uses a ZK authorization
-  relation, an independent key registry, budget consumption and dispatch
-  evidence; AIP-02 specifies none of these.
+- Overlap: multi-hop delegation, scope attenuation, and per-hop budget limits.
+- Budget distinction: AIP-02 specifies per-hop budget limits, but does not
+  report cumulative spend accounting across the whole chain.
+- Difference: PC-1A v1 is deliberately single-hop and uses a ZK authorization
+  relation, an independent key registry, Coordinator-backed budget consumption
+  and dispatch-effect evidence. AIP-02 specifies neither ZK authorization, a
+  key registry, nor runtime dispatch-effect evidence, and it addresses per-hop
+  budgets rather than cumulative accounting.
 - Evidence status: overlap and difference are `SOURCE_VERIFIED` on the PC-1A
   side and `SOURCE_VERIFIED` (spec reading) on the AIP side; no experimental
   comparison exists.
@@ -100,7 +107,7 @@ Link:     https://datatracker.ietf.org/doc/draft-prakash-aip/
 
 ```text
 Title:    SUDP: Secret-Use Delegation Protocol for Agentic Systems
-Authors:  Xiao-Han Yu; He-Jia Geng; W. Knottenbelt
+Authors:  Xiaohang Yu; Hejia Geng; Xinmeng Zeng; William Knottenbelt
 Venue:    arXiv:2604.24920, April 2026
 Status:   Preprint
 DOI:      none (arXiv)
@@ -217,7 +224,8 @@ Link:     https://store.computer.org/csdl/journal/oj/2026/01/11394790/2e3da5BN2w
 ```text
 Title:    The Granularity Mismatch in Agent Security: Argument-Level Provenance
           Solves Enforcement and Isolates the LLM Reasoning Bottleneck
-Authors:  not independently retrieved
+Authors:  Linfeng Fan; Ziwei Li; Yuan Tian; Yichen Wang; Rongsheng Li;
+          Xiong Wang
 Venue:    arXiv:2605.11039, 2026
 Status:   Preprint
 DOI:      none (arXiv)
@@ -260,8 +268,7 @@ Links:    https://arxiv.org/abs/2503.18813
 ```text
 Title:    Beyond Single-Use Tokens: Durable Authorization State for
           Replay-Resistant LLM Agent Actions
-Authors:  not independently confirmed (public index lists Zeyuan Wang among
-          authors; full list not verified)
+Authors:  Jinghan Xu; Longze Fan; Zeyuan Wang; Xinjin Li; Hankai Liu
 Venue:    arXiv:2608.01710, 2026
 Status:   Preprint
 DOI:      none (arXiv)
@@ -315,7 +322,7 @@ Link:     https://arxiv.org/abs/2611.23353
 ```text
 Title:    Authorization assurance for tool-using LLM agents: a structured
           review of enforcement semantics and effect-level security evidence
-Authors:  M. Elmasry
+Authors:  Mohamed Abbas Elmasry
 Venue:    International Journal of Information Security (Springer),
           published 10 November 2026
 Status:   Peer-reviewed journal (review article)
@@ -354,9 +361,9 @@ or out of scope; ? unresolved reference. `○` means `NOT_REPORTED`, not
 
 | Work | ZK auth | Parent/child delegation | Multi-hop | Credential privacy | Runtime enforcement | Budget ceiling | Durable auth consumption | External effect evidence | Sink idempotency | Fault injection/recovery |
 |---|---|---|---|---|---|---|---|---|---|---|
-| R1 CVA | ● | ○ | ○ | ◐ | ◐ | ○ | ○ | ○ | ○ | ○ |
+| R1 CVA | ● | ◐ | ○ | ◐ | ◐ | ○ | ○ | ○ | ○ | ○ |
 | R2 Lineage | ? | ? | ? | ? | ? | ? | ? | ? | ? | ? |
-| R3 AIP-02 | ○ | ● | ● | ◐ | ◐ | ○ | ○ | ○ | ○ | ○ |
+| R3 AIP-02 | ○ | ● | ● | ◐ | ◐ | ● (per-hop) | ○ | ○ | ○ | ○ |
 | R4 SUDP | ○ | ◐ | ○ | ◐ | ● | ◐ | ● | ○ | ○ | ◐ |
 | R5 Sun et al. | ● | ● | ◐ | ● | ○ | ○ | ○ | ○ | ○ | ○ |
 | R6 zk-creds | ● | ○ | ○ | ● | ○ | ○ | ○ | ○ | ○ | ○ |
@@ -367,13 +374,16 @@ or out of scope; ? unresolved reference. `○` means `NOT_REPORTED`, not
 | R11 CapLease | ○ | ◐ | ○ | ○ | ● | ● | ● | ◐ | ● | ● |
 | R12 Idempotency | ○ | ○ | ○ | ○ | ● | ○ | ◐ | ● | ● | ● |
 | R13 Assurance Review | ○ | ○ | ○ | ○ | ◐ | ○ | ○ | ◐ | ○ | ○ |
-| **PC-1A** | ● | ● | ○ (v1) | ◐ | ● | ● | ● | ● | ○ (open) | ● |
+| **PC-1A** | ● | ● | ○ (v1) | ◐ | ● | ● | ● | ◐ | ○ (open) | ● |
 
 Reading notes:
 
 - PC-1A's ZK marker refers to reusing R_auth, not to a new circuit.
 - PC-1A's credential privacy is partial: the credential relation is ZK, but the
   delegation envelope contains plaintext scope and identity fields.
+- PC-1A's external-effect evidence is partial: it records budget and dispatch
+  intent/evidence and a typed local non-effect, but it has no sink oracle, no
+  reconciliation loop and no target-side observation of the external system.
 - PC-1A's sink idempotency is explicitly open; it does not claim it.
 - R2 is unresolved, so every cell is `?`; it must not be used as a comparator.
 
@@ -473,6 +483,6 @@ classification under lost confirmation.
   Recovery.
 - PC-1A's defensible space: a runtime-enforced single-hop delegation layer
   around an **unchanged** ZK authorization relation, with explicit trust-boundary
-  accounting and at-most-once effect evidence, validated through real HTTP,
+  accounting and at-most-once authorization/dispatch evidence, validated through real HTTP,
   official CLI, and fault-injection experiments.
 - Unresolved comparator: R2 Lineage; must not be cited until a DOI is supplied.

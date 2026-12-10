@@ -62,7 +62,7 @@ signature/registry/identity/scope/cost/time/revocation rejection before CLI,
 budget and dispatch. **Status:** available (`SOURCE_VERIFIED`,
 `REAL_HTTP_E2E_VERIFIED`).
 
-### Contribution 2 — At-most-once authorization with explicit effect evidence
+### Contribution 2 — At-most-once authorization and dispatch with explicit effect evidence
 
 **Prior work.** CapLease [R11] establishes durable authorization state and
 replay resistance, and conditions duplicate-effect prevention on an idempotent
@@ -73,11 +73,13 @@ different requirements.
 dispatch intent, terminal `UNKNOWN`, and a typed `DispatchAdmissionDenied` that
 permits `CONFIRMED_NOT_APPLIED` only when the rejection is provably before
 `execute_once`. Strict intent-evidence binding (event, task ID, operation ID)
-prevents over-classification; any mismatch falls back to `UNKNOWN`.
+prevents over-classification; any mismatch falls back to `UNKNOWN`. The claim is
+at-most-once **authorization admission and dispatch**, not exactly-once and not
+sink-level duplicate-effect prevention.
 
 **Cannot claim.**
 
-- Not exactly-once execution.
+- Not exactly-once execution, and not duplicate-effect prevention at the sink.
 - Not durable-consumption novelty (CapLease).
 - Not recovery in the sense of R12: no sink oracle, no reconciliation loop, no
   target-side idempotency.
