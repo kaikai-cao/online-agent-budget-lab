@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -162,6 +163,220 @@ class RevocationIntegrityTests(unittest.TestCase):
         with self.assertRaises(P252CredentialError) as ctx:
             self.store.is_revoked(self.issuer, self.key, self.nonce)
         self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+
+class RevocationDigestEncodingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    @staticmethod
+    def legacy_row(issuer: str, key: str, nonce: str, revoked_at: int, reason: str) -> bytes:
+        return "|".join([issuer, key, nonce, str(revoked_at), reason]).encode("utf-8") + b"\n"
+
+    def new_store(self, name: str) -> CredentialRevocationStore:
+        return CredentialRevocationStore(self.root / name)
+
+    def insert(self, path: Path, rows: list[tuple[str, str, str, int, str]]) -> None:
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executemany(
+                "INSERT INTO credential_revocations "
+                "(issuer_id, issuer_key_id, credential_nonce, revoked_at, reason) "
+                "VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+
+    def test_field_boundary_collision_is_removed(self) -> None:
+        a = ("issuer|attacker", "key", "a" * 32, 1, "r")
+        b = ("issuer", "attacker|key", "a" * 32, 1, "r")
+        self.assertEqual(self.legacy_row(*a), self.legacy_row(*b))
+
+        store_a = self.new_store("a.db")
+        store_b = self.new_store("b.db")
+        self.insert(store_a.path, [a])
+        self.insert(store_b.path, [b])
+        with closing(sqlite3.connect(store_a.path)) as ca, closing(
+            sqlite3.connect(store_b.path)
+        ) as cb:
+            self.assertNotEqual(store_a._digest(ca), store_b._digest(cb))
+
+    def test_separators_and_unicode_remain_unambiguous(self) -> None:
+        store = self.new_store("sep.db")
+        self.insert(store.path, [("issuer", "key", "a" * 32, 1, "x|y\n中文")])
+        with closing(sqlite3.connect(store.path)) as connection:
+            first = store._digest(connection)
+            second = store._digest(connection)
+        self.assertEqual(first, second)
+        with closing(sqlite3.connect(store.path)) as connection, connection:
+            connection.execute(
+                "UPDATE credential_revocations SET reason=? WHERE credential_nonce=?",
+                ("x|y\n中文!", "a" * 32),
+            )
+        with closing(sqlite3.connect(store.path)) as connection:
+            self.assertNotEqual(first, store._digest(connection))
+
+    def test_separators_in_each_text_field(self) -> None:
+        for index, name in ((0, "issuer_id"), (1, "issuer_key_id"), (2, "credential_nonce"), (4, "reason")):
+            with self.subTest(field=name):
+                store = self.new_store(f"sep-{index}.db")
+                row = ["issuer", "key", "a" * 32, 1, "r"]
+                row[index] = f"x|y\n中{index}"
+                self.insert(store.path, [tuple(row)])
+                with closing(sqlite3.connect(store.path)) as connection:
+                    first = store._digest(connection)
+                    second = store._digest(connection)
+                self.assertEqual(first, second)
+
+    def test_order_is_deterministic(self) -> None:
+        rows = [
+            ("issuer-a", "key", "a" * 32, 1, "r1"),
+            ("issuer-b", "key", "b" * 32, 2, "r2"),
+        ]
+        forward = self.new_store("forward.db")
+        reverse = self.new_store("reverse.db")
+        self.insert(forward.path, rows)
+        self.insert(reverse.path, list(reversed(rows)))
+        with closing(sqlite3.connect(forward.path)) as cf, closing(
+            sqlite3.connect(reverse.path)
+        ) as cr:
+            self.assertEqual(forward._digest(cf), reverse._digest(cr))
+
+    def test_each_of_five_fields_is_covered(self) -> None:
+        cases = {
+            "issuer_id": ("other-issuer", "key", "a" * 32, 1, "r"),
+            "issuer_key_id": ("issuer", "other-key", "a" * 32, 1, "r"),
+            "credential_nonce": ("issuer", "key", "b" * 32, 1, "r"),
+            "revoked_at": ("issuer", "key", "a" * 32, 2, "r"),
+            "reason": ("issuer", "key", "a" * 32, 1, "other-reason"),
+        }
+        for field, row in cases.items():
+            with self.subTest(field=field):
+                store = self.new_store(f"tamper-{field}.db")
+                store.revoke("issuer", "key", "a" * 32, revoked_at=1, reason="r")
+                with closing(sqlite3.connect(store.path)) as connection, connection:
+                    connection.execute(
+                        "UPDATE credential_revocations SET "
+                        "issuer_id=?, issuer_key_id=?, credential_nonce=?, "
+                        "revoked_at=?, reason=?",
+                        row,
+                    )
+                with self.assertRaises(P252CredentialError) as ctx:
+                    store.is_revoked("issuer", "key", "a" * 32)
+                self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_legacy_database_migrates_without_losing_rows(self) -> None:
+        path = self.root / "legacy.db"
+        rows = [("issuer", "key", "a" * 32, 1, "legacy")]
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executescript(
+                "CREATE TABLE credential_revocations ("
+                "issuer_id TEXT NOT NULL, issuer_key_id TEXT NOT NULL, "
+                "credential_nonce TEXT NOT NULL, revoked_at INTEGER NOT NULL, "
+                "reason TEXT NOT NULL, "
+                "PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce));"
+                "CREATE TABLE store_meta (id INTEGER PRIMARY KEY CHECK (id=1), "
+                "integrity_digest TEXT NOT NULL);"
+            )
+            connection.executemany(
+                "INSERT INTO credential_revocations VALUES (?, ?, ?, ?, ?)", rows
+            )
+            legacy = CredentialRevocationStore._legacy_digest(connection)
+            connection.execute(
+                "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)", (legacy,)
+            )
+
+        store = CredentialRevocationStore(path)
+        self.assertTrue(store.is_revoked("issuer", "key", "a" * 32))
+        with closing(sqlite3.connect(path)) as connection:
+            digest, version = connection.execute(
+                "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
+            ).fetchone()
+            count = connection.execute("SELECT COUNT(*) FROM credential_revocations").fetchone()[0]
+        self.assertEqual(count, 1)
+        self.assertEqual(version, 2)
+        self.assertNotEqual(digest, legacy)
+
+    def test_tampered_legacy_database_is_not_migrated(self) -> None:
+        path = self.root / "legacy-bad.db"
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executescript(
+                "CREATE TABLE credential_revocations ("
+                "issuer_id TEXT NOT NULL, issuer_key_id TEXT NOT NULL, "
+                "credential_nonce TEXT NOT NULL, revoked_at INTEGER NOT NULL, "
+                "reason TEXT NOT NULL, "
+                "PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce));"
+                "CREATE TABLE store_meta (id INTEGER PRIMARY KEY CHECK (id=1), "
+                "integrity_digest TEXT NOT NULL);"
+            )
+            connection.execute(
+                "INSERT INTO credential_revocations VALUES (?, ?, ?, ?, ?)",
+                ("issuer", "key", "a" * 32, 1, "legacy"),
+            )
+            connection.execute(
+                "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)",
+                ("sha256:" + "00" * 32,),
+            )
+        with self.assertRaises(P252CredentialError) as ctx:
+            CredentialRevocationStore(path)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        with closing(sqlite3.connect(path)) as connection:
+            count = connection.execute("SELECT COUNT(*) FROM credential_revocations").fetchone()[0]
+        self.assertEqual(count, 1)
+
+
+class RevocationFailureModeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "rev.db"
+        self.store = CredentialRevocationStore(self.path)
+        self.store.revoke("issuer", "key", "a" * 32, revoked_at=1, reason="r")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_unreadable_database_is_not_false(self) -> None:
+        with patch.object(
+            self.store, "_connect", side_effect=sqlite3.OperationalError("injected failure")
+        ):
+            with self.assertRaises(P252CredentialError) as ctx:
+                self.store.is_revoked("issuer", "key", "a" * 32)
+        self.assertEqual(ctx.exception.code, "REVOCATION_QUERY_FAILED")
+
+    def test_missing_revocation_table_fails_closed(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE credential_revocations")
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.is_revoked("issuer", "key", "a" * 32)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_missing_meta_record_fails_closed(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DELETE FROM store_meta")
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.is_revoked("issuer", "key", "a" * 32)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_broken_column_shape_fails_closed(self) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("ALTER TABLE credential_revocations RENAME COLUMN reason TO reason_x")
+        with self.assertRaises(P252CredentialError) as ctx:
+            self.store.is_revoked("issuer", "key", "a" * 32)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_read_transaction_order_is_preserved(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "src" / "online_budget" / "p252_credential.py"
+        ).read_text(encoding="utf-8")
+        begin = source.index('connection.execute("BEGIN")')
+        validate = source.index("self._validate(connection)")
+        query = source.index("SELECT 1 FROM credential_revocations")
+        commit = source.index("connection.commit()")
+        self.assertLess(begin, validate)
+        self.assertLess(validate, query)
+        self.assertLess(query, commit)
 
 
 if __name__ == "__main__":

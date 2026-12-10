@@ -161,7 +161,7 @@ class CredentialRevocationStore:
     """
 
     _SCHEMA = """
-        CREATE TABLE credential_revocations (
+        CREATE TABLE IF NOT EXISTS credential_revocations (
             issuer_id TEXT NOT NULL,
             issuer_key_id TEXT NOT NULL,
             credential_nonce TEXT NOT NULL,
@@ -169,19 +169,28 @@ class CredentialRevocationStore:
             reason TEXT NOT NULL,
             PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce)
         );
-        CREATE TABLE store_meta (
+        CREATE TABLE IF NOT EXISTS store_meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
-            integrity_digest TEXT NOT NULL
+            integrity_digest TEXT NOT NULL,
+            digest_version INTEGER NOT NULL
         );
     """
+
+    _DIGEST_VERSION = 2
+    _DIGEST_DOMAIN = b"p252-revocation-digest-v2\n"
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with closing(self._connect()) as connection, connection:
-                if self.path.exists() and self._has_table(connection):
-                    self._validate(connection)
+                if self._table_exists(connection, "credential_revocations"):
+                    self._bootstrap_existing(connection)
+                elif self._table_exists(connection, "store_meta"):
+                    raise P252CredentialError(
+                        "REVOCATION_STORE_CORRUPT",
+                        "credential revocation table is missing",
+                    )
                 else:
                     connection.executescript(self._SCHEMA)
                     self._refresh_meta(connection)
@@ -194,21 +203,78 @@ class CredentialRevocationStore:
         return sqlite3.connect(self.path, timeout=10)
 
     @staticmethod
-    def _has_table(connection: sqlite3.Connection) -> bool:
+    def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
         row = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='credential_revocations'"
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
         ).fetchone()
         return row is not None
 
-    def _validate(self, connection: sqlite3.Connection) -> None:
-        try:
-            check = connection.execute("PRAGMA integrity_check").fetchone()
-            if not check or check[0] != "ok":
-                raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity check failed")
+    @staticmethod
+    def _check_integrity(connection: sqlite3.Connection) -> None:
+        check = connection.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity check failed")
+
+    def _bootstrap_existing(self, connection: sqlite3.Connection) -> None:
+        """Validate an existing store, migrating only the digest format.
+
+        Rows are never deleted. A legacy digest is accepted only after the old
+        encoding verifies; the digest is then re-encoded under version 2.
+        """
+        self._check_integrity(connection)
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
+        }
+        if "digest_version" not in columns:
             meta = connection.execute(
                 "SELECT integrity_digest FROM store_meta WHERE id=1"
             ).fetchone()
-            if meta is None or meta[0] != self._digest(connection):
+            if meta is None or meta[0] != self._legacy_digest(connection):
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "legacy integrity digest mismatch"
+                )
+            connection.execute(
+                "ALTER TABLE store_meta ADD COLUMN digest_version INTEGER NOT NULL DEFAULT 1"
+            )
+            connection.execute(
+                "UPDATE store_meta SET integrity_digest=?, digest_version=? WHERE id=1",
+                (self._digest(connection), self._DIGEST_VERSION),
+            )
+            return
+        meta = connection.execute(
+            "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
+        ).fetchone()
+        if meta is None:
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta record is missing")
+        if meta[1] == 1:
+            if meta[0] != self._legacy_digest(connection):
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "legacy integrity digest mismatch"
+                )
+            connection.execute(
+                "UPDATE store_meta SET integrity_digest=?, digest_version=? WHERE id=1",
+                (self._digest(connection), self._DIGEST_VERSION),
+            )
+        elif meta[1] != self._DIGEST_VERSION:
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "unknown digest version")
+        elif meta[0] != self._digest(connection):
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
+
+    def _validate(self, connection: sqlite3.Connection) -> None:
+        try:
+            self._check_integrity(connection)
+            meta = connection.execute(
+                "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
+            ).fetchone()
+            if meta is None:
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "store_meta record is missing"
+                )
+            if meta[1] != self._DIGEST_VERSION:
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "unsupported digest version"
+                )
+            if meta[0] != self._digest(connection):
                 raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
         except sqlite3.DatabaseError as exc:
             raise P252CredentialError(
@@ -216,7 +282,50 @@ class CredentialRevocationStore:
             ) from exc
 
     @staticmethod
-    def _digest(connection: sqlite3.Connection) -> str:
+    def _update_text(digest: "hashlib._Hash", value: object) -> None:
+        if not isinstance(value, str):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "revocation text field has an unexpected type"
+            )
+        encoded = value.encode("utf-8")
+        digest.update(b"T")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+
+    @staticmethod
+    def _update_int(digest: "hashlib._Hash", value: object) -> None:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "revocation integer field has an unexpected type"
+            )
+        try:
+            encoded = value.to_bytes(8, "big", signed=True)
+        except OverflowError as exc:
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "revocation integer field is out of range"
+            ) from exc
+        digest.update(b"I")
+        digest.update(encoded)
+
+    @classmethod
+    def _digest(cls, connection: sqlite3.Connection) -> str:
+        digest = hashlib.sha256()
+        digest.update(cls._DIGEST_DOMAIN)
+        for row in connection.execute(
+            "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
+            "FROM credential_revocations ORDER BY issuer_id, issuer_key_id, credential_nonce"
+        ):
+            cls._update_text(digest, row[0])
+            cls._update_text(digest, row[1])
+            cls._update_text(digest, row[2])
+            cls._update_int(digest, row[3])
+            cls._update_text(digest, row[4])
+            digest.update(b"\x00")
+        return "sha256:" + digest.hexdigest()
+
+    @staticmethod
+    def _legacy_digest(connection: sqlite3.Connection) -> str:
+        """The pre-R2 `|`-joined encoding, used only to validate migration."""
         digest = hashlib.sha256()
         for row in connection.execute(
             "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
@@ -229,8 +338,8 @@ class CredentialRevocationStore:
     def _refresh_meta(self, connection: sqlite3.Connection) -> None:
         connection.execute("DELETE FROM store_meta")
         connection.execute(
-            "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)",
-            (self._digest(connection),),
+            "INSERT INTO store_meta (id, integrity_digest, digest_version) VALUES (1, ?, ?)",
+            (self._digest(connection), self._DIGEST_VERSION),
         )
 
     def is_revoked(self, issuer_id: str, issuer_key_id: str, credential_nonce: str) -> bool:
