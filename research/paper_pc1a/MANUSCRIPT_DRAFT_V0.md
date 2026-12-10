@@ -1416,8 +1416,8 @@ layout fixed is the most consequential choice in the design. It preserves the
 existing proof artifacts and their trust pins, keeps the audit surface of the
 circuit constant, and means that no new trusted setup has to be justified or
 deployed. The cost is that the circuit cannot express anything about delegation:
-it proves what it always proved, and every delegation constraint must be enforced
-by the host around it. The alternative, a new relation with delegation
+it proves what it always proved [R1], and every delegation constraint must be
+enforced by the host around it. The alternative, a new relation with delegation
 constraints compiled in, would have required a new setup, a new verification key,
 a new manifest and a new proof pipeline, and would still have needed an external
 anchor to tie the circuit to a deployed root of authority. The trade-off buys
@@ -1452,7 +1452,9 @@ taken effect, which is the outcome the design is built to avoid. The system
 prefers preserving uncertainty to restoring liveness. The single narrow exception,
 the typed final-admission denial, is admitted only when the evidence identifies
 the exact task, operation and admission point, and it is labelled as a local
-observation rather than a sink observation.
+observation rather than a sink observation. This is an at-most-once policy at the
+authorization and dispatch boundary, not an exactly-once guarantee for external
+effects [R11], [R12].
 
 ### 8.2 Open boundaries
 
@@ -1512,8 +1514,8 @@ code was returned. The second is trusted-service evidence: signed budget receipt
 and their binding to an operation id, which show that a service recorded a charge.
 The third would be sink observation: a statement, from the tool or the target
 system, about what actually happened. The implemented system stops at the second
-layer. Signatures, receipts and audit rows are not sink observations, and no layer
-can stand in for another.
+layer [R13]. Signatures, receipts and audit rows are not sink observations, and no
+layer can stand in for another.
 
 ### 8.3 Future work
 
