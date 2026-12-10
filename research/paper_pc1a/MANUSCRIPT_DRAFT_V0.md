@@ -444,9 +444,11 @@ Section 8.
 
 ParentDelegation sits between an existing zero-knowledge authorization relation
 and the runtime that executes an agent action. The relation answers whether a
-credential satisfies a circuit-defined predicate for a request; ParentDelegation
-answers whether this child may act on this parent's authority now, and what the
-system knows after budget is consumed and a tool is dispatched.
+credential satisfies a circuit-defined predicate for a request. ParentDelegation
+and its runtime preflight determine whether this child may act on this parent's
+authority now. A separate authorization state machine records what the system
+knows about budget consumption and dispatch, while the external tool's actual
+effect remains unobserved.
 
 The seven roles from Section 3 divide the work as follows. The parent issues and
 signs a delegation envelope. The child submits a task that references the stored
@@ -576,8 +578,9 @@ equality checks on the proof's public inputs:
   `child_terminal_credential_commitment`;
 - **PI7** — the proof's `parent_agent_commit` must equal the parent commitment
   recorded in the registry;
-- **PI16** — the proof's profile binding must equal the child agent identity
-  derived from the runtime profile.
+- **PI16** — the proof's `terminal_exec_agent_commit` must equal the Child
+  AgentRecord commitment, which the preflight has already checked against
+  `AgentCommit(Runtime Profile.subject_id)`.
 
 These are byte-level comparisons performed by the host before the verifier,
 budget or dispatch is reached. They are not circuit constraints, and they do not
@@ -594,17 +597,23 @@ relation, not inside it.
 ### 4.5 Budget consumption and dispatch failure semantics
 
 Budget and dispatch are modelled as separate effect dimensions, each with its own
-status and evidence.
+status and evidence. `UNKNOWN` is a state of the authorization attempt;
+`budget_effect_status` and `dispatch_effect_status` remain separate
+effect-evidence fields and are not interchangeable.
 
 Budget has three relevant states: not started, submitting, and consumed. A
 consumption produces a signed receipt bound to the operation id. If the runtime
 crashes after the coordinator charged but before the receipt was persisted, the
 task remains in `BUDGET_SUBMITTING`; on restart the runtime performs a read-only
 lookup bound to the stored operation id. A valid receipt restores
-`BUDGET_CONSUMED` with `CONFIRMED_APPLIED`. A missing receipt, an invalid
-signature, an operation-id mismatch or a lookup failure leaves the state
-`UNKNOWN`. The system never infers "not charged" from a missing response, and it
-never issues a second consumption to resolve the ambiguity.
+`BUDGET_CONSUMED` with `CONFIRMED_APPLIED` only when no dispatch intent has been
+recorded. If a dispatch intent already exists, recovery leaves the authorization
+attempt in `UNKNOWN`, because the dispatch outcome cannot be safely inferred and
+resumed. A missing receipt, an invalid signature, an operation-id mismatch or a
+lookup failure also leaves the state `UNKNOWN`, and a previously confirmed budget
+effect is never downgraded to a weaker status. The system never infers "not
+charged" from a missing response, and it never issues a second consumption to
+resolve the ambiguity.
 
 Dispatch has a monotonic intent. Before any execution the intent is
 `NOT_ATTEMPTED`; once the runtime decides to dispatch it becomes
