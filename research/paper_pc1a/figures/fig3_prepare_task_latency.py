@@ -2,11 +2,19 @@
 
 Reads only the frozen benchmark artifacts and regenerates the SVG.
 No samples are dropped, clipped or synthesised.
+
+Statistics are asserted against explicit fields of `summary.json`:
+  summary["prepare_task_direct"]["median_ms"] / ["p95_ms"]
+  summary["prepare_task_delegated"]["median_ms"] / ["p95_ms"]
+Median is the arithmetic middle of the sorted samples; p95 uses the nearest-rank
+definition, ordered[ceil(0.95 * n) - 1], which is the definition frozen in
+summary.json. Linear interpolation is not used for p95.
 """
 
 import csv
 import json
 import math
+import statistics
 from pathlib import Path
 
 import matplotlib
@@ -19,6 +27,12 @@ RAW = ROOT / "experiments/s1_4_runtime_benchmark/results/prepare_task_raw.csv"
 SUMMARY = ROOT / "experiments/s1_4_runtime_benchmark/results/summary.json"
 OUT = Path(__file__).resolve().with_name("fig3_prepare_task_latency.svg")
 
+FROZEN_KEYS = {
+    "direct": "prepare_task_direct",
+    "delegated": "prepare_task_delegated",
+}
+TOLERANCE_MS = 1e-4
+
 
 def load_groups():
     groups = {"direct": [], "delegated": []}
@@ -28,76 +42,52 @@ def load_groups():
     return groups
 
 
-def percentile_linear(values, q):
-    ordered = sorted(values)
-    k = q * (len(ordered) - 1)
-    lo = int(math.floor(k))
-    hi = min(lo + 1, len(ordered) - 1)
-    return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
-
-
-def percentile_nearest_rank(values, q):
+def nearest_rank(values, q):
     ordered = sorted(values)
     return ordered[max(0, math.ceil(q * len(ordered)) - 1)]
 
 
-def load_summary():
-    with SUMMARY.open(encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def find_value(node, wanted, tol=5e-3):
-    if isinstance(node, dict):
-        for value in node.values():
-            if find_value(value, wanted, tol):
-                return True
-    elif isinstance(node, list):
-        return any(find_value(value, wanted, tol) for value in node)
-    elif isinstance(node, (int, float)):
-        return abs(float(node) - wanted) <= tol
-    return False
-
-
 def main():
     groups = load_groups()
-    summary = load_summary()
-    stats = {}
+    with SUMMARY.open(encoding="utf-8") as handle:
+        summary = json.load(handle)
+
     for name in ("direct", "delegated"):
-        values = groups[name]
-        stats[name] = {
-            "n": len(values),
-            "median": percentile_linear(values, 0.50),
-            "p95_linear": percentile_linear(values, 0.95),
-            "p95_nearest": percentile_nearest_rank(values, 0.95),
+        if len(groups[name]) != 200:
+            raise SystemExit(f"{name}: expected 200 samples, found {len(groups[name])}")
+
+    computed = {}
+    for name in ("direct", "delegated"):
+        computed[name] = {
+            "n": len(groups[name]),
+            "median": statistics.median(groups[name]),
+            "p95_nearest_rank": nearest_rank(groups[name], 0.95),
         }
-        if len(values) != 200:
-            raise SystemExit(f"{name}: expected 200 samples, found {len(values)}")
+        record = summary[FROZEN_KEYS[name]]
+        if abs(record["median_ms"] - computed[name]["median"]) > TOLERANCE_MS:
+            raise SystemExit(
+                f"{name}: median {computed[name]['median']:.5f} ms deviates from "
+                f"summary[{FROZEN_KEYS[name]}]['median_ms'] = {record['median_ms']}"
+            )
+        if abs(record["p95_ms"] - computed[name]["p95_nearest_rank"]) > TOLERANCE_MS:
+            raise SystemExit(
+                f"{name}: nearest-rank p95 {computed[name]['p95_nearest_rank']:.5f} ms "
+                f"deviates from summary[{FROZEN_KEYS[name]}]['p95_ms'] = {record['p95_ms']}"
+            )
 
     for name in ("direct", "delegated"):
-        p95 = stats[name]["p95_linear"]
-        if not find_value(summary, p95) and not find_value(
-            summary, stats[name]["p95_nearest"]
-        ):
-            raise SystemExit(f"{name}: p95 does not match summary.json")
-        if not find_value(summary, stats[name]["median"]):
-            raise SystemExit(f"{name}: median does not match summary.json")
-
-    print("direct    n=%d median=%.4f ms p95=%.4f ms" % (
-        stats["direct"]["n"], stats["direct"]["median"], stats["direct"]["p95_linear"]))
-    print("delegated n=%d median=%.4f ms p95=%.4f ms" % (
-        stats["delegated"]["n"], stats["delegated"]["median"], stats["delegated"]["p95_linear"]))
-    print("checked against", SUMMARY.relative_to(ROOT))
-
-    frozen = {
-        "direct": summary["prepare_task_direct"],
-        "delegated": summary["prepare_task_delegated"],
-    }
-    for name in ("direct", "delegated"):
-        record = frozen[name]
-        if abs(record["median_ms"] - stats[name]["median"]) > 0.001:
-            raise SystemExit(f"{name}: median deviates from summary.json")
-        if abs(record["p95_ms"] - stats[name]["p95_linear"]) > 0.01:
-            raise SystemExit(f"{name}: p95 deviates from summary.json")
+        record = summary[FROZEN_KEYS[name]]
+        print(
+            "%s n=%d median=%.5f ms (frozen %.5f) p95=%.5f ms (frozen %.5f, nearest-rank)"
+            % (
+                name,
+                computed[name]["n"],
+                computed[name]["median"],
+                record["median_ms"],
+                computed[name]["p95_nearest_rank"],
+                record["p95_ms"],
+            )
+        )
 
     fig, ax = plt.subplots(figsize=(8.0, 5.0), dpi=110)
     colors = {"direct": "#1f4e79", "delegated": "#c55a11"}
@@ -109,11 +99,11 @@ def main():
                 label="%s (n=%d)" % (labels[name], len(values)))
         ax.plot(values, ys, linestyle="none", marker=".", markersize=1.6,
                 color=colors[name], alpha=0.55)
-        median = frozen[name]["median_ms"]
-        p95 = frozen[name]["p95_ms"]
+        median = summary[FROZEN_KEYS[name]]["median_ms"]
+        p95 = summary[FROZEN_KEYS[name]]["p95_ms"]
         ax.axvline(median, color=colors[name], linestyle="--", linewidth=0.9, alpha=0.8)
         ax.axvline(p95, color=colors[name], linestyle=":", linewidth=0.9, alpha=0.8)
-        ax.annotate("median %.4f ms\np95 %.4f ms" % (median, p95),
+        ax.annotate("median %.5f ms\np95 %.4f ms (nearest-rank)" % (median, p95),
                     xy=(median, 0.5), xytext=(median * 1.35, 0.24 + 0.1 * (name == "direct")),
                     fontsize=8, color=colors[name])
 

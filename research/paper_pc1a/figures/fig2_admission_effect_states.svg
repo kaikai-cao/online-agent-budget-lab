@@ -1,97 +1,123 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="740" viewBox="0 0 1080 740" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="730" viewBox="0 0 1080 730" font-family="Segoe UI, Helvetica, Arial, sans-serif">
   <defs>
-    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
     </marker>
-    <marker id="a2d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="m2d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#8a6d3b"/>
     </marker>
   </defs>
-  <rect width="1080" height="740" fill="#ffffff"/>
+  <rect width="1080" height="730" fill="#ffffff"/>
 
-  <!-- Left: admission sequence -->
-  <rect x="24" y="24" width="406" height="692" rx="8" fill="#f7f9fc" stroke="#8aa4c0" stroke-width="1.2"/>
-  <text x="40" y="48" font-size="13.5" font-weight="600" fill="#1f3b57">(a) Admission sequence, signature-first</text>
+  <!-- (a) admission sequence -->
+  <rect x="24" y="24" width="406" height="676" rx="8" fill="#f7f9fc" stroke="#8aa4c0" stroke-width="1.2"/>
+  <text x="40" y="48" font-size="13.5" font-weight="600" fill="#1f3b57">(a) Admission sequence, signature-first (11 steps)</text>
+
   <g font-size="11.5" fill="#1f2937">
-    <rect x="44" y="66" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="91">Task lookup and delegation resolution</text>
-    <circle cx="60" cy="86" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="90" font-size="10" text-anchor="middle">1</text>
+    <rect x="44" y="64" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="92">Task lookup and delegation resolution</text>
+    <circle cx="60" cy="87" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="91" font-size="9.5" text-anchor="middle">1</text>
 
-    <rect x="44" y="114" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="139">Registry trust, revision, freshness</text>
-    <circle cx="60" cy="134" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="138" font-size="10" text-anchor="middle">2</text>
+    <rect x="44" y="118" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="146">Registry trust, revision and freshness</text>
+    <circle cx="60" cy="141" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="145" font-size="9.5" text-anchor="middle">2</text>
 
-    <rect x="44" y="162" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="187">Parent signature over canonical envelope</text>
-    <circle cx="60" cy="182" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="186" font-size="10" text-anchor="middle">3</text>
+    <rect x="44" y="172" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="200">Parent signature over canonical envelope</text>
+    <circle cx="60" cy="195" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="199" font-size="9.5" text-anchor="middle">3</text>
 
-    <rect x="44" y="210" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="235">Validity window, issuance skew</text>
-    <circle cx="60" cy="230" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="234" font-size="10" text-anchor="middle">4</text>
+    <rect x="44" y="226" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="254">Validity window and issuance skew</text>
+    <circle cx="60" cy="249" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="253" font-size="9.5" text-anchor="middle">4</text>
 
-    <rect x="44" y="258" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="283">Key and serial revocation</text>
-    <circle cx="60" cy="278" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="282" font-size="10" text-anchor="middle">5</text>
+    <rect x="44" y="280" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="308">Key and serial revocation</text>
+    <circle cx="60" cy="303" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="307" font-size="9.5" text-anchor="middle">5</text>
 
-    <rect x="44" y="306" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="331">Parent and child identity binding</text>
-    <circle cx="60" cy="326" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="330" font-size="10" text-anchor="middle">6</text>
+    <rect x="44" y="334" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="362">Parent and child identity binding</text>
+    <circle cx="60" cy="357" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="361" font-size="9.5" text-anchor="middle">6</text>
 
-    <rect x="44" y="354" width="366" height="40" rx="5" fill="#fff" stroke="#5b7ea3"/><text x="74" y="379">Scope, cost cap, tool name and schema</text>
-    <circle cx="60" cy="374" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="378" font-size="10" text-anchor="middle">7</text>
+    <rect x="44" y="388" width="366" height="46" rx="5" fill="#ffffff" stroke="#5b7ea3"/>
+    <text x="76" y="416">Scope, cost cap, tool name and schema</text>
+    <circle cx="60" cy="411" r="9" fill="#e8eef5" stroke="#5b7ea3"/><text x="60" y="415" font-size="9.5" text-anchor="middle">7</text>
 
-    <rect x="44" y="402" width="366" height="46" rx="5" fill="#fdf6e8" stroke="#b9932f"/><text x="74" y="421">Host gate: PI2, PI7, PI16</text><text x="74" y="437" font-size="10" fill="#6b5c30">byte-level equality, not circuit constraints</text>
-    <circle cx="60" cy="426" r="9" fill="#f6e7c8" stroke="#b9932f"/><text x="60" y="430" font-size="10" text-anchor="middle">8</text>
+    <rect x="44" y="442" width="366" height="46" rx="5" fill="#fdf6e8" stroke="#b9932f"/>
+    <text x="76" y="461">Host gate: PI2, PI7, PI16</text>
+    <text x="76" y="477" font-size="10" fill="#6b5c30">byte-level equality, not circuit constraints</text>
+    <circle cx="60" cy="465" r="9" fill="#f6e7c8" stroke="#b9932f"/><text x="60" y="469" font-size="9.5" text-anchor="middle">8</text>
 
-    <rect x="44" y="456" width="366" height="40" rx="5" fill="#eef4f0" stroke="#6f9b84" stroke-dasharray="6 3"/><text x="74" y="481">Rust proof CLI (relation unchanged)</text>
-    <circle cx="60" cy="476" r="9" fill="#e2ede7" stroke="#6f9b84"/><text x="60" y="480" font-size="10" text-anchor="middle">9</text>
+    <rect x="44" y="496" width="366" height="46" rx="5" fill="#eef4f0" stroke="#6f9b84" stroke-dasharray="6 3"/>
+    <text x="76" y="524">Rust proof CLI (relation unchanged)</text>
+    <circle cx="60" cy="519" r="9" fill="#e2ede7" stroke="#6f9b84"/><text x="60" y="523" font-size="9.5" text-anchor="middle">9</text>
 
-    <rect x="44" y="504" width="366" height="40" rx="5" fill="#fdf2ee" stroke="#c0714f"/><text x="74" y="529">Budget consumption, signed receipt</text>
-    <circle cx="60" cy="524" r="9" fill="#f7e3da" stroke="#c0714f"/><text x="60" y="528" font-size="10" text-anchor="middle">10</text>
+    <rect x="44" y="550" width="366" height="46" rx="5" fill="#fdf2ee" stroke="#c0714f"/>
+    <text x="76" y="578">Budget consumption and signed receipt</text>
+    <circle cx="60" cy="573" r="9" fill="#f7e3da" stroke="#c0714f"/><text x="60" y="577" font-size="9.5" text-anchor="middle">10</text>
 
-    <rect x="44" y="552" width="366" height="40" rx="5" fill="#fdf2ee" stroke="#c0714f"/><text x="74" y="577">Dispatch, one-shot capability</text>
-    <circle cx="60" cy="572" r="9" fill="#f7e3da" stroke="#c0714f"/><text x="60" y="576" font-size="10" text-anchor="middle">11</text>
+    <rect x="44" y="604" width="366" height="46" rx="5" fill="#fdf2ee" stroke="#c0714f"/>
+    <text x="76" y="632">Dispatch and one-shot capability</text>
+    <circle cx="60" cy="627" r="9" fill="#f7e3da" stroke="#c0714f"/><text x="60" y="631" font-size="9.5" text-anchor="middle">11</text>
   </g>
-  <text x="44" y="616" font-size="10.5" fill="#555">Steps 1–7 return a typed denial before the proof CLI, coordinator or executor is reached.</text>
-  <text x="44" y="634" font-size="10.5" fill="#555">The gate checks a commitment, not the PI2 opening's semantics (P-1 remains open).</text>
 
-  <!-- Right: state machine -->
-  <rect x="450" y="24" width="606" height="692" rx="8" fill="#fbfaf6" stroke="#b9a26a" stroke-width="1.2"/>
+  <text x="44" y="668" font-size="10.3" fill="#555">Steps 1–7 return a typed denial before the proof CLI, coordinator or executor.</text>
+  <text x="44" y="684" font-size="10.3" fill="#555">The gate compares commitments; it does not prove the PI2 opening's semantics (P-1).</text>
+
+  <!-- (b) state machine -->
+  <rect x="450" y="24" width="606" height="676" rx="8" fill="#fbfaf6" stroke="#b9a26a" stroke-width="1.2"/>
   <text x="466" y="48" font-size="13.5" font-weight="600" fill="#5a4a1f">(b) Authorization state and effect-evidence dimensions</text>
 
   <g font-size="11.5" fill="#1f2937" text-anchor="middle">
-    <rect x="650" y="70" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="92">RECEIVED</text>
-    <rect x="650" y="120" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="142">GATE_PASSED</text>
-    <rect x="650" y="170" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="192">BUDGET_SUBMITTING</text>
-    <rect x="650" y="220" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="242">BUDGET_CONSUMED</text>
-    <rect x="650" y="270" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="292">DISPATCH_SUBMITTING</text>
-    <rect x="650" y="320" width="220" height="34" rx="5" fill="#fff" stroke="#8a7a45"/><text x="760" y="342">DISPATCHED</text>
-    <rect x="650" y="370" width="220" height="34" rx="5" fill="#eef4f0" stroke="#6f9b84"/><text x="760" y="392">COMPLETED</text>
+    <rect x="640" y="60" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="81">RECEIVED</text>
+    <rect x="640" y="106" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="127">GATE_PASSED</text>
+    <rect x="640" y="152" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="173">BUDGET_SUBMITTING</text>
+    <rect x="640" y="198" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="219">BUDGET_CONSUMED</text>
+    <rect x="640" y="244" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="265">DISPATCH_SUBMITTING</text>
+    <rect x="640" y="290" width="220" height="32" rx="5" fill="#ffffff" stroke="#8a7a45"/><text x="750" y="311">DISPATCHED</text>
+    <rect x="640" y="336" width="220" height="32" rx="5" fill="#eef4f0" stroke="#6f9b84"/><text x="750" y="357">COMPLETED</text>
 
-    <rect x="466" y="150" width="150" height="42" rx="5" fill="#f7f7f7" stroke="#888"/><text x="541" y="168" font-size="10.5">FAILED_</text><text x="541" y="182" font-size="10.5">RETRYABLE</text>
-    <rect x="466" y="240" width="150" height="42" rx="5" fill="#f7f7f7" stroke="#888"/><text x="541" y="258" font-size="10.5">FAILED_</text><text x="541" y="272" font-size="10.5">TERMINAL</text>
-    <rect x="902" y="270" width="140" height="46" rx="5" fill="#fdf2ee" stroke="#c0714f"/><text x="972" y="290" font-size="11">UNKNOWN</text><text x="972" y="305" font-size="9.5">terminal, no retry</text>
+    <rect x="466" y="118" width="152" height="44" rx="5" fill="#f7f7f7" stroke="#888"/>
+    <text x="542" y="137" font-size="10.5">FAILED_RETRYABLE</text><text x="542" y="152" font-size="9.5">retry to RECEIVED</text>
+
+    <rect x="884" y="236" width="156" height="68" rx="5" fill="#f7f7f7" stroke="#888"/>
+    <text x="962" y="256" font-size="10.5">FAILED_TERMINAL</text>
+    <text x="962" y="272" font-size="9.5">dispatch:</text>
+    <text x="962" y="287" font-size="9.5">CONFIRMED_NOT_APPLIED</text>
+
+    <rect x="884" y="330" width="156" height="70" rx="5" fill="#fdf2ee" stroke="#c0714f"/>
+    <text x="962" y="350" font-size="11">UNKNOWN</text>
+    <text x="962" y="366" font-size="9.3">terminal; no automatic retry</text>
+    <text x="962" y="382" font-size="9.3">not evidence of no effect</text>
   </g>
 
-  <!-- chain arrows -->
-  <line x1="760" y1="104" x2="760" y2="118" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <line x1="760" y1="154" x2="760" y2="168" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <line x1="760" y1="204" x2="760" y2="218" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <line x1="760" y1="254" x2="760" y2="268" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <line x1="760" y1="304" x2="760" y2="318" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <line x1="760" y1="354" x2="760" y2="368" stroke="#333" stroke-width="1.3" marker-end="url(#a2)"/>
-  <polyline points="616,171 630,171 630,87 648,87" fill="none" stroke="#333" stroke-width="1.2" marker-end="url(#a2)"/>
-  <text x="622" y="122" font-size="9.5" fill="#555" text-anchor="end">retry</text>
-  <polyline points="650,187 634,187 634,261 614,261" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#a2d)"/>
-  <polyline points="870,287 892,287 892,293 900,293" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#a2d)"/>
-  <polyline points="870,192 886,192 886,282 900,282" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#a2d)"/>
-  <line x1="870" y1="332" x2="900" y2="320" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#a2d)"/>
+  <line x1="750" y1="92" x2="750" y2="104" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <line x1="750" y1="138" x2="750" y2="150" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <line x1="750" y1="184" x2="750" y2="196" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <line x1="750" y1="230" x2="750" y2="242" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <line x1="750" y1="276" x2="750" y2="288" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <line x1="750" y1="322" x2="750" y2="334" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <polyline points="618,140 628,140 628,76 638,76" fill="none" stroke="#333" stroke-width="1.2" marker-end="url(#m2)"/>
+  <polyline points="860,262 872,262 872,264 882,264" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#m2)"/>
+  <text x="868" y="252" font-size="9" fill="#444" text-anchor="end">typed denial</text>
+  <polyline points="860,170 874,170 874,352 882,352" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#m2d)"/>
+  <polyline points="860,270 876,270 876,372 882,372" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="5 3" marker-end="url(#m2d)"/>
+
+  <!-- strict condition box -->
+  <rect x="466" y="424" width="574" height="152" rx="6" fill="#ffffff" stroke="#c9bb92"/>
+  <text x="480" y="444" font-size="10.8" font-weight="600" fill="#333">CONFIRMED_NOT_APPLIED is written only when every condition holds:</text>
+  <text x="480" y="463" font-size="10.3" fill="#333">1. state is DISPATCH_SUBMITTING and not terminal</text>
+  <text x="480" y="480" font-size="10.3" fill="#333">2. budget_effect_status is CONFIRMED_APPLIED</text>
+  <text x="480" y="497" font-size="10.3" fill="#333">3. dispatch_effect_status is INTENT_RECORDED</text>
+  <text x="480" y="514" font-size="10.3" fill="#333">4. a typed DispatchAdmissionDenied is bound to this task_id and operation_id</text>
+  <text x="480" y="531" font-size="10.3" fill="#333">5. no dispatch evidence other than the committed intent exists</text>
+  <text x="480" y="548" font-size="10.3" fill="#333">6. no applied or unknown dispatch evidence exists</text>
+  <text x="480" y="565" font-size="10.3" fill="#333">7. the rejection is raised before ExecutionStore.execute_once</text>
 
   <!-- notes -->
-  <rect x="466" y="430" width="572" height="104" rx="6" fill="#ffffff" stroke="#c9bb92"/>
-  <text x="480" y="450" font-size="10.8" fill="#333">Effect evidence is recorded on two independent dimensions:</text>
-  <text x="480" y="468" font-size="10.8" fill="#333">budget_effect_status and dispatch_effect_status, each in {NOT_ATTEMPTED,</text>
-  <text x="480" y="486" font-size="10.8" fill="#333">INTENT_RECORDED, CONFIRMED_APPLIED, CONFIRMED_NOT_APPLIED, UNKNOWN}.</text>
-  <text x="480" y="508" font-size="10.8" fill="#333">UNKNOWN is a state of the authorization attempt, not an observation that</text>
-  <text x="480" y="526" font-size="10.8" fill="#333">no external effect occurred.</text>
-
-  <rect x="466" y="546" width="572" height="96" rx="6" fill="#ffffff" stroke="#c9bb92"/>
-  <text x="480" y="566" font-size="10.8" fill="#333">CONFIRMED_NOT_APPLIED is recorded only for a local rejection at the final</text>
-  <text x="480" y="584" font-size="10.8" fill="#333">admission boundary with exact evidence binding: a typed denial for the</text>
-  <text x="480" y="602" font-size="10.8" fill="#333">current task and operation, and no dispatch intent or unknown evidence.</text>
-  <text x="480" y="624" font-size="10.8" fill="#333">Any weaker case stays UNKNOWN and is never automatically redispatched.</text>
+  <rect x="466" y="590" width="574" height="98" rx="6" fill="#ffffff" stroke="#c9bb92"/>
+  <text x="480" y="610" font-size="10.3" fill="#333">PI2, PI7 and PI16 are host-side equality checks, not circuit constraints.</text>
+  <text x="480" y="628" font-size="10.3" fill="#333">PI1 anchor module is standalone and not wired into the runtime gate.</text>
+  <text x="480" y="646" font-size="10.3" fill="#333">P-1: equivalence between the PI2 opening and the envelope scope is not proven.</text>
+  <text x="480" y="664" font-size="10.3" fill="#333">UNKNOWN records the attempt, not an observation of the external effect.</text>
+  <text x="480" y="681" font-size="10.3" fill="#333">FAILED_TERMINAL does not imply that the budget was not consumed.</text>
 </svg>

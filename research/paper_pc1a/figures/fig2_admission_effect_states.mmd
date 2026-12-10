@@ -1,26 +1,25 @@
 flowchart TB
-  subgraph AD["Admission sequence"]
+  subgraph AD["Admission sequence (11 steps)"]
     direction TB
-    A1["Task lookup"] --> A2["Delegation resolution"]
-    A2 --> A3["Registry trust / revision"]
-    A3 --> A4["Parent signature"]
-    A4 --> A5["Validity window"]
-    A5 --> A6["Key / serial revocation"]
-    A6 --> A7["Identity binding"]
-    A7 --> A8["Scope / cost / tool"]
-    A8 --> A9["Host gate: PI2, PI7, PI16"]
-    A9 --> A10["Rust Proof CLI"]
-    A10 --> A11["Budget consumption"]
-    A11 --> A12["Dispatch"]
+    A1["1 Task lookup and delegation resolution"] --> A2["2 Registry trust, revision and freshness"]
+    A2 --> A3["3 Parent signature over canonical envelope"]
+    A3 --> A4["4 Validity window and issuance skew"]
+    A4 --> A5["5 Key and serial revocation"]
+    A5 --> A6["6 Parent and child identity binding"]
+    A6 --> A7["7 Scope, cost cap, tool name and schema"]
+    A7 --> A8["8 Host gate: PI2, PI7, PI16 - byte-level equality, not circuit constraints"]
+    A8 --> A9["9 Rust proof CLI (relation unchanged)"]
+    A9 --> A10["10 Budget consumption and signed receipt"]
+    A10 --> A11["11 Dispatch and one-shot capability"]
   end
   subgraph ST["Authorization state"]
-    direction TB
     S1["RECEIVED"] --> S2["GATE_PASSED"] --> S3["BUDGET_SUBMITTING"]
     S3 --> S4["BUDGET_CONSUMED"] --> S5["DISPATCH_SUBMITTING"]
     S5 --> S6["DISPATCHED"] --> S7["COMPLETED"]
     S8["FAILED_RETRYABLE"] -->|"retry"| S1
-    S9["FAILED_TERMINAL"]
-    S10["UNKNOWN<br/>no automatic retry"]
+    S5 -->|"typed DispatchAdmissionDenied from the final local admission"| S9["FAILED_TERMINAL - dispatch CONFIRMED_NOT_APPLIED"]
+    S3 -->|"confirmation lost"| S10["UNKNOWN - terminal, no automatic retry, not evidence of no effect"]
+    S5 -->|"confirmation lost"| S10
   end
-  A12 -.-> S7
-  ST --- EF["Effect status, separate dimensions:<br/>budget_effect_status | dispatch_effect_status"]
+  S10 --- C["CONFIRMED_NOT_APPLIED requires all of: state DISPATCH_SUBMITTING; budget CONFIRMED_APPLIED; dispatch INTENT_RECORDED; typed denial bound to this task_id and operation_id; no applied dispatch evidence; no unknown dispatch evidence; rejection before execute_once"]
+  ST --- N["PI2, PI7 and PI16 are host-side equality checks; PI1 anchor module is standalone and not wired; P-1 (PI2 opening vs envelope scope) remains open"]
