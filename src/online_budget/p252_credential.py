@@ -201,12 +201,19 @@ class CredentialRevocationStore:
         return row is not None
 
     def _validate(self, connection: sqlite3.Connection) -> None:
-        check = connection.execute("PRAGMA integrity_check").fetchone()
-        if not check or check[0] != "ok":
-            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity check failed")
-        meta = connection.execute("SELECT integrity_digest FROM store_meta WHERE id=1").fetchone()
-        if meta is None or meta[0] != self._digest(connection):
-            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
+        try:
+            check = connection.execute("PRAGMA integrity_check").fetchone()
+            if not check or check[0] != "ok":
+                raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity check failed")
+            meta = connection.execute(
+                "SELECT integrity_digest FROM store_meta WHERE id=1"
+            ).fetchone()
+            if meta is None or meta[0] != self._digest(connection):
+                raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
+        except sqlite3.DatabaseError as exc:
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "credential revocation store is unreadable"
+            ) from exc
 
     @staticmethod
     def _digest(connection: sqlite3.Connection) -> str:
@@ -229,12 +236,19 @@ class CredentialRevocationStore:
     def is_revoked(self, issuer_id: str, issuer_key_id: str, credential_nonce: str) -> bool:
         try:
             with closing(self._connect()) as connection:
+                # One read transaction covers both the integrity check and the
+                # status lookup, so they observe the same snapshot.
+                connection.execute("BEGIN")
+                self._validate(connection)
                 row = connection.execute(
                     "SELECT 1 FROM credential_revocations "
                     "WHERE issuer_id=? AND issuer_key_id=? AND credential_nonce=?",
                     (issuer_id, issuer_key_id, credential_nonce),
                 ).fetchone()
+                connection.commit()
                 return row is not None
+        except P252CredentialError:
+            raise
         except sqlite3.DatabaseError as exc:
             raise P252CredentialError(
                 "REVOCATION_QUERY_FAILED", "credential revocation query failed"

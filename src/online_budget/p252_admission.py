@@ -74,6 +74,15 @@ def _require(condition: bool, code: str, message: str) -> None:
         raise P252AdmissionError(code, message)
 
 
+U64_MAX = (1 << 64) - 1
+
+
+def _u64(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= U64_MAX:
+        raise P252AdmissionError("INVALID_FIELD", f"{name} must be an unsigned 64-bit integer")
+    return value
+
+
 def admit_authorization(
     request: AdmissionRequest,
     *,
@@ -98,9 +107,22 @@ def admit_authorization(
         raise P252AdmissionError("PUBLIC_INPUT_COUNT", "exactly nine public inputs are required")
     if len(request.args) != 5:
         raise P252AdmissionError("INVALID_ARGUMENTS", "exactly five invocation arguments are required")
-    for value in (*request.args, request.cost, request.policy_version, request.proof_now):
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise P252AdmissionError("INVALID_FIELD", "request integer fields must be non-negative")
+    for index, value in enumerate(request.args):
+        _u64(value, f"args[{index}]")
+    _u64(request.cost, "cost")
+    _u64(request.policy_version, "policy_version")
+    _u64(request.proof_now, "proof_now")
+    _u64(request.tool_id, "tool_id")
+    _u64(request.schema_id, "schema_id")
+    for index, value in enumerate(request.public_inputs[:8]):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value < c.p
+        ):
+            raise P252AdmissionError(
+                "INVALID_FIELD", f"public input {index} must be a canonical field element"
+            )
 
     # 2-3. Registry trust and validity.
     try:
