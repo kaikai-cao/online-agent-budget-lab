@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.6 (Sections 1–7)
-Status:   FIRST DRAFT — sections 8–9 intentionally absent
+Draft:    PAPER-PC1A-P3.7 (Sections 1–8)
+Status:   FIRST DRAFT — section 9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -1400,6 +1400,160 @@ establish that the reported numbers transfer to another machine or build.
 
 ---
 
-*Sections 8–9 are intentionally omitted from this revision. Citations use
+## 8. Discussion and Limitations
+
+This section steps back from the per-mechanism arguments of Sections 6 and 7. It
+explains why the design takes the shape it does, states which boundaries remain
+open and what each one costs, and orders the future work that could close them.
+No new evidence is introduced, and no item below is presented as a current
+capability.
+
+### 8.1 Design trade-offs
+
+**Leaving the ZK relation unchanged.** Keeping R_auth, the Groth16 setup, the
+verification key, the proof manifest, the Grant v2 structures and the 17-input
+layout fixed is the most consequential choice in the design. It preserves the
+existing proof artifacts and their trust pins, keeps the audit surface of the
+circuit constant, and means that no new trusted setup has to be justified or
+deployed. The cost is that the circuit cannot express anything about delegation:
+it proves what it always proved, and every delegation constraint must be enforced
+by the host around it. The alternative, a new relation with delegation
+constraints compiled in, would have required a new setup, a new verification key,
+a new manifest and a new proof pipeline, and would still have needed an external
+anchor to tie the circuit to a deployed root of authority. The trade-off buys
+continuity at the price of an explicit host-side boundary, and that boundary is
+where P-1 sits.
+
+**Enforcing delegation at the host and runtime layer.** ParentDelegation, the
+parent key registry and runtime admission are placed outside the circuit because
+they carry information the circuit does not have: which parent key is current,
+which delegation serial has been revoked, and which child identity the runtime
+profile names. Placing these checks before verification makes failure modes
+inspectable, since every rejection has a stable code and a known checkpoint. The
+measured cost is concentrated in the preflight, and Section 7.2 reports it as
+preparation overhead rather than proof overhead. The trade-off is trust: host
+checks are not cryptographic constraints, and their correctness depends on the
+runtime, its configuration and the registry, so a compromised host can skip them.
+The paper therefore claims enforcement at a checkpoint, not in the relation.
+
+**Single-hop delegation.** Restricting v1 to a direct parent-to-child hop keeps
+the authority model auditable. Multi-hop delegation needs attenuation rules,
+per-hop revocation propagation and cumulative budget accounting, and each of those
+changes the threat model rather than extending the code. The depth policy rejects
+envelopes that would represent a chain, and no cumulative budget across hops is
+implemented. Single-hop is a boundary of the delivered version, not a solved case
+shown in isolation.
+
+**Conservative failure semantics.** Treating `UNKNOWN` as terminal for automatic
+retry costs availability: a task may remain unresolved even when a retry might
+have succeeded. The alternative, retrying whenever success evidence is missing,
+risks a second charge and a second dispatch for an operation that may already have
+taken effect, which is the outcome the design is built to avoid. The system
+prefers preserving uncertainty to restoring liveness. The single narrow exception,
+the typed final-admission denial, is admitted only when the evidence identifies
+the exact task, operation and admission point, and it is labelled as a local
+observation rather than a sink observation.
+
+### 8.2 Open boundaries
+
+Table 5 summarises the boundaries; the text states what each one removes from the
+set of current claims.
+
+**Table 5 — Open Boundaries and Consequences**
+
+| Boundary | Current status | Consequence |
+|---|---|---|
+| PI1 | Not integrated | Runtime does not enforce a deployed Anchor |
+| P-1 | Unresolved | Envelope-scope enforcement; credential-scope equivalence not established |
+| P-2B | Not executed | No production Anchor ceremony claim |
+| P-3 | Not frozen | Label-to-circuit mapping remains open |
+| Multi-hop | Not implemented | No multi-hop or cumulative budget claim |
+| Sink oracle | Absent | No exactly-once external-effect claim |
+| Cross-machine evaluation | Not performed | No general performance claim |
+
+**PI1.** The root authorization anchor module exists as a standalone verifier,
+but the runtime gate does not consume it. The gate's root check compares the
+bundle's resource-edge root identifier with a configured root, which is not a
+comparison of `root_authorization_commit` against a deployed anchor. Until that
+comparison exists, the runtime cannot claim to enforce an anchor.
+
+**P-1.** PI2 is compared on the host against the signed terminal commitment. That
+comparison binds the proof input to the commitment; it does not prove that the
+credential scope inside the opening equals the envelope scope. The paper claims
+envelope-scope enforcement and leaves credential-scope equivalence open.
+
+**P-2B.** The first production anchor generation, signing and deployment ceremony
+has not been performed, and all anchor verification to date uses locally generated
+material. No claim about a production root of authority follows from the
+standalone module.
+
+**P-3.** The mapping from web `op` and `target` labels to circuit identifiers is
+not frozen. Scope checks are meaningful for the labels the envelope signs; they
+are not yet a statement about circuit-level identifiers.
+
+**Single-hop.** No multi-hop path and no cumulative multi-hop budget accounting
+are implemented, and no attenuation claim is made.
+
+**External effects.** There is no sink oracle, no idempotency contract with the
+tool, no sink-side deduplication and no reconciliation loop. The authorization and
+dispatch state machine records intentions and local decisions; it does not observe
+what the tool did. `UNKNOWN` is a state of the authorization attempt, not evidence
+that no external effect occurred.
+
+**Evaluation.** The measurements come from one machine and one software build.
+Real proof-system verification time, Coordinator network latency and dispatch
+latency are not measured, and no cross-machine replication exists. The latency
+numbers characterise this prototype rather than general performance.
+
+**Three evidence layers.** The system produces evidence at three distinct layers,
+and the paper keeps them separate. The first is control-flow and state-machine
+evidence: which checkpoint rejected a request, which transition was applied, which
+code was returned. The second is trusted-service evidence: signed budget receipts
+and their binding to an operation id, which show that a service recorded a charge.
+The third would be sink observation: a statement, from the tool or the target
+system, about what actually happened. The implemented system stops at the second
+layer. Signatures, receipts and audit rows are not sink observations, and no layer
+can stand in for another.
+
+### 8.3 Future work
+
+The remaining work is ordered by dependency rather than convenience.
+
+The anchor path comes first. Executing the production anchor ceremony (P-2B)
+creates material that PI1 can compare against, so integrating the anchor into the
+runtime gate is only meaningful afterwards. Until both are done, root-authority
+checks in the runtime remain configuration-based.
+
+Credential-scope binding comes second. Closing P-1 requires either moving the
+equivalence into the relation or proving a reduction from the host comparison to
+credential semantics. Until then, claims remain at envelope scope.
+
+Third is the label mapping (P-3). Freezing the mapping from web labels to circuit
+identifiers would let scope statements refer to circuit-level objects rather than
+signed labels.
+
+Multi-hop delegation follows only after the single-hop boundary is fully
+characterised. Attenuation, per-hop revocation and cumulative budget accounting
+each require new threat analysis; adding them without that analysis would weaken
+rather than extend the current argument.
+
+Sink participation is a separate track. Idempotency keys, sink-side deduplication
+or transactional coordination could support stronger effect guarantees, but sink
+participation alone does not give exactly-once behaviour: a sink that observes a
+duplicate cannot undo the first effect unless it provides deduplication or
+compensation. The system would also need a reconciliation procedure for `UNKNOWN`
+attempts, which does not exist today.
+
+The evaluation would finally need multiple machines and builds, real
+proof-verification timing, Coordinator and dispatch latency, and concurrency,
+before any general performance statement could be made.
+
+None of these items is a present capability. They identify the conditions under
+which the boundaries in Table 5 could be closed, so that the current claims can be
+read as bounded rather than provisional.
+
+---
+
+*Section 9 is intentionally omitted from this revision. Citations use
 the verified identifiers from `RELATED_WORK_MATRIX_V1.md`; no new references are
 introduced.*
