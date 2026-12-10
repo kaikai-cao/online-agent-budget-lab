@@ -20,8 +20,9 @@ define what happens when budget consumption or tool dispatch fails midway. This
 paper studies that gap between a ZK authorization relation and the runtime that
 executes an agent's action. We present ParentDelegation, a runtime-enforced
 design that wraps an existing R_auth relation with a Parent-signed delegation
-envelope, an independent parent key registry, and host-side checks of four
-public-input bindings (PI1, PI2, PI7 and PI16). The design keeps the circuit,
+envelope, an independent parent key registry, and host-side checks of three
+public-input bindings (PI2, PI7 and PI16); a separate root-anchor module exists
+but is not yet integrated with the runtime gate. The design keeps the circuit,
 setup and public-input layout unchanged, and makes the boundary between
 circuit-proven conditions, host-enforced conditions, trusted services and
 execution evidence explicit. We further introduce an at-most-once authorization
@@ -33,8 +34,9 @@ classifies a final local admission denial as a definite non-effect. Results
 show that delegation preflight dominates measured preparation latency, that
 selected attack cases with corresponding real-HTTP evidence are rejected before
 proof-CLI, budget and dispatch, and that unknown effects remain conservative.
-Three limitations remain open: PI2 opening consistency, the first root-anchor
-deployment ceremony, and the scope-label mapping.
+Four limitations remain open: PI2 opening consistency, PI1 runtime-anchor
+integration, the first root-anchor deployment ceremony, and the scope-label
+mapping.
 
 ## 1. Introduction
 
