@@ -2,8 +2,8 @@
 
 ```text
 Baseline: 655eeb674a36943ad32623422bce769994ee31b7
-Draft:    PAPER-PC1A-P3.4 (Sections 1–4, 6)
-Status:   FIRST DRAFT — Section 5 and sections 7–9 intentionally absent
+Draft:    PAPER-PC1A-P3.5 (Sections 1–6)
+Status:   FIRST DRAFT — sections 7–9 intentionally absent
 ```
 
 Working title: *Runtime-Enforced Parent Delegation Around an Unchanged ZK
@@ -695,9 +695,193 @@ states them as limitations rather than as future capabilities already present.
 
 ## 5. Implementation
 
-*Intentionally absent in this revision. Under the frozen outline, Section 5 is
-reserved for the implementation chapter; Section 6 below argues security against
-the implementation as it exists at this revision.*
+This section states what was built, what was reused unchanged, and what is
+deliberately not wired into the execution path. It follows the order
+**reused → added → deliberately not wired**, so that the runtime layer is read as
+an addition around an existing system rather than as a replacement for it.
+
+### 5.1 Implementation overview
+
+The prototype runs on a single host. A Python web gateway exposes a token-guarded
+HTTP API and binds to a loopback address only; task, delegation and authorization
+records live in a local SQLite database. A runtime execution service loads
+server-side runtime profiles, and each proof verification runs the existing Rust
+proof CLI as one bounded subprocess. The parent-delegation layer is implemented
+entirely in Python around these components. Table 3 lists the artifacts and
+whether each is reused, reused and extended, or added.
+
+| Component | Primary artifact | Role | Status |
+|---|---|---|---|
+| Web gateway | `web/server.py` | token-guarded HTTP API, record storage, authorization endpoint | reused, extended |
+| Runtime execution service | `web/runtime_execution.py` | loads runtime profiles; orchestrates preflight, gate, CLI, budget and executor | added |
+| Proof CLI adapter | `web/proof_cli.py` | one Rust process per verification with fixed input, output and time bounds | added |
+| Coordinator client | `src/online_budget/client.py` | signed budget reserve/consume and read-only lookup | reused |
+| R_auth relation and proof CLI | `experiments/p2_5_1_b3_3_1_auth_scope_chain`, Rust adapter | 17-input relation and Groth16 proof | reused unchanged |
+| ParentDelegation codec | `src/online_budget/parent_delegation.py` | canonical encoding, domain separation, Ed25519 sign/verify | added |
+| Parent key registry | `src/online_budget/parent_registry.py` | agent and key records, revision, revocation store | added |
+| Delegation preflight | `src/online_budget/parent_delegation_runtime.py` | ordered admission checks; trusted identity context | added |
+| Proof gate | `src/online_budget/agent_runtime.py` | PI2/PI7/PI16 host comparisons; PI14–PI17 bindings; VK-set pin | reused, extended |
+| Executor | `src/online_budget/executor.py`, `execution_store.py` | final admission, one-shot capability, single execution record | reused, extended |
+| Authorization state | `web/store.py`, `web/server.py` | states, compare-and-set transitions, effect evidence, recovery | added |
+| Root anchor module | `src/online_budget/root_authorization_anchor.py` | standalone anchor verification | added, not wired |
+
+A delegated authorization proceeds in one pass. The gateway accepts
+`POST /tasks/{id}/authorize` with only `arguments` and `proof_bundle`; agent
+identity, root, cost, grants and gate configuration come from the server-side
+runtime profile. The gateway reads the persisted `credential_wire` of the task and
+calls the runtime execution service. The service runs the delegation preflight,
+constructs the trusted identity context, invokes the proof gate, starts the Rust
+CLI subprocess, forwards a verified result to the coordinator client for budget
+consumption, and passes the receipt to the executor. The executor performs its
+final admission and records the execution; the gateway persists the resulting
+authorization state and effect evidence. No step in this chain accepts identity,
+scope, cost or grant material from the request body.
+
+Deployment assumptions are explicit. The prototype uses test signing keys, a
+local registry wire file, a local revocation state directory and operator-pinned
+authority keys supplied through the parent-delegation configuration; it is not a
+production PKI deployment. The registry is a file plus a local store rather than a
+networked directory service, and the coordinator and executor are local services
+on the same host.
+
+### 5.2 Reusing the existing ZK authorization stack
+
+The authorization relation is not rebuilt. The R_auth circuit, its Groth16
+setup, its verification key, the proof manifest and its signer pin, the Grant v2
+and Execution Grant structures, and the 17-public-input layout are the artifacts
+that already existed and are consumed as they are. No new SNARK, circuit or
+trusted setup is introduced, and the Rust sources that define the relation and
+the CLI are not modified; the Python adapter only repeats the CLI's numeric
+limits and protocol version as constants.
+
+The delegated path extends the gate rather than the relation. The inherited gate
+bindings remain in force, and the delegated gate adds the three host-side
+comparisons described in Section 6.4 outside the circuit. Because the circuit is
+unchanged, its public-input positions keep their original meaning: PI2, PI7 and
+PI16 are compared by the host against signed or registered commitments, and they
+are not turned into new constraints.
+
+Evidence for reuse is the pinned source tree itself, together with the real
+proof-CLI end-to-end suite and the 19 matrix rows that execute over real HTTP with
+the official CLI. Those runs exercise the unchanged relation; they are not
+evidence for any relation that this work would have added.
+
+### 5.3 Parent delegation runtime implementation
+
+The delegation layer consists of three Python modules. `parent_delegation.py`
+defines the envelope, encodes it as canonical TLV under the domain string
+`P2_5_1_PARENT_DELEGATION_V1`, rejects non-canonical UUIDs and field elements,
+and implements Ed25519 signing and verification over the encoded signed message.
+The same module fixes the v1 depth policy at construction and decode time: an
+envelope whose `path_depth` is not 1, whose `max_depth` is not 1, or whose
+`remaining_depth` is not 0 is rejected, so deeper delegation cannot be
+represented in an accepted envelope.
+
+`parent_delegation_runtime.py` loads the deployment trust configuration, derives
+the trusted registry for the current time, runs the ordered preflight and returns
+a context containing the verified envelope plus the parent and child agent
+records. The preflight checks the parent signature through the compound key
+lookup, the key's validity at issuance and at admission, key and serial
+revocation, the envelope's own validity window, the delegation-id binding to the
+stored task, parent and child identity, the runtime profile mapping, scope, cost
+cap, tool name and tool schema hash. Each rejection carries a stable code, and no
+rejection reaches the CLI, the coordinator or the executor.
+
+`web/runtime_execution.py` is the integration point. Its `prepare_task` method
+calls the preflight when a delegation is present, converts the resulting records
+into the three trusted identity values consumed by the gate, and returns a
+prepared task. The gate in `agent_runtime.py` then compares PI2, PI7 and PI16
+against those values and verifies PI14–PI17 against trusted runtime bindings
+before the CLI process is started. The gateway stores the returned authorization
+state; it does not re-derive identity from the request.
+
+This implementation covers the checks listed above. It does not implement PI1
+binding, and it does not verify that the scope inside the PI2 opening equals the
+envelope scope; both remain outside the code path, as Sections 6.3 and 6.4 state.
+The corresponding tests are `tests/test_parent_delegation.py`,
+`tests/test_parent_registry.py`, `tests/test_runtime_parent_delegation_gate.py`
+and `tests/test_agent_runtime.py`.
+
+### 5.4 Registry and runtime admission
+
+The registry module stores agent records and key records. An agent record carries
+the agent identifier, its commitment and the zero-knowledge subject identifier;
+a key record carries the public key, its validity window and an optional
+revocation timestamp. A registry object also carries a revision, an issuance
+window and serial-level revocation entries. The wire is signed by a pinned
+authority key, and the acceptance routine verifies that signature, the pin's own
+expiry, the registry window, the 300-second maximum age, revision monotonicity
+against persisted state, and the integrity digest of the revocation store. The
+registry is re-read for each delegated authorization rather than cached.
+
+Admission follows the order implemented in the preflight: trust configuration and
+credential presence, registry acceptance, envelope parse and signature, key and
+serial revocation, delegation-id binding, envelope validity, parent identity,
+child identity and profile mapping, scope, cost, tool and schema. Only after this
+sequence does the proof gate run, and only after the gate does the coordinator
+consume budget and the executor admit the dispatch.
+
+The registry here is a software component with a file-backed wire and a local
+SQLite revocation store. Authority is established by operator-pinned public keys,
+not by a production certificate hierarchy; the first production root-anchor
+ceremony is not part of this implementation (Section 5.6). v1 accepts a single
+parent-to-child hop, and the depth fields are validated when the envelope is
+constructed or decoded.
+
+### 5.5 Budget, dispatch and persistent effect state
+
+Authorization state is persisted in SQLite with a compare-and-set discipline. Each
+attempt carries a state, a monotonically incremented version, a budget effect
+status and a dispatch effect status. Transitions are applied only when the
+expected state and version match, so two writers cannot move an attempt twice.
+The budget and dispatch dimensions are separate columns, and the effect log is an
+append-only table: row-level triggers reject updates and deletes, and a dispatch
+trigger prevents the dispatch status from regressing to `NOT_ATTEMPTED`.
+
+The executor's `execute_once` writes the execution record and its signed receipt
+inside one immediate transaction keyed by the operation id, so an exact retry
+observes the durable receipt instead of executing again. A rejection at the final
+admission boundary is raised as a typed `DispatchAdmissionDenied`, which the
+gateway may convert into `FAILED_TERMINAL` with `CONFIRMED_NOT_APPLIED` under the
+narrow conditions given in Section 6.6. Any weaker case is recorded as `UNKNOWN`.
+After a crash during budget submission, the gateway performs a read-only lookup
+against the coordinator, accepts a receipt only when its operation id matches the
+stored attempt, and restores `BUDGET_CONSUMED` only when no dispatch intent has
+been recorded.
+
+These records describe what the runtime decided and persisted. A confirmed budget
+status is a receipt for a charge; a dispatch status records whether a dispatch was
+intended or started. Neither is a record of what the external tool did. This
+separation is implemented in the schema and enforced by the triggers, not only by
+convention. Tests are `tests/test_web_authorization_state_machine.py`, the
+fault-injection experiments PC-40-A/B and PC-42, and the real-HTTP end-to-end
+suite.
+
+### 5.6 Deliberately unintegrated components
+
+`root_authorization_anchor.py` implements the standalone Anchor protocol layer:
+canonical wire encoding and decoding, verification of the signed anchor against
+pinned authority keys, freshness and monotonic revision checks, conflict
+detection and persistent anchor state. The module deliberately does not
+reimplement Poseidon; the commitment is produced by the existing Rust helper. Its
+docstring states the boundary directly: it does not implement the runtime gate,
+the CLI, budget, dispatch, web endpoints, the parent key registry or parent
+delegation.
+
+Three facts follow and should not be merged. First, the standalone anchor module
+is implemented and tested (`tests/test_root_authorization_anchor.py`). Second, PI1
+integration into the runtime proof gate is not implemented: the gate does not
+consume the anchor module, and its root check compares the bundle's resource-edge
+root identifier with a configured root, which is a different comparison. Third,
+the production anchor deployment ceremony has not been completed (P-2B), so even
+the standalone module has been exercised only with locally generated anchors.
+
+The same discipline applies to the rest of the prototype. There is no multi-hop
+delegation path, no sink adapter with an idempotency contract and no
+reconciliation loop. The coordinator is used for budget state and signed receipts,
+not as an effect oracle. These absences are implementation facts, not planned
+capabilities, and Section 6 treats them as boundaries on what the system
+establishes.
 
 ---
 
