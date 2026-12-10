@@ -2330,6 +2330,199 @@ class RealAuthorizationStateMachineE2E(_RealHttpE2EBase):
         self.assertEqual(self._budget_used(), before_budget)
         self.assertEqual(self.dispatch_calls, [])
 
+    # ---------- PAPER-S1.5-P2: effect failure evidence ----------
+
+    def _attempt(self, context: dict[str, Any]) -> dict[str, Any]:
+        with self.gateway.store.connection() as connection:
+            attempt = self.gateway.store.get_authorization_attempt(
+                connection, context["task"]["id"])
+        self.assertIsNotNone(attempt)
+        return attempt
+
+    def _evidence(self, context: dict[str, Any]) -> list[dict[str, Any]]:
+        attempt = self._attempt(context)
+        with self.gateway.store.connection() as connection:
+            return self.gateway.store.list_effect_evidence(
+                connection, attempt["authorization_id"])
+
+    def test_pc40_a_executor_final_admission_rejects_before_execute_once(self) -> None:
+        """Budget is consumed; Executor's second admission check rejects before
+        ExecutionStore.execute_once(). The Web state machine persists UNKNOWN
+        rather than the protocol's FAILED_TERMINAL / CONFIRMED_NOT_APPLIED."""
+        from online_budget.executor import ToolExecutionDenied
+
+        context = self._bootstrap()
+        profile = self.runtime_service.profiles[context["agent_id"]]
+        _client, _adapter, executor = self.runtime_service._components(profile)
+        execute_once_calls: list[int] = []
+        real_execute_once = executor.store.execute_once
+
+        def counted_execute_once(**kwargs):
+            execute_once_calls.append(1)
+            return real_execute_once(**kwargs)
+
+        executor.store.execute_once = counted_execute_once
+        real_admission = executor._verify_admission
+
+        def deny_final_admission(*args, **kwargs):
+            raise ToolExecutionDenied("PC-40-A final admission denied before execute_once")
+
+        executor._verify_admission = deny_final_admission
+        try:
+            status, body = self._authorize(context["task"]["id"], context["request"])
+        finally:
+            executor._verify_admission = real_admission
+
+        self.assertEqual(status, 403, body)
+        self.assertEqual(self.counting_cli.calls, 1)  # real Proof CLI ran once
+        self.assertEqual(self._budget_used(), 1)  # real Coordinator consume
+        self.assertEqual(execute_once_calls, [])
+        self.assertEqual(self.dispatch_calls, [])
+        attempt = self._attempt(context)
+        # Observed production behaviour: the final local admission denial at
+        # the dispatch boundary is classified as an indeterminate dispatch
+        # effect, not CONFIRMED_NOT_APPLIED.
+        self.assertEqual(attempt["state"], "UNKNOWN")
+        self.assertEqual(attempt["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(attempt["dispatch_effect_status"], "UNKNOWN")
+        self.assertEqual(attempt["last_error_code"], "GATE_DENIED")
+        self.assertEqual(self._audit_for(context["task"]["id"])["result"], "DENIED")
+
+    def test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch(
+        self,
+    ) -> None:
+        """The tool really dispatches, then the after_dispatch evidence commit
+        crashes. Restart must record UNKNOWN and refuse both redispatch and a
+        second Consume."""
+        context = self._bootstrap()
+        service = self.runtime_service
+        original_execute_prepared = service.execute_prepared
+        crashes: list[str] = []
+
+        def execute_with_after_dispatch_crash(
+            prepared, *, arguments, proof_bundle, lifecycle=None,
+            preverified_budget_receipt=None, **kwargs,
+        ):
+            class CrashingLifecycle:
+                def __getattr__(self, name):
+                    return getattr(lifecycle, name)
+
+                def after_dispatch(self, result):
+                    crashes.append("after_dispatch")
+                    raise _SimulatedWebCrash(
+                        "PC-40-B crash before dispatch success evidence commit")
+
+            return original_execute_prepared(
+                prepared,
+                arguments=arguments,
+                proof_bundle=proof_bundle,
+                lifecycle=CrashingLifecycle(),
+                preverified_budget_receipt=preverified_budget_receipt,
+                **kwargs,
+            )
+
+        service.execute_prepared = execute_with_after_dispatch_crash
+        try:
+            try:
+                self._authorize(context["task"]["id"], context["request"])
+            except Exception:
+                pass  # the simulated crash closes the HTTP connection
+        finally:
+            service.execute_prepared = original_execute_prepared
+
+        self.assertEqual(crashes, ["after_dispatch"])
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])  # really dispatched
+        before_restart = self._attempt(context)
+        self.assertEqual(before_restart["state"], "DISPATCH_SUBMITTING")
+        self.assertEqual(before_restart["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(before_restart["dispatch_effect_status"], "INTENT_RECORDED")
+
+        self._restart_gateway()
+        recovered = self._attempt(context)
+        self.assertEqual(recovered["state"], "UNKNOWN")
+        self.assertEqual(recovered["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(recovered["dispatch_effect_status"], "UNKNOWN")
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+    def test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt(
+        self,
+    ) -> None:
+        """The Coordinator really consumes budget, then Web processing of the
+        successful response crashes. Restart must recover via a signed Lookup
+        receipt, without a second Consume, and dispatch exactly once."""
+        context = self._bootstrap()
+        service = self.runtime_service
+        profile = service.profiles[context["agent_id"]]
+        service._components(profile)
+        from online_budget.client import OnlineBudgetClient
+
+        # This build's Runtime uses the Allocation Admission consume endpoint.
+        consume_paths = {"/v1/budget/consume", "/v1/allocation/consume"}
+        consume_calls: list[str] = []
+        real_post = OnlineBudgetClient._post
+
+        def crashing_post(client_self, path, payload):
+            if path in consume_paths:
+                consume_calls.append(path)
+                # The real Coordinator consume completes first; the crash then
+                # prevents Web from persisting the successful receipt.
+                real_post(client_self, path, payload)
+                raise _SimulatedWebCrash(
+                    "PC-42 crash after real consume, before receipt persistence")
+            return real_post(client_self, path, payload)
+
+        OnlineBudgetClient._post = crashing_post
+        try:
+            try:
+                self._authorize(context["task"]["id"], context["request"])
+            except Exception:
+                pass
+        finally:
+            OnlineBudgetClient._post = real_post
+
+        self.assertEqual(len(consume_calls), 1)
+        self.assertIn(consume_calls[0], consume_paths)
+        self.assertEqual(self._budget_used(), 1)
+        crash_window = self._attempt(context)
+        self.assertEqual(crash_window["state"], "BUDGET_SUBMITTING")
+        self.assertEqual(crash_window["budget_effect_status"], "INTENT_RECORDED")
+        self.assertEqual(crash_window["dispatch_effect_status"], "NOT_ATTEMPTED")
+        self.assertEqual(self.dispatch_calls, [])
+
+        self._restart_gateway()
+        recovered = self._attempt(context)
+        self.assertEqual(recovered["state"], "BUDGET_CONSUMED")
+        self.assertEqual(recovered["budget_effect_status"], "CONFIRMED_APPLIED")
+        self.assertEqual(recovered["dispatch_effect_status"], "NOT_ATTEMPTED")
+        evidence = self._evidence(context)
+        lookup = [item for item in evidence if item["evidence_kind"] == "LOOKUP_RECEIPT"]
+        self.assertEqual(len(lookup), 1)
+        self.assertEqual(lookup[0]["verification_status"], "VERIFIED")
+        self.assertEqual(lookup[0]["lookup_operation_id"], context["task"]["id"])
+        digest = lookup[0]["evidence_digest"]
+        self.assertTrue(digest and len(digest) >= 64)
+        payload_text = lookup[0]["evidence_payload"]
+        self.assertIsNotNone(payload_text)
+        self.assertIn(context["task"]["id"], payload_text)
+        self.assertEqual(len(consume_calls), 1)  # recovery did not Consume
+        self.assertEqual(self.dispatch_calls, [])
+
+        status, body = self._authorize(context["task"]["id"], context["request"])
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["state"], "COMPLETED")
+        self.assertEqual(self._budget_used(), 1)
+        self.assertEqual(len(consume_calls), 1)
+        self.assertEqual(self.dispatch_calls, ["invoice_review"])
+
+
+class _SimulatedWebCrash(BaseException):
+    """Test-only process-crash simulation; BaseException bypasses handler guards."""
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

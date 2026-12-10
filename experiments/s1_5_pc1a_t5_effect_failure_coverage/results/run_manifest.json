@@ -1,0 +1,55 @@
+{
+  "task": "S1.5-P2",
+  "parent_sha": "8e944e0115bb59e8e7e15d4586a53ea0b1b5ee71",
+  "parent_parent_sha": "a461636e7100f2d8559b5fce996f9330c7a776fe",
+  "branch": "s1-5-pc1a-t5-effect-failure-audit",
+  "worktree": "D:\\Research\\online-agent-budget-lab-s1-5-pc1a-t5-effect-failure-audit",
+  "modified_files": [
+    "tests/test_web_authorization_state_machine.py"
+  ],
+  "added_files": [
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/PC_MATRIX_DELTA.csv",
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/REPORT.md",
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/results/environment.json",
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/results/run_manifest.json",
+    "experiments/s1_5_pc1a_t5_effect_failure_coverage/results/test_output.txt"
+  ],
+  "frozen_paths_untouched": [
+    "src/**",
+    "web/**",
+    "tests/test_web_runtime_http_e2e.py",
+    "tests/test_parent_delegation.py",
+    "tests/test_parent_registry.py",
+    "tests/test_runtime_parent_delegation_gate.py",
+    "experiments/s1_5_pc1a_t5_security_coverage/**",
+    "experiments/p2_5_1_web_proof_adapter/**"
+  ],
+  "new_tests": [
+    "test_pc40_a_executor_final_admission_rejects_before_execute_once",
+    "test_pc40_b_after_dispatch_persistence_failure_stays_unknown_no_redispatch",
+    "test_pc42_coordinator_response_processing_crash_recovers_lookup_receipt"
+  ],
+  "fault_injection": {
+    "PC-40-A": "instance monkeypatch of TrustedToolExecutor._verify_admission; execute_once and registry.dispatch counted",
+    "PC-40-B": "test-side wrapper of execute_prepared supplies a lifecycle whose after_dispatch raises BaseException",
+    "PC-42": "class-level wrapper of OnlineBudgetClient._post: real /v1/allocation/consume completes, then BaseException before receipt persistence"
+  },
+  "real_cli": {
+    "suite": "tests.test_web_authorization_state_machine.RealAuthorizationStateMachineE2E",
+    "env": "P2_5_1_RUNTIME_HTTP_E2E=1; P2_5_1_WEB_AUTH_E2E=1",
+    "tests": 43,
+    "failures": 0
+  },
+  "regressions": {
+    "modules": [
+      "tests.test_parent_delegation",
+      "tests.test_parent_registry",
+      "tests.test_runtime_parent_delegation_gate",
+      "tests.test_web_authorization_state_machine",
+      "tests.test_web_delegated_budget_lookup_recovery"
+    ],
+    "tests": 373,
+    "skipped": 78,
+    "failures": 0
+  }
+}
