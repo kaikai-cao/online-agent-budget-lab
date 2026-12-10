@@ -16,23 +16,23 @@ Authorization Relation: Design, Failure Semantics, and Evidence*
 Zero-knowledge authorization can prove that an agent request satisfies a
 circuit-defined relation without revealing private attributes, but it does not
 establish that a parent issued a child's delegation, that the delegation is still
-valid at runtime, or what happened when confirmation of an external effect was
+valid at runtime, or what happened when an external effect's confirmation was
 lost. We study a runtime layer built around an unchanged relation: the same
 circuit, Groth16 setup, verification key and seventeen public inputs are reused,
-while a signed ParentDelegation envelope, an independent parent key registry and
-an ordered admission preflight are enforced on the host. Verification is followed
-by separate budget consumption and tool dispatch, each with its own
-effect-evidence dimension; a typed final-admission denial is reported as a
-confirmed local non-effect only under exact evidence binding, and any weaker case
-is recorded as `UNKNOWN` and never redispatched automatically. Delegated task
-preparation adds about 5.1 ms to a 0.16 ms direct median on one host and build,
-concentrated in the preflight. A 42-case audit mixes real HTTP and CLI evidence
-with pre-CLI, unit, source, blocked and unverified cases, and fault-injection
-experiments cover receipt-based recovery, post-dispatch confirmation loss and
-crash recovery. The design does not provide exactly-once external effects,
-sink-side idempotency or reconciliation; PI1 integration, the PI2
-opening-to-scope equivalence, production anchor deployment and the
-label-to-circuit mapping remain open, and delegation is single-hop.
+while a signed ParentDelegation envelope, an independent key registry and an
+ordered admission preflight are enforced on the host. Verification is followed by
+separate budget consumption and dispatch, each with its own evidence dimension; a
+typed final-admission denial is classified as a confirmed non-dispatch only under
+exact evidence binding, while any ambiguous dispatch outcome remains `UNKNOWN` and
+is not automatically retried. Delegated task preparation adds about 5.1 ms to a
+0.16 ms direct median on one host and build. A 42-case audit mixes real HTTP and
+CLI, pre-CLI, unit, source, blocked and unverified evidence. Fault-injection
+experiments examine signed-budget-receipt recovery after a Web-side
+response-processing crash (PC-42), lost post-dispatch success evidence (PC-40-B)
+and a narrowly evidenced pre-dispatch admission denial (PC-40-A). The design does not provide exactly-once external effects, sink-side
+idempotency or reconciliation; PI1 integration, the PI2 opening-to-scope
+equivalence, production anchor deployment and the label-to-circuit mapping remain
+open, and delegation is single-hop.
 
 **Keywords:** zero-knowledge authorization; AI agent security; delegated
 authorization; runtime enforcement; authorization state machine; failure
