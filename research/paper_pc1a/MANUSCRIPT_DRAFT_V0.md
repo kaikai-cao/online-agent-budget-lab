@@ -838,9 +838,13 @@ The budget and dispatch dimensions are separate columns, and the effect log is a
 append-only table: row-level triggers reject updates and deletes, and a dispatch
 trigger prevents the dispatch status from regressing to `NOT_ATTEMPTED`.
 
-The executor's `execute_once` writes the execution record and its signed receipt
-inside one immediate transaction keyed by the operation id, so an exact retry
-observes the durable receipt instead of executing again. A rejection at the final
+For the current deterministic, side-effect-free local demonstration tool,
+`ExecutionStore.execute_once` runs the tool callback and persists its execution
+record and signed receipt within one `BEGIN IMMEDIATE` transaction keyed by the
+operation id. A matching retry reads the durable receipt rather than invoking the
+callback again. This transaction pattern is explicitly limited to local functions
+without external side effects; it is not suitable for network/API tools and does
+not establish external-effect deduplication. A rejection at the final
 admission boundary is raised as a typed `DispatchAdmissionDenied`, which the
 gateway may convert into `FAILED_TERMINAL` with `CONFIRMED_NOT_APPLIED` under the
 narrow conditions given in Section 6.6. Any weaker case is recorded as `UNKNOWN`.
