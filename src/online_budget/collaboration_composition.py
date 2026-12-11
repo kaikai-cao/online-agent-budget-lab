@@ -49,7 +49,8 @@ check only: ``ParentDelegationContext`` is ordinary data any caller can build, s
 a match says nothing about Registry signature, validity window or revocation.
 The result therefore reports ``authorization_reference_binding_checked`` and
 never "verified", and :meth:`CompositionResult.require_dispatch_eligible` refuses
-every result while :data:`C8_DELEGATION_AUTHENTICITY_INTEGRATED` is ``False``.
+every result unconditionally: there is deliberately no module-level switch that
+could be flipped to open the gate without the Registry check.
 """
 
 from __future__ import annotations
@@ -72,7 +73,6 @@ from .root_task_mapping_authority import (
 
 __all__ = [
     "ACCEPT",
-    "C8_DELEGATION_AUTHENTICITY_INTEGRATED",
     "CHILD_LAYOUTS",
     "CHILD_REQUEST_FINGERPRINT_DOMAIN",
     "MANIFEST_DIGEST_DOMAIN",
@@ -131,13 +131,6 @@ CHILD_REQUEST_FINGERPRINT_DOMAIN: Final[bytes] = (
     b"P6_C_2_2_CHILD_REQUEST_FINGERPRINT_V1"
 )
 EXPECTED_PARTICIPANT_COUNT: Final[int] = 2
-
-# C8 is the requirement that the two ParentDelegation credentials are verified
-# by the Registry (signature, validity window, revocation). That verification is
-# not part of this module, so the constant stays False and
-# CompositionResult.require_dispatch_eligible() refuses every result. Flip it
-# only together with the real Runtime wiring, never to make a test pass.
-C8_DELEGATION_AUTHENTICITY_INTEGRATED: Final[bool] = False
 
 # 0-based positions of `RAuthPublicInputs::as_vec()`. These are vector indices,
 # not the 1-based logical input numbers, and must not be mixed.
@@ -584,30 +577,29 @@ class CompositionResult:
         return tuple(check for check in self.checks if not check.passed)
 
     def require_dispatch_eligible(self) -> None:
-        """Gate for any future Runtime entry point. Currently refuses everything.
+        """Gate for any future Runtime entry point. Refuses every result.
 
-        ``authorization_reference_binding_checked`` only means the manifest,
-        the proofs and the caller-supplied delegation fields agree. It is *not*
+        ``authorization_reference_binding_checked`` only means the manifest, the
+        proofs and the caller-supplied delegation fields agree. It is *not*
         delegation authenticity: Registry signature, validity window and
         revocation are checked by the Runtime's delegation verifier, which is not
-        wired into this module yet. While
-        :data:`C8_DELEGATION_AUTHENTICITY_INTEGRATED` is ``False`` this method
-        refuses every result, including ``ACCEPT`` with matching contexts.
+        wired into this module.
+
+        The refusal is unconditional on purpose. There is no module-level switch
+        a caller could flip: Python's ``Final`` is a type hint, not access
+        control, so a public boolean would let any caller open the gate without
+        ever running the Registry check. Dispatch becomes possible only when this
+        method is replaced by a real C8-integrated implementation in the Runtime.
         """
 
         if self.outcome != ACCEPT:
             raise CompositionNotDispatchEligible(
                 "composition outcome is not ACCEPT: " + ",".join(self.reason_codes)
             )
-        if not C8_DELEGATION_AUTHENTICITY_INTEGRATED:
-            raise CompositionNotDispatchEligible(
-                "C8 delegation authenticity is not integrated: field binding "
-                "alone cannot authorise dispatch"
-            )
-        if not self.authorization_reference_binding_checked:
-            raise CompositionNotDispatchEligible(
-                "authorization reference fields were not bound to the manifest"
-            )
+        raise CompositionNotDispatchEligible(
+            "C8 delegation authenticity is not integrated: field binding alone "
+            "cannot authorise dispatch"
+        )
 
 
 class CompositionNotDispatchEligible(RuntimeError):

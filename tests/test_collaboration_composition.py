@@ -825,11 +825,47 @@ class DelegationBoundaryTests(CompositionTestBase):
         with self.assertRaises(CompositionNotDispatchEligible):
             result.require_dispatch_eligible()
 
-    def test_c8_integration_flag_is_false(self) -> None:
+    def test_c8_integration_flag_is_gone(self) -> None:
         from online_budget import collaboration_composition as module
 
-        self.assertFalse(module.C8_DELEGATION_AUTHENTICITY_INTEGRATED)
-        self.assertIn("C8_DELEGATION_AUTHENTICITY_INTEGRATED", module.__all__)
+        self.assertFalse(hasattr(module, "C8_DELEGATION_AUTHENTICITY_INTEGRATED"))
+        self.assertFalse([name for name in module.__all__ if "C8" in name.upper()])
+        self.assertFalse(
+            [
+                name
+                for name in dir(module)
+                if isinstance(getattr(module, name), bool) and "c8" in name.lower()
+            ]
+        )
+
+    def test_dispatch_gate_cannot_be_opened_by_runtime_assignment(self) -> None:
+        from online_budget import collaboration_composition as module
+
+        result = self.run_composition(delegations=self._contexts())
+        self.assertEqual(result.outcome, ACCEPT)
+        # A caller can invent names, but the gate does not read any of them.
+        for name in (
+            "C8_DELEGATION_AUTHENTICITY_INTEGRATED",
+            "C8_INTEGRATED",
+            "c8_integrated",
+            "DISPATCH_ENABLED",
+        ):
+            with self.subTest(name=name):
+                setattr(module, name, True)
+                try:
+                    with self.assertRaises(CompositionNotDispatchEligible):
+                        result.require_dispatch_eligible()
+                finally:
+                    delattr(module, name)
+
+    def test_gate_refuses_even_when_every_field_check_passes(self) -> None:
+        result = self.run_composition(delegations=self._contexts())
+        self.assertEqual(result.outcome, ACCEPT)
+        self.assertTrue(result.accepted)
+        self.assertTrue(result.authorization_reference_binding_checked)
+        self.assertEqual(result.failed_checks(), ())
+        with self.assertRaises(CompositionNotDispatchEligible):
+            result.require_dispatch_eligible()
 
     def test_result_exposes_no_verified_authenticity_field(self) -> None:
         result = self.run_composition(delegations=self._contexts())
