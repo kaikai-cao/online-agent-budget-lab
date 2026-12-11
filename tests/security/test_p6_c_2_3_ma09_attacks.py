@@ -13,6 +13,10 @@ Dimensions are now separated, because they answer different questions:
   bound reference. This is a direct API experiment, not a composition decision.
 * ``dispatch`` — whether ``require_dispatch_eligible()`` permitted dispatch. The
   composition can legitimately ``ACCEPT`` here while dispatch stays refused.
+  The recorded ``dispatch_state`` is ``REFUSED`` or ``PERMITTED`` only when a
+  composition result existed and the gate was actually called; when an
+  experiment produced no composition result it is ``NOT_APPLICABLE``, never
+  ``REFUSED``.
 * ``snapshot`` — whether the bytes the CLI verified are the bytes the fingerprint
   committed to, while the caller mutates the request during the call. The correct
   outcome is ``ACCEPT``: the snapshot is immutable, so the attack cannot land.
@@ -113,6 +117,10 @@ ASSIGN_X = "41" * 32
 ASSIGN_Y = "42" * 32
 DEL_X = "ma09-delegation-a"
 DEL_Y = "ma09-delegation-b"
+
+DISPATCH_REFUSED = "REFUSED"
+DISPATCH_PERMITTED = "PERMITTED"
+DISPATCH_NOT_APPLICABLE = "NOT_APPLICABLE"
 
 DIM_COMPOSITION = "composition"
 DIM_AUTHORITY_API = "authority_api"
@@ -215,7 +223,10 @@ class AttackRecord:
     reason_codes: tuple[str, ...]
     cli_outcomes: tuple[str, ...]
     proof_calls: int
-    dispatch_eligible: bool
+    # Derived from an actual require_dispatch_eligible() call. NOT_APPLICABLE
+    # is used only when this experiment produced no composition result, so no
+    # dispatch attempt could have been observed.
+    dispatch_state: str
     dispatch_reason: str
     note: str = ""
 
@@ -225,7 +236,11 @@ WRITES: dict[str, int] = {}
 
 
 def _write(entry: AttackRecord) -> None:
-    """Single write path, so every row is written exactly once."""
+    """Single write path. A second write fails immediately, not at the end."""
+    if entry.attack_id in RECORDS:
+        raise AssertionError(
+            f"{entry.attack_id} written twice; results must not be rewritten"
+        )
     RECORDS[entry.attack_id] = entry
     WRITES[entry.attack_id] = WRITES.get(entry.attack_id, 0) + 1
 
@@ -479,7 +494,9 @@ class Ma09Base(unittest.TestCase):
             reason_codes=tuple(result.reason_codes),
             cli_outcomes=cli_outcomes,
             proof_calls=proof_calls,
-            dispatch_eligible=dispatch_ok,
+            dispatch_state=(
+                DISPATCH_PERMITTED if dispatch_ok else DISPATCH_REFUSED
+            ),
             dispatch_reason=dispatch_reason,
             note=note,
         )
@@ -709,8 +726,11 @@ class RootTaskAuthorityAttacks(Ma09Base):
                 reason_codes=(code,),
                 cli_outcomes=(),
                 proof_calls=0,
-                dispatch_eligible=False,
-                dispatch_reason="dispatch refused (C8 not integrated)",
+                dispatch_state=DISPATCH_NOT_APPLICABLE,
+                dispatch_reason=(
+                    "no composition result was produced by this experiment, so "
+                    "dispatch was neither attempted nor observed"
+                ),
                 note=(
                     "Authority API experiment: re-issue refused, original mapping "
                     "still validates via verify_proof_pi2"
@@ -1014,20 +1034,48 @@ class MatrixIntegrityTests(Ma09Base):
         for spec in ATTACK_MATRIX:
             entry = RECORDS[spec.attack_id]
             with self.subTest(attack=spec.attack_id):
+                # -- evidence dimension ----------------------------------
                 self.assertEqual(entry.dimension, spec.dimension)
+
+                # -- composition dimension -------------------------------
                 if spec.dimension == DIM_COMPOSITION:
                     self.assertEqual(entry.composition_outcome, spec.expect_outcome)
                     if spec.expect_outcome == REJECT:
                         self.assertEqual(entry.composition_layer, spec.expect_layer)
+                        self.assertTrue(entry.reason_codes)
+                    if spec.expect_outcome == ACCEPT:
+                        self.assertEqual(entry.reason_codes, ())
                 elif spec.dimension == DIM_SNAPSHOT:
                     self.assertEqual(entry.composition_outcome, ACCEPT)
                 elif spec.dimension == DIM_AUTHORITY_API:
                     self.assertEqual(entry.composition_outcome, "NOT_APPLICABLE")
+                    self.assertEqual(entry.composition_layer, "")
                     self.assertTrue(entry.reason_codes)
                 elif spec.dimension == DIM_DISPATCH:
-                    self.assertFalse(entry.dispatch_eligible)
+                    self.assertEqual(entry.composition_outcome, ACCEPT)
+
+                # -- CLI evidence must agree with the proof-call count ----
+                self.assertEqual(entry.proof_calls, len(entry.cli_outcomes))
+                self.assertLessEqual(entry.proof_calls, 2)
+                if entry.proof_calls == 0:
+                    self.assertEqual(entry.cli_outcomes, ())
+                else:
+                    self.assertTrue(entry.cli_outcomes)
+
+                # -- dispatch dimension ----------------------------------
+                self.assertIn(
+                    entry.dispatch_state,
+                    (DISPATCH_REFUSED, DISPATCH_PERMITTED, DISPATCH_NOT_APPLICABLE),
+                )
+                if spec.dimension == DIM_AUTHORITY_API:
+                    # No composition result existed, so dispatch was never
+                    # attempted and must not be reported as a refusal.
+                    self.assertEqual(entry.dispatch_state, DISPATCH_NOT_APPLICABLE)
+                    self.assertEqual(entry.cli_outcomes, ())
+                    self.assertEqual(entry.proof_calls, 0)
+                else:
+                    self.assertEqual(entry.dispatch_state, DISPATCH_REFUSED)
                     self.assertTrue(entry.dispatch_reason)
-                self.assertFalse(entry.dispatch_eligible)
 
     def test_zzz_every_row_is_written_exactly_once(self) -> None:
         """No row may be produced twice, so no result can be rewritten in place."""
@@ -1053,7 +1101,7 @@ class MatrixIntegrityTests(Ma09Base):
                 f"{entry.composition_layer or '-'} | "
                 f"`{','.join(entry.reason_codes) or '-'}` | "
                 f"{','.join(entry.cli_outcomes) or '-'} | {entry.proof_calls} | "
-                f"{'PERMITTED' if entry.dispatch_eligible else 'REFUSED'} | "
+                f"{entry.dispatch_state} | "
                 f"{spec.mutation}{('; ' + entry.note) if entry.note else ''} |"
             )
         target = Path(os.environ.get("TEMP", ".")) / "p6c23_matrix.md"
