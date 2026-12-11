@@ -1,0 +1,10 @@
+{
+  "counters": {
+    "reserve_calls": 100,
+    "complete_calls": 100,
+    "reserved_operations": 100,
+    "budget_rows": 1
+  },
+  "arm": "A0",
+  "rows": 105
+}

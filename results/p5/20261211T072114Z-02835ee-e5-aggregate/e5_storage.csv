@@ -1,0 +1,10 @@
+run_index,arm,execution_db_exists,execution_wal_exists,db_bytes_before_warmup,db_bytes_before_measured,db_bytes_after,db_growth_bytes,db_growth_bytes_per_op,wal_peak_bytes,wal_bytes_after,state_consistent
+1,A0,False,False,0,0,0,0,0.0,0,0,True
+1,A1,True,False,0,69632,69632,69632,696.32,24752,0,True
+1,A2,True,False,0,69632,69632,69632,696.32,32992,0,True
+2,A0,False,False,0,0,0,0,0.0,0,0,True
+2,A1,True,False,0,69632,69632,69632,696.32,32992,0,True
+2,A2,True,False,0,69632,69632,69632,696.32,24752,0,True
+3,A0,False,False,0,0,0,0,0.0,0,0,True
+3,A1,True,False,0,69632,69632,69632,696.32,24752,0,True
+3,A2,True,False,0,69632,69632,69632,696.32,32992,0,True

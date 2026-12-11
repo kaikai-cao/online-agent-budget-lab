@@ -1,0 +1,73 @@
+{
+  "arm": "A0",
+  "arm_order_position": 2,
+  "exit_code": 0,
+  "wall_time_ns": 6397785600,
+  "counts": {
+    "warmup": 5,
+    "measured": 100,
+    "success": 105,
+    "failure": 0
+  },
+  "metrics": {
+    "T_e2e_inc": {
+      "n": 100,
+      "mean_us": 52998.609,
+      "sd_us": 4767.064,
+      "min_us": 46767.9,
+      "max_us": 71115.2,
+      "p50_us": 51952.8,
+      "p95_us": 62458.0,
+      "p50_ci95_us": [
+        51060.6,
+        52646.3
+      ],
+      "p95_ci95_us": [
+        58955.4,
+        65106.3
+      ],
+      "p99_us": 69902.1
+    },
+    "T_reserve_excl": {
+      "n": 0
+    },
+    "T_complete_excl": {
+      "n": 0
+    }
+  },
+  "database": {
+    "before_warmup": {
+      "db_bytes": 0,
+      "wal_bytes": 0,
+      "db_exists": false,
+      "wal_exists": false
+    },
+    "before_measured": {
+      "db_bytes": 0,
+      "wal_bytes": 0,
+      "db_exists": false,
+      "wal_exists": false
+    },
+    "after_measured": {
+      "db_bytes": 0,
+      "wal_bytes": 0,
+      "db_exists": false,
+      "wal_exists": false
+    },
+    "db_growth_bytes": 0,
+    "db_growth_bytes_per_op": 0.0,
+    "wal_peak_bytes": 0,
+    "wal_bytes_after": 0,
+    "wal_samples": 0
+  },
+  "state_consistency": {
+    "no_op_behavior_check": {
+      "reserve_calls": 100,
+      "complete_calls": 100,
+      "reserved_operations": 100,
+      "budget_rows": 1
+    },
+    "consistent": true
+  },
+  "raw_sha256": "aa31c2dd476357d1c2005ce528aaed258d5f828243cb5da0a78bf6bf259d09c6"
+}

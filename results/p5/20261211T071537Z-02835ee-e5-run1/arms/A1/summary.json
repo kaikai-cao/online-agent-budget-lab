@@ -1,0 +1,110 @@
+{
+  "arm": "A1",
+  "arm_order_position": 2,
+  "exit_code": 0,
+  "wall_time_ns": 6860998300,
+  "counts": {
+    "warmup": 5,
+    "measured": 100,
+    "success": 105,
+    "failure": 0
+  },
+  "metrics": {
+    "T_e2e_inc": {
+      "n": 100,
+      "mean_us": 61641.04,
+      "sd_us": 16344.805,
+      "min_us": 46602.9,
+      "max_us": 106798.3,
+      "p50_us": 51583.0,
+      "p95_us": 89693.6,
+      "p50_ci95_us": [
+        50358.9,
+        55396.0
+      ],
+      "p95_ci95_us": [
+        82764.1,
+        97969.4
+      ],
+      "p99_us": 105692.5
+    },
+    "T_reserve_excl": {
+      "n": 100,
+      "mean_us": 12441.947,
+      "sd_us": 4400.323,
+      "min_us": 8646.6,
+      "max_us": 44272.4,
+      "p50_us": 10518.9,
+      "p95_us": 16612.0,
+      "p50_ci95_us": [
+        9943.1,
+        13837.3
+      ],
+      "p95_ci95_us": [
+        16086.6,
+        18261.2
+      ],
+      "p99_us": 19207.2
+    },
+    "T_complete_excl": {
+      "n": 100,
+      "mean_us": 10874.418,
+      "sd_us": 4012.055,
+      "min_us": 7561.3,
+      "max_us": 29742.4,
+      "p50_us": 8667.3,
+      "p95_us": 17741.4,
+      "p50_ci95_us": [
+        8412.5,
+        8904.4
+      ],
+      "p95_ci95_us": [
+        17186.5,
+        18614.4
+      ],
+      "p99_us": 19915.2
+    }
+  },
+  "database": {
+    "before_warmup": {
+      "db_bytes": 0,
+      "wal_bytes": 0,
+      "db_exists": false,
+      "wal_exists": false
+    },
+    "before_measured": {
+      "db_bytes": 69632,
+      "wal_bytes": 0,
+      "db_exists": true,
+      "wal_exists": false
+    },
+    "after_measured": {
+      "db_bytes": 69632,
+      "wal_bytes": 0,
+      "db_exists": true,
+      "wal_exists": false
+    },
+    "db_growth_bytes": 69632,
+    "db_growth_bytes_per_op": 696.32,
+    "wal_peak_bytes": 24752,
+    "wal_bytes_after": 0,
+    "wal_samples": 336
+  },
+  "state_consistency": {
+    "execution_rows": 100,
+    "state_counts": {
+      "IN_PROGRESS": 0,
+      "SUCCEEDED": 100,
+      "FAILED": 0
+    },
+    "distinct_operation_ids": 100,
+    "distinct_nullifiers": 100,
+    "budget_rows": 1,
+    "budget_consumed_total": 900,
+    "budget_quota_min": 1000,
+    "budget_quota_max": 1000,
+    "expected_consumed": 900,
+    "consistent": true
+  },
+  "raw_sha256": "1a7a12ed73dd9a371c6d00b21917bf1cf13ea4e99e4a75ae1f81b3a680e9123e"
+}
