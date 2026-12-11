@@ -1,0 +1,171 @@
+$ cargo build --release --manifest-path experiments/p5_benchmark/rust/Cargo.toml
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[93mwarning[0m[1m[97m: function `emit` is never used[0m
+  [1m[96m--> [0msrc\bin\..\common.rs:43:8
+   [1m[96m|[0m
+[1m[96m43[0m [1m[96m|[0m pub fn emit(metric: &str, value_us: f64) {
+   [1m[96m|[0m        [1m[93m^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `p5-benchmark` (bin "e2_batch") generated 1 warning
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.10s
+[exit] 0
+
+$ cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/Cargo.toml --bin p3-a-runtime-proof-admission
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.10s
+[exit] 0
+
+$ D:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p5_benchmark\rust\target\release\e1_crypto.exe setup D:\Research\worktrees\p5-b-r1-harness-e1-e2\results\p5\20261211T034544Z-c33599e\artifacts\e1 10 0
+{"metric":"T_setup","us":337565.0}
+{"metric":"T_setup","us":337741.8}
+{"metric":"T_setup","us":331216.4}
+{"metric":"T_setup","us":337798.8}
+{"metric":"T_setup","us":330787.9}
+{"metric":"T_setup","us":334649.1}
+{"metric":"T_setup","us":327051.6}
+{"metric":"T_setup","us":329704.4}
+{"metric":"T_setup","us":328703.6}
+{"metric":"T_setup","us":334997.8}
+[exit] 0
+
+$ D:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p5_benchmark\rust\target\release\e1_crypto.exe prove D:\Research\worktrees\p5-b-r1-harness-e1-e2\results\p5\20261211T034544Z-c33599e\artifacts\e1 30 3
+{"metric":"T_prove","us":439019.2}
+{"metric":"T_prove","us":422436.2}
+{"metric":"T_prove","us":423465.1}
+{"metric":"T_prove","us":430599.9}
+{"metric":"T_prove","us":432296.7}
+{"metric":"T_prove","us":422971.1}
+{"metric":"T_prove","us":428939.4}
+{"metric":"T_prove","us":422273.9}
+{"metric":"T_prove","us":418623.0}
+{"metric":"T_prove","us":429868.2}
+{"metric":"T_prove","us":420702.6}
+{"metric":"T_prove","us":407490.5}
+{"metric":"T_prove","us":411506.7}
+{"metric":"T_prove","us":414845.0}
+{"metric":"T_prove","us":409402.6}
+{"metric":"T_prove","us":399168.2}
+{"metric":"T_prove","us":414111.1}
+{"metric":"T_prove","us":423829.0}
+{"metric":"T_prove","us":403913.7}
+{"metric":"T_prove","us":415950.0}
+{"metric":"T_prove","us":402839.5}
+{"metric":"T_prove","us":402168.2}
+{"metric":"T_prove","us":412286.7}
+{"metric":"T_prove","us":402779.9}
+{"metric":"T_prove","us":412892.3}
+{"metric":"T_prove","us":412204.9}
+{"metric":"T_prove","us":407047.7}
+{"metric":"T_prove","us":402652.9}
+{"metric":"T_prove","us":396976.3}
+{"metric":"T_prove","us":414719.6}
+[exit] 0
+
+$ D:\Research\worktrees\p5-b-r1-harness-e1-e2\experiments\p5_benchmark\rust\target\release\e1_crypto.exe verify-core D:\Research\worktrees\p5-b-r1-harness-e1-e2\results\p5\20261211T034544Z-c33599e\artifacts\e1 30 3
+{"metric":"T_verify_core","us":3292.8}
+{"metric":"T_verify_core","us":2924.7}
+{"metric":"T_verify_core","us":3140.7}
+{"metric":"T_verify_core","us":3157.1}
+{"metric":"T_verify_core","us":2765.7}
+{"metric":"T_verify_core","us":2750.0}
+{"metric":"T_verify_core","us":2947.2}
+{"metric":"T_verify_core","us":3103.7}
+{"metric":"T_verify_core","us":2975.7}
+{"metric":"T_verify_core","us":2774.0}
+{"metric":"T_verify_core","us":2771.0}
+{"metric":"T_verify_core","us":2844.5}
+{"metric":"T_verify_core","us":2945.9}
+{"metric":"T_verify_core","us":3039.2}
+{"metric":"T_verify_core","us":2890.4}
+{"metric":"T_verify_core","us":2744.9}
+{"metric":"T_verify_core","us":2748.0}
+{"metric":"T_verify_core","us":2963.1}
+{"metric":"T_verify_core","us":2931.9}
+{"metric":"T_verify_core","us":2754.3}
+{"metric":"T_verify_core","us":2749.3}
+{"metric":"T_verify_core","us":2755.0}
+{"metric":"T_verify_core","us":2823.1}
+{"metric":"T_verify_core","us":3059.8}
+{"metric":"T_verify_core","us":2753.1}
+{"metric":"T_verify_core","us":2746.4}
+{"metric":"T_verify_core","us":2745.8}
+{"metric":"T_verify_core","us":2742.3}
+{"metric":"T_verify_core","us":3075.3}
+{"metric":"T_verify_core","us":2753.7}
+[exit] 0

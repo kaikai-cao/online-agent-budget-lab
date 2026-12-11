@@ -1,0 +1,25 @@
+[package]
+name = "p5-benchmark"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+agent-iam-zkp = { path = "../../agent_iam_zkp" }
+p2-5-2-private-invocation-proof = { path = "../../p2_5_2_private_invocation_proof" }
+ark-bls12-381 = "0.5.0"
+ark-ff = "0.5.0"
+ark-groth16 = "0.5.0"
+ark-serialize = "0.5.0"
+ark-snark = "0.5.0"
+rand = { version = "0.8", features = ["std", "std_rng", "getrandom"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[[bin]]
+name = "e1_crypto"
+path = "src/bin/e1_crypto.rs"
+
+[[bin]]
+name = "e2_batch"
+path = "src/bin/e2_batch.rs"

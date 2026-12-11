@@ -1,0 +1,33 @@
+{
+  "git_sha": "c33599ef7798f56f187a75e00b066585feee9426",
+  "branch": "research/p5-b-r1-harness-e1-e2",
+  "generated_at_utc": "2026-12-11T03:46:09.222965+00:00",
+  "experiment": "E1",
+  "protocol": "reports/P5_A_PERFORMANCE_PROTOCOL.md",
+  "measured": {
+    "T_setup": 10,
+    "T_prove": 30,
+    "T_verify_core": 30,
+    "T_verify_cli": 30
+  },
+  "verification_key_sha256": "86d03571b0fa23a16c949bcfd2db194be5c490f06666bf4faadb7b5497b2b935",
+  "proving_key_sha256": "0e09585668ef72c96d4bbcd3476c19be5a02cebc310366f1b2f081fa3ff9f818",
+  "proving_key_deleted": true,
+  "proof_sha256": "6aecd2c08871ad0e07b8a5b6028972f75a415f5f3d38877b958fcbb74d6ad6a3",
+  "proof_size_bytes": 192,
+  "deviations": [
+    "T_verify_cli uses the P3-A CLI bridge and includes process start and protocol IO (E6 mode A).",
+    "T_verify_core is timed inside the Rust benchmark binary, not inside the Runtime process.",
+    "The test setup is a CSPRNG one-shot setup, not a production trusted setup."
+  ],
+  "result_files_sha256": {
+    "artifacts/e1/proof.bin": "6aecd2c08871ad0e07b8a5b6028972f75a415f5f3d38877b958fcbb74d6ad6a3",
+    "artifacts/e1/proof_size.txt": "eb3be230bbd2844b1f5d8f2e4fab9ffba8ab22cfeeb69c4c1361993ba4f377b9",
+    "artifacts/e1/public_inputs.json": "8582e1c120eb87d7913882cc84cf9297c6f82fab6d2f13ed68d27cfd81274de9",
+    "artifacts/e1/verification_key.bin": "86d03571b0fa23a16c949bcfd2db194be5c490f06666bf4faadb7b5497b2b935",
+    "command_history.txt": "4836bdeec0dcb0942464017418ff39f135a11fcd5f34fe463e419dd504bffb2d",
+    "env.yaml": "231f38fd3d5ff5e6ed423b359a8887575289e48b9e2469edb59eb13528a9e3dc",
+    "raw_e1.csv": "7793742fa9941d8218589411f8a574fb6f7e19449f5b0ea6f3d5b0267d43523a",
+    "summary.json": "fc3c504372d0194a898b9d2211df31a0b8e730647d50c96fc53cd7ca70294bd4"
+  }
+}
