@@ -75,7 +75,7 @@
 - `T_admission_inc` 包含 `T_commit`、撤销检查、`T_verify_core`（或 `T_verify_cli`）与时钟记录。
 - `T_admission_excl = T_admission_inc − T_commit − T_verify_core`；若只提供 CLI 入口，则减去 `T_verify_cli`，并单独标注“含子进程启动与协议 IO”。
 - `T_e2e_inc` 包含 Admission、Reserve、Handler、**Complete** 与 Runtime 胶水代码。源码核对：`p252_dispatch.py:225` 在 `return P252DispatchResult`（235）之前调用 `store.complete(...)`，因此 Complete 属于成功调用流程。
-- 重构关系：`T_e2e_inc ≈ Σ exclusive_leaf_nodes`（`admission_excl + reserve_excl + handler + complete_excl + verify 叶子 + glue`）。各叶子互斥、不重叠；`T_glue` 吸收未单独计量的剩余 Runtime 开销。`T_e2e_inc` 是唯一的总时间与百分比分母，**不定义独立的 `T_e2e_excl` 测量值**。
+- 重构关系：`T_e2e_inc ≈ Σ exclusive_leaf_nodes`（`T_commit + admission_excl + reserve_excl + handler + complete_excl + verify 叶子 + glue`）。各叶子互斥、不重叠；`T_glue` 吸收未单独计量的剩余 Runtime 开销。`T_e2e_inc` 是唯一的总时间与百分比分母，**不定义独立的 `T_e2e_excl` 测量值**。
 - `T_reserve`、`T_complete` 均为独立调用且无嵌套子阶段，故 `T_reserve_excl = T_reserve`，`T_complete_excl = T_complete`。
 - 若 P5-B 实际调用顺序与上述源码不一致，必须以真实调用顺序为准，在结果报告中明确记录，不得按设计推断。
 - 嵌套耗时图必须画成树（`T_e2e_inc → admission_inc → commit/verify`），不能把父子节点相加后当作总耗时。
