@@ -124,7 +124,7 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 
 | 层次 | 核查到的代码/证据位置 | 状态 |
 | --- | --- | --- |
-| ① 三证明 verifier 实现（O2 / R_auth / B318） | `experiments/p2_5_1_b3_cross_proof_verifier/src/lib.rs`：`O2RAuthB318ThreeProofVerifier::verify_three_proof` 用三把**独立** prepared VK 分别做 Groth16 verify，再检查 6 项跨证明公共输入相等（O2.PI[1/2/3]↔R_auth.PI[7/8/9]；R_auth.PI[10/7/11]↔B318.PI[0/1/2]；R_auth.PI[12]↔受信任 root）；`tests/r_auth_b318_dual_proof.rs`、`tests/dual_proof_verifier.rs` 以真实 setup/prove/verify + 篡改负例验证 | **VERIFIED**（源码与测试） |
+| ① 三证明 verifier 实现（O2 / R_auth / B318） | `experiments/p2_5_1_b3_cross_proof_verifier/src/lib.rs`：`O2RAuthB318ThreeProofVerifier::verify_three_proof` 用三把**独立** prepared VK 分别做 Groth16 verify，再做 6 项跨证明公共输入相等检查（O2.PI[1/2/3]↔R_auth.PI[7/8/9]，即 request_commit / policy_version / op_digest；R_auth.PI[10/7/11]↔B318.PI[0/1/2]，即 allocation_state_commit / request_commit / edge_binding_commit），另加 1 项 R_auth.PI[12]（resource_edge_root_commit）与受信任 ResourceEdgeRoot commitment 的比较——后者是证明公开输入对外部受信任锚点的核验，不是证明间绑定，不计入 6 项跨证明等式；`tests/r_auth_b318_dual_proof.rs`、`tests/dual_proof_verifier.rs` 以真实 setup/prove/verify + 篡改负例验证 | **VERIFIED**（源码与测试） |
 | ② Web adapter 接口与实际调用 | `experiments/p2_5_1_web_proof_adapter/src/lib.rs:150-186` `TrustedRuntime::verify` 真实构造 `O2RAuthB318ThreeProofVerifier` 并经 `ThreeProofRootAdapter::verify_three_proof_with_root_id` 调用；`src/main.rs` 每请求一个 CLI 进程；Python 侧 `web/proof_cli.py:374-498` `ProofCliRunner.verify` 用白名单环境 spawn 子进程、校验 `protocol_version`/`request_id`/`outcome` | **VERIFIED**（接口与调用链代码）；真实二进制运行结果 **REPORTED**（M1.2-REAL-PROOF-CLI `E2E_RESULT: PASS`、F1 `CLI_OUTCOME: VALID`，本轮未复现） |
 | ③ `RuntimeProofGate` / `RuntimeExecutionService` 接口与调用路径 | `src/online_budget/agent_runtime.py:148-291` Gate 从受信任上下文重算四项终端绑定、比对 R_auth 公共输入，再调用注入的 `verifier.verify(payload, request_id)`（`:280`）；`:440-445` 在预算与派发前 `enforce` proof_bundle。`web/runtime_execution.py:547-554` 构造 Gate 注入 `self.verifier`，`:595-599` 把 proof_bundle 传入 `run_tool_call` | **VERIFIED**（接口与代码路径；Gate 只依赖通用 `verify` 接口，本身不是三证明凭据） |
 | ④ `WebGateway` 配置装配与 proof bundle 传递 | `run_web.py:40,75-87`：单一 `proof_runner = load_proof_runner_from_env(...)` 同时注入 `GatewayConfig(proof_runner=...)`（供 `/proofs/verify`）与 `RuntimeExecutionService(profiles=..., verifier=proof_runner, ...)`（供主路径）；`proof_bundle` 由 HTTP body（`:885-908`）进入状态机，经 `:1069,1193` 传入 `execute_prepared`。注：`web/proof_service.py:56,89-95` 确有 `b318_proof`/`_B318_FIELDS` 请求字段（据此修正 R1"web/ 无 B318 引用"表述） | **VERIFIED**（装配与传递代码路径）；生产 Rust 二进制与真实生产配置是否加载 **NOT_VERIFIED**（C.2 B2.2 报告明确用 fake runner、未跑真实二进制/生产配置） |
@@ -156,7 +156,7 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 
 这一层**不是新的 R1CS 电路**，而是对 B.3.1 各电路已生成 proof 的独立验证与跨证明一致性检查，**VERIFIED**（代码与测试）：
 
-- `experiments/p2_5_1_b3_cross_proof_verifier/src/lib.rs`：`O2RAuthB318ThreeProofVerifier` 以三把独立 prepared VK 分别 `Groth16::verify`，再按冻结顺序检查 6 项公共输入相等（见 §B.2 层次①）；另含 `DualProofVerifier`（O2+B318，request_commit 链接）与 `RAuthB318DualProofVerifier`（三项 B318 锚点 + 受信任 root）。
+- `experiments/p2_5_1_b3_cross_proof_verifier/src/lib.rs`：`O2RAuthB318ThreeProofVerifier` 以三把独立 prepared VK 分别 `Groth16::verify`，再按冻结顺序做 6 项跨证明公共输入相等检查（O2↔R_auth 三项、R_auth↔B318 三项），另加 1 项 R_auth 的 `resource_edge_root_commit` 与受信任 ResourceEdgeRoot commitment 的比较——后者是证明对外部受信任锚点的核验，不属于证明间相等检查（见 §B.2 层次①）；另含 `DualProofVerifier`（O2+B318，request_commit 链接）与 `RAuthB318DualProofVerifier`（三项 B318 锚点 + 受信任 root）。
 - Web adapter `experiments/p2_5_1_web_proof_adapter/`（`TrustedRuntime::verify`）与 Python `web/proof_cli.py`（`ProofCliRunner`）构成接口与调用链；请求字段 `b318_proof` / `_B318_FIELDS` 存在于 `web/proof_service.py`。
 - 上述为**组合验证**（独立验证 + 公共输入绑定），**不是**单个聚合证明，也不是递归 SNARK：源码注释与 `P2_5_1_B_3_3_5_3_THREE_PROOF_VERIFIER.md:17` 明示"不聚合、不把一个证明嵌入另一个电路"。
 
@@ -235,7 +235,7 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 10. 把 E5 数据库逻辑增长/WAL 峰值解释为物理写入放大，或把 A2−A0 归因到具体 SQL/磁盘操作（E5-R1 §8）。
 11. **不得仅凭 `RuntimeProofGate` 接口或"同一 `proof_runner` 被注入 `RuntimeExecutionService`"就声称三证明已完成生产集成**（§B.2 层次③④）：接口与装配代码路径为 VERIFIED，但生产 Rust 二进制与真实生产配置加载为 NOT_VERIFIED，opt-in 真实 E2E 结果仅为 REPORTED 且独立审查 NOT_VERIFIED。
 12. **不得仅凭独立 `/proofs/verify` HTTP 端点通过就声称三证明贯穿 Runtime 主路径**（`server.py:828-834`）：该端点与主路径 Gate 是并列的调用链，共享 runner 但不是同一证据；主路径贯穿需 `proof_bundle` 经 Admission→Reserve→Complete 的 E2E 证据（§B.2 层次⑤）。
-13. **不得把三证明组合验证描述为单个聚合证明或递归证明**：`O2RAuthB318ThreeProofVerifier` 是三份独立 Groth16 proof 各自验证 + 6 项公共输入相等检查，源码与 `B_3_3_5_3_THREE_PROOF_VERIFIER.md:17` 明示不聚合、不递归、不把证明嵌入另一电路（§B.3.2）。
+13. **不得把三证明组合验证描述为单个聚合证明或递归证明**：`O2RAuthB318ThreeProofVerifier` 是三份独立 Groth16 proof 各自验证 + 6 项跨证明公共输入相等检查，另有 1 项 `resource_edge_root_commit` 对受信任 ResourceEdgeRoot commitment 的比较（属证明对外部信任锚点核验，不是第七项跨证明等式）；源码与 `B_3_3_5_3_THREE_PROOF_VERIFIER.md:17` 明示不聚合、不递归、不把证明嵌入另一电路（§B.3.2）。
 14. **不得把 P5 单次 invocation（单次调用）数据描述为 Multi-Agent 三证明性能数据**：E1–E6 为单 Agent、测试 Setup/VK、单机单库（§A.4、§C），`T_verify_cli` 含子进程启动与协议 IO，不等于三证明密码学核心，也不是多 Agent 协作负载。
 15. 不得把"三证明集成到单 Agent Runtime 主路径"写成"Multi-Agent 协作授权已贯通"：前者是组件/装配层证据，后者需要权限交集、委托扩权拦截、协作越权样本等端到端安全实验（§D.2、§B.2）。
 
