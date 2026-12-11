@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS p252_executions (
     admitted_at INTEGER NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('IN_PROGRESS', 'SUCCEEDED', 'FAILED')),
     failure_code TEXT
+);
+CREATE TABLE IF NOT EXISTS p252_budget_state (
+    delegation_commit TEXT PRIMARY KEY,
+    quota INTEGER NOT NULL CHECK (quota >= 0),
+    consumed INTEGER NOT NULL CHECK (consumed >= 0 AND consumed <= quota),
+    updated_at INTEGER NOT NULL
 )
 """
 
@@ -58,6 +64,8 @@ _COLUMNS = {
     "state",
     "failure_code",
 }
+
+_BUDGET_COLUMNS = {"delegation_commit", "quota", "consumed", "updated_at"}
 
 
 class P252ExecutionStoreError(ValueError):
@@ -78,6 +86,14 @@ class P252ExecutionRecord:
     admitted_at: int
     state: str
     failure_code: str | None
+
+
+@dataclass(frozen=True)
+class P252BudgetState:
+    delegation_commit: str
+    quota: int
+    consumed: int
+    updated_at: int
 
 
 def _invalid(message: str) -> P252ExecutionStoreError:
@@ -106,6 +122,16 @@ def _check_u64(value: object, name: str) -> int:
     return value
 
 
+# SQLite INTEGER is signed 64-bit; budget counters are stored in that range.
+_I64_MAX = (1 << 63) - 1
+
+
+def _check_budget_amount(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _I64_MAX:
+        raise _invalid(f"{name} must be a non-negative 64-bit integer")
+    return value
+
+
 def _check_proof_digest(value: object) -> str:
     if not isinstance(value, str) or not _PROOF_DIGEST.fullmatch(value):
         raise _invalid("proof_digest must be 'sha256:' followed by 64 lowercase hex characters")
@@ -120,7 +146,7 @@ class P252ExecutionStore:
         try:
             with self._connection() as connection:
                 connection.execute("PRAGMA journal_mode=WAL")
-                connection.execute(_SCHEMA)
+                connection.executescript(_SCHEMA)
                 columns = {
                     row[1]
                     for row in connection.execute("PRAGMA table_info(p252_executions)")
@@ -130,6 +156,16 @@ class P252ExecutionStore:
                     raise P252ExecutionStoreError(
                         "EXECUTION_STATE_FAILURE",
                         f"p252_executions is missing columns: {sorted(missing)}",
+                    )
+                budget_columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(p252_budget_state)")
+                }
+                missing_budget = _BUDGET_COLUMNS - budget_columns
+                if missing_budget:
+                    raise P252ExecutionStoreError(
+                        "EXECUTION_STATE_FAILURE",
+                        f"p252_budget_state is missing columns: {sorted(missing_budget)}",
                     )
         except sqlite3.Error as exc:
             raise P252ExecutionStoreError(
@@ -162,8 +198,16 @@ class P252ExecutionStore:
         invocation_commit: int,
         proof_digest: str,
         admitted_at: int,
+        delegation_commit: int,
+        cost: int,
+        quota: int,
     ) -> None:
-        """Atomically claim the operation and nullifier as ``IN_PROGRESS``."""
+        """Atomically claim the operation, nullifier and delegation budget.
+
+        The replay checks, the execution insert and the budget update share one
+        ``BEGIN IMMEDIATE`` transaction, so a rejected request never leaves a
+        consumed budget or an execution row behind.
+        """
         operation_id = _check_operation_id(operation_id)
         nullifier_text = str(_check_field_element(nullifier, "nullifier"))
         tool_id = _check_u64(tool_id, "tool_id")
@@ -173,6 +217,15 @@ class P252ExecutionStore:
         )
         proof_digest = _check_proof_digest(proof_digest)
         admitted_at = _check_u64(admitted_at, "admitted_at")
+        delegation_commit_text = str(
+            _check_field_element(delegation_commit, "delegation_commit")
+        )
+        cost_value = _check_budget_amount(cost, "cost")
+        quota_value = _check_budget_amount(quota, "quota")
+        if cost_value > quota_value:
+            raise P252ExecutionStoreError(
+                "BUDGET_EXCEEDED", "invocation cost exceeds the delegation quota"
+            )
 
         with self._connection() as connection:
             try:
@@ -196,6 +249,36 @@ class P252ExecutionStore:
                 ).fetchone():
                     raise P252ExecutionStoreError(
                         "REPLAY_DETECTED", "nullifier has already been consumed"
+                    )
+                # Budget is consumed at admission time and never refunded; the
+                # same delegation_commit must always carry the same quota.
+                budget = connection.execute(
+                    "SELECT quota, consumed FROM p252_budget_state "
+                    "WHERE delegation_commit=?",
+                    (delegation_commit_text,),
+                ).fetchone()
+                if budget is None:
+                    connection.execute(
+                        "INSERT INTO p252_budget_state "
+                        "(delegation_commit, quota, consumed, updated_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (delegation_commit_text, quota_value, cost_value, admitted_at),
+                    )
+                else:
+                    recorded_quota, consumed = int(budget[0]), int(budget[1])
+                    if recorded_quota != quota_value:
+                        raise P252ExecutionStoreError(
+                            "BUDGET_STATE_CONFLICT",
+                            "delegation quota differs from the recorded quota",
+                        )
+                    if consumed + cost_value > quota_value:
+                        raise P252ExecutionStoreError(
+                            "BUDGET_EXCEEDED", "delegation budget is exhausted"
+                        )
+                    connection.execute(
+                        "UPDATE p252_budget_state SET consumed=consumed+?, updated_at=? "
+                        "WHERE delegation_commit=?",
+                        (cost_value, admitted_at, delegation_commit_text),
                     )
                 connection.execute(
                     "INSERT INTO p252_executions ("
@@ -296,3 +379,17 @@ class P252ExecutionStore:
         if row is None:
             return None
         return P252ExecutionRecord(*row)
+
+    def get_budget_state(self, delegation_commit: int) -> P252BudgetState | None:
+        delegation_commit_text = str(
+            _check_field_element(delegation_commit, "delegation_commit")
+        )
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT delegation_commit, quota, consumed, updated_at "
+                "FROM p252_budget_state WHERE delegation_commit=?",
+                (delegation_commit_text,),
+            ).fetchone()
+        if row is None:
+            return None
+        return P252BudgetState(*row)

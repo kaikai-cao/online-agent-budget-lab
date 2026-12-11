@@ -278,6 +278,9 @@ class P252ToolDispatchTests(unittest.TestCase):
                 invocation_commit=int(record.invocation_commit),
                 proof_digest=record.proof_digest,
                 admitted_at=record.admitted_at,
+                delegation_commit=request.public_inputs[3],
+                cost=0,
+                quota=W.delegation.quota,
             )
         self.assertEqual(reserve_ctx.exception.code, "REPLAY_DETECTED")
 
@@ -291,6 +294,48 @@ class P252ToolDispatchTests(unittest.TestCase):
             self.invoke(request, runtime=other)
         self.assertEqual(ctx.exception.code, "REPLAY_DETECTED")
         self.assertEqual(len(self.calls), 1)
+
+    def test_successful_invocation_consumes_delegation_budget(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        state = self.store.get_budget_state(request.public_inputs[3])
+        self.assertEqual(state.quota, W.delegation.quota)
+        self.assertEqual(state.consumed, request.cost)
+
+    def test_budget_exhaustion_blocks_handler(self) -> None:
+        request = make_request()
+        self.store.reserve(
+            operation_id="c" * 32,
+            nullifier=999_999_999,
+            tool_id=request.tool_id,
+            schema_id=request.schema_id,
+            invocation_commit=1,
+            proof_digest="sha256:" + "c" * 64,
+            admitted_at=W.now,
+            delegation_commit=request.public_inputs[3],
+            cost=W.delegation.quota,
+            quota=W.delegation.quota,
+        )
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request)
+        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(self.store.get_execution(request.operation_id))
+
+    def test_failed_handler_still_consumes_budget(self) -> None:
+        def explode(args: tuple[int, int, int, int, int]) -> object:
+            self.calls.append(args)
+            raise RuntimeError("boom")
+
+        runtime = P252ToolRuntime(
+            P252ToolRegistry([(*self.default_tool, explode)]), self.store
+        )
+        request = make_request()
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=runtime)
+        self.assertEqual(ctx.exception.code, "TOOL_EXECUTION_FAILED")
+        state = self.store.get_budget_state(request.public_inputs[3])
+        self.assertEqual(state.consumed, request.cost)
 
     def test_invoke_does_not_accept_precomputed_admission(self) -> None:
         parameters = set(inspect.signature(P252ToolRuntime.invoke).parameters)

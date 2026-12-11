@@ -182,7 +182,8 @@ class P252ToolRuntime:
             )
 
         # Reserve the operation and nullifier in one SQLite write transaction
-        # before the handler runs. A reserve failure never reaches the handler.
+        # before the handler runs. The delegation budget is charged in the same
+        # transaction, so a replay or budget rejection leaves no state behind.
         try:
             self._store.reserve(
                 operation_id=admission.operation_id,
@@ -192,6 +193,10 @@ class P252ToolRuntime:
                 invocation_commit=admission.invocation_commit,
                 proof_digest=admission.proof_digest,
                 admitted_at=admission.verified_at,
+                # PI3 was checked against the recomputed delegation commitment.
+                delegation_commit=request.public_inputs[3],
+                cost=request.cost,
+                quota=delegation.quota,
             )
         except P252ExecutionStoreError as exc:
             raise P252DispatchError(exc.code, exc.message) from exc

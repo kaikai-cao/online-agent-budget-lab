@@ -33,6 +33,9 @@ class P252ExecutionStoreTests(unittest.TestCase):
             invocation_commit=987654321,
             proof_digest="sha256:" + "a" * 64,
             admitted_at=1_800_000_000,
+            delegation_commit=42,
+            cost=10,
+            quota=1000,
         )
         values.update(overrides)
         return values
@@ -216,6 +219,9 @@ class P252ExecutionStoreTests(unittest.TestCase):
             self.params(proof_digest="sha256:xyz"),
             self.params(proof_digest="a" * 64),
             self.params(admitted_at=-1),
+            self.params(delegation_commit=-1),
+            self.params(cost=-1),
+            self.params(quota=-1),
         ]
         for payload in invalid_payloads:
             with self.subTest(payload=payload):
@@ -223,6 +229,92 @@ class P252ExecutionStoreTests(unittest.TestCase):
                     self.store.reserve(**payload)
                 self.assertEqual(ctx.exception.code, "INVALID_FIELD")
         self.assertIsNone(self.store.get_execution("1" * 32))
+
+
+    def test_budget_consumption_accumulates_across_operations(self) -> None:
+        self.store.reserve(**self.params())
+        self.store.reserve(
+            **self.params(operation_id="2" * 32, nullifier=2, cost=25)
+        )
+        state = self.store.get_budget_state(42)
+        self.assertEqual(state.quota, 1000)
+        self.assertEqual(state.consumed, 35)
+
+    def test_budget_exceeded_is_rejected_without_side_effects(self) -> None:
+        self.store.reserve(**self.params(quota=100, cost=60))
+        second = self.params(operation_id="2" * 32, nullifier=2, quota=100, cost=60)
+        with self.assertRaises(P252ExecutionStoreError) as ctx:
+            self.store.reserve(**second)
+        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
+        self.assertIsNone(self.store.get_execution("2" * 32))
+        self.assertEqual(self.store.get_budget_state(42).consumed, 60)
+
+    def test_cost_above_quota_is_rejected_before_any_write(self) -> None:
+        with self.assertRaises(P252ExecutionStoreError) as ctx:
+            self.store.reserve(**self.params(cost=1001, quota=1000))
+        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
+        self.assertIsNone(self.store.get_execution("1" * 32))
+        self.assertIsNone(self.store.get_budget_state(42))
+
+    def test_quota_mismatch_is_rejected(self) -> None:
+        self.store.reserve(**self.params())
+        with self.assertRaises(P252ExecutionStoreError) as ctx:
+            self.store.reserve(
+                **self.params(operation_id="2" * 32, nullifier=2, quota=999)
+            )
+        self.assertEqual(ctx.exception.code, "BUDGET_STATE_CONFLICT")
+        self.assertIsNone(self.store.get_execution("2" * 32))
+        self.assertEqual(self.store.get_budget_state(42).consumed, 10)
+
+    def test_budget_state_survives_restart(self) -> None:
+        self.store.reserve(**self.params(quota=100, cost=60))
+        reopened = P252ExecutionStore(self.path)
+        state = reopened.get_budget_state(42)
+        self.assertEqual((state.quota, state.consumed), (100, 60))
+        with self.assertRaises(P252ExecutionStoreError) as ctx:
+            reopened.reserve(
+                **self.params(
+                    operation_id="2" * 32, nullifier=2, quota=100, cost=60
+                )
+            )
+        self.assertEqual(ctx.exception.code, "BUDGET_EXCEEDED")
+
+    def test_failed_execution_does_not_refund_budget(self) -> None:
+        self.store.reserve(**self.params(cost=30))
+        self.store.complete("1" * 32, final_state=STATE_FAILED, failure_code="X")
+        self.assertEqual(self.store.get_budget_state(42).consumed, 30)
+
+    def test_concurrent_budget_only_one_winner(self) -> None:
+        store_a = P252ExecutionStore(self.path)
+        store_b = P252ExecutionStore(self.path)
+        barrier = threading.Barrier(2)
+        results: list[str] = []
+        lock = threading.Lock()
+        payloads = [
+            self.params(operation_id="a" * 32, nullifier=1, quota=100, cost=60),
+            self.params(operation_id="b" * 32, nullifier=2, quota=100, cost=60),
+        ]
+
+        def worker(store: P252ExecutionStore, params) -> None:  # noqa: ANN001
+            barrier.wait()
+            try:
+                store.reserve(**params)
+                outcome = "OK"
+            except P252ExecutionStoreError as exc:
+                outcome = exc.code
+            with lock:
+                results.append(outcome)
+
+        threads = [
+            threading.Thread(target=worker, args=(store_a, payloads[0])),
+            threading.Thread(target=worker, args=(store_b, payloads[1])),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        self.assertEqual(sorted(results), ["BUDGET_EXCEEDED", "OK"])
+        self.assertEqual(self.store.get_budget_state(42).consumed, 60)
 
 
 if __name__ == "__main__":
