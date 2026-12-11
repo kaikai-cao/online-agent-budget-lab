@@ -1,8 +1,10 @@
-"""P3-B.1 tool dispatch bound to P3-A admission.
+"""P3-B tool dispatch bound to P3-A admission.
 
 Only an :class:`AdmissionRequest` that passed the full P3-A Groth16 admission
-may reach a registered in-process handler. This module performs no budget
-deduction, no execution persistence and no global nullifier consumption.
+may reach a registered in-process handler. Before the handler runs, the
+``operation_id`` and Groth16 nullifier are reserved in a dedicated SQLite store
+so one authorization cannot be consumed twice in the same database. This is a
+per-database replay guard, not a global one, and not exactly-once execution.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from .p252_admission import (
     admit_authorization,
 )
 from .p252_commitments import P252Commitments
+from .p252_execution_store import P252ExecutionStore, P252ExecutionStoreError
 
 ToolArgs = tuple[int, int, int, int, int]
 ToolHandler = Callable[[ToolArgs], object]
@@ -97,10 +100,17 @@ class P252ToolRuntime:
     :class:`AdmissionResult` as a credential.
     """
 
-    def __init__(self, registry: P252ToolRegistry) -> None:
+    def __init__(
+        self, registry: P252ToolRegistry, execution_store: P252ExecutionStore
+    ) -> None:
         if not isinstance(registry, P252ToolRegistry):
             raise P252DispatchError("INVALID_REGISTRY", "a P252ToolRegistry is required")
+        if not isinstance(execution_store, P252ExecutionStore):
+            raise P252DispatchError(
+                "INVALID_EXECUTION_STORE", "a P252ExecutionStore is required"
+            )
         self._registry = registry
+        self._store = execution_store
 
     def invoke(
         self,
@@ -162,13 +172,59 @@ class P252ToolRuntime:
                 f"tool {(request.tool_id, request.schema_id)} is not registered",
             )
 
+        if (
+            admission.nullifier is None
+            or admission.invocation_commit is None
+            or admission.verified_at is None
+        ):
+            raise P252DispatchError(
+                "ADMISSION_REJECTED", "admission result is incomplete"
+            )
+
+        # Reserve the operation and nullifier in one SQLite write transaction
+        # before the handler runs. A reserve failure never reaches the handler.
+        try:
+            self._store.reserve(
+                operation_id=admission.operation_id,
+                nullifier=admission.nullifier,
+                tool_id=request.tool_id,
+                schema_id=request.schema_id,
+                invocation_commit=admission.invocation_commit,
+                proof_digest=admission.proof_digest,
+                admitted_at=admission.verified_at,
+            )
+        except P252ExecutionStoreError as exc:
+            raise P252DispatchError(exc.code, exc.message) from exc
+
         # `args` is the exact tuple already bound by admission to the verified
         # invocation commitment; it is never rebuilt, copied or reordered.
         try:
             tool_result = handler(args)
         except Exception as exc:
+            try:
+                self._store.complete(
+                    admission.operation_id,
+                    final_state="FAILED",
+                    failure_code="TOOL_EXECUTION_FAILED",
+                )
+            except P252ExecutionStoreError as state_exc:
+                raise P252DispatchError(
+                    "EXECUTION_STATE_UNCERTAIN",
+                    "handler failed and FAILED state could not be persisted",
+                ) from state_exc
             raise P252DispatchError(
                 "TOOL_EXECUTION_FAILED", "registered tool handler failed"
+            ) from exc
+
+        try:
+            self._store.complete(admission.operation_id, final_state="SUCCEEDED")
+        except P252ExecutionStoreError as exc:
+            # The handler already ran; the nullifier stays reserved and the
+            # execution remains IN_PROGRESS, so this must not look like either
+            # a clean success or a retryable failure.
+            raise P252DispatchError(
+                "EXECUTION_STATE_UNCERTAIN",
+                "handler succeeded but SUCCEEDED state could not be persisted",
             ) from exc
 
         return P252DispatchResult(

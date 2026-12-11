@@ -17,6 +17,13 @@ from online_budget.p252_dispatch import (
     P252ToolRegistry,
     P252ToolRuntime,
 )
+from online_budget.p252_execution_store import (
+    P252ExecutionStore,
+    P252ExecutionStoreError,
+    STATE_FAILED,
+    STATE_IN_PROGRESS,
+    STATE_SUCCEEDED,
+)
 from online_budget.p252_verifier import RustGroth16Verifier
 
 from p252_helpers import (
@@ -30,6 +37,13 @@ from p252_helpers import (
     make_scope,
     public_bytes,
 )
+
+
+class FailingCompleteStore(P252ExecutionStore):
+    def complete(self, operation_id: str, *, final_state: str, failure_code=None) -> None:  # noqa: ANN001
+        raise P252ExecutionStoreError(
+            "EXECUTION_STATE_FAILURE", "injected state write failure"
+        )
 
 
 class P252ToolDispatchTests(unittest.TestCase):
@@ -51,7 +65,8 @@ class P252ToolDispatchTests(unittest.TestCase):
         self.calls: list[tuple[int, int, int, int, int]] = []
         self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
         self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
-        self.runtime = P252ToolRuntime(self.registry)
+        self.store = P252ExecutionStore(self.root / "executions.db")
+        self.runtime = P252ToolRuntime(self.registry, self.store)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -117,7 +132,7 @@ class P252ToolDispatchTests(unittest.TestCase):
         self.assert_dispatch_error("ADMISSION_REJECTED", delegation=delegation)
 
     def test_admitted_request_for_unregistered_tool_is_rejected(self) -> None:
-        runtime = P252ToolRuntime(P252ToolRegistry([]))
+        runtime = P252ToolRuntime(P252ToolRegistry([]), self.store)
         self.assert_dispatch_error("TOOL_NOT_REGISTERED", runtime=runtime)
 
     def test_same_tool_with_different_schema_is_not_dispatched(self) -> None:
@@ -128,7 +143,8 @@ class P252ToolDispatchTests(unittest.TestCase):
             return "other"
 
         runtime = P252ToolRuntime(
-            P252ToolRegistry([(self.default_tool[0], self.default_tool[1] + 1, other)])
+            P252ToolRegistry([(self.default_tool[0], self.default_tool[1] + 1, other)]),
+            self.store,
         )
         self.assert_dispatch_error("TOOL_NOT_REGISTERED", runtime=runtime)
         self.assertEqual(other_calls, [])
@@ -145,7 +161,9 @@ class P252ToolDispatchTests(unittest.TestCase):
             self.calls.append(args)
             raise RuntimeError("boom")
 
-        runtime = P252ToolRuntime(P252ToolRegistry([(*self.default_tool, explode)]))
+        runtime = P252ToolRuntime(
+            P252ToolRegistry([(*self.default_tool, explode)]), self.store
+        )
         with self.assertRaises(P252DispatchError) as ctx:
             self.invoke(runtime=runtime)
         self.assertEqual(ctx.exception.code, "TOOL_EXECUTION_FAILED")
@@ -177,7 +195,9 @@ class P252ToolDispatchTests(unittest.TestCase):
             return "ok"
 
         clock = TracingClock(self.root / "trace-clock.db", clock=lambda: W.now)
-        runtime = P252ToolRuntime(P252ToolRegistry([(*self.default_tool, handler)]))
+        runtime = P252ToolRuntime(
+            P252ToolRegistry([(*self.default_tool, handler)]), self.store
+        )
         events.append("admission_start")
         result = self.invoke(runtime=runtime, clock=clock, verifier=TracingVerifier())
         self.assertEqual(
@@ -190,6 +210,87 @@ class P252ToolDispatchTests(unittest.TestCase):
         args = list(W.args)
         args[0] += 1
         self.assert_dispatch_error("ADMISSION_REJECTED", request=make_request(args=tuple(args)))
+
+    def test_replay_of_same_request_is_rejected_before_handler(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request)
+        self.assertEqual(ctx.exception.code, "REPLAY_DETECTED")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_execution_record_is_succeeded_after_handler(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        record = self.store.get_execution(request.operation_id)
+        self.assertIsNotNone(record)
+        self.assertEqual(record.state, STATE_SUCCEEDED)
+        self.assertIsNone(record.failure_code)
+        self.assertEqual(record.tool_id, request.tool_id)
+        self.assertEqual(record.schema_id, request.schema_id)
+
+    def test_handler_failure_persists_failed_state(self) -> None:
+        def explode(args: tuple[int, int, int, int, int]) -> object:
+            self.calls.append(args)
+            raise RuntimeError("boom")
+
+        runtime = P252ToolRuntime(
+            P252ToolRegistry([(*self.default_tool, explode)]), self.store
+        )
+        request = make_request()
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=runtime)
+        self.assertEqual(ctx.exception.code, "TOOL_EXECUTION_FAILED")
+        record = self.store.get_execution(request.operation_id)
+        self.assertEqual(record.state, STATE_FAILED)
+        self.assertEqual(record.failure_code, "TOOL_EXECUTION_FAILED")
+
+    def test_admission_failure_creates_no_execution_record(self) -> None:
+        request = make_request(proof=make_request().proof[:-1] + b"\x00")
+        self.assert_dispatch_error("ADMISSION_REJECTED", request=request)
+        self.assertIsNone(self.store.get_execution(request.operation_id))
+
+    def test_unregistered_tool_creates_no_execution_record(self) -> None:
+        runtime = P252ToolRuntime(P252ToolRegistry([]), self.store)
+        request = make_request()
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=runtime)
+        self.assertEqual(ctx.exception.code, "TOOL_NOT_REGISTERED")
+        self.assertIsNone(self.store.get_execution(request.operation_id))
+
+    def test_state_write_failure_keeps_nullifier_reserved(self) -> None:
+        path = self.root / "executions-failing.db"
+        failing = FailingCompleteStore(path)
+        runtime = P252ToolRuntime(self.registry, failing)
+        request = make_request()
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=runtime)
+        self.assertEqual(ctx.exception.code, "EXECUTION_STATE_UNCERTAIN")
+        record = failing.get_execution(request.operation_id)
+        self.assertEqual(record.state, STATE_IN_PROGRESS)
+        other = P252ExecutionStore(path)
+        with self.assertRaises(P252ExecutionStoreError) as reserve_ctx:
+            other.reserve(
+                operation_id="f" * 32,
+                nullifier=int(record.nullifier),
+                tool_id=request.tool_id,
+                schema_id=request.schema_id,
+                invocation_commit=int(record.invocation_commit),
+                proof_digest=record.proof_digest,
+                admitted_at=record.admitted_at,
+            )
+        self.assertEqual(reserve_ctx.exception.code, "REPLAY_DETECTED")
+
+    def test_second_store_instance_cannot_replay(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        other = P252ToolRuntime(
+            self.registry, P252ExecutionStore(self.root / "executions.db")
+        )
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=other)
+        self.assertEqual(ctx.exception.code, "REPLAY_DETECTED")
+        self.assertEqual(len(self.calls), 1)
 
     def test_invoke_does_not_accept_precomputed_admission(self) -> None:
         parameters = set(inspect.signature(P252ToolRuntime.invoke).parameters)
@@ -247,7 +348,8 @@ class P252ImmutableArgsGuardTests(unittest.TestCase):
         self.calls: list[object] = []
         self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
         self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
-        self.runtime = P252ToolRuntime(self.registry)
+        self.store = P252ExecutionStore(self.root / "executions.db")
+        self.runtime = P252ToolRuntime(self.registry, self.store)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -370,7 +472,8 @@ class P252RequestTypeGuardTests(unittest.TestCase):
         self.calls: list[object] = []
         self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
         self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
-        self.runtime = P252ToolRuntime(self.registry)
+        self.store = P252ExecutionStore(self.root / "executions.db")
+        self.runtime = P252ToolRuntime(self.registry, self.store)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
