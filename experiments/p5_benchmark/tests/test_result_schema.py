@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -53,6 +54,41 @@ class ResultSchemaTests(unittest.TestCase):
         data[2]["sample"] = "7"
         errors = validate_results.validate_rows(data, {"T_glue_derived": 3}, False)
         self.assertTrue(any("contiguous" in error for error in errors))
+
+    def test_e3_minimums_cover_runtime_and_prove_metrics(self) -> None:
+        self.assertEqual(
+            set(validate_results.E3_RUNTIME_MIN),
+            {"T_e2e_inc", "T_verify_cli", "T_reserve", "T_complete"},
+        )
+        self.assertEqual(set(validate_results.E3_PROVE_MIN), {"T_prove"})
+        data: list[dict] = []
+        for metric in validate_results.E3_RUNTIME_MIN:
+            data.extend(rows(metric, 100, operation_ids=True))
+        self.assertEqual(validate_results.validate_rows(data, validate_results.E3_RUNTIME_MIN, True), [])
+        self.assertNotEqual(validate_results.validate_rows(rows("T_prove", 99), validate_results.E3_PROVE_MIN, False), [])
+
+    def test_e3_sizes_row_count_must_match_e2e_samples(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "raw_e3_sizes.csv").write_text(
+                "sample,db_bytes,wal_bytes,cum_verify_us,cum_e2e_us\n0,4096,0,100.000,200.000\n",
+                encoding="utf-8",
+            )
+            data = rows("T_e2e_inc", 2, operation_ids=True) + rows("T_verify_cli", 2, operation_ids=True)
+            errors = validate_results.validate_e3_sizes(run_dir, data)
+            self.assertTrue(any("raw_e3_sizes.csv has 1 rows" in error for error in errors))
+
+    def test_e3_sizes_cumulative_must_recompute(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "raw_e3_sizes.csv").write_text(
+                "sample,db_bytes,wal_bytes,cum_verify_us,cum_e2e_us\n0,4096,0,999.000,999.000\n",
+                encoding="utf-8",
+            )
+            data = rows("T_e2e_inc", 1, operation_ids=True) + rows("T_verify_cli", 1, operation_ids=True)
+            errors = validate_results.validate_e3_sizes(run_dir, data)
+            self.assertTrue(any("cum_verify_us mismatch" in error for error in errors))
+            self.assertTrue(any("cum_e2e_us mismatch" in error for error in errors))
 
 
 if __name__ == "__main__":

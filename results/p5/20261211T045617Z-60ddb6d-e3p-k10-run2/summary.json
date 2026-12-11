@@ -1,0 +1,35 @@
+{
+  "run_id": "20261211T045617Z-60ddb6d-e3p-k10-run2",
+  "k": 10,
+  "run_index": 2,
+  "samples": {
+    "T_prove": 100
+  },
+  "metrics": {
+    "T_prove": {
+      "n": 100,
+      "mean_us": 428224.25,
+      "sd_us": 10184.537,
+      "min_us": 413945.0,
+      "max_us": 467211.9,
+      "p50_us": 425173.6,
+      "p95_us": 449882.2,
+      "p50_ci95_us": [
+        424065.0,
+        427440.8
+      ],
+      "p95_ci95_us": [
+        438392.4,
+        457917.5
+      ]
+    }
+  },
+  "cumulative": {
+    "prove_us_total": 42822425.0,
+    "prove_slope_us_per_sample": 426243.486
+  },
+  "setup": {
+    "shared_setup_us": 330038.3,
+    "proving_key_sha256": "57e77ae369c419a4497aa9639e2c7d32959c0aa64738727445abea2b634b4cc6"
+  }
+}

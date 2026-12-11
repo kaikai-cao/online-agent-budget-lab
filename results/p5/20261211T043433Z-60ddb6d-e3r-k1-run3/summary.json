@@ -1,0 +1,109 @@
+{
+  "run_id": "20261211T043433Z-60ddb6d-e3r-k1-run3",
+  "k": 1,
+  "run_index": 3,
+  "samples": {
+    "T_e2e_inc": 100,
+    "T_verify_cli": 100,
+    "T_reserve": 100,
+    "T_complete": 100
+  },
+  "metrics": {
+    "T_e2e_inc": {
+      "n": 100,
+      "mean_us": 33556.459,
+      "sd_us": 1634.09,
+      "min_us": 29682.5,
+      "max_us": 40909.1,
+      "p50_us": 33457.6,
+      "p95_us": 35163.0,
+      "p50_ci95_us": [
+        33133.3,
+        33733.2
+      ],
+      "p95_ci95_us": [
+        34573.7,
+        40099.9
+      ]
+    },
+    "T_verify_cli": {
+      "n": 100,
+      "mean_us": 14186.322,
+      "sd_us": 813.548,
+      "min_us": 11313.1,
+      "max_us": 16381.0,
+      "p50_us": 14233.5,
+      "p95_us": 15444.2,
+      "p50_ci95_us": [
+        14133.3,
+        14347.8
+      ],
+      "p95_ci95_us": [
+        14884.1,
+        15846.7
+      ]
+    },
+    "T_reserve": {
+      "n": 100,
+      "mean_us": 5564.335,
+      "sd_us": 320.991,
+      "min_us": 4704.0,
+      "max_us": 7443.9,
+      "p50_us": 5524.5,
+      "p95_us": 6025.7,
+      "p50_ci95_us": [
+        5479.9,
+        5571.2
+      ],
+      "p95_ci95_us": [
+        5858.9,
+        6145.1
+      ]
+    },
+    "T_complete": {
+      "n": 100,
+      "mean_us": 4684.538,
+      "sd_us": 1215.28,
+      "min_us": 3958.2,
+      "max_us": 11626.1,
+      "p50_us": 4452.1,
+      "p95_us": 5066.2,
+      "p50_ci95_us": [
+        4392.9,
+        4476.0
+      ],
+      "p95_ci95_us": [
+        4774.9,
+        11238.7
+      ]
+    }
+  },
+  "cumulative": {
+    "verify_us_total": 1418632.2,
+    "e2e_us_total": 3355645.9,
+    "verify_slope_us_per_call": 14200.974,
+    "e2e_slope_us_per_call": 33569.347
+  },
+  "database": {
+    "db_bytes_first": 24576,
+    "db_bytes_last": 77824,
+    "db_dir_bytes_first": 49152,
+    "db_dir_bytes_last": 102400,
+    "wal_bytes_first": 0,
+    "wal_bytes_last": 0,
+    "wal_peak_bytes_max": 32992,
+    "wal_closes_mean": 2.0
+  },
+  "sequence": {
+    "length": 1,
+    "count": 100,
+    "verify_us_per_sequence_mean": 14186.322,
+    "verify_us_per_sequence_first": 14839.2,
+    "verify_us_per_sequence_last": 12076.0
+  },
+  "checks": {
+    "accepted_calls": 100,
+    "quota": 1000,
+    "cost": 9
+  }
+}

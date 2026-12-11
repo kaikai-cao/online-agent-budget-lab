@@ -1,4 +1,4 @@
-# P5 Benchmark Harness (E1 / E2)
+# P5 Benchmark Harness (E1 / E2 / E3)
 
 Measurement harness for the frozen protocol in `reports/P5_A_PERFORMANCE_PROTOCOL.md`.
 It does not modify production code; probes are external wrappers at call sites.
@@ -11,6 +11,8 @@ experiments/p5_benchmark/
 ├── harness/
 │   ├── run_e1.py
 │   ├── run_e2.py
+│   ├── run_e3_runtime.py
+│   ├── run_e3_prove.py
 │   ├── validate_results.py
 │   ├── statistics.py
 │   ├── collect_environment.py
@@ -31,13 +33,18 @@ cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/C
 $env:PYTHONPATH="$PWD\src;$PWD\tests;$PWD\experiments\p5_benchmark\harness"
 python experiments/p5_benchmark/harness/run_e1.py --samples 30 --setups 10 --warmup 3
 python experiments/p5_benchmark/harness/run_e2.py --samples 100 --warmup 5
+python experiments/p5_benchmark/harness/run_e3_runtime.py --k 1 --runs 3 --samples 100 --warmup 5
+python experiments/p5_benchmark/harness/run_e3_prove.py --k 1 --runs 3 --samples 100 --warmup 3
 python experiments/p5_benchmark/harness/validate_results.py --run-dir results/p5/<run_id>
 python -m pytest experiments/p5_benchmark/tests -q
 ```
 
-Each run writes `results/p5/<run_id>/` with `raw_e1.csv`, `raw_e2.csv`, `summary.json`,
-`env.yaml`, `command_history.txt`, `run_manifest.json`, `artifacts/`, `db/`, `logs/`,
-`SHA256SUMS.txt`.
+`run_e3_runtime.py` and `run_e3_prove.py` are measured in separate processes and must never be mixed in
+one series. Repeat each with `--k 10` and `--k 50`.
+
+Each run writes `results/p5/<run_id>/` with `raw_e1.csv`, `raw_e2.csv`, `raw_e3_runtime.csv`,
+`raw_e3_prove.csv`, `raw_e3_sizes.csv`, `summary.json`, `env.yaml`, `command_history.txt`,
+`run_manifest.json`, `artifacts/`, `db/`, `logs/`, `SHA256SUMS.txt`.
 
 ## Measurement notes
 

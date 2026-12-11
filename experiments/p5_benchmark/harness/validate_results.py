@@ -20,6 +20,13 @@ E1_MIN = {
     "T_verify_core": 30,
     "T_verify_cli": 30,
 }
+E3_RUNTIME_MIN = {
+    "T_e2e_inc": 100,
+    "T_verify_cli": 100,
+    "T_reserve": 100,
+    "T_complete": 100,
+}
+E3_PROVE_MIN = {"T_prove": 100}
 E2_MIN = {
     "T_e2e_inc": 100,
     "T_admission_inc": 100,
@@ -110,6 +117,100 @@ def validate_hashes(run_dir: Path) -> list[str]:
     return errors
 
 
+def load_summary(run_dir: Path) -> dict | None:
+    path = run_dir / "summary.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def validate_cumulative(run_dir: Path, rows: list[dict], metric: str, total_key: str, slope_key: str) -> list[str]:
+    errors = []
+    total = sum(float(row["value_us"]) for row in rows if row["metric"] == metric)
+    summary = load_summary(run_dir)
+    if summary is None:
+        return ["summary.json missing"]
+    cumulative = summary.get("cumulative", {})
+    recorded = cumulative.get(total_key)
+    if recorded is None:
+        errors.append(f"summary.cumulative.{total_key} missing")
+    elif abs(float(recorded) - total) > 0.5:
+        errors.append(f"summary.cumulative.{total_key} != recomputed {total}")
+    if slope_key not in cumulative:
+        errors.append(f"summary.cumulative.{slope_key} missing")
+    return errors
+
+
+def validate_e3_sizes(run_dir: Path, rows: list[dict]) -> list[str]:
+    errors = []
+    path = run_dir / "raw_e3_sizes.csv"
+    if not path.is_file():
+        return ["raw_e3_sizes.csv missing"]
+    sizes = read_rows(path)
+    e2e_rows = [row for row in rows if row["metric"] == "T_e2e_inc"]
+    if len(sizes) != len(e2e_rows):
+        errors.append(f"raw_e3_sizes.csv has {len(sizes)} rows, expected {len(e2e_rows)}")
+    indices = [int(item["sample"]) for item in sizes]
+    if indices != list(range(len(indices))):
+        errors.append("raw_e3_sizes.csv sample indices are not contiguous from 0")
+    per_metric: dict[str, dict[int, float]] = {}
+    for row in rows:
+        if row["metric"] in ("T_verify_cli", "T_e2e_inc"):
+            per_metric.setdefault(row["metric"], {})[int(row["sample"])] = float(row["value_us"])
+    cum_verify = 0.0
+    cum_e2e = 0.0
+    for item in sizes:
+        index = int(item["sample"])
+        cum_verify += per_metric.get("T_verify_cli", {}).get(index, 0.0)
+        cum_e2e += per_metric.get("T_e2e_inc", {}).get(index, 0.0)
+        tolerance = 0.01 + 0.001 * (index + 1)
+        if abs(float(item["cum_verify_us"]) - cum_verify) > tolerance:
+            errors.append(f"raw_e3_sizes.csv[{index}].cum_verify_us mismatch")
+        if abs(float(item["cum_e2e_us"]) - cum_e2e) > tolerance:
+            errors.append(f"raw_e3_sizes.csv[{index}].cum_e2e_us mismatch")
+    if sizes and int(sizes[-1]["db_bytes"]) <= 0:
+        errors.append("raw_e3_sizes.csv database size never recorded")
+    summary = load_summary(run_dir)
+    if summary is None:
+        errors.append("summary.json missing")
+    else:
+        recorded = summary.get("cumulative", {}).get("verify_us_total")
+        if recorded is None:
+            errors.append("summary.cumulative.verify_us_total missing")
+        elif abs(float(recorded) - cum_verify) > 0.5:
+            errors.append("summary.cumulative.verify_us_total mismatch")
+        checks = summary.get("checks", {})
+        if int(checks.get("accepted_calls", -1)) != len(e2e_rows):
+            errors.append("summary.checks.accepted_calls mismatch")
+    return errors
+
+
+def validate_e3_run(run_dir: Path, manifest: dict, experiment: str, errors: list[str]) -> list[str]:
+    for key in ("k", "run_index", "harness_source_sha256"):
+        if key not in manifest:
+            errors.append(f"E3 manifest missing {key}")
+    csv_name = "raw_e3_runtime.csv" if experiment == "E3_RUNTIME" else "raw_e3_prove.csv"
+    csv_path = run_dir / csv_name
+    if csv_path.is_file():
+        rows = read_rows(csv_path)
+        if experiment == "E3_RUNTIME":
+            errors.extend(validate_rows(rows, E3_RUNTIME_MIN, True))
+            errors.extend(validate_e3_sizes(run_dir, rows))
+            errors.extend(
+                validate_cumulative(run_dir, rows, "T_verify_cli", "verify_us_total", "verify_slope_us_per_call")
+            )
+        else:
+            errors.extend(validate_rows(rows, E3_PROVE_MIN, False))
+            errors.extend(
+                validate_cumulative(run_dir, rows, "T_prove", "prove_us_total", "prove_slope_us_per_sample")
+            )
+        errors.extend(validate_summary(run_dir, rows))
+    else:
+        errors.append(f"{csv_name} missing")
+    errors.extend(validate_hashes(run_dir))
+    return errors
+
+
 def validate_run(run_dir: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = run_dir / "run_manifest.json"
@@ -124,6 +225,8 @@ def validate_run(run_dir: Path) -> list[str]:
     e1_path = run_dir / "raw_e1.csv"
     e2_path = run_dir / "raw_e2.csv"
     experiment = manifest.get("experiment")
+    if experiment in ("E3_RUNTIME", "E3_PROVE"):
+        return validate_e3_run(run_dir, manifest, experiment, errors)
     e1_minimums = dict(E1_MIN)
     if experiment == "E1_SETUP_RETEST":
         e1_minimums = {"T_setup": 10}

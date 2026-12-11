@@ -55,7 +55,7 @@ def run_logged(
         text=True,
         check=False,
     )
-    with log_path.open("a", encoding="utf-8") as log:
+    with log_path.open("a", encoding="utf-8", newline="\n") as log:
         log.write(f"$ {' '.join(command)}\n")
         log.write(result.stdout)
         if result.stderr:
@@ -80,7 +80,9 @@ def parse_metric_lines(text: str) -> list[dict]:
 def write_rows(path: Path, rows: list[dict]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
-            handle, fieldnames=["metric", "sample", "value_us", "operation_id"]
+            handle,
+            fieldnames=["metric", "sample", "value_us", "operation_id"],
+            lineterminator="\n",
         )
         writer.writeheader()
         for row in rows:
@@ -122,7 +124,7 @@ def write_sha256sums(run_dir: Path) -> None:
         if not path.is_file() or path.name == "SHA256SUMS.txt":
             continue
         lines.append(f"{sha256_file(path)}  {path.relative_to(run_dir).as_posix()}")
-    (run_dir / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (run_dir / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def write_manifest(run_dir: Path, manifest: dict) -> None:
@@ -138,5 +140,5 @@ def write_manifest(run_dir: Path, manifest: dict) -> None:
             files[path.relative_to(run_dir).as_posix()] = sha256_file(path)
     payload["result_files_sha256"] = files
     (run_dir / "run_manifest.json").write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )

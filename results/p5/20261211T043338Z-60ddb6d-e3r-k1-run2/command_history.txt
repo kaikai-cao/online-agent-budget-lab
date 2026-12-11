@@ -1,0 +1,94 @@
+$ cargo build --release --manifest-path experiments/p5_benchmark/rust/Cargo.toml
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[93mwarning[0m[1m[97m: function `emit` is never used[0m
+  [1m[96m--> [0msrc\bin\..\common.rs:43:8
+   [1m[96m|[0m
+[1m[96m43[0m [1m[96m|[0m pub fn emit(metric: &str, value_us: f64) {
+   [1m[96m|[0m        [1m[93m^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `p5-benchmark` (bin "e2_batch") generated 1 warning
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.09s
+[exit] 0
+$ cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/Cargo.toml --bin p3-a-runtime-proof-admission
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e3-repeated-call\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.09s
+[exit] 0
+$ D:\Research\worktrees\p5-b-e3-repeated-call\experiments\p5_benchmark\rust\target\release\e2_batch.exe D:\Research\worktrees\p5-b-e3-repeated-call\results\p5\20261211T043338Z-60ddb6d-e3r-k1-run2\artifacts\batch 105 12000
+D:\Research\worktrees\p5-b-e3-repeated-call\results\p5\20261211T043338Z-60ddb6d-e3r-k1-run2\artifacts\batch
+[exit] 0

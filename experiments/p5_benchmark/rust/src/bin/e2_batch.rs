@@ -23,7 +23,7 @@ use serde_json::json;
 #[path = "../common.rs"]
 mod common;
 
-fn generate(out_dir: &Path, count: usize) -> Result<(), String> {
+fn generate(out_dir: &Path, count: usize, offset: usize) -> Result<(), String> {
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let mut witness = common::base_witness(common::E2_QUOTA, common::E2_COST);
     witness.operation_tag = common::operation_tag(0);
@@ -38,7 +38,8 @@ fn generate(out_dir: &Path, count: usize) -> Result<(), String> {
     fs::write(out_dir.join("verification_key.bin"), &vk_bytes).map_err(|e| e.to_string())?;
 
     let mut operations = Vec::new();
-    for index in 0..count {
+    for local in 0..count {
+        let index = offset + local;
         let mut witness = common::base_witness(common::E2_QUOTA, common::E2_COST);
         witness.operation_tag = common::operation_tag(index);
         witness.args = common::args_for(index);
@@ -55,13 +56,14 @@ fn generate(out_dir: &Path, count: usize) -> Result<(), String> {
             .serialize_compressed(&mut proof_bytes)
             .map_err(|e| e.to_string())?;
         let pi: Vec<String> = public.as_vec().iter().map(common::decimal).collect();
-        let operation_dir = out_dir.join("operations").join(format!("operation_{index}"));
+        let operation_dir = out_dir.join("operations").join(format!("operation_{local}"));
         fs::create_dir_all(&operation_dir).map_err(|e| e.to_string())?;
         fs::write(operation_dir.join("proof.bin"), &proof_bytes).map_err(|e| e.to_string())?;
         common::write_public_inputs(&operation_dir.join("public_inputs.json"), &pi)?;
 
         operations.push(json!({
-            "index": index,
+            "index": local,
+            "global_index": index,
             "operation_id": format!("{:032x}", common::operation_tag(index)),
             "operation_tag": format!("0x{:032x}", common::operation_tag(index)),
             "args": common::args_for(index),
@@ -93,17 +95,22 @@ fn generate(out_dir: &Path, count: usize) -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 3 {
-        eprintln!("usage: e2_batch <out_dir> <count>");
+    if args.len() != 3 && args.len() != 4 {
+        eprintln!("usage: e2_batch <out_dir> <count> [tag_offset]");
         std::process::exit(2);
     }
     let out_dir = Path::new(&args[1]);
     let count: usize = args[2].parse().unwrap_or(0);
+    let offset: usize = if args.len() == 4 {
+        args[3].parse().unwrap_or(0)
+    } else {
+        0
+    };
     if count == 0 {
         eprintln!("count must be positive");
         std::process::exit(2);
     }
-    if let Err(message) = generate(out_dir, count) {
+    if let Err(message) = generate(out_dir, count, offset) {
         eprintln!("{message}");
         std::process::exit(1);
     }

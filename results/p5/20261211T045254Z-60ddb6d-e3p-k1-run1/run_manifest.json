@@ -1,0 +1,47 @@
+{
+  "git_sha": "60ddb6d86cbce0f2711cfbbaf5b21d933b9caa51",
+  "branch": "research/p5-b-e3-repeated-call",
+  "generated_at_utc": "2026-12-11T04:53:43.977790+00:00",
+  "experiment": "E3_PROVE",
+  "protocol": "reports/P5_A_PERFORMANCE_PROTOCOL.md",
+  "k": 1,
+  "run_index": 1,
+  "measured": {
+    "T_prove": 100,
+    "warmup": 3
+  },
+  "harness_source_sha256": {
+    "harness/analyze_e3.py": "146400ec24ff5a4a3c5a213b9be88d86a92784996ebcd31ac3205d62c2097d9b",
+    "harness/collect_environment.py": "e93c1fbd752866fce61ff57744e2631696b9bcc426b147e6a4120be3e6fab8b9",
+    "harness/common.py": "ec97c7c0ee0b8584b7c3ef84937204cc294ec1e6447e551ff8d70c77794dd3d0",
+    "harness/run_e1.py": "23f8e45c992ebc8c927fa319eaf500c1f906946aee67d7dcd311cf6af73c1e89",
+    "harness/run_e2.py": "e723513f0347ee606b9bd4845895e2fc1c97c7738532fa0ab42525a563d0cd96",
+    "harness/run_e3_prove.py": "127b585920d47900ca58f40d6d8bce81783df50d18c0befb8a2d8ddcf5bd9619",
+    "harness/run_e3_runtime.py": "ee14af79280027e98de88b04f3e6fac4b6ff1d8c9dab1395e356371c5cc4a8dc",
+    "harness/statistics.py": "e0c38f99d054f1a21606f8e08d7c2917e895c9ca481249ac7e7701972fca0563",
+    "harness/validate_results.py": "2c65f25a2179cb87363c3f8970d3e3da216546c746f690a8f2fc940bc7280eb8",
+    "rust/src/bin/e1_crypto.rs": "24bcecb7d0bb4446857164e6b0cc8fa4f0f4b5f16f2c41728a2b6e101106ce72",
+    "rust/src/bin/e2_batch.rs": "a77105d629dbf8608c10406b3a24f6f29da5cc8ad5513717b2232af7bea85ed3",
+    "rust/src/common.rs": "73700ca514c51d594f478183f6eb9394ff6d2637c7f4a3b823c33e92188fe27f",
+    "rust/Cargo.toml": "9a5b2c1d96f224dc897cba6185bab63ab133023cd4aaa5b880de17ae93113a23",
+    "rust/Cargo.lock": "97d7ece91beed4fe8026db938419a9cbfff6845e4d320e4d59b36d1572366a17"
+  },
+  "proving_key_sha256": "57e77ae369c419a4497aa9639e2c7d32959c0aa64738727445abea2b634b4cc6",
+  "verification_key_sha256": "cd64a29ca536600205141ca10976779dc07436b3da68982e02d74b24665a0512",
+  "shared_setup_us": 330038.3,
+  "shared_bundle": "20261211T045254Z-60ddb6d-e3p-bundle",
+  "setup_reused": false,
+  "deviations": [
+    "One setup and one proving key are shared by every E3-Prove run of every k block.",
+    "Witness construction is excluded from T_prove.",
+    "Proof generation is independent of Runtime, SQLite and WAL; no storage conclusions may be drawn from this series.",
+    "The test setup is a CSPRNG one-shot setup, not a production trusted setup."
+  ],
+  "result_files_sha256": {
+    "command_history.txt": "6443cd4e7ba3b2c63455fa8baed6ccad65e407726f6370f7d179deadb072e09b",
+    "env.yaml": "b1ff3b356c1112c7ea82caa4043b1bde7d942f93fca4558c5900402b73d2e48a",
+    "raw_e3_prove.csv": "d695988355dfbaef0c5582dd2231ec09d8df9324d4b22e0fb538f7ec038d59d5",
+    "SHA256SUMS.txt": "b903bb38b252da5b8a9f46e95121dbcbbeb6435a93b36da8af3faf9dbeb9c7d9",
+    "summary.json": "7fd9aa4b9d2075920e1c99f2aadd0d6174b34e932b58032f5865c241550e4787"
+  }
+}

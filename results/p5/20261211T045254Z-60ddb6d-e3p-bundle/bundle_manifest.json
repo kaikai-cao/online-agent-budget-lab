@@ -1,0 +1,18 @@
+{
+  "experiment": "E3_PROVE_BUNDLE",
+  "created_at_utc": "2026-12-11T04:52:54.945481+00:00",
+  "setup_us": 330038.3,
+  "verification_key_sha256": "cd64a29ca536600205141ca10976779dc07436b3da68982e02d74b24665a0512",
+  "proving_key_sha256": "57e77ae369c419a4497aa9639e2c7d32959c0aa64738727445abea2b634b4cc6",
+  "setup_reused_for_k": [
+    1,
+    10,
+    50
+  ],
+  "reused": true,
+  "deviations": [
+    "One setup and one proving key are shared by every E3-Prove run of every k block.",
+    "proving_key.bin is deleted after the last k block; its SHA256 is recorded here and in each run manifest.",
+    "The test setup is a CSPRNG one-shot setup, not a production trusted setup."
+  ]
+}
