@@ -44,11 +44,12 @@ external effects, race-free revocation-to-dispatch, or one-time consumption of
 
 Also not claimed: authenticity of the ``authorization_reference`` delegations
 (C8). This module accepts an optional :class:`ParentDelegationContext` per child
-and checks it against the manifest and proofs, but delegation credential
-verification against the Registry is out of scope. An ``ACCEPT`` built without
-delegation contexts reports ``authorization_reference_verified = False`` and
-:meth:`CompositionResult.require_dispatch_eligible` refuses it, so a future
-Runtime entry point cannot dispatch on a partial claim.
+and checks it against the manifest and proofs, but that is a *field binding*
+check only: ``ParentDelegationContext`` is ordinary data any caller can build, so
+a match says nothing about Registry signature, validity window or revocation.
+The result therefore reports ``authorization_reference_binding_checked`` and
+never "verified", and :meth:`CompositionResult.require_dispatch_eligible` refuses
+every result while :data:`C8_DELEGATION_AUTHENTICITY_INTEGRATED` is ``False``.
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ from .root_task_mapping_authority import (
 
 __all__ = [
     "ACCEPT",
+    "C8_DELEGATION_AUTHENTICITY_INTEGRATED",
     "CHILD_LAYOUTS",
     "CHILD_REQUEST_FINGERPRINT_DOMAIN",
     "MANIFEST_DIGEST_DOMAIN",
@@ -129,6 +131,13 @@ CHILD_REQUEST_FINGERPRINT_DOMAIN: Final[bytes] = (
     b"P6_C_2_2_CHILD_REQUEST_FINGERPRINT_V1"
 )
 EXPECTED_PARTICIPANT_COUNT: Final[int] = 2
+
+# C8 is the requirement that the two ParentDelegation credentials are verified
+# by the Registry (signature, validity window, revocation). That verification is
+# not part of this module, so the constant stays False and
+# CompositionResult.require_dispatch_eligible() refuses every result. Flip it
+# only together with the real Runtime wiring, never to make a test pass.
+C8_DELEGATION_AUTHENTICITY_INTEGRATED: Final[bool] = False
 
 # 0-based positions of `RAuthPublicInputs::as_vec()`. These are vector indices,
 # not the 1-based logical input numbers, and must not be mixed.
@@ -536,13 +545,13 @@ class ChildProofBundle:
 
 @dataclass(frozen=True)
 class ParentDelegationContext:
-    """Caller-supplied delegation context for one child.
+    """Caller-supplied delegation fields for one child.
 
-    This is **trusted input**, not something the composition verifier derives:
-    the caller must obtain it from ``verify_parent_delegation_runtime`` (Registry
-    signature, validity window and revocation checks). This module only checks
-    that the context is consistent with the signed manifest and with the proofs;
-    it does not re-verify the delegation credential itself.
+    This is plain data: any caller can construct one, so a matching context
+    proves **only** that the manifest and the proofs agree on these three
+    values. It says nothing about whether the delegation credential was ever
+    signed by the Registry, is within its validity window, or has been revoked.
+    Do not treat this object as evidence of delegation authenticity.
     """
 
     authorization_reference: str
@@ -565,7 +574,7 @@ class CompositionResult:
     manifest_digest: str | None = None
     root_task_commit: str | None = None
     child_public_inputs: tuple[Mapping[str, Any], ...] = ()
-    authorization_reference_verified: bool = False
+    authorization_reference_binding_checked: bool = False
 
     @property
     def accepted(self) -> bool:
@@ -575,21 +584,29 @@ class CompositionResult:
         return tuple(check for check in self.checks if not check.passed)
 
     def require_dispatch_eligible(self) -> None:
-        """Gate for any future Runtime entry point.
+        """Gate for any future Runtime entry point. Currently refuses everything.
 
-        Dispatch is allowed only for ``ACCEPT`` **and** a verified delegation
-        context. C8 (authorization reference authenticity) stays open until the
-        Runtime wires ``verify_parent_delegation_runtime`` in, so an ACCEPT built
-        without ``delegations`` must never reach Dispatch.
+        ``authorization_reference_binding_checked`` only means the manifest,
+        the proofs and the caller-supplied delegation fields agree. It is *not*
+        delegation authenticity: Registry signature, validity window and
+        revocation are checked by the Runtime's delegation verifier, which is not
+        wired into this module yet. While
+        :data:`C8_DELEGATION_AUTHENTICITY_INTEGRATED` is ``False`` this method
+        refuses every result, including ``ACCEPT`` with matching contexts.
         """
 
         if self.outcome != ACCEPT:
             raise CompositionNotDispatchEligible(
                 "composition outcome is not ACCEPT: " + ",".join(self.reason_codes)
             )
-        if not self.authorization_reference_verified:
+        if not C8_DELEGATION_AUTHENTICITY_INTEGRATED:
             raise CompositionNotDispatchEligible(
-                "authorization reference authenticity (C8) was not verified"
+                "C8 delegation authenticity is not integrated: field binding "
+                "alone cannot authorise dispatch"
+            )
+        if not self.authorization_reference_binding_checked:
+            raise CompositionNotDispatchEligible(
+                "authorization reference fields were not bound to the manifest"
             )
 
 
@@ -728,9 +745,22 @@ class CollaborationCompositionVerifier:
 
     def _verify_child(
         self, child: ChildProofBundle, label: str
-    ) -> tuple[Mapping[str, Any], str]:
+    ) -> tuple[Mapping[str, Any], str, str]:
+        # Take one immutable snapshot of the request and derive everything from
+        # it: the bytes handed to the CLI, the public inputs, the sub-operation
+        # id and the fingerprint. Nothing reads the caller's mutable mapping
+        # again, so a concurrent mutation cannot make the CLI verify different
+        # bytes than the ones the manifest fingerprint commits to.
         try:
-            result = self._runners[label].verify(child.request, child.request_id)
+            snapshot = canonical_child_request_bytes(child.request)
+            parsed = json.loads(snapshot.decode("utf-8"))
+        except (ManifestFormatError, UnicodeDecodeError, ValueError) as exc:
+            raise _Rejected(REJECT_EXECUTION_BINDING, f"{label}: {exc}") from None
+        if not isinstance(parsed, Mapping):
+            raise _Rejected(REJECT_EXECUTION_BINDING, f"{label}: request is not an object")
+
+        try:
+            result = self._runners[label].verify(snapshot, child.request_id)
         except Exception as exc:  # fail closed on any runner failure
             raise _Rejected(
                 REJECT_PROOF_RUNTIME, f"{label}: {type(exc).__name__}"
@@ -739,7 +769,7 @@ class CollaborationCompositionVerifier:
         if outcome != "VALID":
             raise _Rejected(REJECT_PROOF_REJECTED, f"{label}: outcome={outcome}")
 
-        public_inputs = child.request.get("r_auth_public_inputs")
+        public_inputs = parsed.get("r_auth_public_inputs")
         if not isinstance(public_inputs, Mapping):
             raise _Rejected(REJECT_PROOF_REJECTED, f"{label}: missing r_auth public inputs")
         for field_name in (
@@ -755,10 +785,12 @@ class CollaborationCompositionVerifier:
                     REJECT_PROOF_REJECTED, f"{label}: r_auth_public_inputs.{field_name}"
                 )
         try:
-            operation_id = child_request_operation_id(child.request)
-            fingerprint = child_request_fingerprint(child.request)
+            operation_id = child_request_operation_id(parsed)
         except ManifestFormatError as exc:
             raise _Rejected(REJECT_EXECUTION_BINDING, f"{label}: {exc}") from None
+        fingerprint = hashlib.sha256(
+            CHILD_REQUEST_FINGERPRINT_DOMAIN + b"\x00" + snapshot
+        ).hexdigest()
         return public_inputs, operation_id, fingerprint
 
     # -- composition ------------------------------------------------------
@@ -774,11 +806,13 @@ class CollaborationCompositionVerifier:
     ) -> CompositionResult:
         """Return ``ACCEPT`` only when every manifest, proof and binding check passes.
 
-        ``delegations`` is optional. When omitted, the result is still ``ACCEPT``
-        for the six-proof and cross-group scope but reports
-        ``authorization_reference_verified = False``; :meth:`require_dispatch_eligible`
-        then refuses the decision. Delegation authenticity (Registry signature,
-        validity window, revocation) is not verified here.
+        ``delegations`` is optional. When supplied, its fields are checked
+        against the signed manifest and the proofs and the result reports
+        ``authorization_reference_binding_checked = True``. That flag is a field
+        binding, not delegation authenticity: Registry signature, validity window
+        and revocation are not verified here, and
+        :meth:`require_dispatch_eligible` refuses every result until C8 is wired
+        into the Runtime.
         """
 
         checks: list[CompositionCheck] = []
@@ -943,7 +977,7 @@ class CollaborationCompositionVerifier:
                 record("delegations", False, "delegations must share one parent")
                 return reject(REJECT_DELEGATION, "shared parent")
             delegation_verified = True
-            record("delegations", True, "authorization references bound")
+            record("delegations", True, "authorization reference fields bound")
 
         # Trusted root task binding, re-verified per child by the Authority.
         ref = verified_manifest.web_root_task_ref
@@ -962,5 +996,5 @@ class CollaborationCompositionVerifier:
             manifest_digest=digest,
             root_task_commit=verified_manifest.root_task_commit,
             child_public_inputs=(inputs_a, inputs_b),
-            authorization_reference_verified=delegation_verified,
+            authorization_reference_binding_checked=delegation_verified,
         )

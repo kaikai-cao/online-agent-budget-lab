@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -127,7 +129,12 @@ class TransferRunner:
 
     def verify(self, request, request_id):
         self.calls.append((request, request_id))
-        operation_id = request.get("authorization_request_id", "")
+        payload = (
+            json.loads(request.decode("utf-8"))
+            if isinstance(request, (bytes, bytearray))
+            else request
+        )
+        operation_id = payload.get("authorization_request_id", "")
         outcome = self.outcomes.get(operation_id, "VALID")
         if outcome == "RAISE":
             raise RuntimeError("adapter crashed")
@@ -512,7 +519,10 @@ class ThreeProofTests(CompositionTestBase):
 
     def test_each_child_is_verified_exactly_once(self) -> None:
         self.run_composition()
-        operation_ids = [request["authorization_request_id"] for request, _ in self.runner.calls]
+        operation_ids = [
+            json.loads(request.decode("utf-8"))["authorization_request_id"]
+            for request, _ in self.runner.calls
+        ]
         self.assertEqual(operation_ids, [CHILD_OP_A, CHILD_OP_B])
 
     def test_runner_failure_is_fail_closed(self) -> None:
@@ -786,18 +796,45 @@ class DelegationBoundaryTests(CompositionTestBase):
         )
         return base
 
-    def test_accept_without_delegations_is_not_dispatch_eligible(self) -> None:
+    def test_accept_without_delegations_does_not_check_binding(self) -> None:
         result = self.run_composition()
         self.assertEqual(result.outcome, ACCEPT)
-        self.assertFalse(result.authorization_reference_verified)
+        self.assertFalse(result.authorization_reference_binding_checked)
         with self.assertRaises(CompositionNotDispatchEligible):
             result.require_dispatch_eligible()
 
-    def test_accept_with_consistent_delegations_is_dispatch_eligible(self) -> None:
+    def test_matching_delegations_bind_but_still_cannot_dispatch(self) -> None:
         result = self.run_composition(delegations=self._contexts())
         self.assertEqual(result.outcome, ACCEPT)
-        self.assertTrue(result.authorization_reference_verified)
-        result.require_dispatch_eligible()
+        self.assertTrue(result.authorization_reference_binding_checked)
+        # C8 is not integrated: a field binding must never authorise dispatch.
+        with self.assertRaises(CompositionNotDispatchEligible) as raised:
+            result.require_dispatch_eligible()
+        self.assertIn("C8", str(raised.exception))
+
+    def test_self_constructed_context_cannot_grant_dispatch(self) -> None:
+        # Anyone can build these two objects without ever calling
+        # verify_parent_delegation_runtime; the gate must still refuse.
+        forged = [
+            ParentDelegationContext(DELEGATION_A, PARENT_AGENT, CHILD_AGENT_A),
+            ParentDelegationContext(DELEGATION_B, PARENT_AGENT, CHILD_AGENT_B),
+        ]
+        result = self.run_composition(delegations=forged)
+        self.assertEqual(result.outcome, ACCEPT)
+        self.assertTrue(result.authorization_reference_binding_checked)
+        with self.assertRaises(CompositionNotDispatchEligible):
+            result.require_dispatch_eligible()
+
+    def test_c8_integration_flag_is_false(self) -> None:
+        from online_budget import collaboration_composition as module
+
+        self.assertFalse(module.C8_DELEGATION_AUTHENTICITY_INTEGRATED)
+        self.assertIn("C8_DELEGATION_AUTHENTICITY_INTEGRATED", module.__all__)
+
+    def test_result_exposes_no_verified_authenticity_field(self) -> None:
+        result = self.run_composition(delegations=self._contexts())
+        self.assertFalse(hasattr(result, "authorization_reference_verified"))
+        self.assertTrue(result.authorization_reference_binding_checked)
 
     def test_delegation_count_must_be_two(self) -> None:
         for contexts in ([], self._contexts()[:1], self._contexts() * 2):
@@ -842,6 +879,87 @@ class DelegationBoundaryTests(CompositionTestBase):
         self.assertEqual(result.reason_codes, (REJECT_PARENT_AGENT,))
         with self.assertRaises(CompositionNotDispatchEligible):
             result.require_dispatch_eligible()
+
+
+class RequestSnapshotTests(CompositionTestBase):
+    """R2: the CLI must verify exactly the bytes the fingerprint commits to."""
+
+    class CapturingRunner:
+        def __init__(self, mutate: dict | None = None) -> None:
+            self.payloads: list[tuple[int, object]] = []
+            self.mutate = mutate
+
+        def verify(self, payload, request_id):
+            self.payloads.append((id(payload), payload))
+            if self.mutate is not None:
+                self.mutate()
+            return SimpleNamespace(
+                outcome="VALID",
+                request_id=request_id,
+                authorization_request_id="00000000-0000-4000-8000-000000000000",
+            )
+
+    def test_cli_receives_the_fingerprinted_bytes(self) -> None:
+        import hashlib
+
+        bundle_a, bundle_b = self.bundles()
+        expected = child_request_fingerprint(bundle_a.request)
+        runner = self.CapturingRunner()
+        self.verifier = self.make_verifier(proof_runner=runner)
+        result = self.run_composition()
+        self.assertEqual(result.outcome, ACCEPT, result.reason_codes)
+
+        payloads = [payload for _, payload in runner.payloads]
+        self.assertTrue(all(isinstance(payload, (bytes, bytearray)) for payload in payloads))
+        recomputed = hashlib.sha256(
+            b"P6_C_2_2_CHILD_REQUEST_FINGERPRINT_V1" + b"\x00" + bytes(payloads[0])
+        ).hexdigest()
+        self.assertEqual(recomputed, expected)
+
+    def test_payload_is_a_snapshot_not_the_caller_mapping(self) -> None:
+        bundle_a, bundle_b = self.bundles()
+        pristine = canonical_child_request_bytes(bundle_a.request)
+
+        def mutate() -> None:
+            bundle_a.request["r_auth_proof"] = "TAMPERED"
+
+        runner = self.CapturingRunner(mutate=mutate)
+        self.verifier = self.make_verifier(proof_runner=runner)
+        result = self.verifier.verify(
+            manifest=self.manifest_wire(bundles=(bundle_a, bundle_b)),
+            manifest_signature=self.sign(self.manifest_wire(bundles=(bundle_a, bundle_b))),
+            child_a=bundle_a,
+            child_b=bundle_b,
+        )
+        # The mutation happens while the CLI call is in flight; the decision must
+        # still be based on the bytes captured before the call.
+        self.assertEqual(result.outcome, ACCEPT, result.reason_codes)
+        self.assertEqual(bytes(runner.payloads[0][1]), pristine)
+        self.assertNotIn(b"TAMPERED", bytes(runner.payloads[0][1]))
+
+    def test_public_inputs_are_read_from_the_snapshot(self) -> None:
+        bundle_a, bundle_b = self.bundles()
+
+        def mutate() -> None:
+            bundle_a.request["r_auth_public_inputs"] = {
+                **bundle_a.request["r_auth_public_inputs"],
+                "root_task_commit": "ff" * 32,
+            }
+
+        runner = self.CapturingRunner(mutate=mutate)
+        self.verifier = self.make_verifier(proof_runner=runner)
+        result = self.verifier.verify(
+            manifest=self.manifest_wire(bundles=(bundle_a, bundle_b)),
+            manifest_signature=self.sign(self.manifest_wire(bundles=(bundle_a, bundle_b))),
+            child_a=bundle_a,
+            child_b=bundle_b,
+        )
+        # Had the verifier re-read the mapping, the mutated root task would have
+        # made this a ROOT_TASK_MISMATCH.
+        self.assertEqual(result.outcome, ACCEPT, result.reason_codes)
+        self.assertEqual(
+            result.child_public_inputs[0]["root_task_commit"], self.root_commit
+        )
 
 
 class RealSixProofTests(unittest.TestCase):
