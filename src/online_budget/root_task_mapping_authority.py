@@ -43,7 +43,7 @@ import hashlib
 import re
 import sqlite3
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Final, Mapping
 
@@ -62,6 +62,7 @@ __all__ = [
     "MAPPING_DOMAIN",
     "MAPPING_SCHEMA_VERSION",
     "ROOT_TASK_FR_DST",
+    "ROOT_TASK_MAPPING_CAPABILITY_FORGED",
     "ROOT_TASK_MAPPING_EPOCH_ROLLBACK",
     "ROOT_TASK_MAPPING_EXISTS",
     "ROOT_TASK_MAPPING_FR_MISMATCH",
@@ -96,6 +97,7 @@ COMMITMENT_LENGTH: Final[int] = 32
 _U64_MAX: Final[int] = (1 << 64) - 1
 
 ROOT_TASK_MAPPING_NOT_FOUND = "ROOT_TASK_MAPPING_NOT_FOUND"
+ROOT_TASK_MAPPING_CAPABILITY_FORGED = "ROOT_TASK_MAPPING_CAPABILITY_FORGED"
 ROOT_TASK_MAPPING_CONFLICT = "ROOT_TASK_MAPPING_CONFLICT"
 ROOT_TASK_MAPPING_EXISTS = ROOT_TASK_MAPPING_CONFLICT
 ROOT_TASK_MAPPING_SIGNATURE_INVALID = "ROOT_TASK_MAPPING_SIGNATURE_INVALID"
@@ -386,11 +388,21 @@ class RootTaskMappingRecord:
         }
 
 
+_CAPABILITY_TOKEN: Final[object] = object()
+
+
 @dataclass(frozen=True)
 class VerifiedRootTaskMapping:
-    """Capability produced only by :meth:`RootTaskMappingAuthority.lookup`."""
+    """Capability produced only by :meth:`RootTaskMappingAuthority.lookup`.
 
-    _token: object
+    The leading ``_token`` is a module-private sentinel rather than a
+    convention: construction with any other value fails closed in
+    ``__post_init__``, so a caller cannot hand-assemble a "verified" mapping and
+    pass :meth:`require_pi2`. ``require_pi2`` re-checks it as well, so even a
+    forged instance produced by circumventing ``__init__`` is rejected.
+    """
+
+    _token: object = field(repr=False, compare=False)
     root_task_ref: str
     web_root_task_commitment: str
     root_task_commit: str
@@ -398,9 +410,22 @@ class VerifiedRootTaskMapping:
     state_version: int
     epoch: int
 
+    def __post_init__(self) -> None:
+        if self._token is not _CAPABILITY_TOKEN:
+            raise _fail(
+                ROOT_TASK_MAPPING_CAPABILITY_FORGED,
+                "a verified mapping capability can only be produced by "
+                "RootTaskMappingAuthority.lookup",
+            )
+
     def require_pi2(self, proof_root_task_commit_hex: str) -> None:
         """Reject unless ``PI[2]`` equals the trusted mapping."""
 
+        if self._token is not _CAPABILITY_TOKEN:
+            raise _fail(
+                ROOT_TASK_MAPPING_CAPABILITY_FORGED,
+                "capability token is not the Authority-issued sentinel",
+            )
         if not isinstance(proof_root_task_commit_hex, str) or not _LOWER_HEX_32.fullmatch(
             proof_root_task_commit_hex
         ):
@@ -410,9 +435,6 @@ class VerifiedRootTaskMapping:
                 ROOT_TASK_PIN_MISMATCH,
                 "R_auth PI[2] does not equal the trusted root task mapping",
             )
-
-
-_CAPABILITY_TOKEN: Final[object] = object()
 
 
 def _open(db_path: str | Path) -> sqlite3.Connection:

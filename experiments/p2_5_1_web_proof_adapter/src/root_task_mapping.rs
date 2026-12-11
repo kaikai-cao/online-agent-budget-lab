@@ -58,6 +58,7 @@ pub enum RootTaskMappingError {
     Revoked,
     UnknownRootTaskRef,
     VersionRollback,
+    SameVersionContentConflict,
     CommitmentConflict,
     PinMismatch,
 }
@@ -87,6 +88,10 @@ impl fmt::Display for RootTaskMappingError {
                 write!(f, "root_task_ref is absent from the trusted mapping directory")
             }
             Self::VersionRollback => write!(f, "mapping state_version would roll back"),
+            Self::SameVersionContentConflict => write!(
+                f,
+                "mapping content changed without advancing state_version"
+            ),
             Self::CommitmentConflict => {
                 write!(f, "root_task_ref is already bound to a different commitment")
             }
@@ -481,9 +486,17 @@ impl RootTaskMappingDirectory {
         Self::default()
     }
 
-    /// Install a record. Re-inserting an *older* `state_version` for the same
-    /// reference is a rollback and is rejected; so is binding the same
-    /// reference to a different commitment.
+    /// Install a record with the same monotonic semantics as the Python
+    /// Authority.
+    ///
+    /// For one `root_task_ref`:
+    /// - binding a different commitment is rejected;
+    /// - a strictly older `state_version` is a rollback and is rejected;
+    /// - re-installing the *identical* record is idempotent;
+    /// - changing anything at an unchanged `state_version` is rejected, even
+    ///   when the `epoch` is larger. A state transition must advance the
+    ///   version, so a revoked record can never be swapped back for an
+    ///   unrevoked one at the same version.
     pub fn insert(&mut self, record: RootTaskMappingRecord) -> Result<(), RootTaskMappingError> {
         record.validate()?;
         if let Some(existing) = self.records.get(&record.root_task_ref) {
@@ -493,8 +506,13 @@ impl RootTaskMappingDirectory {
             if record.state_version < existing.state_version {
                 return Err(RootTaskMappingError::VersionRollback);
             }
-            if record.state_version == existing.state_version && record.epoch < existing.epoch {
-                return Err(RootTaskMappingError::VersionRollback);
+            if record.state_version == existing.state_version {
+                if existing.signed_bytes() == record.signed_bytes()
+                    && existing.signature == record.signature
+                {
+                    return Ok(());
+                }
+                return Err(RootTaskMappingError::SameVersionContentConflict);
             }
         }
         self.records.insert(record.root_task_ref.clone(), record);

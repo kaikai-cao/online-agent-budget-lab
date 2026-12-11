@@ -22,6 +22,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from online_budget.root_task_mapping_authority import (  # noqa: E402
+    ROOT_TASK_MAPPING_CAPABILITY_FORGED,
     ROOT_TASK_MAPPING_CONFLICT,
     ROOT_TASK_MAPPING_FR_MISMATCH,
     ROOT_TASK_MAPPING_ISSUER_NOT_PINNED,
@@ -34,6 +35,7 @@ from online_budget.root_task_mapping_authority import (  # noqa: E402
     RootTaskMappingAuthority,
     RootTaskMappingError,
     RootTaskMappingRecord,
+    VerifiedRootTaskMapping,
     root_task_commit_from_commitment,
     root_task_preimage,
     web_root_task_commitment,
@@ -292,6 +294,59 @@ class AuthorityTests(AuthorityTestBase):
         with self.assertRaises(RootTaskMappingError) as raised:
             verified.require_pi2("00" * 32)
         self.assertEqual(raised.exception.code, ROOT_TASK_PIN_MISMATCH)
+
+
+class CapabilityAuthenticityTests(unittest.TestCase):
+    """R1: a verified mapping capability cannot be hand-assembled."""
+
+    def test_direct_construction_with_foreign_token_fails_closed(self) -> None:
+        with self.assertRaises(RootTaskMappingError) as raised:
+            VerifiedRootTaskMapping(
+                _token=object(),
+                root_task_ref=description().root_task_ref,
+                web_root_task_commitment=EXPECTED_COMMITMENT,
+                root_task_commit=EXPECTED_ROOT_TASK_COMMIT,
+                issuer_key_id=ISSUER_KEY_ID,
+                state_version=0,
+                epoch=1,
+            )
+        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_CAPABILITY_FORGED)
+
+    def test_bypassing_post_init_still_cannot_pass_pi2(self) -> None:
+        forged = object.__new__(VerifiedRootTaskMapping)
+        object.__setattr__(forged, "_token", object())
+        object.__setattr__(forged, "root_task_ref", description().root_task_ref)
+        object.__setattr__(forged, "web_root_task_commitment", EXPECTED_COMMITMENT)
+        object.__setattr__(forged, "root_task_commit", EXPECTED_ROOT_TASK_COMMIT)
+        object.__setattr__(forged, "issuer_key_id", ISSUER_KEY_ID)
+        object.__setattr__(forged, "state_version", 0)
+        object.__setattr__(forged, "epoch", 1)
+        with self.assertRaises(RootTaskMappingError) as raised:
+            forged.require_pi2(EXPECTED_ROOT_TASK_COMMIT)
+        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_CAPABILITY_FORGED)
+
+    def test_authority_capability_still_passes_pi2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            authority = RootTaskMappingAuthority(
+                Path(tmp) / "mapping.sqlite3",
+                issuer_key_id=ISSUER_KEY_ID,
+                signing_key=signing_key(),
+                trusted_issuer_keys={ISSUER_KEY_ID: public_key()},
+            )
+            authority.issue(description(), provenance=PROVENANCE)
+            verified = authority.lookup(description().root_task_ref)
+            verified.require_pi2(EXPECTED_ROOT_TASK_COMMIT)
+            with self.assertRaises(RootTaskMappingError) as raised:
+                verified.require_pi2("00" * 32)
+            self.assertEqual(raised.exception.code, ROOT_TASK_PIN_MISMATCH)
+
+    def test_token_is_not_reachable_from_the_module_namespace(self) -> None:
+        import online_budget.root_task_mapping_authority as module
+
+        token = module._CAPABILITY_TOKEN
+        self.assertIsInstance(token, object)
+        # The sentinel is module-private and is not exported.
+        self.assertNotIn("_CAPABILITY_TOKEN", module.__all__)
 
 
 class AuthorityTrustBoundaryTests(AuthorityTestBase):

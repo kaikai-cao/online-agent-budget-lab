@@ -421,12 +421,83 @@ fn version_rollback_is_rejected() {
     epoch_rollback
         .insert(signed_record(&description, 0, 5, false, ""))
         .expect("higher epoch first");
+    // Same version, smaller epoch: a content change that must not be silent.
     assert_eq!(
         epoch_rollback
             .insert(signed_record(&description, 0, 4, false, ""))
             .unwrap_err(),
-        RootTaskMappingError::VersionRollback
+        RootTaskMappingError::SameVersionContentConflict
     );
+}
+
+#[test]
+fn identical_reinsert_is_idempotent() {
+    let description = description();
+    let mut directory = RootTaskMappingDirectory::new();
+    directory
+        .insert(signed_record(&description, 0, 1, false, ""))
+        .expect("first insert");
+    directory
+        .insert(signed_record(&description, 0, 1, false, ""))
+        .expect("identical reinsert is accepted");
+    assert_eq!(directory.get(&description.root_task_ref).expect("present").state_version, 0);
+}
+
+#[test]
+fn same_version_same_epoch_different_content_is_rejected() {
+    let description = description();
+    let mut directory = RootTaskMappingDirectory::new();
+    directory
+        .insert(signed_record(&description, 1, 2, false, ""))
+        .expect("first");
+    // Same state_version and epoch, different revocation reason.
+    assert_eq!(
+        directory
+            .insert(signed_record(&description, 1, 2, false, "changed"))
+            .unwrap_err(),
+        RootTaskMappingError::SameVersionContentConflict
+    );
+}
+
+#[test]
+fn same_version_with_larger_epoch_is_rejected() {
+    let description = description();
+    let mut directory = RootTaskMappingDirectory::new();
+    directory
+        .insert(signed_record(&description, 0, 1, false, ""))
+        .expect("first");
+    assert_eq!(
+        directory
+            .insert(signed_record(&description, 0, 9, false, ""))
+            .unwrap_err(),
+        RootTaskMappingError::SameVersionContentConflict
+    );
+}
+
+#[test]
+fn revoked_record_cannot_be_replaced_at_same_version() {
+    let description = description();
+    let mut directory = RootTaskMappingDirectory::new();
+    directory
+        .insert(signed_record(&description, 1, 2, true, "superseded"))
+        .expect("revoked record installed");
+    // A larger epoch at the same version must not resurrect the mapping.
+    assert_eq!(
+        directory
+            .insert(signed_record(&description, 1, 3, false, ""))
+            .unwrap_err(),
+        RootTaskMappingError::SameVersionContentConflict
+    );
+    let pinned = keys();
+    let verifier = RootTaskMappingVerifier::new(&directory, &pinned);
+    assert_eq!(
+        verifier.lookup(&description.root_task_ref).unwrap_err(),
+        RootTaskMappingError::Revoked
+    );
+    // A version advance is the only accepted transition.
+    directory
+        .insert(signed_record(&description, 2, 3, false, ""))
+        .expect("strictly newer version accepted");
 }
 
 #[test]
