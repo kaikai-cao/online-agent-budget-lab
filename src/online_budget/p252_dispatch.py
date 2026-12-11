@@ -117,10 +117,18 @@ class P252ToolRuntime:
         verifier: object,
         commitments: P252Commitments | None = None,
     ) -> P252DispatchResult:
-        # The argument container must be an immutable plain tuple *before* any
-        # admission work starts, so a mutable sequence can never be edited
-        # between Groth16 verification and handler dispatch.
-        if type(request.args) is not tuple:
+        # Only the exact frozen `AdmissionRequest` type is accepted. A subclass
+        # or duck-typed object could expose property-backed attributes that
+        # differ between the admission read and the dispatch read.
+        if type(request) is not AdmissionRequest:
+            raise P252DispatchError(
+                "INVALID_REQUEST_TYPE",
+                "request must be an AdmissionRequest",
+            )
+        # Read the argument container exactly once; this same object is used by
+        # admission and is handed to the handler, so it can never be swapped.
+        args = request.args
+        if type(args) is not tuple:
             raise P252DispatchError(
                 "INVALID_ARGUMENT_CONTAINER",
                 "request.args must be a plain tuple",
@@ -154,10 +162,10 @@ class P252ToolRuntime:
                 f"tool {(request.tool_id, request.schema_id)} is not registered",
             )
 
-        # `request.args` is the exact tuple already bound by admission to the
-        # verified invocation commitment; it is never rebuilt or reordered.
+        # `args` is the exact tuple already bound by admission to the verified
+        # invocation commitment; it is never rebuilt, copied or reordered.
         try:
-            tool_result = handler(request.args)
+            tool_result = handler(args)
         except Exception as exc:
             raise P252DispatchError(
                 "TOOL_EXECUTION_FAILED", "registered tool handler failed"

@@ -5,10 +5,12 @@ import inspect
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from online_budget.admission_clock import AdmissionClock
+from online_budget.p252_admission import AdmissionRequest
 from online_budget.p252_credential import CredentialRevocationStore
 from online_budget.p252_dispatch import (
     P252DispatchError,
@@ -317,6 +319,150 @@ class P252ImmutableArgsGuardTests(unittest.TestCase):
             self.registry.resolve = lambda *_: None
         with self.assertRaises(AttributeError):
             self.registry.extra = object()
+
+
+class DuckRequest:
+    operation_id = f"{W.operation_tag:032x}"
+    tool_id = W.delegation.tool_id
+    schema_id = W.delegation.schema_id
+    args = W.args
+    cost = W.cost
+    policy_version = W.policy_version
+    proof_now = W.now
+    proof = b""
+    public_inputs = ()
+
+
+class DynamicArgsRequest:
+    """Properties could return a different container on every read."""
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    @property
+    def args(self):
+        self.reads += 1
+        return tuple(W.args) if self.reads % 2 else list(W.args)
+
+
+class AdmissionRequestSubclass(AdmissionRequest):
+    pass
+
+
+class P252RequestTypeGuardTests(unittest.TestCase):
+    """R2: only the exact frozen AdmissionRequest may reach admission."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.authority = Ed25519PrivateKey.generate()
+        self.parent = Ed25519PrivateKey.generate()
+        self.issuer = Ed25519PrivateKey.generate()
+        self.clock = AdmissionClock(self.root / "clock.db", clock=lambda: W.now)
+        self.revocations = CredentialRevocationStore(self.root / "revocations.db")
+        self.registry_record, self.authority_pin = make_registry(
+            self.authority, public_bytes(self.parent)
+        )
+        self.scope = make_scope(self.parent)
+        self.delegation = make_delegation(self.parent)
+        self.credential, self.issuer_pin = make_credential(self.issuer)
+        self.verifier = RustGroth16Verifier(cli_path(), TESTDATA / "verification_key.bin")
+        self.calls: list[object] = []
+        self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
+        self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
+        self.runtime = P252ToolRuntime(self.registry)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def handler(self, args) -> object:  # noqa: ANN001
+        self.calls.append(args)
+        return {"accepted": True, "value": sum(args)}
+
+    def invoke(self, request, **overrides):
+        kwargs = dict(
+            registry_record=self.registry_record,
+            authority_pins=[self.authority_pin],
+            scope=self.scope,
+            delegation=self.delegation,
+            credential=self.credential,
+            issuer_pins=[self.issuer_pin],
+            revocations=self.revocations,
+            clock=self.clock,
+            verifier=self.verifier,
+        )
+        kwargs.update(overrides)
+        return self.runtime.invoke(request, **kwargs)
+
+    def assert_request_type_rejected(self, request, verifier=None) -> None:  # noqa: ANN001
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, verifier=verifier or self.verifier)
+        self.assertEqual(ctx.exception.code, "INVALID_REQUEST_TYPE")
+        self.assertEqual(self.calls, [])
+
+    def test_duck_typed_request_is_rejected(self) -> None:
+        self.assert_request_type_rejected(DuckRequest())
+
+    def test_custom_object_with_valid_args_is_rejected(self) -> None:
+        request = SimpleNamespace(
+            operation_id=f"{W.operation_tag:032x}",
+            tool_id=W.delegation.tool_id,
+            schema_id=W.delegation.schema_id,
+            args=tuple(W.args),
+            cost=W.cost,
+            policy_version=W.policy_version,
+            proof_now=W.now,
+            proof=b"",
+            public_inputs=(),
+        )
+        self.assert_request_type_rejected(request)
+
+    def test_dynamic_args_property_is_never_read(self) -> None:
+        request = DynamicArgsRequest()
+        self.assert_request_type_rejected(request)
+        self.assertEqual(request.reads, 0)
+
+    def test_admission_request_subclass_is_rejected(self) -> None:
+        base = make_request()
+        subclass = AdmissionRequestSubclass(
+            base.operation_id,
+            base.tool_id,
+            base.schema_id,
+            base.args,
+            base.cost,
+            base.policy_version,
+            base.proof_now,
+            base.proof,
+            base.public_inputs,
+        )
+        self.assert_request_type_rejected(subclass)
+
+    def test_invalid_request_never_calls_verifier(self) -> None:
+        verifier = ExplodingVerifier()
+        self.assert_request_type_rejected(DuckRequest(), verifier=verifier)
+        self.assertEqual(verifier.calls, 0)
+
+    def test_invalid_request_never_calls_handler(self) -> None:
+        self.assert_request_type_rejected(DuckRequest())
+        self.assertEqual(self.calls, [])
+
+    def test_valid_request_passes_real_admission(self) -> None:
+        result = self.invoke(make_request())
+        self.assertTrue(result.admission.accepted)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_admission_and_handler_share_argument_object(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        self.assertIs(request.args, self.calls[0])
+
+    def test_container_guard_still_rejects_non_tuples(self) -> None:
+        for args in (list(W.args), MutableArgs(W.args), TupleArgs(W.args)):
+            with self.subTest(container=type(args).__name__):
+                with self.assertRaises(P252DispatchError) as ctx:
+                    self.invoke(make_request(args=args))
+                self.assertEqual(ctx.exception.code, "INVALID_ARGUMENT_CONTAINER")
+                self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":
