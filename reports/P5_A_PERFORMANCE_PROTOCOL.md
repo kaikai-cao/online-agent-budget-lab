@@ -51,13 +51,34 @@
 | 符号 | 定义 | 计时边界 |
 | --- | --- | --- |
 | `T_commit` | 四项复合承诺重算 | 纯 Python 重算调用 |
-| `T_admission` | 完整 Admission | `admit_authorization()` 入口到返回（含 verify、时钟、撤销检查） |
+| `T_admission_inc` | 完整 Admission | `admit_authorization()` 入口到返回（含 verify、时钟、撤销检查） |
+| `T_admission_excl` | Admission 独立耗时 | `T_admission_inc` 扣除 `T_commit` 与 `T_verify_*` |
 | `T_reserve` | Store Reserve | `reserve()` 入口到返回（含 `BEGIN IMMEDIATE`、重放与预算检查、插入） |
+| `T_complete` | Store Complete | `complete()` 入口到返回；不并入端到端成功调用 |
 | `T_handler` | Handler 执行 | demo Handler 入口到返回（固定 stub，不做真实 IO） |
-| `T_e2e` | 端到端成功调用 | `runtime.invoke()` 入口到返回 |
+| `T_e2e_inc` | 端到端成功调用 | `runtime.invoke()` 入口到返回 |
 | `T_reject` | 失败调用（重放/超额） | `invoke()` 入口到异常抛出 |
 
-### 3.3 吞吐与并发
+### 3.3 inclusive / exclusive 计时口径
+
+所有复合阶段必须同时记录两种口径，禁止把嵌套耗时直接相加：
+
+| 口径 | 定义 |
+| --- | --- |
+| `T_X_inc`（inclusive） | 阶段入口到返回的总耗时；包含其内部调用的子阶段 |
+| `T_X_excl`（exclusive） | `T_X_inc` 扣除本协议明确列出的直接子阶段后的独立耗时 |
+
+约定：
+
+- `T_admission_inc` 包含 `T_commit`、撤销检查、`T_verify_core`（或 `T_verify_cli`）与时钟记录。
+- `T_admission_excl = T_admission_inc − T_commit − T_verify_core`；若只提供 CLI 入口，则减去 `T_verify_cli`，并单独标注“含子进程启动”。
+- `T_e2e_inc` 包含 Admission、Reserve、Handler 与 Runtime 胶水代码。
+- `T_e2e_excl` 分解必须互不重叠：`T_admission_excl + T_reserve_excl + T_handler + T_glue`，其中 `T_glue` 为剩余未归类的 Runtime 开销（含参数检查、Registry 解析等）。
+- `T_reserve` 与 `T_complete` 是两次独立调用、无嵌套子阶段，故 `T_reserve_excl = T_reserve`；`T_complete` 单列，不并入 `T_e2e_inc`（它在 Handler 返回之后）。
+- 嵌套耗时图必须画成树（`T_e2e_inc → admission_inc → commit/verify`），不能把父子节点相加后当作总耗时。
+- 百分比占比只允许使用 exclusive 口径或树的叶子节点；分母固定为该次测量的 `T_e2e_inc`，并报告未归类 `T_glue` 占比。
+
+### 3.4 吞吐与并发
 
 - 吞吐：单位时间**成功** operation 数（ops/s），另单列拒绝数。
 - 并发度：独立 `spawn` 进程数 `c ∈ {1,2,4,8}`，每个进程独立 Runtime，共享同一 `executions.db`。
@@ -119,13 +140,52 @@ cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/C
 | 编号 | 目的 | 因子与水平 | 指标 | 样本量 |
 | --- | --- | --- | --- | --- |
 | E1 | 密码学基线 | Setup / Prove / Verify | `T_setup`、`T_prove`、`T_verify_core`、`T_verify_cli`、proof size | Setup n=10；Prove/Verify n≥30 |
-| E2 | 单 Agent 端到端分解 | 一次成功调用 | `T_commit`、`T_admission`、`T_reserve`、`T_handler`、`T_e2e` | n≥100 |
-| E3 | 多次调用 | 连续 k=1,10,50 次成功调用（每 operation 唯一 proof） | 每调用 `T_e2e`、累计吞吐、存储增长 | 每 k 组 3 runs |
+| E2 | 单 Agent 端到端分解 | 一次成功调用 | `T_commit`、`T_verify_*`、`T_admission_inc/excl`、`T_reserve`、`T_handler`、`T_e2e_inc` | n≥100 |
+| E3 | 多次调用 | 连续 k=1,10,50 次成功调用（每 operation 唯一 proof） | 每调用 `T_e2e_inc`、`T_verify_cli`（或 `T_verify_core`）、`T_prove`（独立子序列）、累计 Prove/Verify 成本、累计吞吐、存储增长 | 每 k 组 3 runs |
 | E4 | 并发 | c=1,2,4,8 独立进程；共享 DB | 吞吐、p50/p95/p99、成功/拒绝数 | 每 c 3 runs × 20 ops/process |
-| E5 | 存储开销 | 无 Store / 仅 Reserve+Complete / 全链路 | `T_reserve` 占比、每 operation DB 写放大 | n≥100 |
-| E6 | 瓶颈分解 | 由 E1/E2/E4 汇总 | 各阶段占总 `T_e2e` 比例 | 汇总 |
+| E5 | 存储开销 | A0 无 SQLite 替身 / A1 仅 Reserve+Complete / A2 全链路 | `T_reserve_excl`、`T_admission_excl` 差异、每 operation DB 写放大 | 每臂 n≥100 |
+| E6 | 瓶颈分解 | 由 E1/E2/E4 汇总 | exclusive 叶子节点占 `T_e2e_inc` 比例 + `T_glue` | 汇总 |
 
-E3/E4 的每份请求必须使用唯一 `operation_id` 与 Nullifier（P4-B1 生成器批量产出）；预算 quota 需按测量规模配置，避免把 `BUDGET_EXCEEDED` 误计为性能失败。若需多次 run，每次 use 全新数据库与适配的 proof 批次；具体批次生成方式在 P5-B 记录。
+E3/E4 的每份请求必须使用唯一 `operation_id` 与 Nullifier（P4-B1 生成器批量产出）；预算 quota 需按测量规模配置，避免把 `BUDGET_EXCEEDED` 误计为性能失败。若需多次 run，每次使用全新数据库与适配的 proof 批次；具体批次生成方式在 P5-B 记录。
+
+### 7.1 E3 的 Prove / Verify 补充测量
+
+Q3 要求“多次调用时 Prove / Verify 成本如何变化”，因此 E3 必须包含两个子序列：
+
+1. **E3-Runtime**：使用预生成 proof 执行 k 次 `invoke`，逐次记录 `T_e2e_inc`、`T_verify_cli`（若 P5-B 提供进程内入口则同时记录 `T_verify_core`）、`T_reserve_excl`，并计算累计 Verify 成本 `Σ T_verify`。
+2. **E3-Prove**：在 Runtime 之外独立生成 k 份 proof（同一 Setup、同一 Proving Key），逐次记录 `T_prove`，并计算累计 Prove 成本 `Σ T_prove`。
+
+两者必须分开报告：Runtime 不执行 Prove，不能把 Prove 成本算进 `T_e2e_inc`。报告中同时给出：
+
+- 单次 `T_prove` 随 k 的变化（均值、p50、p95）；
+- `T_verify` 随 k 的变化；
+- 累计成本曲线与线性拟合斜率（µs/operation），用于判断是否存在随规模增长的额外开销（如数据库增长、WAL 增大）。
+
+### 7.2 E5 三个对照臂的操作边界
+
+| 臂 | Store 实现 | 明确省略/保留的操作 | 目的 |
+| --- | --- | --- | --- |
+| A0 | 测试用 `NullExecutionStore`（与 `P252ExecutionStore` 同接口、内存 no-op） | 省略 SQLite 连接、`BEGIN IMMEDIATE`、重放/预算查询、插入与提交；保留 Admission、Registry、Handler、参数检查 | 提供不含持久化的下界 |
+| A1 | 真实 `P252ExecutionStore`，每次使用全新数据库 | 保留 `reserve`（重放检查 + 预算检查 + 插入）与 `complete`；Handler 仍执行 | 隔离“仅持久化写入”的成本 |
+| A2 | 真实 `P252ExecutionStore` + 完整 Runtime | 与 A1 相同的 Store 调用，但保留完整链路与全部计时点 | 真实端到端基线 |
+
+一致性条件（三臂必须相同，否则不得比较）：
+
+- 同一批预生成 proof（同一 VK、同一 Setup）；
+- 同一 Handler stub、同一参数、同一 `AdmissionClock` 行为；
+- 同一进程数、同一 n、同一 warm-up 次数、同一台机器与电源计划；
+- 每个 operation 唯一，A1/A2 每次 run 使用全新临时数据库；
+- A0 的 no-op Store 只省略持久化语义，不跳过任何 Admission 或 Handler 工作。
+
+允许的偏差必须披露：A0 不包含 SQLite 文件 IO、WAL 与磁盘同步，因此 A2−A0 的差值只能表述为“持久化路径总成本”，不能全部归因于某一条 SQL。
+
+### 7.3 E6 瓶颈分解规则
+
+E6 只做汇总，不引入新测量：
+
+- 叶子节点：`T_commit`、`T_verify_core`（或 `T_verify_cli`）、`T_admission_excl`、`T_reserve_excl`、`T_handler`、`T_glue`。
+- 占比 = 叶子节点 / `T_e2e_inc`；各叶子之和必须 ≈ 100%，差值全部归入 `T_glue`。
+- 若使用 CLI 验证，`T_verify_cli` 内部再拆分为“进程启动 + 验证核心”（可由独立基准提供），避免把进程启动误判为密码学开销。
 
 ## 8. 数据与产物规范
 
