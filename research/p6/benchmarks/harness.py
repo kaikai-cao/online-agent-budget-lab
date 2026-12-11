@@ -48,15 +48,17 @@ DEFAULT_WARMUP = 5
 DEFAULT_COUNTED = 30
 
 #: Frozen experiment matrix (P6-D-0-R3 §3). ``cli_invocations`` and
-#: ``proofs_verified`` are the values the harness must be able to prove per call.
-EXPERIMENTS: dict[str, dict[str, int]] = {
-    "D-01": {"cli_invocations": 1, "proofs_verified": 3},
-    "D-02": {"cli_invocations": 2, "proofs_verified": 6},
-    "D-03": {"cli_invocations": 0, "proofs_verified": 0},
-    "D-04": {"cli_invocations": 0, "proofs_verified": 0},
-    "D-05": {"cli_invocations": 0, "proofs_verified": 0},
-    "D-06": {"cli_invocations": 2, "proofs_verified": 6},
-    "D-07": {"cli_invocations": 1, "proofs_verified": 0},
+#: ``proofs_verified`` are the values the harness must be able to prove per call, and
+#: ``expect_outcome`` is the result that actually counts as success. A probe that
+#: returns normally but produces anything else is an unexpected outcome, not a sample.
+EXPERIMENTS: dict[str, dict[str, Any]] = {
+    "D-01": {"cli_invocations": 1, "proofs_verified": 3, "expect_outcome": "VALID"},
+    "D-02": {"cli_invocations": 2, "proofs_verified": 6, "expect_outcome": "VALID"},
+    "D-03": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
+    "D-04": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
+    "D-05": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
+    "D-06": {"cli_invocations": 2, "proofs_verified": 6, "expect_outcome": "VALID"},
+    "D-07": {"cli_invocations": 1, "proofs_verified": 0, "expect_outcome": "WIRE_ERROR"},
 }
 
 #: Which two experiments share an interleaved block, and under which scope.
@@ -130,7 +132,13 @@ class Harness:
     # -- measurement -----------------------------------------------------
 
     def measure(self, spec: MeasurementSpec) -> Measurement:
-        """Run one probe and check its declared call counts against the matrix."""
+        """Run one probe and validate it against the frozen matrix.
+
+        Validation is part of the measurement entry point, not an optional step for
+        the caller: call counts, spawn expectations and the expected outcome are all
+        checked here. D-07 additionally passes through :meth:`verify_d07`, so the
+        strict `WIRE_ERROR` rule cannot be skipped by forgetting to call it.
+        """
 
         started = self.clock()
         measurement = spec.probe()
@@ -154,6 +162,15 @@ class Harness:
             elif expected["cli_invocations"] == 0 and measurement.spawn_observed:
                 measurement.status = STATUS_HARNESS_ERROR
                 measurement.outcome = "unexpected process spawn"
+
+        if spec.experiment == "D-07":
+            self.verify_d07(measurement)
+
+        if measurement.status == STATUS_OK and measurement.outcome != expected["expect_outcome"]:
+            measurement.status = STATUS_UNEXPECTED
+            measurement.outcome = (
+                f"expected {expected['expect_outcome']}, got {measurement.outcome!r}"
+            )
         return measurement
 
     def verify_d07(self, measurement: Measurement) -> Measurement:
@@ -173,6 +190,15 @@ class Harness:
             measurement.status = STATUS_UNEXPECTED
             measurement.outcome = f"expected WIRE_ERROR, got {measurement.outcome!r}"
         return measurement
+
+    # -- convenience -----------------------------------------------------
+
+    def run_experiment(
+        self, experiment: str, probe: Callable[[], Measurement]
+    ) -> Measurement:
+        """Validated single shot. The only supported way to obtain a measurement."""
+
+        return self.measure(MeasurementSpec(experiment, probe))
 
     # -- record ----------------------------------------------------------
 

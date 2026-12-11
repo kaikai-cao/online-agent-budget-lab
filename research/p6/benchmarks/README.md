@@ -57,9 +57,16 @@ Expect the fixture to contain `bundle_a.json`, `bundle_b.json`, `config_a/`,
   two. `Harness.measure` marks a probe `harness_error` when its declared
   `cli_invocations` or `proofs_verified` disagree with the frozen matrix, so a
   mis-wired measurement cannot enter the raw file as a valid sample.
+* Every experiment carries an `expect_outcome` in the matrix (`VALID` for D-01/D-02/
+  D-06, `OK` for the in-process components, `WIRE_ERROR` for D-07). A probe that
+  returns normally but produces anything else is recorded as `unexpected_outcome` and
+  never counts as a successful sample. Returning is not the same as verifying.
 * D-07 is accepted only when the request survived Python-side validation, the Rust CLI
   answered `WIRE_ERROR`, and a spawn is evidenced by a parsed response. A rejection
-  before `Popen` is recorded as `harness_error`, never as process overhead.
+  before `Popen` is recorded as `harness_error`, never as process overhead. This check
+  runs inside `Harness.measure`, so the formal measurement path cannot skip it by
+  forgetting to call `verify_d07`; callers use `run_experiment`, which is the same
+  validated entry point.
 * Iteration order is fixed: iteration 1 is `first_call`, iterations 2–6 are warm-up,
   counted samples start at iteration 7, so 36 iterations yield 30 counted samples.
 * Pairing exists only inside an interleaved block and only for counted iterations.
@@ -69,6 +76,14 @@ Expect the fixture to contain `bundle_a.json`, `bundle_b.json`, `config_a/`,
 * Pairing legality is re-validated when the summary is built: a pair must link exactly
   one record of each experiment named by its scope, and `pair_id` and `pair_scope`
   must be null together.
+* Pairing completeness is judged on **attempts**, not successes. If a member of a pair
+  failed, the pair cannot yield a latency pair, so the whole scope falls back to the
+  independent bootstrap and reports `attempted_pairs` vs `usable_pairs`.
+* `success_rate` is successful counted attempts divided by **all** counted attempts.
+  `first_call` and warm-up are excluded from both numerator and denominator, and a
+  failed counted attempt stays in the denominator.
+* Outliers are flagged, never dropped. The full-sample statistics remain authoritative
+  and `sensitivity_excluding_outliers` is a separately labelled descriptive control.
 * `measured_component_sum` is `p50(D-03) + 2 × p50(D-04) + p50(D-05)`. It is the sum of
   measured components, not total system overhead, and `t_authority_lookup` is nested
   inside `t_authority` and is never added.

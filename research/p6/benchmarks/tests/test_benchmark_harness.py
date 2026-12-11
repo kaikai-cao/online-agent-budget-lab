@@ -144,7 +144,7 @@ class MatrixConformanceTests(unittest.TestCase):
                             experiment,
                             lambda e=expected: Measurement(
                                 duration_ns=1,
-                                outcome="VALID",
+                                outcome=e["expect_outcome"],
                                 cli_invocations=e["cli_invocations"],
                                 proofs_verified=e["proofs_verified"],
                                 spawn_observed=e["cli_invocations"] > 0,
@@ -419,7 +419,8 @@ class SummaryTests(unittest.TestCase):
         summary = summarize_module.summarise_records(self._rows(), resamples=50, seed=3)
         # D-01 appears in both pairing scopes: 5 iterations each, 4 counted each.
         self.assertEqual(summary["experiments"]["D-01"]["count"], 8)
-        self.assertEqual(summary["experiments"]["D-01"]["attempted"], 10)
+        self.assertEqual(summary["experiments"]["D-01"]["attempted"], 8)
+        self.assertEqual(summary["experiments"]["D-01"]["excluded_records"], 2)
 
     def test_summary_is_deterministic(self) -> None:
         first = summarize_module.summarise_records(self._rows(), resamples=50, seed=3)
@@ -464,6 +465,189 @@ class SummaryTests(unittest.TestCase):
         scope = summary["pairing"][SCOPE_D06_D01]
         self.assertEqual(scope["pairing_used"], "independent")
         self.assertEqual(scope["ratio"]["method"], "independent")
+
+
+class MeasurementValidityTests(unittest.TestCase):
+    def test_d07_measurement_rejects_proof_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-07",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="PROOF_INVALID",
+                    cli_invocations=1,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+            self.assertIn("WIRE_ERROR", measurement.outcome)
+
+    def test_d07_measurement_rejects_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-07",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="VALID",
+                    cli_invocations=1,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+    def test_group_measurement_rejects_a_returned_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-01",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="REJECTED",
+                    cli_invocations=1,
+                    proofs_verified=3,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+            self.assertIn("VALID", measurement.outcome)
+
+    def test_group_measurement_accepts_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-01",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="VALID",
+                    cli_invocations=1,
+                    proofs_verified=3,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_OK)
+
+    def test_component_experiments_expect_ok_not_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-03",
+                lambda: Measurement(duration_ns=1, outcome="VALID"),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+
+class SuccessRateTests(unittest.TestCase):
+    def _row(self, experiment, iteration, mode, warmup, status, duration=100, pair_id=None, scope=None):
+        return {
+            "experiment": experiment,
+            "iteration": iteration,
+            "mode": mode,
+            "warmup": warmup,
+            "status": status,
+            "duration_ns": duration,
+            "pair_id": pair_id,
+            "pair_scope": scope if pair_id else None,
+        }
+
+    def test_success_rate_uses_counted_attempts_only(self) -> None:
+        rows = [
+            self._row("D-03", 1, MODE_FIRST_CALL, False, "ok"),
+            self._row("D-03", 2, MODE_WARM, True, "ok"),
+            self._row("D-03", 3, MODE_WARM, False, "ok", 100),
+            self._row("D-03", 4, MODE_WARM, False, "ok", 200),
+            self._row("D-03", 5, MODE_WARM, False, "timeout", 50),
+            self._row("D-03", 6, MODE_WARM, False, "process_error", 60),
+        ]
+        summary = summarize_module.summarise_records(rows, resamples=20, seed=1)
+        block = summary["experiments"]["D-03"]
+        self.assertEqual(block["attempted"], 4)
+        self.assertEqual(block["succeeded"], 2)
+        self.assertEqual(block["excluded_records"], 2)
+        self.assertEqual(block["success_rate"], 0.5)
+        self.assertEqual(block["count"], 2)
+        self.assertEqual(block["statuses"], {"ok": 2, "process_error": 1, "timeout": 1})
+
+    def test_sensitivity_keeping_full_sample_statistics(self) -> None:
+        rows = [
+            self._row("D-03", 1, MODE_FIRST_CALL, False, "ok"),
+            *[
+                self._row("D-03", 2 + index, MODE_WARM, False, "ok", 100 + index)
+                for index in range(8)
+            ],
+            self._row("D-03", 20, MODE_WARM, False, "ok", 100_000),
+        ]
+        summary = summarize_module.summarise_records(rows, resamples=20, seed=1)
+        block = summary["experiments"]["D-03"]
+        self.assertGreaterEqual(block["sensitivity_excluding_outliers"]["removed"], 1)
+        # The authoritative block keeps every counted sample.
+        self.assertEqual(block["count"], 9)
+        self.assertEqual(block["max"], 100_000)
+        self.assertEqual(block["sensitivity_excluding_outliers"]["count"], block["count"] - block["sensitivity_excluding_outliers"]["removed"])
+        self.assertLess(
+            block["sensitivity_excluding_outliers"]["max"], block["max"]
+        )
+
+
+class PairingRobustnessTests(unittest.TestCase):
+    def test_failed_pair_member_forces_independent(self) -> None:
+        rows = []
+        for iteration in range(2, 6):
+            pair_id = f"p{iteration}"
+            rows.append(
+                {
+                    "experiment": "D-01",
+                    "iteration": iteration,
+                    "mode": MODE_WARM,
+                    "warmup": False,
+                    "status": "ok",
+                    "duration_ns": 100,
+                    "pair_id": pair_id,
+                    "pair_scope": SCOPE_D06_D01,
+                }
+            )
+            rows.append(
+                {
+                    "experiment": "D-06",
+                    "iteration": iteration,
+                    "mode": MODE_WARM,
+                    "warmup": False,
+                    "status": "process_error" if iteration == 4 else "ok",
+                    "duration_ns": 300,
+                    "pair_id": pair_id,
+                    "pair_scope": SCOPE_D06_D01,
+                }
+            )
+        summary = summarize_module.summarise_records(rows, resamples=20, seed=1)
+        scope = summary["pairing"][SCOPE_D06_D01]
+        self.assertEqual(scope["pairing_used"], "independent")
+        self.assertEqual(scope["attempted_pairs"], 4)
+        self.assertEqual(scope["usable_pairs"], 3)
+        self.assertEqual(scope["ratio"]["method"], "independent")
+
+    def test_all_pairs_successful_stays_paired(self) -> None:
+        rows = []
+        for iteration in range(2, 6):
+            pair_id = f"p{iteration}"
+            for experiment, duration in (("D-01", 100), ("D-06", 300)):
+                rows.append(
+                    {
+                        "experiment": experiment,
+                        "iteration": iteration,
+                        "mode": MODE_WARM,
+                        "warmup": False,
+                        "status": "ok",
+                        "duration_ns": duration,
+                        "pair_id": pair_id,
+                        "pair_scope": SCOPE_D06_D01,
+                    }
+                )
+        summary = summarize_module.summarise_records(rows, resamples=20, seed=1)
+        scope = summary["pairing"][SCOPE_D06_D01]
+        self.assertEqual(scope["pairing_used"], "paired")
+        self.assertEqual(scope["pair_count"], 4)
+        self.assertEqual(scope["ratio"]["method"], "paired")
 
 
 class ProductionWiringTests(unittest.TestCase):
@@ -524,7 +708,19 @@ class RealCliDiagnosticTests(unittest.TestCase):
         payload = json.dumps({"not": "a valid proof bundle"}).encode("utf-8")
         measurement = wire_error_probe(self.runner, payload, "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
         self.assertTrue(measurement.spawn_observed)
-        self.assertIn(measurement.outcome, {"WIRE_ERROR", "PROOF_INVALID"})
+        self.assertEqual(measurement.outcome, "WIRE_ERROR")
+        # The same probe must be rejected by the validated entry point too.
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            validated = harness.run_experiment(
+                "D-07",
+                lambda: wire_error_probe(
+                    self.runner,
+                    payload,
+                    "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+                ),
+            )
+            self.assertEqual(validated.status, STATUS_OK)
 
     def test_real_cli_python_side_rejection_never_spawns(self) -> None:
         measurement = wire_error_probe(self.runner, b"{", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")

@@ -62,15 +62,26 @@ def load_raw(paths: list[Path]) -> list[dict[str, Any]]:
     return records
 
 
-def counted(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Statistics use counted samples only (§5.1)."""
+def counted_attempts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every attempt in the counted phase, including failures.
+
+    `first_call` and warm-up are excluded (§5.1), but a failed counted attempt is
+    still an attempt: it belongs in the success-rate denominator and it must be able
+    to break pairing.
+    """
 
     return [
         record
         for record in records
-        if not record.get("warmup")
-        and record.get("mode") in COUNTED_MODES
-        and record.get("status") == "ok"
+        if not record.get("warmup") and record.get("mode") in COUNTED_MODES
+    ]
+
+
+def counted(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Counted phase, successful only. Used for latency statistics."""
+
+    return [
+        record for record in counted_attempts(records) if record.get("status") == "ok"
     ]
 
 
@@ -131,7 +142,8 @@ def scope_pairing(records: list[dict[str, Any]], scope: str) -> dict[str, Any]:
 
     first, second = SCOPE_MEMBERS[scope]
     iterations: dict[int, set[str]] = defaultdict(set)
-    for record in counted(records):
+    # Attempts, not successes: a failed member of a pair must still break the pairing.
+    for record in counted_attempts(records):
         if record["experiment"] in (first, second):
             iterations[record["iteration"]].add(record["experiment"])
     complete = {
@@ -148,7 +160,17 @@ def scope_pairing(records: list[dict[str, Any]], scope: str) -> dict[str, Any]:
             "pairing_used": "independent",
             "reason": "at least one iteration lacks a lawful pair",
         }
-    return {"pairing_used": "paired", "pair_count": len(_pairs(records, scope))}
+    pairs = _pairs(records, scope)
+    if len(pairs) != len(complete):
+        # A pair whose member failed cannot produce a latency pair, so the block
+        # cannot be resampled as paired even though both members were attempted.
+        return {
+            "pairing_used": "independent",
+            "reason": "at least one pair lacks a successful member",
+            "attempted_pairs": len(complete),
+            "usable_pairs": len(pairs),
+        }
+    return {"pairing_used": "paired", "pair_count": len(pairs)}
 
 
 def _paired_at(records: list[dict[str, Any]], scope: str, iteration: int) -> bool:
@@ -196,12 +218,23 @@ def summarise_records(
         measured = counted(rows)
         durations = [float(row["duration_ns"]) for row in measured]
         block = summarise(durations)
-        block["success_rate"] = (
-            len(measured) / len(rows) if rows else 0.0
-        )
-        block["attempted"] = len(rows)
-        block["outlier_indices"] = tukey_outlier_indices(durations)
-        block["statuses"] = _status_counts(rows)
+        attempts = counted_attempts(rows)
+        # Success is measured against counted attempts only: first_call and warm-up
+        # are not part of the experiment, and a failed counted attempt is.
+        block["success_rate"] = len(measured) / len(attempts) if attempts else 0.0
+        block["attempted"] = len(attempts)
+        block["succeeded"] = len(measured)
+        block["excluded_records"] = len(rows) - len(attempts)
+        block["statuses"] = _status_counts(attempts)
+
+        outliers = tukey_outlier_indices(durations)
+        block["outlier_indices"] = outliers
+        kept = [value for index, value in enumerate(durations) if index not in set(outliers)]
+        # Descriptive control only. The full-sample block above stays authoritative.
+        block["sensitivity_excluding_outliers"] = {
+            "removed": len(outliers),
+            **summarise(kept),
+        }
         experiments[name] = block
 
     scopes: dict[str, Any] = {}
@@ -250,8 +283,10 @@ def summarise_records(
             "T_measured_component_sum is the sum of measured components only; it is "
             "not total system overhead.",
             "t_authority_lookup is nested inside t_authority and is never added again.",
-            "Statistics use counted samples only: first_call and warm-up are excluded.",
-            "Outliers are flagged, never removed.",
+            "Statistics use counted attempts only: first_call and warm-up are excluded.",
+            "success_rate is successful counted attempts / all counted attempts.",
+            "Outliers are flagged, never removed; sensitivity_excluding_outliers is a "
+            "descriptive control and never replaces the full-sample statistics.",
         ],
     }
 
