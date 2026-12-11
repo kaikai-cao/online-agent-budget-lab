@@ -1,14 +1,14 @@
-# P6-C-1 — 最小 Multi-Agent 协作授权模型与攻击语义冻结（含 R1/R2 修订）
+# P6-C-1 — 最小 Multi-Agent 协作授权模型与攻击语义冻结（含 R1/R2/R3 修订）
 
 ```text
-阶段：P6-C-1-R2 — Root Mapping & Atomicity Closure
+阶段：P6-C-1-R3 — Atomicity Semantics Closure
 Repo：kaikai-cao/online-agent-budget-lab
 来源工作仓：D:\Research\recovery\online-agent-budget-lab-p6-a-r2
-Parent SHA：ae6fc11fb1e89f02ea2c460c08cce3888a5e3809
-Parent 唯一父提交：182d4e329ca49ad6759ef3b5473f37f3857a108f
-Branch：research/p6-c-1-r2-root-mapping-atomicity
-Worktree：D:\Research\worktrees\p6-c-1-r2-root-mapping-atomicity
-历史分支：research/p6-c-1-multi-agent-model-freeze（182d4e32…）、research/p6-c-1-r1-trust-binding-clarification（ae6fc11…），均不再改动
+Parent SHA：f64651e8344fd63cbe075ff1dcf2dfb45a574ca5
+Parent 唯一父提交：ae6fc11fb1e89f02ea2c460c08cce3888a5e3809
+Branch：research/p6-c-1-r3-atomicity-semantics
+Worktree：D:\Research\worktrees\p6-c-1-r3-atomicity-semantics
+历史分支：research/p6-c-1-multi-agent-model-freeze（182d4e32…）、research/p6-c-1-r1-trust-binding-clarification（ae6fc11…）、research/p6-c-1-r2-root-mapping-atomicity（f64651e…），均不再改动
 类型：DESIGN ONLY · 不改密码学实现 · 不实现攻击 · 不改源码/测试/schema/wire
 目标状态：READY_FOR_INDEPENDENT_REVIEW
 唯一允许修改文件：本文件（research/p6/P6_C_1_MULTI_AGENT_MODEL.md）
@@ -37,6 +37,19 @@ R1 独立审查结论仍为 `CHANGES_REQUIRED`，指出两项核心安全语义�
 4. **Blocked 诚实标注**：凡现有原语无法支撑所选方案者，一律 `BLOCKED`，不虚构跨库原子能力。
 
 C12/C13 在规格中保留但继续标 `DESIGNED`；新增/未实现能力一律不得写成 `VERIFIED`。其余章节、双 Agent 模型、MA-01~MA-12 范围与第一版决策**不变**。
+
+### P6-C-1-R3 修订说明（相对提交 f64651e…，本轮）
+
+R2 独立审查仍为 `CHANGES_REQUIRED`：Root Mapping 责任分离基本通过、双子操作语义与方案 A 判断通过；但 **MA-12 方案 B 的 PREPARE/DECISION/COMMIT 协议不足以支撑其宣称的 all-or-nothing**，且"不声称全局原子性"与"全链提交或整体拒绝"两种语义被混用。R3 只收紧 MA-12，不重新设计模型、不重新盘点源码、不改电路，范围严格限于使**安全保证与协议实际能提供的保证一致**：
+
+1. **P1 state_version 定位**（§8.5）：明确是"预检"还是"持久化占有/条件提交"，不得混用。
+2. **P2 撤销 TOCTOU**（§8.5）：明确版本戳/只读快照是否提供原子保护；若 registry 无 fencing/epoch 校验能力，则如实声明无法消除"检查后、DECISION 前撤销"竞争，并收缩保证。
+3. **P3/P4 pending reservation**（§8.5）：冻结 pending 状态的隔离/可见性、Lease 撤销语义、A 完成 B 未完成的外部效果阻断、恢复期半完成态的可见性。
+4. **DECISION 与恢复**（§8.5）：定义决策记录所在持久化域、参与者准备记录、跨 4+ 域的 operation ID 关联、响应丢失与部分 COMMIT 的恢复规则。
+5. **语义三分**（§8.5）：区分数据库中间态、最终授权状态、外部 DISPATCH；明确方案 B 实际提供的是**外部执行原子性 + 最终一致性**，不是数据库状态原子性，写明崩溃/撤销/并发下**不能保证**什么。
+6. **收缩保证**：凡当前原语无法证明的协议性质（fencing、跨库原子回滚、完整恢复），保留 `BLOCKED`，不写成"已冻结的安全语义"；不实现 2PC、不引入分布式事务框架。
+
+附带规格精度澄清（§4.4，非本轮拒因）：区分 `web_root_task_ref`（稳定引用标识）/`web_root_task_commitment`（Web 侧记录摘要）/`root_task_commit`（R_auth PI[2]），并明确映射权威的查询键与"记录来自可信创建流程"的验证方式。其余章节、六证明模型、MA-01~MA-12 范围**不变**。
 
 ---
 
@@ -245,9 +258,20 @@ manifest 每条字段落到现有 R_auth 公开输入的精确映射（索引为
 
 **签发者如何从可信 Task 记录确定 Root Task**：从**可信存储**读取 Task 记录，依据 `web/server.py:1638-1714` 的既有语义——根任务的 `root_task_commitment` 来自 `gateway.config.root_task_commitment`（`server.py:127,422-423,1658`），子任务通过 `parent_task_id` 继承父任务的 `root_task_commitment`（`server.py:1659-1663`），记录写入 `tasks.root_task_commitment`（`store.py:47-64`）。签发者须：① 定位 `parent_task_id` 为空的根记录；② 确认 manifest 的两个子任务沿 `parent_task_id` 链确实归属于该根；③ 将该记录的 `root_task_commitment` 写入 `manifest.web_root_task_ref`。**禁止**从提交的 proof 或请求体取值来生成该字段（`DESIGNED`）。
 
+**字段命名澄清（R3 顺手精度修订，非本轮拒因）**：三个名称指代不同对象，冻结如下，全文以此为准：
+
+| 字段 | 语义 | 类型/层 |
+| --- | --- | --- |
+| `web_root_task_ref` | Root Task 的**稳定引用标识**（用于定位/查询该 Root Task，非承诺值）；R1/R2 曾将其直接赋为 Web 摘要，命名易混，R3 起明确其为"引用标识" | 标识（引用键） |
+| `web_root_task_commitment` | Web 侧对 Root Task 记录的**摘要值** | SHA-256 记录摘要（`VERIFIED`：`server.py:1675`） |
+| `root_task_commit` | R_auth 电路公开输入 `PI[2]` | Fr witness（`VERIFIED`：`native.rs:172,314`） |
+
+- **查询键**：映射权威以稳定引用 `web_root_task_ref` 为查询键（不用摘要值查），返回该 Root Task 经可信创建流程持久化的 `(web_root_task_commitment, root_task_commit)` 绑定。
+- **可信来源验证**：映射权威只接受来自**可信 Root Task 创建流程**写入的记录——创建流程同时生成 `web_root_task_ref` 与两个承诺并原子持久化；权威核验记录存在且来自该流程（如带流程签名/内部事务日志），拒绝请求方事后注入的绑定（`DESIGNED`；当前无此流程，`BLOCKED`）。
+
 **Web 记录摘要到 R_auth PI[2] 的映射**：二者是**不同层级的承诺**，不存在、也不声称算法上的直接推导：
 - Web `root_task_commitment` 是服务端记录级 SHA-256 摘要（域 `P2_5_1_WEB1A_TASK_COMMIT_V1` 等，`VERIFIED`：`server.py:1675`；`web/README.md:49` 明确"不是 R_auth public input，也不是 Groth16 证明"）；
-- R_auth `PI[2]` 是 Fr witness（`native.rs:172,314`）。
+- R_auth `PI[2]`（`root_task_commit`）是 Fr witness（`native.rs:172,314`）。
 
 **R2 核心修订——映射权威与核验闭环（审查第一项）**：审查指出，R1 所冻结的"签名者同时签 `web_root_task_ref` + `root_task_commit`"只能证明**某个签名者认可这两个字段的关联**，不能证明关联本身正确——攻击者可提供合法 Web Root Task 摘要 W 与另一合法 proof 的 PI[2]=R，若签名者无独立核验依据而把 (W,R) 一起签，两个等式仍全部通过。为此冻结如下**三层角色**，缺一不可（`DESIGNED`）：
 
@@ -354,12 +378,14 @@ flowchart TB
     V3A -->|A 通过 + A 的 R_auth PI| COMP[Multi-Agent Composition Verifier]
     V3B -->|B 通过 + B 的 R_auth PI| COMP
     VMD -->|可信参数| COMP
-    COMP -->|C1–C13 全部通过| PREP[PREPARE: 各域可回滚准备]
-    PREP -->|全部 PREPARE 成功| D[决策点 D: 写 COMMITTED 并幂等推进终态]
-    D -->|提交成功| OK[ACCEPT 组合授权]
+    COMP -->|C1–C13 全部通过| PREP[PREPARE: 各域可回滚准备 P1-P4]
+    PREP -->|全部 PREPARE 成功| D[决策记录 COMMITTED]
+    D -->|DISPATCH 门控合取成立| OK[ACCEPT: 放行两 Child Dispatch]
     COMP -->|任一失败 fail closed| REJ[REJECT]
-    PREP -->|任一 PREPARE 失败/撤销可见| AB[ABORT: 补偿回滚两 reservation]
+    PREP -->|任一 PREPARE 失败| AB[决策 ABORTED: 补偿回滚 pending/INTENT]
     AB --> REJ
+    D -.->|崩溃恢复: 收敛到 COMMITTED/ABORTED 二值| REC[恢复程序]
+    REC -.->|合取成立才放行| OK
 ```
 
 > 注（R2）：映射权威 `MAUTH` 与决策点 `D` 对应的组件在当前生产源码中**均不存在**（`BLOCKED`）；上图是冻结的目标模型，不是现有装配。
@@ -390,7 +416,7 @@ flowchart TB
 | C10 | 委托父相同子不同 | 两条委托 parent_agent_commitment 相同、child_agent_commitment 不同 | 组合层（可信） |
 | C11 | manifest 有效性 | pinned signer key 验签通过、schema/时间窗有效、manifest_digest 匹配、state != REVOKED | 组合层（可信） |
 | **C12** | **Root Task 可信来源（R1；R2 收紧）** | signer 为 pinned 权威；`manifest.web_root_task_ref` 等于可信 Task 记录的 `root_task_commitment`；**且** `mapping_authority.lookup(web_root_task_ref) == root_task_commit`（权威持久化映射核验，非签名字段比较）；两子任务归属该根 | 组合层 + 可信 Task 存储 + 映射权威（§4.4，`DESIGNED`；映射权威当前 `BLOCKED`） |
-| **C13** | **重放与状态新鲜度（R1；R2 收紧）** | `(signer_key_id, manifest_nonce)` 未消费；协作级 operation_id + 两子操作 fingerprint 匹配；manifest 与两条 delegation 在 DECISION 处未撤销；两 reservation 全提交或全回滚 | 组合层 + prepare/commit 决策点 D（§4.5/§8.5，`DESIGNED`；跨库协调器当前 `BLOCKED`） |
+| **C13** | **重放与状态新鲜度（R1；R2 收紧，R3 语义修正）** | `(signer_key_id, manifest_nonce)` 未消费；协作级 operation_id + 两子操作 fingerprint 匹配；DISPATCH 门控合取成立（决策 COMMITTED ∧ 两 reservation CONSUMED ∧ 两 Lease active，§8.5.3）；manifest/delegation 撤销须经 fencing 二次校验 | 组合层 + DISPATCH 门控 + 决策记录（§4.5/§8.5，`DESIGNED`；跨库协调器与 fencing 当前 `BLOCKED`） |
 
 > 关键决策：**不能只检查两份证明都有效就认定协作关系有效**。A、B 各自证明有效但 B 属另一个 Root Task，或 A/B 的 assignment 被互换，或 root_task_commit 值相同却无可信来源，组合验证必须拒绝（由 C2/C4/C5/C6/C9/C12 覆盖）。C12/C13 是规格检查项，当前均为 `DESIGNED`，其所依赖的映射权威与跨库协调器尚不存在（`BLOCKED`），**不得当作现有安全能力**。
 
@@ -413,7 +439,7 @@ flowchart TB
 | MA-09 | A/B 各自证明有效但组合关系不一致 | 两份**各自完全合法**的三证明，但 parent/root/subtask/assignment 跨证明不一致 | 合法 A + 合法 B，但 `A.PI[2]!=B.PI[2]` 或 parent 不同或 child 相同 | C1/C2/C3/C4/C5/C9 跨 Agent 检查失败 → 组合层 | 构造两组独立合法证明但不同 root/父/相同 child，断言拒绝 | 纳入（**第一版核心场景**） |
 | MA-10 | 两个 Agent 串谋绕过任务分配 | A、B 合谋交换凭证/证明以绕过分配 | 合谋构造的一致性 wire | 信任根不参与串通；合谋只能重排**已各自合法**的证明，无法伪造 manifest 签名或 C6 绑定；能同时满足全部检查的组合在策略上视为合法协作 → 组合层 + 信任根 | 记录为对抗基线；第一版不做可证安全声明 | 暂缓（第二版研究） |
 | MA-11 | Parent/Child 撤销后继续执行 | 已撤销的 key/serial/Lease | 撤销后的 delegation 或 lease | `PARENT_KEY_REVOKED`/serial revocation（`parent_registry.py:1284-1290`）、`LeaseInactive`（`coordinator.py:569`）→ 委托层 + Budget 层（`VERIFIED`）；组合后、DECISION 前撤销由 prepare 阶段捕获（C13，`DESIGNED`） | 撤销后提交；以及组合成功后、DECISION 前撤销，均断言拒绝 | 纳入（R1 加强） |
-| MA-12 | 多 Agent 并发改变授权状态 | 并发撤销/更新委托与 manifest | 并发状态变更下的 execute | 方案 B prepare/commit 的决策点 D + 各域 `state_version` CAS（单库内 `VERIFIED`，跨库协调 `DESIGNED`/`BLOCKED`）；断言二值结果、双 reservation 全提交或全回滚、无单边执行；见 §8.5 | 并发变更 + 注入 PREPARE/DECISION/COMMIT 各阶段崩溃恢复，断言无部分消费/重复扣费 | 纳入（规格冻结；跨库原子 `BLOCKED`，实现前 NO-GO） |
+| MA-12 | 多 Agent 并发改变授权状态 | 并发撤销/更新委托与 manifest | 并发状态变更下的 execute | DISPATCH 门控合取 + 决策记录（§8.5）：保证**外部执行原子性**（无单边 Dispatch）与最终一致性，非数据库状态原子性；单库 CAS `VERIFIED`、跨库协调/fencing `DESIGNED`/`BLOCKED` | 并发变更 + 注入 PREPARE/DECISION/COMMIT 各阶段崩溃，断言无单边 Dispatch、收敛到 COMMITTED/ABORTED 二值、无重复扣费 | 纳入（外部执行原子性规格冻结；跨库/fencing `BLOCKED`，实现前 NO-GO） |
 
 **MA-09 详细展开**（第一版核心研究场景）：
 
@@ -472,50 +498,72 @@ flowchart TB
 - 把 C1~C13 中任何一项降级为"两份证明有效即视为通过" → NO-GO。
 - 用请求体/proof 中的值生成 `web_root_task_ref`，或**仅凭 pinned signer 声明就认定 Root Task 映射成立、未查询映射权威**（§4.4）→ NO-GO。
 - 未持久化 `(signer_key_id, manifest_nonce)` 唯一性即声称防重放（§4.5）→ NO-GO。
-- 在决策点 D 之外消费 manifest 或提交 reservation、只提交单份 reservation 就 Dispatch、或**在没有 prepare/commit 协调器与恢复协议时声称跨库原子性**（§8.5 R2）→ NO-GO。
+- 在 DISPATCH 门控合取条件（决策 COMMITTED ∧ 两 reservation CONSUMED ∧ 两 Lease active）不成立时 Dispatch、只提交单份 reservation 就放行、**在没有 fencing 时声称已消除撤销 TOCTOU**、或**在没有协调器与恢复协议时声称跨库原子性/数据库状态原子性**（§8.5 R3）→ NO-GO。
 
-### 8.5 线性化边界与原子性语义（R1 新增，R2 二选一决策重写，MA-12 修定）
+### 8.5 线性化边界与原子性语义（R1 新增，R2 决策，R3 语义收紧，MA-12 修定）
 
-审查指出：R1 把"manifest 状态、两条 delegation 撤销、两条 Lease、attempt state_version、reservation 插入"全部塞进 Coordinator 的单个 `BEGIN IMMEDIATE`，但源码中这些状态分属**互不相交的事务域**，不能因调用发生在同一业务流程就自动加入同一 SQLite 事务。R2 据此做**可执行二选一决策**。
+审查指出：R1 把跨 3+ 事务域的状态塞进单个 `BEGIN IMMEDIATE`；R2 改为方案 B（prepare/commit）并标 `BLOCKED`，但**仍未闭环**——PREPARE 的只读快照/预检不构成原子保护，DECISION 与恢复语义不完整，且"不声称全局原子性"与"全链提交或整体拒绝"被混用。R3 收紧如下。
 
-**源码核实的真实存储边界（`VERIFIED`，R2 只读核对）**：
+**源码核实的真实存储边界（`VERIFIED`，R2/R3 只读核对）**：
 
 | 状态 | 实际存储域 | 证据 |
 | --- | --- | --- |
 | manifest 状态 / nonce | 计划新增；设计位于 Web DB | §4.5（尚未实现） |
 | `authorization_attempts.state_version` CAS | Web Store DB（`WebStore(config.db_path)`） | `web/server.py:425`；`store.py:782-805` |
-| ParentDelegation key/serial 撤销 | Parent Registry 信任存储（独立 `revocations.sqlite3`） | `parent_registry.py:121,1284-1290` |
-| Lease / reservation / Lease 撤销 | Coordinator DB，且**按 Agent 分库**：`executor-{agent_id}.sqlite3` | `web/runtime_execution.py:483`；`coordinator.py:109-110,148-191,224-245,527` |
+| ParentDelegation key/serial 撤销 | Parent Registry 信任存储（独立 `revocations.sqlite3`） | `parent_registry.py:121,1284-1290`；R3 再核对无 epoch/fencing 字段 |
+| Lease / reservation / Lease 撤销 | Coordinator DB，且**按 Agent 分库**：`executor-{agent_id}.sqlite3` | `web/runtime_execution.py:483`；`coordinator.py:109-110,148-191,224-245,527,1055-1061` |
 
-关键点：Child A 与 Child B 的 reservation 位于**两个不同的 `executor-{agent_id}.sqlite3`**，物理上不可能落在同一 SQLite 事务。故 R1 的单事务线性化点 L 在当前架构下**不可直接实现**。
+A、B 的 reservation 位于两个不同 DB，物理上无法落入同一 SQLite 事务；R1 单事务线性化点不可实现。方案 A（统一事务域）需重构存储并引入跨库协调器，超出边界 → **`BLOCKED`，不采用**。**保留方案 B，但按下节收紧其实际保证。**
 
-**R2 决策：采用方案 B（不声称全局原子性的 prepare/commit），方案 A 判为当前不可行。**
-- **方案 A（统一事务域）**：要求 manifest 状态、两条 Lease、两份 reservation、授权版本、可撤销授权状态全部由同一事务协调器管理并列明持久化边界。当前为 3+ 个独立 SQLite 文件、且 reservation 按 Agent 分库，统一事务域需重构存储层并引入跨库协调器——超出本阶段与 C-2 边界，故 **方案 A = `BLOCKED`（当前不采用）**，除非 C-2/C-3 先完成存储共置。
-- **方案 B（prepare/commit + 不可逆副作用边界）= 第一版冻结方向（`DESIGNED`，实现 `BLOCKED`）**。冻结协议：
+#### 8.5.1 语义三分：方案 B 究竟保证什么（R3 核心）
 
-```text
-[PREPARE] 各事务域内做可回滚准备，互不跨越事务边界：
-   P1  Web DB：manifest state UNCONSUMED→INTENT、attempt state_version CAS 预检
-   P2  Registry：两条 delegation key/serial 撤销预检（只读快照 + 版本戳）
-   P3  Coordinator-A DB：reservation_A 以 RESERVED(pending) 落地，Lease_A active 复检
-   P4  Coordinator-B DB：reservation_B 以 RESERVED(pending) 落地，Lease_B active 复检
-   → 任一 PREPARE 失败：所有已完成 PREPARE 以补偿动作回滚（manifest→UNCONSUMED、
-     reservation→RELEASED），整体 REJECT；不进入 COMMIT
-        ↓
-[DECISION] 唯一线性化点 D = 协调器持久化"全部 PREPARE 成功"的 commit 决策记录
-        ↓
-[COMMIT] 按固定顺序推进各域到终态（幂等，可重放）：
-   manifest→CONSUMED；reservation_A/B→CONSUMED
-        ↓
-[DISPATCH] 唯一不可逆副作用；仅在 commit 决策记录为 COMMITTED 后执行；
-   凭两份 reservation receipt，失败按既有 at-most-once 恢复/释放处理
-```
+R2 混用了"全局原子性"与"全链提交或整体拒绝"。R3 明确区分三个概念，并**只保留可实现的两个**：
 
-- **双 reservation all-or-nothing**：`commit` 决策记录只有在 P3、P4 **均** PREPARE 成功时才写 COMMITTED；否则写 ABORTED 并回滚两份 pending reservation。禁止只成功 A、失败 B 就 Dispatch（次级问题要求的中间态禁止）。
-- **不可逆副作用边界**：COMMIT 前全部状态可补偿回滚；**只有 DISPATCH 是不可逆的**，且必须在 commit 决策为 COMMITTED 后。恢复协议：崩溃发生在 DECISION 前 → 重启走 ABORT + 补偿；发生在 DECISION 后 → 重放 COMMIT 到终态（幂等），不重复扣费、不单边执行（`DESIGNED`）。
-- **撤销时点语义**：撤销在 DECISION 前可见 → 对应 PREPARE 失败 → ABORT → REJECT；撤销在 DECISION 后提交 → 已决策 operation 不被追溯取消，撤销只对后续 operation 生效。第一版**不声称**追溯撤销或 exactly-once。
-- **诚实边界（`BLOCKED`）**：上述 prepare/commit、补偿事务、commit 决策记录与恢复协议**在当前源码均不存在**；现有 `BEGIN IMMEDIATE`（`coordinator.py:527,1010,1139`）、事务内 `LeaseInactive` 复查（`coordinator.py:1055-1061`）、`state_version` CAS（`store.py:782-805`）只在各自单库内有效，**不是**跨库原子原语。`threading.Lock`（`server.py:154`）仅进程内串行化。因此 MA-12 的跨库原子一致性**保持 `BLOCKED`**：C-2/C-3 必须先实现方案 B 的协调器与恢复协议并证明无单边执行/重复扣费，否则对 MA-12 判 NO-GO；禁止用"看起来原子"的两阶段写法冒充已实现原子性。
-- 该定义把"状态不确定时拒绝"落实为：DECISION 是唯一二值决策点（COMMITTED/ABORTED），结果只有 REJECT 或全链提交，不产生部分消费/部分扣费。
+| 概念 | 定义 | 方案 B 是否提供 |
+| --- | --- | --- |
+| **数据库状态原子性** | 所有受影响的 DB 在任意观察时刻都不存在部分提交 | **不提供（`NOT_CLAIMED`）**：跨库无原子提交，物理上做不到 |
+| **外部执行原子性** | 允许内部 DB 存在可恢复的中间态，但**任何 Agent 都不能在决策 COMMITTED 之前被单独 Dispatch**，且不存在"单边执行" | **提供（这是方案 B 的实际保证，`DESIGNED`）**：由唯一 DISPATCH 门控 + COMMITTED 决策记录实现 |
+| **最终一致性** | 崩溃/中断后经恢复收敛到单一终态（COMMITTED 或 ABORTED），不无限期停留在中间态 | **提供（`DESIGNED`，依赖恢复协议实现）** |
+
+**收缩后的准确声明**：方案 B 保证的是**外部执行原子性 + 最终一致性**，**不是**数据库状态原子性。原文"全链提交或整体拒绝、不产生部分消费/部分扣费"**仅在外部可见效果层面成立**（即对外只有一个"协作成功/失败"结果、无单边执行）；数据库内部允许短暂部分状态，由恢复收敛。不得据此声称"跨库原子"或被当作 2PC。
+
+#### 8.5.2 PREPARE 各域语义收紧（回应审查 A/B）
+
+R2 把 P1/P2 写成"预检/只读快照 + 版本戳"，这不构成原子保护。R3 逐项明确定位：
+
+| 域 | R2 写法 | R3 精确定位 | 保证与缺口 |
+| --- | --- | --- | --- |
+| **P1** Web DB | `state_version` CAS 预检 | **持久化条件提交**：`authorization_attempts` 状态以 `state_version` 条件更新（`store.py:782-805` 的 `WHERE state_version=?`）原子地由 `UNCONSUMED→INTENT`；该 CAS 是单库内真实的条件写，**不是可失效的只读预检** | 单库内可防并发重复消费（`VERIFIED` 原语，`DESIGNED` 组合用法）；但不能跨库 |
+| **P2** Registry | 只读快照 + 版本戳撤销预检 | **仅形式检查，不构成原子保护**（`DESIGNED`，能力 `BLOCKED`） | 见下方 TOCTOU 说明；不声称防止检查后撤销 |
+| **P3/P4** Coordinator | pending reservation + Lease active 复检 | **可补偿的本地占位**（见 §8.5.3） | pending 为内部态，外部不可见 |
+
+**P2 撤销 TOCTOU（必须诚实）**：Registry 当前是**签名后的静态信任快照** + 独立 `revocations.sqlite3`，**无 epoch/fencing token、无跨库 CAS**（`VERIFIED`：`parent_registry.py` 全文无版本/fencing 字段）。因此"P2 只读检查 → 后续 DECISION"之间**存在真实 TOCTOU 窗口**：若撤销在 P2 检查后、DISPATCH 前提交，P2 的快照无法感知。R3 **不声称** R2 的"撤销在 DECISION 前可见 → PREPARE 失败 → ABORT"在 Registry 层有原子保证。可行但当前未实现的方向（`DESIGNED`/`BLOCKED`）：引入单调 epoch/fencing token，在 DISPATCH 门控点二次校验 delegation 与 Lease 未撤销；**在该机制落地前，MA-12 的并发撤销子场景保持 `BLOCKED`/NO-GO**，不得声称已防 TOCTOU。
+
+#### 8.5.3 pending reservation 与中间态可见性（回应审查 C）
+
+- **隔离与可见性**：`pending`  reservation 是**内部占位态**，满足：① 不产生可供 Dispatch 的 reservation receipt；② 不作为"已完成"被恢复程序或别的请求观察；③ 只在本 operation 的 COMMITTED 决策后才推进为 `CONSUMED`。外部执行层只认 `COMMITTED` 决策 + 两份 `CONSUMED` receipt，不认 `pending`（`DESIGNED`）。
+- **Lease 撤销**：P3/P4 成功后、DECISION 前 Lease 被撤销 → 该 reservation 至多处于 pending；DISPATCH 门控要求二次校验 Lease `active`，已撤销则整笔转 ABORT + 补偿，不 Dispatch（依赖 §8.5.2 的 fencing 方向，当前 `BLOCKED`）。
+- **A 完成、B 未完成**：禁止 A 单独 Dispatch。DISPATCH 门控为**合取条件**：`决策==COMMITTED ∧ reservation_A==CONSUMED ∧ reservation_B==CONSUMED ∧ A/B Lease 均 active`。任一不满足 → 不 Dispatch，进入恢复。`pending`/半 COMMIT 态对外部执行不可见（回应"A 已 COMMIT、B 未推进"与"半完成态被当作已完成"两个问题）。
+- **数据库中间态 vs 最终授权状态 vs 外部 DISPATCH**：三者严格分层——`pending/INTENT` 是**数据库中间态**（可回滚、外部不可见）；`COMMITTED/ABORTED` 决策是**最终授权状态**；DISPATCH 是**唯一不可逆外部效果**，只在最终状态为 COMMITTED 且合取条件成立时发生。
+
+#### 8.5.4 DECISION 记录与恢复协议（回应审查 D）
+
+冻结如下要素（`DESIGNED`，实现 `BLOCKED`；不实现 2PC、不引入分布式事务框架）：
+
+- **决策记录持久化域**：单一协调器权威域内一张 `collaboration_decisions` 表，主键 `collaboration_operation_id`；字段至少含 `state ∈ {PREPARING, COMMITTED, ABORTED}`、`decision_at`、`participants[]`、决策依据摘要。COMMITTED/ABORTED 由协调器在其单库内原子写一次（不可改写）。
+- **参与者准备记录**：每个域以 `(collaboration_operation_id, participant_id)` 唯一键持久化本地 PREPARE 结果（P1 的 `INTENT`、P3/P4 的 `pending reservation`），使恢复程序可枚举"哪些域已准备"。
+- **跨 4+ 域关联**：以 `collaboration_operation_id` 为唯一关联键，A/B 子操作 `operation_id` 由它派生并登记在决策记录 `participants[]`；所有 PREPARE 记录、决策、reservation receipt 均携带该键，禁止用裸 `operation_id` 单独关联。
+- **恢复规则**（以决策记录为唯一真相源）：
+  1. 崩溃在**写决策前**（无 COMMITTED/ABORTED 记录）：重启后查询全部参与者准备记录；全部已准备且未撤销 → 补写 COMMITTED 并推进；否则写 ABORTED + 补偿回滚各域 pending/INTENT。
+  2. 崩溃在**写决策后**（已有 COMMITTED）：幂等推进各域到终态；只在所有域终态 + 合取条件成立后才允许 DISPATCH。已 COMMIT 某域不会导致单边 Dispatch。
+  3. **响应丢失**：以持久化的决策记录判定，不再依赖调用方是否收到响应；重放请求按 `(collaboration_operation_id, 决策)` 幂等返回既有结果，不重复消费/扣费/Dispatch。
+  4. **部分 COMMIT**：COMMITTED 后只推进了部分域 → 恢复按决策记录继续推进剩余域（幂等），期间 DISPATCH 门控不放行，直至合取条件成立。
+
+#### 8.5.5 本节能保证与不能保证（诚实边界）
+
+- **能保证（`DESIGNED`，实现 `BLOCKED`）**：外部执行原子性（无单边 Dispatch）、最终一致性（收敛到 COMMITTED/ABORTED 二值）、单库内 `state_version` 条件提交防重复消费。
+- **不能保证（`NOT_CLAIMED` / `BLOCKED`）**：跨库数据库状态原子性；Registry 撤销的 TOCTOU 消除（无 fencing）；追溯撤销与 exactly-once；在决策记录/协调器/恢复协议/fencing **全部实现并测试前**声称 MA-12 已可执行——此前 MA-12 保持 `BLOCKED`，C-2/C-3 未落地则判 NO-GO。禁止用"看起来原子"的两阶段写法冒充已实现原子性。
+- 现有 `BEGIN IMMEDIATE`（`coordinator.py:527,1010,1139`）、事务内 `LeaseInactive` 复查（`coordinator.py:1055-1061`）、`state_version` CAS（`store.py:782-805`）只在各自单库内有效，均**不是**跨库原子原语；`threading.Lock`（`server.py:154`）仅进程内串行化。
 
 ---
 
@@ -553,7 +601,7 @@ flowchart TB
 | 修改 DB schema | 新增 `collaboration_manifests` 与 `collaboration_manifest_states`（含 nonce 唯一约束、state_version） | 否 |
 | manifest 签名工具 | 部署侧 pinned signer key 与签名/验签工具、key 轮换配置 | 否 |
 | Root Mapping 权威 | 唯一映射权威 + PI[2] 可信生成来源 + 签发者/组合器核验接口（§4.4）；生产当前全缺 | 否（C-2/C-3 硬前置，未建立则 NO-GO） |
-| 线性化事务域 | 方案 A 统一事务域当前 `BLOCKED`；采用方案 B prepare/commit + 补偿 + commit 决策记录 + 恢复协议（§8.5）；双 reservation all-or-nothing | 否（C-2/C-3 决定；未证明无单边执行则 MA-12 NO-GO） |
+| 线性化事务域 | 方案 A 统一事务域当前 `BLOCKED`；采用方案 B：DISPATCH 门控合取 + 持久决策记录 + 参与者准备记录 + 恢复协议（§8.5），目标为外部执行原子性 + 最终一致性（非数据库状态原子性）；fencing 方向 `BLOCKED` | 否（C-2/C-3 决定；未证明无单边 Dispatch 则 MA-12 NO-GO） |
 | 复用 P6-B-2 fixture/CLI | 是 | 否（C-2/C-3 用） |
 
 ---
@@ -574,13 +622,13 @@ flowchart TB
 | 完整参与者集合 | CollaborationManifest（pinned signer key 验签） |
 | Root Task 可信来源 | 唯一映射权威持久化 `web_root_task_ref ↔ root_task_commit` + 可信 PI[2] 生成来源 + 组合器独立核验；签名≠真相（R2，`BLOCKED`） |
 | Manifest 防重放 | 按 signer+nonce 全局唯一、持久化状态机、一次性消费；一次协作=一 operation 含两子操作，双子全提交才完成（R1/R2） |
-| 原子性 | 方案 B prepare/commit + 不可逆副作用边界 + 双 reservation all-or-nothing（R2）；不声称跨库原子性，协调器当前 `BLOCKED` |
+| 原子性 | 方案 B 提供**外部执行原子性 + 最终一致性**，非数据库状态原子性（R3）；DISPATCH 门控合取 + 决策记录 + 恢复协议；fencing/协调器当前 `BLOCKED` |
 | Resource Scope | 第一版移除，非目标（R1） |
 | 共享预算 | 第一版不实现层级预算（每 Lease 独立 + 全局上限） |
 | 串谋模型 | 第一版暂缓（MA-10 对抗基线，不做可证安全声明） |
 | Halo2 | 不在本阶段考虑 |
 
-第一版最小闭环（**目标规格；映射权威与跨库协调器当前 `BLOCKED`**）：两条单跳委托 + 两组三证明 + 一份已签名 manifest（含 Root Task 映射权威核验与 nonce）+ 一个可信组合器（C1–C13）+ 双 Lease 预算 + prepare/commit 决策点 D（双 reservation all-or-nothing）+ MA-01~09/11/12 攻击测试。组合关系判定为 Host+签名+可信记录+映射权威保证（`NOT_CLAIMED`：非 ZK 组合证明）。
+第一版最小闭环（**目标规格；映射权威、跨库协调器与 fencing 当前 `BLOCKED`**）：两条单跳委托 + 两组三证明 + 一份已签名 manifest（含 Root Task 映射权威核验与 nonce）+ 一个可信组合器（C1–C13）+ 双 Lease 预算 + DISPATCH 门控合取 + 决策记录/恢复协议（外部执行原子性 + 最终一致性）+ MA-01~09/11/12 攻击测试。组合关系判定为 Host+签名+可信记录+映射权威保证（`NOT_CLAIMED`：非 ZK 组合证明，非数据库状态原子性）。
 
 ---
 
@@ -598,7 +646,7 @@ flowchart TB
 1. **组合器负例骨架**：以 MA-09 为核心，构造两组各自合法但跨关系不一致的三证明，验证 C1/C2/C3/C4/C5/C9 逐一 fail closed。
 2. **Root Task 映射权威（R2 硬前置）**：先建立唯一 mapping authority（持久化 `web_root_task_ref ↔ root_task_commit`）、PI[2] 可信生成来源、签发者凭证与组合器独立核验（C12、MA-05(f)/MA-09(f)）。**这是前置中的前置**：未建立前不得声称 Root Task 可信，签名者的字段相等不算闭环；否则本阶段判 NO-GO。
 3. **manifest 信任与状态层**：pinned signer key 验签、`manifest_digest` 计算、nonce 唯一约束、`collaboration_manifest_states` 状态机；落实"一次协作=一 operation + 两子操作 fingerprint"的消费语义（C11/C13、MA-07/08）。
-4. **原子性方案决策（R2）**：默认走方案 B——在三个以上独立 SQLite 域（含按 Agent 分库的 reservation）上实现 prepare/commit、补偿回滚、幂等 commit 决策记录与崩溃恢复，证明无单边执行/重复扣费，双 reservation all-or-nothing（C13、MA-11/12）。若改走方案 A 须先完成存储共置。任一方案未证明前，MA-12 保持 `BLOCKED`/NO-GO，**不得冒充已实现原子性**。
+4. **原子性方案决策与收紧（R2/R3）**：默认走方案 B，但目标明确为**外部执行原子性 + 最终一致性**（非数据库状态原子性）——实现 DISPATCH 门控合取、持久决策记录、参与者准备记录、`collaboration_operation_id` 关联与崩溃恢复（§8.5.3/§8.5.4），并证明无单边 Dispatch/重复扣费（C13、MA-11/12）。P2 撤销 TOCTOU 需 fencing/epoch（当前无，方向 `BLOCKED`）。若改走方案 A 须先完成存储共置。任一方案未实现并测试前，MA-12 保持 `BLOCKED`/NO-GO，**不得冒充已实现原子性或把未成立协议性质当作已冻结保证**。
 5. **复用而非重写**：三证明验证直接调用 `ThreeProofVerifier`；每组用 P6-B-2 的 fixture/CLI 生成真实 Groth16 证明。
 6. **委托与预算层负例**：MA-01/02/03/06/11 走现有 `parent_delegation_runtime` / `RuntimeProofGate` / budget 路径，复用现有测试夹具。
 7. **明确断言边界**：每个攻击测试断言"REJECT + 具体检查项 C#/错误码 + 二值状态结果"，并记录"组合关系是 Host+签名+可信记录判定，非 ZK 证明"。
@@ -612,14 +660,16 @@ flowchart TB
 | --- | --- |
 | 原始 Parent SHA | `93286cf3d096d860b0a37914810245536ef1e82d`（P6-C-1） |
 | R1 Parent SHA | `182d4e329ca49ad6759ef3b5473f37f3857a108f` |
-| 本轮（R2）Parent SHA | `ae6fc11fb1e89f02ea2c460c08cce3888a5e3809` |
-| 本轮 Parent 唯一父提交 | `182d4e329ca49ad6759ef3b5473f37f3857a108f`（门禁核对通过） |
+| R2 Parent SHA | `ae6fc11fb1e89f02ea2c460c08cce3888a5e3809` |
+| 本轮（R3）Parent SHA | `f64651e8344fd63cbe075ff1dcf2dfb45a574ca5` |
+| 本轮 Parent 唯一父提交 | `ae6fc11fb1e89f02ea2c460c08cce3888a5e3809`（门禁核对通过） |
 | 门禁 | 来源仓 clean、Parent 对象存在、唯一父提交正确、目标分支不存在、目标 worktree 路径不存在——五项全通过 |
 | 允许修改文件数 | 1（本文件） |
 | R1 四项修订 | Root Task 可信绑定（§2.3/§4.4/C12）、Resource Scope（§3.3，移除为非目标）、Manifest 防重放（§4.5/C13）、MA-12 线性化（§8.5） |
-| **R2 四项修订** | ①Root Mapping 权威/生成者/核验者 + 签名≠真相（§4.4/C12，`BLOCKED`）；②一次协作=一 operation 含两子操作语义（§4.5）；③MA-12 二选一决策：方案A `BLOCKED`、方案B prepare/commit + 不可逆边界 + 双 reservation all-or-nothing（§8.5/C13）；④源码不支持者明确 `BLOCKED`，未虚构原子能力 |
-| R2 源码核实 | `native.rs:822` 硬编码 `"root-task-001"`；`host.rs:27-36` trusted 值来自 pinned configuration；生产零 root_task 引用；`web/runtime_execution.py:483` reservation 按 Agent 分库；`parent_registry.py:121` 独立 revocations.sqlite3；`store.py:782-805` CAS、`coordinator.py:527,1010,1055-1061` 均单库内有效 |
-| 一致性检查 | PI 索引统一 `PI[n]` 0-based + logical 对照；C1–C13 与 MA-01~MA-12 检测位置逐项对齐；C12/C13 保持 `DESIGNED`；新增/未实现能力均标 `DESIGNED`/`BLOCKED`/`NOT_CLAIMED`，未写成 `VERIFIED` |
-| 停止条件自查 | 未触发（四项语义均给出可执行定义或明确 `BLOCKED`；未扩大第一版范围；只需设计冻结，不需改源码/schema/wire；映射权威缺位按任务包保持 BLOCKED 而非虚构） |
+| R2 四项修订 | ①Root Mapping 权威/生成者/核验者 + 签名≠真相（§4.4/C12，`BLOCKED`）；②一次协作=一 operation 含两子操作语义（§4.5）；③MA-12 二选一决策：方案A `BLOCKED`、方案B prepare/commit（§8.5/C13）；④源码不支持者明确 `BLOCKED`，未虚构原子能力 |
+| **R3 修订（本轮，仅 MA-12 + 字段命名）** | ①语义三分（§8.5.1）：明确方案B=外部执行原子性+最终一致性，非数据库状态原子性（`NOT_CLAIMED`）；②P1 定为持久化条件提交、P2 撤销 TOCTOU 诚实声明无 fencing 故 `BLOCKED`（§8.5.2）；③pending reservation 隔离/可见性 + DISPATCH 门控合取（§8.5.3）；④决策记录持久化域/参与者准备记录/operation ID 关联/恢复规则（§8.5.4）；⑤能保证 vs 不能保证清单（§8.5.5）；⑥§4.4 三字段命名澄清（引用标识/摘要/PI[2]）。C13/MA-12/§11/§12/§13 同步对齐 |
+| R2/R3 源码核实 | `native.rs:822` 硬编码 `"root-task-001"`；`host.rs:27-36` trusted 值来自 pinned configuration；生产零 root_task 引用；`web/runtime_execution.py:483` reservation 按 Agent 分库；`parent_registry.py:121` 独立 revocations.sqlite3 且 R3 再核对无 epoch/fencing 字段；`store.py:782-805` CAS、`coordinator.py:527,1010,1055-1061` 均单库内有效 |
+| 一致性检查 | PI 索引统一 `PI[n]` 0-based + logical 对照；C1–C13 与 MA-01~MA-12 检测位置逐项对齐；C12/C13 保持 `DESIGNED`；新增/未实现能力均标 `DESIGNED`/`BLOCKED`/`NOT_CLAIMED`，未写成 `VERIFIED`；未把不成立的协议性质写成已冻结安全语义 |
+| 停止条件自查 | 未触发（MA-12 给出可执行定义并明确收缩保证；未扩大第一版范围；只需设计冻结，不需改源码/schema/wire；不实现 2PC、不引入分布式事务框架；fencing/跨库原子缺位按任务包保持 BLOCKED 而非虚构） |
 | 目标状态 | `READY_FOR_INDEPENDENT_REVIEW` |
 | 下一阶段 | P6-C-2（不自动启动） |
