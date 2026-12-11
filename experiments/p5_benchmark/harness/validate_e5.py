@@ -16,6 +16,9 @@ sys.path.insert(0, str(HARNESS))
 import e5_support
 import statistics as stats
 
+E5_R1_SCHEMA = "e5-r1-storage-metadata"
+E5_PARENT_COMMIT = "3ed47627669829de561aa786dc88dacfdf59966a"
+
 
 def read_rows(path: Path) -> list[dict]:
     with path.open(encoding="utf-8", newline="") as handle:
@@ -251,6 +254,65 @@ def validate_aggregate() -> list[str]:
         paired = summary.get("paired_persistence_increment", {})
         if int(paired.get("n", 0)) != 300:
             errors.append("paired delta n != 300")
+        errors.extend(validate_r1_aggregate(aggregate))
+    return errors
+
+
+def validate_r1_aggregate(aggregate: Path) -> list[str]:
+    summary = load_json(aggregate / "summary.json")
+    if summary.get("aggregate_schema_version") != E5_R1_SCHEMA:
+        return []
+    errors = []
+    if summary.get("source_parent_commit") != E5_PARENT_COMMIT:
+        errors.append("R1 aggregate source_parent_commit mismatch")
+
+    warmup = summary.get("warmup_disclosure", {})
+    expected_warmup = {
+        "recorded_rows_per_arm": e5_support.E5_WARMUP,
+        "unrecorded_verifier_calls_per_arm": e5_support.E5_WARMUP,
+        "total_verifier_calls_per_arm": 2 * e5_support.E5_WARMUP,
+        "applies_to_arms": list(e5_support.E5_ARMS),
+    }
+    for key, expected in expected_warmup.items():
+        if warmup.get(key) != expected:
+            errors.append(f"R1 warmup_disclosure.{key} mismatch")
+
+    semantics = summary.get("storage_measurement_semantics", {})
+    if semantics.get("before_measured_snapshot_collected") is not False:
+        errors.append("R1 semantics claims a before-measured snapshot")
+    if semantics.get("measured_window_db_growth_conclusion") != "NOT_AVAILABLE":
+        errors.append("R1 semantics does not disclaim measured-window DB growth")
+    if semantics.get("per_op_growth_reported") is not False:
+        errors.append("R1 semantics reports unsupported per-op DB growth")
+
+    path = aggregate / "e5_storage.csv"
+    if not path.is_file():
+        return errors + ["R1 e5_storage.csv missing"]
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        header = reader.fieldnames or []
+        rows = list(reader)
+    forbidden = {
+        "db_bytes_before_measured", "db_growth_bytes", "db_growth_bytes_per_op",
+        "db_bytes_after", "wal_peak_bytes", "wal_bytes_after",
+    }
+    required = {
+        "db_bytes_at_worker_start", "db_bytes_at_worker_end",
+        "db_growth_bytes_worker_total", "wal_peak_bytes_worker_window",
+        "wal_bytes_at_worker_end", "before_measured_snapshot_collected",
+        "measured_window_db_growth_conclusion",
+    }
+    for field in sorted(forbidden & set(header)):
+        errors.append(f"R1 e5_storage.csv uses unsupported field {field}")
+    for field in sorted(required - set(header)):
+        errors.append(f"R1 e5_storage.csv missing field {field}")
+    if len(rows) != 3 * e5_support.E5_MATCHED_RUNS:
+        errors.append("R1 e5_storage.csv row count mismatch")
+    for row in rows:
+        if row.get("before_measured_snapshot_collected") != "false":
+            errors.append("R1 e5_storage.csv marks before-measured snapshot as collected")
+        if row.get("measured_window_db_growth_conclusion") != "NOT_AVAILABLE":
+            errors.append("R1 e5_storage.csv claims measured-window DB growth")
     return errors
 
 

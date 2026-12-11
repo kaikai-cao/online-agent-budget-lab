@@ -1,0 +1,426 @@
+{
+  "generated_at_utc": "2026-12-11T07:35:45.660395+00:00",
+  "git_sha": "3ed47627669829de561aa786dc88dacfdf59966a",
+  "branch": "research/p5-b-e5-r1-storage-metadata",
+  "experiment": "E5_STORAGE",
+  "revision": "P5-B-E5-R1",
+  "aggregate_schema_version": "e5-r1-storage-metadata",
+  "source_parent_commit": "3ed47627669829de561aa786dc88dacfdf59966a",
+  "scope": "metadata correction only; no experiment rerun; original E5 runs and aggregate are unchanged",
+  "runs": 3,
+  "protocol": {
+    "arms": [
+      "A0",
+      "A1",
+      "A2"
+    ],
+    "recorded_warmup_rows_per_arm": 5,
+    "samples_per_arm": 100,
+    "measured_total": 300,
+    "persistence_increment": "T_A2 - T_A0, paired by operation_id; not A2 - A1"
+  },
+  "warmup_disclosure": {
+    "recorded_rows_per_arm": 5,
+    "unrecorded_verifier_calls_per_arm": 5,
+    "total_verifier_calls_per_arm": 10,
+    "applies_to_arms": [
+      "A0",
+      "A1",
+      "A2"
+    ],
+    "description": "e5_worker.py executes one unrecorded verifier warm-up loop of args.warmup calls, then a second loop whose args.warmup calls are written to raw_e5.csv as phase=warmup rows. Both loops call the real Rust verifier only; neither enters Runtime/Store, consumes budget, nor uses a measured operation_id."
+  },
+  "storage_measurement_semantics": {
+    "db_start_snapshot": "before_warmup in the original run_manifest.json, taken before subprocess.run()",
+    "db_end_snapshot": "after_measured in the original run_manifest.json, taken after subprocess.run() returns",
+    "wal_peak_window": "entire worker process, including verifier warm-up and measured Runtime calls",
+    "before_measured_snapshot_collected": false,
+    "measured_window_db_growth_conclusion": "NOT_AVAILABLE",
+    "per_op_growth_reported": false,
+    "note": "The original before_measured field was written after the worker finished and is not an independent pre-measurement snapshot. The corrected e5_storage.csv reports only worker-level DB sizes and worker-window WAL peak; it does not report DB growth per operation or growth during the formal measurement window."
+  },
+  "by_run": {
+    "1": {
+      "run_id": "20261211T071537Z-02835ee-e5-run1",
+      "arm_order": [
+        "A0",
+        "A1",
+        "A2"
+      ],
+      "measured_success": 300,
+      "paired_delta_A2_minus_A0": {
+        "n": 100,
+        "mean_us": 68983.052,
+        "sd_us": 30609.243,
+        "min_us": 3720.6,
+        "max_us": 153664.7,
+        "p50_us": 64202.3,
+        "p95_us": 123192.0,
+        "p99_us": 144973.1,
+        "p50_ci95_us": [
+          56842.3,
+          73382.1
+        ],
+        "p95_ci95_us": [
+          105744.0,
+          141918.4
+        ]
+      },
+      "arm_e2e": {
+        "A0": {
+          "n": 100,
+          "mean_us": 45760.731,
+          "sd_us": 9478.942,
+          "min_us": 29752.9,
+          "max_us": 72416.1,
+          "p50_us": 48799.0,
+          "p95_us": 58591.5,
+          "p99_us": 72119.4,
+          "p50_ci95_us": [
+            46170.1,
+            49761.4
+          ],
+          "p95_ci95_us": [
+            54538.5,
+            63760.5
+          ]
+        },
+        "A1": {
+          "n": 100,
+          "mean_us": 61641.04,
+          "sd_us": 16344.805,
+          "min_us": 46602.9,
+          "max_us": 106798.3,
+          "p50_us": 51583.0,
+          "p95_us": 89693.6,
+          "p99_us": 105692.5,
+          "p50_ci95_us": [
+            50358.9,
+            55396.0
+          ],
+          "p95_ci95_us": [
+            82764.1,
+            97969.4
+          ]
+        },
+        "A2": {
+          "n": 100,
+          "mean_us": 114743.783,
+          "sd_us": 24825.871,
+          "min_us": 76136.7,
+          "max_us": 190870.9,
+          "p50_us": 113629.9,
+          "p95_us": 155214.9,
+          "p99_us": 189223.5,
+          "p50_ci95_us": [
+            105083.9,
+            121208.3
+          ],
+          "p95_ci95_us": [
+            142261.7,
+            177398.3
+          ]
+        }
+      }
+    },
+    "2": {
+      "run_id": "20261211T071715Z-02835ee-e5-run2",
+      "arm_order": [
+        "A1",
+        "A2",
+        "A0"
+      ],
+      "measured_success": 300,
+      "paired_delta_A2_minus_A0": {
+        "n": 100,
+        "mean_us": 39605.477,
+        "sd_us": 18018.752,
+        "min_us": 5370.5,
+        "max_us": 115526.0,
+        "p50_us": 35937.1,
+        "p95_us": 73779.6,
+        "p99_us": 90069.1,
+        "p50_ci95_us": [
+          32880.5,
+          39334.5
+        ],
+        "p95_ci95_us": [
+          60517.3,
+          83427.1
+        ]
+      },
+      "arm_e2e": {
+        "A0": {
+          "n": 100,
+          "mean_us": 54674.867,
+          "sd_us": 6669.772,
+          "min_us": 47321.1,
+          "max_us": 86084.5,
+          "p50_us": 52444.1,
+          "p95_us": 66554.0,
+          "p99_us": 78946.8,
+          "p50_ci95_us": [
+            51462.2,
+            53777.8
+          ],
+          "p95_ci95_us": [
+            63986.2,
+            69409.4
+          ]
+        },
+        "A1": {
+          "n": 100,
+          "mean_us": 94656.866,
+          "sd_us": 20856.644,
+          "min_us": 74256.0,
+          "max_us": 212702.7,
+          "p50_us": 87548.0,
+          "p95_us": 128753.4,
+          "p99_us": 149862.6,
+          "p50_ci95_us": [
+            84027.5,
+            92239.1
+          ],
+          "p95_ci95_us": [
+            119590.8,
+            133817.4
+          ]
+        },
+        "A2": {
+          "n": 100,
+          "mean_us": 94280.344,
+          "sd_us": 17040.57,
+          "min_us": 73656.1,
+          "max_us": 163151.1,
+          "p50_us": 88607.2,
+          "p95_us": 128143.2,
+          "p99_us": 144139.4,
+          "p50_ci95_us": [
+            85917.0,
+            93210.2
+          ],
+          "p95_ci95_us": [
+            112177.6,
+            141612.2
+          ]
+        }
+      }
+    },
+    "3": {
+      "run_id": "20261211T071855Z-02835ee-e5-run3",
+      "arm_order": [
+        "A2",
+        "A0",
+        "A1"
+      ],
+      "measured_success": 300,
+      "paired_delta_A2_minus_A0": {
+        "n": 100,
+        "mean_us": 42324.788,
+        "sd_us": 19235.813,
+        "min_us": 5300.1,
+        "max_us": 105144.1,
+        "p50_us": 40583.6,
+        "p95_us": 71479.7,
+        "p99_us": 104335.0,
+        "p50_ci95_us": [
+          35861.0,
+          44716.7
+        ],
+        "p95_ci95_us": [
+          61265.6,
+          101799.5
+        ]
+      },
+      "arm_e2e": {
+        "A0": {
+          "n": 100,
+          "mean_us": 52998.609,
+          "sd_us": 4767.064,
+          "min_us": 46767.9,
+          "max_us": 71115.2,
+          "p50_us": 51952.8,
+          "p95_us": 62458.0,
+          "p99_us": 69902.1,
+          "p50_ci95_us": [
+            51060.6,
+            52646.3
+          ],
+          "p95_ci95_us": [
+            58955.4,
+            65106.3
+          ]
+        },
+        "A1": {
+          "n": 100,
+          "mean_us": 93732.325,
+          "sd_us": 18347.816,
+          "min_us": 74488.5,
+          "max_us": 191498.4,
+          "p50_us": 87289.3,
+          "p95_us": 123070.8,
+          "p99_us": 145244.5,
+          "p50_ci95_us": [
+            83685.4,
+            94476.7
+          ],
+          "p95_ci95_us": [
+            117208.4,
+            127145.5
+          ]
+        },
+        "A2": {
+          "n": 100,
+          "mean_us": 95323.397,
+          "sd_us": 18204.602,
+          "min_us": 69882.8,
+          "max_us": 158639.3,
+          "p50_us": 91893.4,
+          "p95_us": 121008.2,
+          "p99_us": 157411.1,
+          "p50_ci95_us": [
+            88231.8,
+            96156.5
+          ],
+          "p95_ci95_us": [
+            114241.0,
+            152239.1
+          ]
+        }
+      }
+    }
+  },
+  "pooled": {
+    "A0.T_e2e_inc": {
+      "arm": "A0",
+      "metric": "T_e2e_inc",
+      "scope": "measured",
+      "n": 300,
+      "mean_us": 51144.736,
+      "sd_us": 8186.306,
+      "min_us": 29752.9,
+      "max_us": 86084.5,
+      "p50_us": 51023.4,
+      "p95_us": 64441.8,
+      "p99_us": 72119.4,
+      "p50_ci95_us": [
+        50715.9,
+        51559.8
+      ],
+      "p95_ci95_us": [
+        60874.4,
+        66554.0
+      ]
+    },
+    "A1.T_e2e_inc": {
+      "arm": "A1",
+      "metric": "T_e2e_inc",
+      "scope": "measured",
+      "n": 300,
+      "mean_us": 83343.41,
+      "sd_us": 24090.988,
+      "min_us": 46602.9,
+      "max_us": 212702.7,
+      "p50_us": 81684.1,
+      "p95_us": 123070.8,
+      "p99_us": 145244.5,
+      "p50_ci95_us": [
+        79748.6,
+        83685.4
+      ],
+      "p95_ci95_us": [
+        118035.8,
+        127145.5
+      ]
+    },
+    "A2.T_e2e_inc": {
+      "arm": "A2",
+      "metric": "T_e2e_inc",
+      "scope": "measured",
+      "n": 300,
+      "mean_us": 101449.175,
+      "sd_us": 22333.705,
+      "min_us": 69882.8,
+      "max_us": 190870.9,
+      "p50_us": 95095.9,
+      "p95_us": 142555.8,
+      "p99_us": 163264.5,
+      "p50_ci95_us": [
+        92359.4,
+        98447.0
+      ],
+      "p95_ci95_us": [
+        138678.4,
+        153302.9
+      ]
+    },
+    "A1.T_reserve_excl": {
+      "arm": "A1",
+      "metric": "T_reserve_excl",
+      "scope": "measured",
+      "n": 300,
+      "mean_us": 15924.194,
+      "sd_us": 7372.94,
+      "min_us": 8646.6,
+      "max_us": 93880.7,
+      "p50_us": 14741.2,
+      "p95_us": 24643.1,
+      "p99_us": 33545.3,
+      "p50_ci95_us": [
+        14504.8,
+        14984.3
+      ],
+      "p95_ci95_us": [
+        22930.2,
+        28264.6
+      ]
+    },
+    "A1.T_complete_excl": {
+      "arm": "A1",
+      "metric": "T_complete_excl",
+      "scope": "measured",
+      "n": 300,
+      "mean_us": 16370.372,
+      "sd_us": 7615.561,
+      "min_us": 7561.3,
+      "max_us": 51411.3,
+      "p50_us": 13621.5,
+      "p95_us": 32188.2,
+      "p99_us": 42830.7,
+      "p50_ci95_us": [
+        13204.4,
+        15456.9
+      ],
+      "p95_ci95_us": [
+        29037.8,
+        34176.8
+      ]
+    }
+  },
+  "paired_persistence_increment": {
+    "n": 300,
+    "mean_us": 50304.439,
+    "sd_us": 26767.516,
+    "min_us": 3720.6,
+    "max_us": 153664.7,
+    "p50_us": 43360.1,
+    "p95_us": 104887.1,
+    "p99_us": 131468.1,
+    "p50_ci95_us": [
+      40678.1,
+      46651.9
+    ],
+    "p95_ci95_us": [
+      96067.4,
+      110906.5
+    ]
+  },
+  "interpretation_limits": [
+    "A0 retains AdmissionClock and CredentialRevocationStore SQLite behavior; it removes only ExecutionStore persistence.",
+    "A2 minus A0 is the ExecutionStore persistence-path total increment, not a SQL-specific or disk-write-specific attribution.",
+    "Database logical growth and WAL peak are observability metrics, not physical write amplification.",
+    "A1 and A2 share the same business path; A2 minus A1 is not reported as Store cost.",
+    "Each arm performed 10 real verifier warm-up calls; 5 were written to CSV and 5 were unrecorded.",
+    "No independent database snapshot was collected immediately before the formal measurement window; measured-window DB growth is not concluded."
+  ]
+}

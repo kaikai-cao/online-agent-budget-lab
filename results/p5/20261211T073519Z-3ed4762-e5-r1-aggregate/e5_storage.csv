@@ -1,0 +1,10 @@
+run_index,arm,execution_db_exists_at_worker_end,execution_wal_exists_at_worker_end,db_bytes_at_worker_start,db_bytes_at_worker_end,db_growth_bytes_worker_total,wal_peak_bytes_worker_window,wal_bytes_at_worker_end,before_measured_snapshot_collected,measured_window_db_growth_conclusion,state_consistent
+1,A0,False,False,0,0,0,0,0,false,NOT_AVAILABLE,True
+1,A1,True,False,0,69632,69632,24752,0,false,NOT_AVAILABLE,True
+1,A2,True,False,0,69632,69632,32992,0,false,NOT_AVAILABLE,True
+2,A0,False,False,0,0,0,0,0,false,NOT_AVAILABLE,True
+2,A1,True,False,0,69632,69632,32992,0,false,NOT_AVAILABLE,True
+2,A2,True,False,0,69632,69632,24752,0,false,NOT_AVAILABLE,True
+3,A0,False,False,0,0,0,0,0,false,NOT_AVAILABLE,True
+3,A1,True,False,0,69632,69632,24752,0,false,NOT_AVAILABLE,True
+3,A2,True,False,0,69632,69632,32992,0,false,NOT_AVAILABLE,True

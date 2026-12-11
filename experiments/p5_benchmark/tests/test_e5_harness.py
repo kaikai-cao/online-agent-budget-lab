@@ -118,5 +118,65 @@ class E5ValidationTests(unittest.TestCase):
             self.assertTrue(any("sha256 mismatch" in error for error in validate_e5.validate_hashes(directory)))
 
 
+class E5R1ValidationTests(unittest.TestCase):
+    @staticmethod
+    def _aggregate(tmp: str) -> Path:
+        directory = Path(tmp)
+        summary = {
+            "experiment": "E5_STORAGE",
+            "aggregate_schema_version": "e5-r1-storage-metadata",
+            "source_parent_commit": "3ed47627669829de561aa786dc88dacfdf59966a",
+            "warmup_disclosure": {
+                "recorded_rows_per_arm": 5,
+                "unrecorded_verifier_calls_per_arm": 5,
+                "total_verifier_calls_per_arm": 10,
+                "applies_to_arms": ["A0", "A1", "A2"],
+            },
+            "storage_measurement_semantics": {
+                "before_measured_snapshot_collected": False,
+                "measured_window_db_growth_conclusion": "NOT_AVAILABLE",
+                "per_op_growth_reported": False,
+            },
+        }
+        (directory / "summary.json").write_text(
+            json.dumps(summary, ensure_ascii=False), encoding="utf-8"
+        )
+        fields = [
+            "run_index", "arm", "db_bytes_at_worker_start", "db_bytes_at_worker_end",
+            "db_growth_bytes_worker_total", "wal_peak_bytes_worker_window",
+            "wal_bytes_at_worker_end", "before_measured_snapshot_collected",
+            "measured_window_db_growth_conclusion", "state_consistent",
+        ]
+        lines = [",".join(fields)]
+        for run_index in (1, 2, 3):
+            for arm in ("A0", "A1", "A2"):
+                lines.append(
+                    f"{run_index},{arm},0,0,0,0,0,false,NOT_AVAILABLE,true"
+                )
+        (directory / "e5_storage.csv").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        return directory
+
+    def test_r1_aggregate_accepts_corrected_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(validate_e5.validate_r1_aggregate(self._aggregate(tmp)), [])
+
+    def test_r1_aggregate_rejects_unsupported_db_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = self._aggregate(tmp)
+            path = directory / "e5_storage.csv"
+            text = path.read_text(encoding="utf-8").replace(
+                "before_measured_snapshot_collected",
+                "before_measured_snapshot_collected,db_growth_bytes_per_op",
+                1,
+            )
+            lines = text.splitlines()
+            lines[1] = lines[1] + ",696.32"
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            errors = validate_e5.validate_r1_aggregate(directory)
+            self.assertTrue(any("unsupported field" in error for error in errors))
+
+
 if __name__ == "__main__":
     unittest.main()
