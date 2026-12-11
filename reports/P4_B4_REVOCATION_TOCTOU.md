@@ -6,7 +6,7 @@
 
 P4-A 审计提出：`admit_authorization()` 在 Groth16 验证之前检查凭证撤销状态，而 Runtime 在 Admission 返回后才 Reserve 并执行 Handler。本轮用确定性方式测量该时序窗口：
 
-> 凭证在 Admission 撤销检查时仍有效、随后在 Groth16 验证结束前被撤销，本次请求是否仍会执行 Handler？
+> 凭证在 Admission 撤销检查时仍有效、随后在真实 Groth16 验证成功之后、Admission 返回之前被撤销，本次请求是否仍会执行 Handler？
 
 威胁边界：
 
@@ -19,7 +19,7 @@ P4-A 审计提出：`admit_authorization()` 在 Groth16 验证之前检查凭证
 不使用随机 `sleep`：
 
 - `RecordingRevocations`：包装真实 Revocation Store，仅记录 `is_revoked` 结果与 `revoke` 写入事件。
-- `RevokingVerifier`：先调用内部真实 `RustGroth16Verifier.verify()`；真实验证成功后立即通过正式 API 撤销同一凭证；然后返回真实验证结果。
+- `RevokingVerifier`：先调用内部真实 `RustGroth16Verifier.verify()`；在该调用**已经返回成功之后**，立即通过正式 API 撤销同一凭证；然后把验证结果返回给 Admission。撤销点在密码学验证完成之后、Admission 返回之前。
 - `RecordingStore`：`P252ExecutionStore` 子类，仅记录 `reserve` / `complete` 调用顺序（仍是原 Store 实例类型，未改变行为）。
 
 ## 3. 实验 A：调用前已撤销（对照组）
@@ -56,7 +56,7 @@ complete
 | 预算 | consumed=100，quota=250 |
 | 最终撤销状态 | `is_revoked(...) == True` |
 
-即：撤销检查返回“未撤销”后，验证期间发生的撤销不会阻止本次 Admission、Reserve 与 Handler 执行。
+即：撤销检查返回“未撤销”后，真实 Groth16 验证已经成功、但 Admission 尚未返回时写入的撤销，不会阻止本次 Admission、Reserve 与 Handler 执行。
 
 ## 5. 实验 C：窗口关闭后同一凭证的新调用
 
@@ -72,7 +72,7 @@ complete
 
 ## 6. 结论（限定表述）
 
-> 在当前实现中，凭证撤销检查位于 Groth16 验证之前，撤销状态在 Reserve 与 Handler 执行前不会再次检查。因此存在一个确定性的 TOCTOU 窗口：请求在撤销检查时合法、在验证期间被撤销，本次请求仍会执行一次并消耗预算。该窗口不构成 Groth16 或签名验证失效，而是授权状态检查与执行之间的时序边界。
+> 在当前实现中，凭证撤销检查位于 Groth16 验证之前，撤销状态在 Reserve 与 Handler 执行前不会再次检查。因此存在一个确定性的 TOCTOU 窗口：请求在撤销检查时合法、在真实 Groth16 验证成功之后、Admission 返回之前被撤销，本次请求仍会执行一次并消耗预算。该窗口不构成 Groth16 或签名验证失效，而是授权状态检查与执行之间的时序边界。
 
 对论文的含义：
 
