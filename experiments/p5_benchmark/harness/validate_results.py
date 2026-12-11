@@ -27,10 +27,12 @@ E2_MIN = {
     "T_reserve": 100,
     "T_handler": 100,
     "T_complete": 100,
+    # Reference-only micro-benchmark performed outside the Admission call path.
     "T_commit_standalone": 100,
-    "T_admission_excl_derived": 100,
     "T_glue_derived": 100,
 }
+# T_admission_excl is NOT_MEASURED: the harness has no in-path commit probe, so the
+# validator must not require T_admission_excl_derived (see P5_B_R1_REVIEW_CORRECTIONS.md).
 
 
 def read_rows(path: Path) -> list[dict]:

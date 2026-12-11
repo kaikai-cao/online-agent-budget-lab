@@ -22,6 +22,16 @@ def rows(metric: str, count: int, operation_ids: bool = False) -> list[dict]:
 
 
 class ResultSchemaTests(unittest.TestCase):
+    def test_e2_minimums_exclude_withdrawn_metric(self) -> None:
+        self.assertNotIn("T_admission_excl_derived", validate_results.E2_MIN)
+        self.assertIn("T_commit_standalone", validate_results.E2_MIN)
+
+    def test_e2_rows_without_withdrawn_metric_pass(self) -> None:
+        data: list[dict] = []
+        for metric in validate_results.E2_MIN:
+            data.extend(rows(metric, 100, operation_ids=True))
+        self.assertEqual(validate_results.validate_rows(data, validate_results.E2_MIN, True), [])
+
     def test_short_sample_rejected(self) -> None:
         errors = validate_results.validate_rows(rows("T_setup", 9), {"T_setup": 10}, False)
         self.assertTrue(any("T_setup" in error for error in errors))
