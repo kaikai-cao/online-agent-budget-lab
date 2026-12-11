@@ -21,6 +21,10 @@ from online_budget.parent_delegation import (
     decode_parent_delegation_wire,
     parent_delegation_digest,
 )
+from online_budget.root_task_mapping_authority import (
+    RootTaskDescription,
+    RootTaskMappingError,
+)
 from online_budget.tool_binding import arguments_digest
 
 from .errors import (
@@ -129,6 +133,10 @@ class GatewayConfig:
     proof_cli_config: Any = None
     proof_runner: Any = None
     runtime_service: Any = None
+    # P6-C-2-1: optional Trusted Root Task Mapping Authority. When present, a
+    # root Task's `root_task_commitment` is derived from the Authority-issued
+    # canonical commitment instead of the deployment-wide pinned constant.
+    root_task_mapping_authority: Any = None
 
 
 class AuthorizationCoordinator:
@@ -421,6 +429,7 @@ class WebGateway:
             raise ValueError("actor_id must be a non-empty server-side identity")
         if not re.fullmatch(r"[0-9a-fA-F]+", config.root_task_commitment):
             raise ValueError("root_task_commitment must be a hex string")
+        self.root_task_mapping_authority = config.root_task_mapping_authority
         self.config = config
         self.store = WebStore(config.db_path)
         self.store.initialize()
@@ -1627,6 +1636,46 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             "child_terminal_credential_commitment": envelope.child_terminal_credential_commitment,
         }
 
+    def _issue_root_task_mapping(
+        self,
+        authority: Any,
+        *,
+        task_id: str,
+        op: str,
+        target: str,
+        resource: str,
+        role: str | None,
+        requested_cost: int,
+        arguments_digest: str,
+        created_at: str,
+    ) -> str:
+        """Derive a root Task's record digest from the trusted Authority.
+
+        The caller supplies no commitment: the description is built from the
+        already validated Task fields and the Authority returns the canonical
+        `web_root_task_commitment` together with the signed mapping record.
+        """
+        if len(arguments_digest) != 64:
+            raise BadRequest(
+                "arguments_digest must be 64 hex characters when a root task "
+                "mapping authority is configured"
+            )
+        try:
+            description = RootTaskDescription(
+                root_task_ref=task_id,
+                op=op,
+                target=target,
+                resource=resource,
+                role=role,
+                requested_cost=requested_cost,
+                arguments_digest=arguments_digest,
+                created_at=created_at,
+            )
+            record = authority.issue(description, provenance="web:create_task")
+        except RootTaskMappingError as exc:
+            raise BadRequest(f"root task mapping rejected: {exc.code}") from None
+        return record.web_root_task_commitment
+
     def _create_task(self, body: dict[str, Any], request_id: str) -> dict[str, Any]:
         # Parse credential outside the idempotency wrapper; malformed input is
         # a 400 before any idempotency record is written.
@@ -1655,12 +1704,29 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             if assigned_agent_id is not None and store.get_agent(connection, assigned_agent_id) is None:
                 raise InvalidReference("assigned_agent_id does not reference an existing Agent")
             task_id = str(uuid.uuid4())
+            created_at = utc_now()
             root_commitment = self.server.gateway.config.root_task_commitment
             if parent_id is not None:
                 parent = store.get_task(connection, parent_id)
                 if parent is None:
                     raise InvalidReference("parent_task_id does not reference an existing Task")
                 root_commitment = parent["root_task_commitment"]
+            else:
+                authority = self.server.gateway.root_task_mapping_authority
+                if authority is not None:
+                    # P6-C-2-1: the root task's record digest is derived from its
+                    # immutable description and issued by the trusted Authority.
+                    root_commitment = self._issue_root_task_mapping(
+                        authority,
+                        task_id=task_id,
+                        op=op,
+                        target=target,
+                        resource=resource,
+                        role=role,
+                        requested_cost=requested_cost,
+                        arguments_digest=arguments_digest,
+                        created_at=created_at,
+                    )
             base = {
                 "id": task_id,
                 "parent_task_id": parent_id,
@@ -1709,7 +1775,7 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                 "requested_cost": requested_cost,
                 "arguments_digest": arguments_digest,
                 "status": "ASSIGNED" if assigned_agent_id is not None else "DRAFT",
-                "created_at": utc_now(),
+                "created_at": created_at,
                 "delegation_id": None if credential is None else credential["delegation_id"],
             }
             if credential is not None:

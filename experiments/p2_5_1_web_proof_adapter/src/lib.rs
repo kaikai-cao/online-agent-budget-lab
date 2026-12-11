@@ -10,6 +10,8 @@ pub mod config;
 pub mod encoding;
 pub mod errors;
 pub mod limits;
+/// P6-C-2-1 trusted root task mapping commitment and verification.
+pub mod root_task_mapping;
 pub mod wire;
 
 use std::collections::HashMap;
