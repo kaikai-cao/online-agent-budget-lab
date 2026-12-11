@@ -219,6 +219,34 @@ class CredentialRevocationStore:
         if not check or check[0] != "ok":
             raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity check failed")
 
+    @staticmethod
+    def _has_unique_id(connection: sqlite3.Connection) -> bool:
+        """True only when `id` carries the primary key or an equivalent unique index."""
+        info = connection.execute("PRAGMA table_info(store_meta)").fetchall()
+        primary_key = [row[1] for row in info if row[5]]
+        if primary_key:
+            return primary_key == ["id"]
+        for index in connection.execute("PRAGMA index_list(store_meta)").fetchall():
+            if not index[2] or index[4]:
+                continue
+            quoted = str(index[1]).replace('"', '""')
+            columns = [
+                row[2]
+                for row in connection.execute(f'PRAGMA index_info("{quoted}")').fetchall()
+            ]
+            if columns == ["id"]:
+                return True
+        return False
+
+    def _require_meta_table(self, connection: sqlite3.Connection) -> None:
+        """Reject a missing `store_meta` table or one without a unique `id`."""
+        if not self._table_exists(connection, "store_meta"):
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta table is missing")
+        if not self._has_unique_id(connection):
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "store_meta id is not unique"
+            )
+
     def _bootstrap_existing(self, connection: sqlite3.Connection) -> None:
         """Validate an existing store, migrating only the digest format.
 
@@ -226,6 +254,9 @@ class CredentialRevocationStore:
         encoding verifies; the digest is then re-encoded under version 2.
         """
         self._check_integrity(connection)
+        # The legacy structure must already carry the unique `id`; only the
+        # digest encoding is migrated, never a broken table shape.
+        self._require_meta_table(connection)
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
         }
@@ -278,8 +309,7 @@ class CredentialRevocationStore:
             raise P252CredentialError(
                 "REVOCATION_STORE_CORRUPT", "credential revocation table is malformed"
             )
-        if not self._table_exists(connection, "store_meta"):
-            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta table is missing")
+        self._require_meta_table(connection)
         meta_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
         }
@@ -292,18 +322,28 @@ class CredentialRevocationStore:
         try:
             self._require_schema(connection)
             self._check_integrity(connection)
-            meta = connection.execute(
-                "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
-            ).fetchone()
-            if meta is None:
+            # LIMIT 2 detects any duplicate without reading a tampered table in full.
+            rows = connection.execute(
+                "SELECT id, integrity_digest, digest_version FROM store_meta LIMIT 2"
+            ).fetchall()
+            if len(rows) != 1:
                 raise P252CredentialError(
-                    "REVOCATION_STORE_CORRUPT", "store_meta record is missing"
+                    "REVOCATION_STORE_CORRUPT", "store_meta record count is not one"
                 )
-            if meta[1] != self._DIGEST_VERSION:
+            meta_id, meta_digest, meta_version = rows[0]
+            if meta_id != 1:
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "store_meta id is not one"
+                )
+            if not isinstance(meta_digest, str) or not meta_digest:
+                raise P252CredentialError(
+                    "REVOCATION_STORE_CORRUPT", "integrity digest is empty"
+                )
+            if meta_version != self._DIGEST_VERSION:
                 raise P252CredentialError(
                     "REVOCATION_STORE_CORRUPT", "unsupported digest version"
                 )
-            if meta[0] != self._digest(connection):
+            if meta_digest != self._digest(connection):
                 raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
         except sqlite3.DatabaseError as exc:
             raise P252CredentialError(

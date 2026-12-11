@@ -520,5 +520,171 @@ class RevocationWriteIntegrityTests(unittest.TestCase):
         self.assertLess(insert, refresh)
 
 
+class RevocationMetaIntegrityTests(unittest.TestCase):
+    """store_meta must keep one uniquely identified row and the original shape."""
+
+    META_DDL = (
+        "CREATE TABLE store_meta ("
+        "id INTEGER NOT NULL, integrity_digest TEXT NOT NULL, digest_version INTEGER NOT NULL)"
+    )
+    META_DDL_PK = (
+        "CREATE TABLE store_meta ("
+        "id INTEGER PRIMARY KEY, integrity_digest TEXT NOT NULL, digest_version INTEGER NOT NULL)"
+    )
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "rev.db"
+        self.store = CredentialRevocationStore(self.path)
+        self.store.revoke("issuer-1", "key-1", "a" * 32, revoked_at=1, reason="seed")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def connection_digest(self) -> str:
+        with closing(sqlite3.connect(self.path)) as connection:
+            return self.store._digest(connection)
+
+    def meta_rows(self) -> list[tuple]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            return sorted(
+                connection.execute(
+                    "SELECT id, integrity_digest, digest_version FROM store_meta"
+                ).fetchall()
+            )
+
+    def revocation_rows(self) -> list[tuple]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            return connection.execute(
+                "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
+                "FROM credential_revocations ORDER BY issuer_id, issuer_key_id, credential_nonce"
+            ).fetchall()
+
+    def replace_meta(self, ddl: str, rows: list[tuple]) -> None:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE store_meta")
+            connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO store_meta (id, integrity_digest, digest_version) VALUES (?, ?, ?)",
+                rows,
+            )
+
+    def assert_both_paths_reject(self) -> None:
+        before_meta = self.meta_rows()
+        before_rows = self.revocation_rows()
+        with self.assertRaises(P252CredentialError) as read_ctx:
+            self.store.is_revoked("issuer-1", "key-1", "a" * 32)
+        self.assertEqual(read_ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        with self.assertRaises(P252CredentialError) as write_ctx:
+            self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="new")
+        self.assertEqual(write_ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        # A rejected operation must neither delete duplicates nor refresh the digest.
+        self.assertEqual(self.meta_rows(), before_meta)
+        self.assertEqual(self.revocation_rows(), before_rows)
+
+    def test_valid_v2_meta_shape_is_accepted(self) -> None:
+        self.assertEqual(len(self.meta_rows()), 1)
+        self.assertTrue(self.store.is_revoked("issuer-1", "key-1", "a" * 32))
+        self.assertTrue(
+            self.store.revoke("issuer-2", "key-2", "c" * 32, revoked_at=2, reason="second")
+        )
+        meta = self.meta_rows()
+        self.assertEqual(len(meta), 1)
+        self.assertEqual(meta[0][0], 1)
+        self.assertEqual(meta[0][2], 2)
+        self.assertEqual(meta[0][1], self.connection_digest())
+
+    def test_meta_table_without_unique_id_is_rejected(self) -> None:
+        self.replace_meta(self.META_DDL, [(1, self.connection_digest(), 2)])
+        self.assert_both_paths_reject()
+
+    def test_duplicate_id_one_rows_are_rejected(self) -> None:
+        digest = self.connection_digest()
+        self.replace_meta(self.META_DDL, [(1, digest, 2), (1, digest, 2)])
+        self.assert_both_paths_reject()
+        self.assertEqual(len(self.meta_rows()), 2)
+
+    def test_extra_id_row_is_rejected(self) -> None:
+        digest = self.connection_digest()
+        self.replace_meta(self.META_DDL_PK, [(1, digest, 2), (2, digest, 2)])
+        self.assert_both_paths_reject()
+        self.assertEqual(len(self.meta_rows()), 2)
+
+    def test_missing_meta_record_is_rejected(self) -> None:
+        self.replace_meta(self.META_DDL_PK, [])
+        self.assert_both_paths_reject()
+        self.assertEqual(self.meta_rows(), [])
+
+    def test_empty_integrity_digest_is_rejected(self) -> None:
+        self.replace_meta(self.META_DDL_PK, [(1, "", 2)])
+        self.assert_both_paths_reject()
+        self.assertEqual(self.meta_rows(), [(1, "", 2)])
+
+    def test_valid_v2_meta_survives_restart(self) -> None:
+        reopened = CredentialRevocationStore(self.path)
+        self.assertEqual(len(self.meta_rows()), 1)
+        self.assertTrue(reopened.is_revoked("issuer-1", "key-1", "a" * 32))
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(self.meta_rows()[0][1], reopened._digest(connection))
+
+    def test_legacy_meta_structure_without_unique_id_is_not_migrated(self) -> None:
+        path = Path(self.tmp.name) / "legacy-no-pk.db"
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executescript(
+                "CREATE TABLE credential_revocations ("
+                "issuer_id TEXT NOT NULL, issuer_key_id TEXT NOT NULL, "
+                "credential_nonce TEXT NOT NULL, revoked_at INTEGER NOT NULL, "
+                "reason TEXT NOT NULL, "
+                "PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce));"
+                "CREATE TABLE store_meta (id INTEGER NOT NULL, integrity_digest TEXT NOT NULL);"
+            )
+            connection.execute(
+                "INSERT INTO credential_revocations VALUES (?, ?, ?, ?, ?)",
+                ("issuer", "key", "a" * 32, 1, "legacy"),
+            )
+            legacy = CredentialRevocationStore._legacy_digest(connection)
+            connection.execute(
+                "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)", (legacy,)
+            )
+        with self.assertRaises(P252CredentialError) as ctx:
+            CredentialRevocationStore(path)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+        with closing(sqlite3.connect(path)) as connection:
+            rows = connection.execute("SELECT COUNT(*) FROM credential_revocations").fetchone()[0]
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(store_meta)")}
+        self.assertEqual(rows, 1)
+        self.assertNotIn("digest_version", columns)
+
+    def test_legacy_database_with_unique_id_still_migrates(self) -> None:
+        path = Path(self.tmp.name) / "legacy-pk.db"
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executescript(
+                "CREATE TABLE credential_revocations ("
+                "issuer_id TEXT NOT NULL, issuer_key_id TEXT NOT NULL, "
+                "credential_nonce TEXT NOT NULL, revoked_at INTEGER NOT NULL, "
+                "reason TEXT NOT NULL, "
+                "PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce));"
+                "CREATE TABLE store_meta (id INTEGER PRIMARY KEY CHECK (id=1), "
+                "integrity_digest TEXT NOT NULL);"
+            )
+            connection.execute(
+                "INSERT INTO credential_revocations VALUES (?, ?, ?, ?, ?)",
+                ("issuer", "key", "a" * 32, 1, "legacy"),
+            )
+            legacy = CredentialRevocationStore._legacy_digest(connection)
+            connection.execute(
+                "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)", (legacy,)
+            )
+        store = CredentialRevocationStore(path)
+        self.assertTrue(store.is_revoked("issuer", "key", "a" * 32))
+        with closing(sqlite3.connect(path)) as connection:
+            meta = connection.execute(
+                "SELECT id, digest_version FROM store_meta"
+            ).fetchall()
+            count = connection.execute("SELECT COUNT(*) FROM credential_revocations").fetchone()[0]
+        self.assertEqual(meta, [(1, 2)])
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
