@@ -57,10 +57,14 @@ Expect the fixture to contain `bundle_a.json`, `bundle_b.json`, `config_a/`,
   two. `Harness.measure` marks a probe `harness_error` when its declared
   `cli_invocations` or `proofs_verified` disagree with the frozen matrix, so a
   mis-wired measurement cannot enter the raw file as a valid sample.
-* Every experiment carries an `expect_outcome` in the matrix (`VALID` for D-01/D-02/
-  D-06, `OK` for the in-process components, `WIRE_ERROR` for D-07). A probe that
-  returns normally but produces anything else is recorded as `unexpected_outcome` and
-  never counts as a successful sample. Returning is not the same as verifying.
+* Every experiment carries an `expect_outcome` in the matrix. The value follows the
+  level being measured, not the experiment family:
+  `VALID` for D-01/D-02 (one `ProofCliRunner.verify` call),
+  `ACCEPT` for D-06 (the collaboration composition verifier, which never reports
+  `VALID`), `OK` for the in-process components, `WIRE_ERROR` for D-07.
+  A probe that returns normally but produces anything else is recorded as
+  `unexpected_outcome` and never counts as a successful sample. Returning is not the
+  same as verifying.
 * D-07 is accepted only when the request survived Python-side validation, the Rust CLI
   answered `WIRE_ERROR`, and a spawn is evidenced by a parsed response. A rejection
   before `Popen` is recorded as `harness_error`, never as process overhead. This check

@@ -220,9 +220,9 @@ class ScheduleTests(unittest.TestCase):
     def _run(self, tmp: Path, scope: str, *, counted: int = 4, warmup: int = 2, stop_after=None):
         harness = build_harness(tmp, clock=CountingClock())
         probes = {
-            "D-01": lambda: Measurement(duration_ns=100, cli_invocations=1, proofs_verified=3, spawn_observed=True),
-            "D-02": lambda: Measurement(duration_ns=300, cli_invocations=2, proofs_verified=6, spawn_observed=True),
-            "D-06": lambda: Measurement(duration_ns=400, cli_invocations=2, proofs_verified=6, spawn_observed=True),
+            "D-01": lambda: Measurement(duration_ns=100, outcome="VALID", cli_invocations=1, proofs_verified=3, spawn_observed=True),
+            "D-02": lambda: Measurement(duration_ns=300, outcome="VALID", cli_invocations=2, proofs_verified=6, spawn_observed=True),
+            "D-06": lambda: Measurement(duration_ns=400, outcome="ACCEPT", cli_invocations=2, proofs_verified=6, spawn_observed=True),
         }
         plan = harness.run_block(
             scope, probes, counted=counted, warmup=warmup, stop_after=stop_after
@@ -276,9 +276,9 @@ class ScheduleTests(unittest.TestCase):
             clock = CountingClock()
             harness = build_harness(root, clock=clock)
             probes = {
-                "D-01": lambda: Measurement(duration_ns=100, cli_invocations=1, proofs_verified=3, spawn_observed=True),
-                "D-02": lambda: Measurement(duration_ns=200, cli_invocations=2, proofs_verified=6, spawn_observed=True),
-                "D-06": lambda: Measurement(duration_ns=300, cli_invocations=2, proofs_verified=6, spawn_observed=True),
+                "D-01": lambda: Measurement(duration_ns=100, outcome="VALID", cli_invocations=1, proofs_verified=3, spawn_observed=True),
+                "D-02": lambda: Measurement(duration_ns=200, outcome="VALID", cli_invocations=2, proofs_verified=6, spawn_observed=True),
+                "D-06": lambda: Measurement(duration_ns=300, outcome="ACCEPT", cli_invocations=2, proofs_verified=6, spawn_observed=True),
             }
             harness.run_block(SCOPE_D01_D02, probes, counted=2, warmup=1)
             harness.run_block(SCOPE_D06_D01, probes, counted=2, warmup=1)
@@ -534,6 +534,79 @@ class MeasurementValidityTests(unittest.TestCase):
             measurement = harness.run_experiment(
                 "D-03",
                 lambda: Measurement(duration_ns=1, outcome="VALID"),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+
+class CompositionOutcomeTests(unittest.TestCase):
+    """D-01/D-02 report CLI-level VALID; D-06 reports composition-level ACCEPT."""
+
+    def test_matrix_keeps_group_outcomes_as_valid(self) -> None:
+        for experiment in ("D-01", "D-02"):
+            with self.subTest(experiment=experiment):
+                self.assertEqual(EXPERIMENTS[experiment]["expect_outcome"], "VALID")
+
+    def test_matrix_expects_accept_for_composition(self) -> None:
+        self.assertEqual(EXPERIMENTS["D-06"]["expect_outcome"], "ACCEPT")
+
+    def test_d06_accepts_accept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-06",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="ACCEPT",
+                    cli_invocations=2,
+                    proofs_verified=6,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_OK)
+
+    def test_d06_rejects_valid_as_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-06",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="VALID",
+                    cli_invocations=2,
+                    proofs_verified=6,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+            self.assertIn("ACCEPT", measurement.outcome)
+
+    def test_d06_rejects_reject(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-06",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="REJECT",
+                    cli_invocations=2,
+                    proofs_verified=6,
+                    spawn_observed=True,
+                ),
+            )
+            self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+    def test_d01_still_rejects_accept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            measurement = harness.run_experiment(
+                "D-01",
+                lambda: Measurement(
+                    duration_ns=1,
+                    outcome="ACCEPT",
+                    cli_invocations=1,
+                    proofs_verified=3,
+                    spawn_observed=True,
+                ),
             )
             self.assertEqual(measurement.status, STATUS_UNEXPECTED)
 

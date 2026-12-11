@@ -51,13 +51,19 @@ DEFAULT_COUNTED = 30
 #: ``proofs_verified`` are the values the harness must be able to prove per call, and
 #: ``expect_outcome`` is the result that actually counts as success. A probe that
 #: returns normally but produces anything else is an unexpected outcome, not a sample.
+#:
+#: The expected outcome depends on the level that is measured, not on the experiment
+#: family. D-01 and D-02 time a single ``ProofCliRunner.verify`` call, whose result in
+#: this system is ``VALID``. D-06 times the collaboration composition verifier, which
+#: reports ``ACCEPT`` (or ``REJECT``) at the composition level and never ``VALID``;
+#: expecting ``VALID`` there would reject every genuinely successful composition.
 EXPERIMENTS: dict[str, dict[str, Any]] = {
     "D-01": {"cli_invocations": 1, "proofs_verified": 3, "expect_outcome": "VALID"},
     "D-02": {"cli_invocations": 2, "proofs_verified": 6, "expect_outcome": "VALID"},
     "D-03": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
     "D-04": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
     "D-05": {"cli_invocations": 0, "proofs_verified": 0, "expect_outcome": "OK"},
-    "D-06": {"cli_invocations": 2, "proofs_verified": 6, "expect_outcome": "VALID"},
+    "D-06": {"cli_invocations": 2, "proofs_verified": 6, "expect_outcome": "ACCEPT"},
     "D-07": {"cli_invocations": 1, "proofs_verified": 0, "expect_outcome": "WIRE_ERROR"},
 }
 
