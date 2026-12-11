@@ -13,6 +13,15 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 
 > 本阶段只做证据盘点与论文定位。所有结论均交叉核对设计文档、实现源码、测试、原始/聚合数据与报告；不凭旧报告中的总结性措辞判定"已验证"。状态标签见 §B。本文不新增任何安全结论，不重开 E1–E6，不启动 P6-B/P6-C。
 
+### P6-A-R1 澄清（相对独立审查的两处口径修订）
+
+本文件在 `research/p6-a-r1-evidence-clarification` worktree 做**窄修订**，Parent 为 P6-A 提交 `ac63f2373b75a19dd07dbc5081888700f87d8cb0`。只修订两类口径，不改研究路线判断、不改状态标签定义、不改任何历史实验或生产代码：
+
+1. **Runtime 集成 VERIFIED 口径拆分**：把"Runtime 主路径有完整测试"与"P2.5.1 Multi-Agent 三证明已接入该路径"分开核定（见 §B 表 Runtime 行、新增 §B.2）。
+2. **完整 R_auth 状态按后续阶段重新核定**：把"电路关系层已实现的约束"与"协议/系统层已闭合的信任链"分开，不再只引用 B_3_3_1 的早期状态判断后续全部工作（见 §A.3、§B 表相关行、新增 §B.3）。
+
+证据核查仅读取源码/测试/报告，未重跑任何实验，未改 `src/`、`web/`、电路、Schema 或既有报告。
+
 ---
 
 ## A. 研究路线关系
@@ -47,7 +56,7 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 - 实现层在 B 阶段逐步落地，且**明确是子集**：
   - `B_3_1_1_GROTH16_FEASIBILITY_SPIKE.md:15-23`：Arkworks 0.5 可行性 spike，不含完整 255 层 SMT 电路、批量更新、Groth16 setup/prove/verify 实测或生产替换。
   - `B_3_2_END_TO_END_PROOF_COMPOSITION.md:26-43`：真实 O2 Groth16 proof + B.3.1.8 Groth16 proof + DualProofVerifier 跨证明 request_commit 绑定，含 request 替换导致 `RequestCommitMismatch` 的负例。
-  - `B_3_3_1_RAUTH_CORE_IMPLEMENTATION.md:9-49`：`R_auth_core_v1` 是**真实 Arkworks R1CS 电路**，84,445 约束、30 tests（25 个 R1CS 负例）、一次真实 Groth16 setup/prove/verify 成功且公开输入篡改后 verify 失败；但明确"完整 R_auth：NOT_IMPLEMENTED / NOT_CLAIMED"、"生产使用：NOT_APPROVED"、"soundness/ZK/匿名性/性能优势：NOT_CLAIMED"，且 Task/Assignment、O2 Request Body、ResourceEdgeMap、PoP/Receipt 未实现。
+  - `B_3_3_1_RAUTH_CORE_IMPLEMENTATION.md:9-49`：`R_auth_core_v1` 是**真实 Arkworks R1CS 电路**，84,445 约束、30 tests（25 个 R1CS 负例）、一次真实 Groth16 setup/prove/verify 成功且公开输入篡改后 verify 失败；但明确"完整 R_auth：NOT_IMPLEMENTED / NOT_CLAIMED"、"生产使用：NOT_APPROVED"、"soundness/ZK/匿名性/性能优势：NOT_CLAIMED"，且 Task/Assignment、O2 Request Body、ResourceEdgeMap、PoP/Receipt 未实现。**注意**：这是 B_3_3_1 当时（电路子集刚落地时）的状态；"完整 R_auth NOT_IMPLEMENTED" 指协议/系统层未闭合，不能据此否定 B_3_3_2 之后的电路约束进展，详见 §B.3 的分层核定。
   - `B_3_3_2` / `B_3_3_3` / `B_3_3_4`（62/93/104 tests）、`B_3_3_5_1`（128 tests）、`B_3_3_5_3` 三证明 verifier（21 tests）后续补上 Task Assignment Binding、O2 Request Task Binding、O2 Edge Allocation Binding、ResourceEdgeMap R1CS 与三证明验证。
   - `experiments/p2_5_2_private_invocation_proof/`（PI1）是独立真实 Groth16 crate：R1 单跳委托授权 + R2 私有属性凭据/调用合规，`groth16_integration.rs` 完成 setup/prove/verify 与公开输入篡改拒绝；冻结边界明确 R3 runtime binding **未实现**、无递归委托、无全局 nullifier/跨执行器防重放、无预算状态证明、无外部 exactly-once。
 - `C_0_END_TO_END_RELATION_CLOSURE.md:108-114` 在源码核对基础上列出仍"明确未实现"：ResourceEdgeRootRecord / Publisher 签名 / Registry 真伪 / map_epoch 新鲜度 / ledger_state_version CAS / 回滚保护；层级 Allocation Ledger 的 reservation/commit/release；O2 电路内 SHA256/canonical JSON 原像证明；Executor/Journal 与三证明验证器的密码学锚点连接；全部 Web API / 数据服务 / Dashboard。B_3_3_0 性质矩阵（`:463-482`）在 R_auth 实现前判定 Scope 非扩张/DelegationState/凭据一致性/Task 覆盖为缺口；后续 B_3_3_1+ 已在**子集层面**补上，但信任链与生产装配仍未闭合。
@@ -85,17 +94,56 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 | 委托权限非扩张 | `MINIMAL_AUTHORIZATION_RELATION.md:173-208` 定义 Scope 四维子集 + DelegationState 转换；`b3_3_1` 电路约束四维子集与 depth/remaining/expiry/policy/cost cap | R_auth_core 25 个 R1CS 负例（含 scope 扩张、depth 重置、remaining 增大、expiry 延长，`P2_5_1_B_3_3_1_RAUTH_CORE_IMPLEMENTATION.md`）；PI1 `tests/adversarial_cases.rs` | 正负例为电路级 `is_satisfied()` 结果，非真实多主体协作攻击样本 | **VERIFIED**（电路子集）；**DESIGNED**（模型层的撤销/串通/协作场景） |
 | 预算层级与约束 | `MINIMAL_AUTHORIZATION_RELATION.md:73-100,189-208` DelegationState 与 allocation 承诺；`BUDGET_ALLOCATION_AND_CONCURRENCY.md`（分配树 `sum(child_allocations) <= F_parent`）；D11.3 StateStore CAS 作为参照 | 预算守恒设计级状态机脚本 `ALL_EIGHT_SCENARIOS_PASS` 等（`P2_5_1_A_1_1_*/`、`P2_5_1_A_1_1_*.md`）；B_3_1_5/6 allocation state+membership 电路 75/91 tests | E4 并发预算扣减一致（单机单库 c≤8，900 次全成功）；E5 ExecutionStore 持久化增量；**层级 Allocation Ledger 的 reservation/commit/release 仍 not implemented（C.0:111）** | **DESIGNED**（层级预算电路/ledger）；**VERIFIED**（单库预算扣减观测，E4）；**MISSING**（多 Agent 全局预算守恒实验） |
 | ZKP 授权与隐私边界 | PI1 `src/public_inputs.rs`（冻结 9 公开输入）、`src/relation.rs`、`src/witness.rs`；`B_3_0_PRIVACY_VIEW_PROOF_INTERFACE.md`；`TRUST_BOUNDARY_AND_HOLDER_BINDING.md` | `tests/commitment_vectors.rs`、`tests/native_relation.rs`、`tests/groth16_integration.rs`（setup/prove/verify + 公开输入篡改拒绝）；PI1 `README.md` 冻结边界 | 无 verifier-view 泄露面实验；明文身份/委托路径/协作关系最小化仍为设计目标 | **VERIFIED**（R1/R2 relation 与 Groth16 可执行）；**DESIGNED/REPORTED**（隐私泄露面）；**NOT_CLAIMED**（形式化 ZK/匿名性/不可关联性） |
-| Runtime 集成（Admission、Reserve、Complete） | `web/runtime_execution.py`、`src/online_budget/agent_runtime.py` RuntimeProofGate；`web/store.py` 状态机/CAS；`experiments/p2_5_2_private_invocation_proof` 为 Runtime 接口侧；PC-1A `CONTRIBUTION_EVIDENCE_MAP_V1.md:26,34-39` | `tests/test_web_runtime_http_e2e.py`、`tests/test_web_authorization_state_machine.py`；真实 HTTP E2E | E2 单次调用分解（n=100）、E3 连续调用（k=1/10/50）、E6 Mode A 分解；**PI1 R3 runtime binding 未实现、Web API/Dashboard 全未实现（C.0:114；PI1 README）** | **VERIFIED**（Web/E2E 主路径）；**MISSING**（PI1 R3 与生产 Web 装配） |
+| Runtime 集成（Admission、Reserve、Complete）—— PC-1A 单跳主路径 | `web/runtime_execution.py`、`src/online_budget/agent_runtime.py` RuntimeProofGate；`web/store.py` 状态机/CAS；PC-1A `CONTRIBUTION_EVIDENCE_MAP_V1.md:26,34-39` | `tests/test_web_runtime_http_e2e.py`、`tests/test_web_authorization_state_machine.py`；真实 HTTP E2E | E2 单次调用分解（n=100）、E3 连续调用（k=1/10/50）、E6 Mode A 分解 | **VERIFIED**（PC-1A 单跳委托 Runtime 主路径，本阶段未重开） |
+| Runtime 集成 —— P2.5.1 Multi-Agent 三证明接入该 Runtime 主路径 | **无生产装配证据**：三证明 verifier `O2RAuthB318ThreeProofVerifier` 仅在 `experiments/p2_5_1_b3_cross_proof_verifier/`，经 `experiments/p2_5_1_web_proof_adapter/` 以 CLI 子进程暴露；`/proofs/verify` 是独立 HTTP 端点（`P2_5_1_C_2_B2_2_HTTP_ENDPOINT_INTEGRATION.md`），`RuntimeProofGate` 走通用 `verifier.verify(payload, request_id)` 接口，不直接调用三证明 verifier；`src/`/`web/` 无 `TripleProof`/`B318` 引用 | adapter 有 `tests/adapter_boundary.rs`、`cli_protocol.rs`、`proof_wire_roundtrip.rs` 等；C.2 B2.2 报告明确"未运行真实 Rust 二进制、未做生产部署/真实配置加载、未声称真实密码学验证" | 无"三证明 proof bundle 贯通 Admission→Reserve→Complete 主路径"的 E2E 数据；PI1 R3 runtime binding 未实现（PI1 README）；C.0:113 Executor/Journal 与三证明验证器密码学锚点未连接 | **DESIGNED / MISSING**（实验 crate 内 verifier 可执行 ≠ 已接入 Runtime 主路径；不能因 Runtime 本身有完整测试就把三证明集成记为 VERIFIED） |
 | 并发扩展性 | `web/store.py` ExecutionStore、`BEGIN IMMEDIATE` 写事务、operation_id/Nullifier 防重放；E4 harness（`experiments/p5_benchmark/harness/e4_*`） | E4 一致性：900 次全成功、预算/防重放精确一致（REPORTED，本阶段不重跑） | E4 单机单库 c=1/2/4/8 吞吐 18.94→70.02 ops/s、p95 1.8×→3.0×；E5 A2−A0 配对 mean 50,304.439 µs（n=300）；E6 瓶颈定位 | **REPORTED**（并发一致性与存储数据）；**NOT_CLAIMED**（多机/分布式/全局一致性） |
 | PC-1A 单跳委托 + 不变 ZK 关系 + at-most-once effect | `parent_delegation.py`、`parent_registry.py`、`agent_runtime.py`、`web/store.py`、`executor.py`（DispatchAdmissionDenied） | `test_parent_delegation.py`（59）、`test_runtime_parent_delegation_gate.py`（58）、`test_parent_registry.py`（93）、T4a/T4b 真 HTTP | 200 配对样本、42-case 混合证据矩阵、真实 HTTP 故障恢复 | **VERIFIED**（对应 `CONTRIBUTION_EVIDENCE_MAP_V1.md` 冻结状态；本阶段未重开） |
 
 ### B.1 状态分布要点
 
-- 电路层（R_auth_core 子集、PI1 R1/R2、组合 verifier）为 `VERIFIED`。
+- 电路层（R_auth_core 子集及 B_3_3_2–B_3_3_5.3 的 binding / 三证明 verifier、PI1 R1/R2、组合 verifier）为 `VERIFIED`，但每一项的边界均为"电路内约束 / 独立 proof 验证"，不含链下信任链（详见 §B.3）。
 - 模型层（P2.5 多主体语义、撤销、串通、全局预算）为 `DESIGNED`，缺少端到端安全实验。
 - 性能层（E1–E6）为 `VERIFIED`/`REPORTED`，但范围限定测试 Setup、单机单库。
 - 生产装配（PI1 R3、层级 Ledger、Web API/Dashboard、信任链 CAS）为 `MISSING`。
 - 形式化安全、exactly-once、全局一致性等为 `NOT_CLAIMED`。
+
+### B.2 澄清一：Runtime 集成的 VERIFIED 口径拆分
+
+独立审查指出：B 表原先一行把"Runtime 主路径有完整测试"与"P2.5.1 三证明接入 Runtime"合并标为 VERIFIED，容易误读。现按两个**不同对象**拆开：
+
+| 对象 | 路径证据 | 状态 |
+| --- | --- | --- |
+| PC-1A 单跳委托 Runtime 主路径（Admission → Reserve → Complete） | `web/runtime_execution.py`、`src/online_budget/agent_runtime.py`、`web/store.py`；`tests/test_web_runtime_http_e2e.py`、`tests/test_web_authorization_state_machine.py`、真实 HTTP E2E；E2/E3/E6 测量 | **VERIFIED**（PC-1A 冻结边界内；本阶段未重开） |
+| P2.5.1 Multi-Agent 三证明（O2 / R_auth / B318）接入上述 Runtime 主路径 | 三证明 verifier `O2RAuthB318ThreeProofVerifier` 只在 `experiments/p2_5_1_b3_cross_proof_verifier/`；`experiments/p2_5_1_web_proof_adapter/` 以 CLI 子进程暴露；`/proofs/verify` 是独立 HTTP 端点（`P2_5_1_C_2_B2_2_HTTP_ENDPOINT_INTEGRATION.md`）；`RuntimeProofGate` 仅要求 `verifier.verify(payload, request_id)` 通用接口；`git grep` 确认 `src/`、`web/` 无 `TripleProof`/`B318` 引用 | **DESIGNED / MISSING**（实验 crate 可验证 ≠ 接入 Runtime 主路径；C.2 B2.2 明确未跑真实 Rust 二进制、未做生产配置部署、未声称真实密码学验证；C.0:113 Executor/Journal 锚点未连） |
+
+**判据**：Runtime 自身测试完整，不能作为"Multi-Agent 三证明已集成进 Runtime"的证据。后者需要 proof bundle 贯穿 Admission→Reserve→Complete 的 E2E 数据，当前缺失。这一区分不改变 P6-A 的研究路线结论，只收紧状态口径。
+
+### B.3 澄清二：完整 R_auth 状态按后续阶段重新核定
+
+独立审查指出：不能只引 B_3_3_1 的早期"完整 R_auth NOT_IMPLEMENTED"判断后续全部工作。按**电路关系层**与**协议/系统层**分开核定：
+
+**电路关系层（已实现并 VERIFIED 的子集）**——以下均为真实 Arkworks R1CS / Groth16，有源码、测试与可复算结果：
+
+| 阶段 | 新增约束 | 测试 |
+| --- | --- | --- |
+| B_3_3_1（`:9-49`） | `R_auth_core_v1`：Root Anchor + Credential Chain + 四维 Scope 非扩张 + DelegationState；84,445 约束 | 30 tests（25 R1CS 负例），一次真实 Groth16 setup/prove/verify + 公开输入篡改拒绝 |
+| B_3_3_2（`:14`） | Root Task → Subtask → Assignment → Task，绑定 terminal Credential / exec Agent / 直接 parent / terminal Scope / 单次成本上限 | 62 tests |
+| B_3_3_3（`:14`） | O2 Request Body opening，R1CS 内部重算 `request_ref`/`request_commit`/`op_digest`，字段替换即约束失败 | 93 tests |
+| B_3_3_4 | O2 Edge Allocation Binding | 104 tests |
+| B_3_3_5_1 | ResourceEdgeMap R1CS | 128 tests |
+| B_3_3_5_2 / B_3_3_5_3（`:9-25`） | R_auth+B318 dual、O2+R_auth+B318 三证明独立验证 + 跨证明 anchor 相等 + root commitment 相等（非聚合、非递归） | 21 tests |
+
+**协议与系统层（仍未闭合，DESIGNED / MISSING）**——依据 `B_3_3_5_3_THREE_PROOF_VERIFIER.md §9/§10` 与 `C_0_END_TO_END_RELATION_CLOSURE.md:108-114`：
+
+- Parent Signature / Ed25519 由 Host 边界提交外部验签，电路内不验证（B_3_3_2:14,276）。
+- Publisher signature、Publisher key trust/directory、Registry authenticity 未实现。
+- `map_epoch` freshness CAS、`ledger_state_version` CAS、`mapping_version` 回滚保护未实现。
+- O2 SHA256 风格字符串到 field 的编码原像由 Host/Issuer 负责，不是 R1CS 证明。
+- Executor / Journal 与三证明验证器的密码学锚点连接未实现。
+- proof aggregation / recursive SNARK、四证明及以上聚合电路未实现。
+- soundness / ZK / anonymity 的形式化证明未声称。
+
+**核定结论**：R_auth 的"电路关系层"已有可执行 VERIFIED 子集，且 B_3_3_1 之后的 binding/组合验证工作真实存在，不能抹杀；"完整 R_auth"若按协议与系统层口径（信任链、验签、新鲜度、撤销、CAS、锚点）衡量，仍未闭合，记为 DESIGNED / MISSING，不是 NOT_IMPLEMENTED 一句话概括全部。这也正是 P6-B（Multi-Agent Groth16 Authorization Relation Closure）要按缺口拆小任务的依据。
 
 ---
 
@@ -146,7 +194,7 @@ Worktree：D:\Research\worktrees\p6-a-paper-scope-evidence-map
 以下均无现有证据支持，论文中明确排除：
 
 1. 形式化安全证明或无条件 soundness；ZK、匿名性、不可关联性的形式化结论（P2.5.1 多处 `NOT_CLAIMED`）。
-2. 完整 R_auth、层级 Allocation Ledger、生产级部署（B_3_3_1:44-46、C.0:108-114）。
+2. 完整 R_auth 的**协议/系统层闭合**（凭据验签、信任链、epoch/新鲜度、撤销、Ledger CAS、O2 原像证明、Executor/Journal 锚点）、层级 Allocation Ledger、生产级部署（C.0:108-114；B_3_3_5_3 §9/§10）。注意这与已 VERIFIED 的电路约束子集（§B.3）是两个不同层面，不得混为一谈。
 3. 多节点、分布式全局预算一致性、全局防重放、抗回滚（P2.5.0 §5、E4 §9、P2.5.1 C.0）。
 4. 外部工具副作用 exactly-once、sink 层重复效果阻止（PC-1A `CONTRIBUTION_POSITIONING_V1.md:126,139-148`、PI1 README）。
 5. 未经过实验验证的多 Agent 协作安全性：权限交集正确、委托链不可扩权、协作越权被阻止（P2.5.0 §7、P5 E4 §9）。
@@ -173,9 +221,9 @@ E6 正文有两处轻微显示误差；以权威聚合 CSV `results/p5/20261211T
 
 ## 交付与验收
 
-- 唯一新增：`research/p6/P6_A_SCOPE_AND_EVIDENCE_MAP.md`。
+- 本文件首次在 P6-A（`research/p6-a-paper-scope-evidence-map`，提交 `ac63f237…`）新增；本轮 P6-A-R1 在 `research/p6-a-r1-evidence-clarification` 窄修订同一文件，仅补充两处口径澄清（顶部说明、§A.3、§B 表 Runtime 行、§B.1、新增 §B.2/§B.3、§E 第 2 条）。
 - 未修改：`main`、既有论文正文/大纲/冻结贡献映射、生产代码、电路、Schema、Runtime、P5-A 协议、E1–E6 报告与结果目录。
-- 未重跑 E1–E6，未新增 Benchmark，未启动 P6-B/P6-C。
+- 未重跑 E1–E6，未新增 Benchmark，未启动 P6-B/P6-C；两处澄清均由只读源码/测试/报告核查得出。
 - 所有重要结论均可追溯至本文标注的具体文件/行、测试、原始或聚合数据路径。
 
-**状态：P6-A = READY_FOR_INDEPENDENT_REVIEW**。提交推送后停止，等待独立审查。
+**状态：P6-A-R1 = READY_FOR_INDEPENDENT_REVIEW**。提交推送后停止，等待独立审查。
