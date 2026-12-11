@@ -247,6 +247,34 @@ class CredentialRevocationStore:
                 "REVOCATION_STORE_CORRUPT", "store_meta id is not unique"
             )
 
+    def _read_meta_row(self, connection: sqlite3.Connection) -> tuple[str, object | None]:
+        """Return the single `id=1` metadata row as `(integrity_digest, version)`.
+
+        The pre-migration shape has no `digest_version` column, in which case the
+        version is reported as `None`. Cardinality, id and non-empty digest are
+        enforced here for both the runtime and the bootstrap paths, so no caller
+        may accept a store that `_validate()` would later reject.
+        """
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
+        }
+        has_version = "digest_version" in columns
+        selection = (
+            "id, integrity_digest, digest_version" if has_version else "id, integrity_digest"
+        )
+        # LIMIT 2 detects any duplicate without reading a tampered table in full.
+        rows = connection.execute(f"SELECT {selection} FROM store_meta LIMIT 2").fetchall()
+        if len(rows) != 1:
+            raise P252CredentialError(
+                "REVOCATION_STORE_CORRUPT", "store_meta record count is not one"
+            )
+        meta_id, meta_digest = rows[0][0], rows[0][1]
+        if meta_id != 1:
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta id is not one")
+        if not isinstance(meta_digest, str) or not meta_digest:
+            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest is empty")
+        return meta_digest, (rows[0][2] if has_version else None)
+
     def _bootstrap_existing(self, connection: sqlite3.Connection) -> None:
         """Validate an existing store, migrating only the digest format.
 
@@ -260,11 +288,11 @@ class CredentialRevocationStore:
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(store_meta)").fetchall()
         }
+        # Cardinality, `id` and non-empty digest are checked before any ALTER or
+        # UPDATE, so an abnormal metadata table is never partially migrated.
+        digest, version = self._read_meta_row(connection)
         if "digest_version" not in columns:
-            meta = connection.execute(
-                "SELECT integrity_digest FROM store_meta WHERE id=1"
-            ).fetchone()
-            if meta is None or meta[0] != self._legacy_digest(connection):
+            if digest != self._legacy_digest(connection):
                 raise P252CredentialError(
                     "REVOCATION_STORE_CORRUPT", "legacy integrity digest mismatch"
                 )
@@ -276,13 +304,8 @@ class CredentialRevocationStore:
                 (self._digest(connection), self._DIGEST_VERSION),
             )
             return
-        meta = connection.execute(
-            "SELECT integrity_digest, digest_version FROM store_meta WHERE id=1"
-        ).fetchone()
-        if meta is None:
-            raise P252CredentialError("REVOCATION_STORE_CORRUPT", "store_meta record is missing")
-        if meta[1] == 1:
-            if meta[0] != self._legacy_digest(connection):
+        if version == 1:
+            if digest != self._legacy_digest(connection):
                 raise P252CredentialError(
                     "REVOCATION_STORE_CORRUPT", "legacy integrity digest mismatch"
                 )
@@ -290,9 +313,9 @@ class CredentialRevocationStore:
                 "UPDATE store_meta SET integrity_digest=?, digest_version=? WHERE id=1",
                 (self._digest(connection), self._DIGEST_VERSION),
             )
-        elif meta[1] != self._DIGEST_VERSION:
+        elif version != self._DIGEST_VERSION:
             raise P252CredentialError("REVOCATION_STORE_CORRUPT", "unknown digest version")
-        elif meta[0] != self._digest(connection):
+        elif digest != self._digest(connection):
             raise P252CredentialError("REVOCATION_STORE_CORRUPT", "integrity digest mismatch")
 
     def _require_schema(self, connection: sqlite3.Connection) -> None:
@@ -322,23 +345,7 @@ class CredentialRevocationStore:
         try:
             self._require_schema(connection)
             self._check_integrity(connection)
-            # LIMIT 2 detects any duplicate without reading a tampered table in full.
-            rows = connection.execute(
-                "SELECT id, integrity_digest, digest_version FROM store_meta LIMIT 2"
-            ).fetchall()
-            if len(rows) != 1:
-                raise P252CredentialError(
-                    "REVOCATION_STORE_CORRUPT", "store_meta record count is not one"
-                )
-            meta_id, meta_digest, meta_version = rows[0]
-            if meta_id != 1:
-                raise P252CredentialError(
-                    "REVOCATION_STORE_CORRUPT", "store_meta id is not one"
-                )
-            if not isinstance(meta_digest, str) or not meta_digest:
-                raise P252CredentialError(
-                    "REVOCATION_STORE_CORRUPT", "integrity digest is empty"
-                )
+            meta_digest, meta_version = self._read_meta_row(connection)
             if meta_version != self._DIGEST_VERSION:
                 raise P252CredentialError(
                     "REVOCATION_STORE_CORRUPT", "unsupported digest version"

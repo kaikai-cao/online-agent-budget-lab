@@ -686,5 +686,131 @@ class RevocationMetaIntegrityTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+class BootstrapMetaCardinalityTests(unittest.TestCase):
+    """Bootstrap must enforce the same metadata cardinality as runtime validation."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    @staticmethod
+    def create_legacy_store(path: Path, extra_ids: tuple[int, ...] = ()) -> None:
+        # `id INTEGER PRIMARY KEY` keeps the unique constraint while allowing an
+        # extra id row, so the test isolates the missing cardinality check.
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.executescript(
+                "CREATE TABLE credential_revocations ("
+                "issuer_id TEXT NOT NULL, issuer_key_id TEXT NOT NULL, "
+                "credential_nonce TEXT NOT NULL, revoked_at INTEGER NOT NULL, "
+                "reason TEXT NOT NULL, "
+                "PRIMARY KEY (issuer_id, issuer_key_id, credential_nonce));"
+                "CREATE TABLE store_meta (id INTEGER PRIMARY KEY, "
+                "integrity_digest TEXT NOT NULL);"
+            )
+            connection.execute(
+                "INSERT INTO credential_revocations VALUES (?, ?, ?, ?, ?)",
+                ("issuer", "key", "a" * 32, 1, "legacy"),
+            )
+            legacy = CredentialRevocationStore._legacy_digest(connection)
+            connection.execute(
+                "INSERT INTO store_meta (id, integrity_digest) VALUES (1, ?)", (legacy,)
+            )
+            for extra_id in extra_ids:
+                connection.execute(
+                    "INSERT INTO store_meta (id, integrity_digest) VALUES (?, ?)",
+                    (extra_id, legacy),
+                )
+
+    @staticmethod
+    def create_v2_store_with_duplicate_ids(path: Path) -> None:
+        store = CredentialRevocationStore(path)
+        store.revoke("issuer", "key", "a" * 32, revoked_at=1, reason="seed")
+        with closing(sqlite3.connect(path)) as connection, connection:
+            digest = store._digest(connection)
+            connection.execute("DROP TABLE store_meta")
+            connection.execute(
+                "CREATE TABLE store_meta ("
+                "id INTEGER PRIMARY KEY, integrity_digest TEXT NOT NULL, "
+                "digest_version INTEGER NOT NULL)"
+            )
+            connection.executemany(
+                "INSERT INTO store_meta (id, integrity_digest, digest_version) "
+                "VALUES (?, ?, ?)",
+                [(1, digest, 2), (2, digest, 2)],
+            )
+
+    @staticmethod
+    def snapshot(path: Path) -> tuple[list[tuple], list[tuple], set[str]]:
+        with closing(sqlite3.connect(path)) as connection:
+            meta = connection.execute("SELECT * FROM store_meta ORDER BY id").fetchall()
+            rows = connection.execute(
+                "SELECT issuer_id, issuer_key_id, credential_nonce, revoked_at, reason "
+                "FROM credential_revocations ORDER BY issuer_id, issuer_key_id, credential_nonce"
+            ).fetchall()
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(store_meta)")}
+        return meta, rows, columns
+
+    def test_legacy_database_with_single_meta_row_migrates(self) -> None:
+        path = self.root / "legacy-ok.db"
+        self.create_legacy_store(path)
+        store = CredentialRevocationStore(path)
+        self.assertTrue(store.is_revoked("issuer", "key", "a" * 32))
+        meta, rows, columns = self.snapshot(path)
+        self.assertEqual(len(meta), 1)
+        self.assertEqual(meta[0][0], 1)
+        self.assertEqual(meta[0][2], 2)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("digest_version", columns)
+
+    def test_legacy_database_with_extra_id_row_is_rejected(self) -> None:
+        path = self.root / "legacy-dup.db"
+        self.create_legacy_store(path, extra_ids=(2,))
+        with self.assertRaises(P252CredentialError) as ctx:
+            CredentialRevocationStore(path)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_rejected_legacy_database_is_not_migrated(self) -> None:
+        path = self.root / "legacy-dup-keep.db"
+        self.create_legacy_store(path, extra_ids=(2,))
+        before = self.snapshot(path)
+        with self.assertRaises(P252CredentialError):
+            CredentialRevocationStore(path)
+        after = self.snapshot(path)
+        self.assertEqual(after, before)
+        self.assertNotIn("digest_version", after[2])
+        self.assertEqual(len(after[0]), 2)
+
+    def test_v2_database_with_extra_id_row_is_rejected(self) -> None:
+        path = self.root / "v2-dup.db"
+        self.create_v2_store_with_duplicate_ids(path)
+        with self.assertRaises(P252CredentialError) as ctx:
+            CredentialRevocationStore(path)
+        self.assertEqual(ctx.exception.code, "REVOCATION_STORE_CORRUPT")
+
+    def test_rejected_v2_database_keeps_digest_and_rows(self) -> None:
+        path = self.root / "v2-dup-keep.db"
+        self.create_v2_store_with_duplicate_ids(path)
+        before = self.snapshot(path)
+        with self.assertRaises(P252CredentialError):
+            CredentialRevocationStore(path)
+        self.assertEqual(self.snapshot(path), before)
+        self.assertEqual(len(before[0]), 2)
+        self.assertEqual(len(before[1]), 1)
+
+    def test_v2_database_reinitializes_successfully(self) -> None:
+        path = self.root / "v2-ok.db"
+        store = CredentialRevocationStore(path)
+        store.revoke("issuer", "key", "a" * 32, revoked_at=1, reason="seed")
+        reopened = CredentialRevocationStore(path)
+        self.assertTrue(reopened.is_revoked("issuer", "key", "a" * 32))
+        meta, rows, _ = self.snapshot(path)
+        self.assertEqual(len(meta), 1)
+        self.assertEqual(meta[0][0], 1)
+        self.assertEqual(len(rows), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
