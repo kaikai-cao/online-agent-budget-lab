@@ -185,6 +185,9 @@ decomposition: it contains the second child's three-proof verification, the seco
 Authority call, the binding work for both children, and the cross-group
 comparisons, none of which are separable from it by arithmetic on totals.
 
+Both quantities compare **D-06 against D-01**, so their uncertainty comes from the
+`D06_D01` pairing defined in §6.2. They never use the `D01_D02` pairing.
+
 #### No subtracted proof-time estimate
 
 There is deliberately no `T_proof_group = t_group − t_wire_error_roundtrip`
@@ -218,9 +221,10 @@ sub-component observation, not an additive one. It must never be added to
 
 ### 4.2 Ratio
 
-Reported as `t_composition(D-06) / t_group(D-01)` with a bootstrap CI. It is a
-ratio of medians, not a ratio of means. Its CI follows the pairing rule in §6: pair
-resampling when `pair_id` is present, independent-sample resampling otherwise.
+Reported as `t_composition(D-06) / t_group(D-01)`. It is a ratio of medians, not a
+ratio of means, and its CI uses **pair resampling within the `D06_D01` scope** as
+defined in §6.2. If that scope has no valid pairs, the ratio is reported with an
+independent-sample bootstrap instead, and the summary must name which one was used.
 
 ---
 
@@ -271,24 +275,59 @@ Rules:
 ## 6. Repetitions, statistics and outliers
 
 * Minimum **30** valid repetitions per (experiment, mode); target **100**.
-* Interleaving: when two experiments are compared (D-01 vs D-02), iterations
-  alternate A/B/A/B rather than running one block then the other, so a slow period
-  on the machine cannot systematically bias one side.
+* Interleaving: for each comparison scope, the two experiments alternate A/B/A/B
+  rather than running one whole block then the other, so a slow period on the machine
+  cannot systematically bias one side. This applies to `D01_D02` and `D06_D01`
+  separately; see §6.1.
 * Percentiles use the nearest-rank definition on sorted samples:
   `index = ceil(p/100 × n) − 1`. `p50` is the median. No interpolation.
 * Dispersion: report mean, standard deviation, min, max, and the full sorted
   sample vector.
-* Pairing: interleaved execution is not by itself statistical pairing. A D-01
-  iteration and a D-02 iteration form a pair only when they run back-to-back inside
-  the same interleaved block; both then carry the same `pair_id`, and the raw record
-  schema stores it.
-* Confidence intervals for `ratio` and `T_multiagent_extra` resample **pairs**, so
-  the pairing is preserved. If back-to-back execution cannot be guaranteed for any
-  iteration, that iteration gets no `pair_id`, pairing is abandoned for the whole
-  series, and an independent-sample bootstrap is used instead — which of the two was
-  used must be stated with the result.
 * CI method: 10 000 bootstrap resamples, percentile method, seed recorded per run
-  (the same method as P5-A).
+  (the same method as P5-A). Pairing is defined in §6.1 and §6.2.
+
+### 6.1 Two comparisons, two pairing scopes
+
+Interleaving is not by itself statistical pairing, and a pair belongs to exactly one
+comparison. The protocol therefore defines two scopes, each with its own `pair_id`
+namespace:
+
+| Scope | Members of a pair | Used by |
+| --- | --- | --- |
+| `D01_D02` | one D-01 record and one D-02 record | the group-cost comparison (second proof group) |
+| `D06_D01` | one D-06 record and one D-01 record | `ratio` and `T_multiagent_extra` (§4.1, §4.2) |
+
+A `pair_id` is valid only if it contains exactly one record from each of the two
+experiments named by its scope, and every record in it carries the same `pair_scope`.
+
+### 6.2 How a pair is formed
+
+1. Both members of a pair execute **back-to-back inside one predefined interleaved
+   block**, with the block order fixed before the run starts (D-01 then D-02 for
+   `D01_D02`; D-01 then D-06 for `D06_D01`).
+2. Both members carry the same `pair_id` and the same `pair_scope`.
+3. A record carries at most one `pair_id`. An iteration therefore belongs to at most
+   one comparison.
+
+Consequence: the D-01 baseline used by `D06_D01` is a **separate series** from the
+D-01 baseline used by `D01_D02`. They are not shared, and neither may stand in for
+the other. This is what makes the recorded pairing reconstructible from the raw
+files.
+
+### 6.3 Fallback when pairing cannot be guaranteed
+
+If back-to-back execution cannot be guaranteed for **any** pair in a scope — for
+example because a block was interrupted, or an iteration was retried out of order —
+then for that entire scope:
+
+* every affected record keeps `pair_id = null`;
+* pairing is abandoned for the whole scope, not partially applied;
+* the CI is computed with an independent-sample bootstrap;
+* `benchmark_summary.json` records `pairing_used: "paired" | "independent"` per
+  scope, and every reported ratio names the choice.
+
+Partial pairing across a scope is forbidden: a CI that mixes paired and unpaired
+resampling is not a defined statistic.
 * **Outliers are never removed.** Every sample is written. A separate
   `outlier_flag` may be computed with Tukey's 1.5 × IQR rule, and summaries must be
   published both with and without flagged samples. Deleting a slow sample is a
@@ -343,6 +382,7 @@ Raw record schema (one JSON object per line, append-only):
   "experiment": "D-01",
   "mode": "warm_process | first_call",
   "pair_id": "<uuid | null>",
+  "pair_scope": "D01_D02 | D06_D01 | null",
   "iteration": "<int>",
   "warmup": "<bool>",
   "status": "ok",
@@ -359,6 +399,10 @@ Raw record schema (one JSON object per line, append-only):
   "host": {"cpu": "...", "ram_gb": "<int>", "os": "...", "python": "3.12.x", "rust": "1.x", "sqlite": "3.x", "build": "release"}
 }
 ```
+
+`pair_id` is `null` exactly when `pair_scope` is `null`. A non-null `pair_id` is
+unique to one scope, so a reader can group records by `(pair_scope, pair_id)` and
+recover the real pairing without consulting the harness.
 
 `environment/benchmark_environment.json` records the same host block once per run
 plus power mode, background-load note and the exact CLI binary hash.
@@ -416,7 +460,10 @@ IDs, the mode, the sample size and the CI it comes from.
 | D-07 spawn validity conditions stated | done (§3) |
 | Cold mode either controlled or dropped | dropped, with the reinstatement condition (§5) |
 | Iteration order for `first_call`, warm-up and counted samples is stated with counts | done (§5.1) |
-| Statistical pairing defined before use | done (§6) |
+| Statistical pairing defined before use | done (§6.1–§6.3) |
+| Derived metrics and pairing target refer to the same comparison | done — both use `D06_D01` (§4.1, §4.2, §6.2) |
+| Pairing fallback is all-or-nothing per scope and is recorded in the summary | done (§6.3) |
+| Pairing reconstructible from raw records alone | done — `pair_scope` + `pair_id` (§8) |
 | Nested measurement marked non-additive | done (§4.1) |
 | Cold and warm defined without conflating interpreter, process and page cache | done (§5) |
 | Repeat count, percentile rule, CI method fixed | done (§6) |
@@ -430,7 +477,16 @@ IDs, the mode, the sample size and the CI it comes from.
 
 ## 12. Revision notes
 
-### 12.1 P6-D-0-R2 — internal consistency
+### 12.1 P6-D-0-R3 — pairing target consistency
+
+| Defect | Correction |
+| --- | --- |
+| `ratio` and `T_multiagent_extra` compare D-06 against D-01, but §6 defined `pair_id` for D-01/D-02, so a nominally paired CI would have resampled the wrong linkage | pairing is split into two explicit scopes, `D01_D02` and `D06_D01`; the derived metrics use `D06_D01` (§4.1, §4.2, §6.1) |
+| nothing prevented one `pair_id` from being reused across comparisons | a `pair_id` belongs to exactly one scope, contains exactly one record per named experiment, and a record carries at most one `pair_id`; the two D-01 baselines are separate series (§6.2) |
+| the fallback rule did not say whether pairing could be partially applied | fallback is all-or-nothing per scope, recorded as `pairing_used` in the summary; mixed resampling is forbidden (§6.3) |
+| raw records could not show which comparison a pair belonged to | schema gains `pair_scope`, with `pair_id` null exactly when `pair_scope` is null (§8) |
+
+### 12.2 P6-D-0-R2 — internal consistency
 
 | Defect | Correction |
 | --- | --- |
@@ -439,7 +495,7 @@ IDs, the mode, the sample size and the CI it comes from.
 | §4.1 called the difference "D-01/D-02" | corrected to D-06/D-01 (§4.1) |
 | whether `first_call` counted as one of the 5 warm-up iterations was undefined | §5.1 fixes the order and the counts: 1 `first_call`, then iterations 2–6 warm-up, then counted samples from 7, requiring 36 iterations for 30 measured samples |
 
-### 12.2 P6-D-0-R1 — measurement semantics
+### 12.3 P6-D-0-R1 — measurement semantics
 
 Independent review of `03bdeab` found four measurement-semantics defects. All four
 are corrected above; the experiment matrix keeps D-01 … D-07 unchanged.
