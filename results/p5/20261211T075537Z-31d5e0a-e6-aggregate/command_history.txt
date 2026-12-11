@@ -1,0 +1,6 @@
+python -m pytest experiments/p5_benchmark/tests -q
+python -m pytest experiments/p5_benchmark/tests/test_e6_harness.py -q
+python experiments/p5_benchmark/harness/validate_e6.py --all
+python experiments/p5_benchmark/harness/analyze_e6.py
+git diff --check
+git status --short

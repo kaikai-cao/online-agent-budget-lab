@@ -1,0 +1,418 @@
+{
+  "generated_at_utc": "2026-12-11T07:55:37.087455+00:00",
+  "experiment": "E6_BOTTLENECK_DECOMPOSITION",
+  "parent_commit": "31d5e0a29b6960f9828d282d717598b7947a144b",
+  "git_sha": "31d5e0a29b6960f9828d282d717598b7947a144b",
+  "branch": "research/p5-b-e6-bottleneck-decomposition",
+  "mode": "A",
+  "experiment_type": "read_only_data_aggregation",
+  "scope": "No benchmark rerun; no Runtime, Store, protocol, E1-E5 data or report modification.",
+  "single_agent": {
+    "experiment": "E2_SINGLE_AGENT",
+    "mode": "A",
+    "samples": 100,
+    "e2e": {
+      "n": 100,
+      "mean_us": 35225.175,
+      "sd_us": 8710.303,
+      "min_us": 31051.5,
+      "max_us": 100413.1,
+      "p50_us": 33414.3,
+      "p95_us": 41931.6,
+      "p99_us": 85384.7
+    },
+    "leaf_nodes": {
+      "T_commit": {
+        "n": 100,
+        "mean_us": 8280.34,
+        "sd_us": 331.711,
+        "min_us": 7897.5,
+        "max_us": 10656.9,
+        "p50_us": 8242.6,
+        "p95_us": 8626.1,
+        "p99_us": 9415.4
+      },
+      "T_verify_cli": {
+        "n": 100,
+        "mean_us": 14161.909,
+        "sd_us": 876.117,
+        "min_us": 12204.5,
+        "max_us": 16350.7,
+        "p50_us": 14100.7,
+        "p95_us": 15691.6,
+        "p99_us": 16162.5
+      },
+      "T_admission_excl": {
+        "n": 100,
+        "mean_us": 762.274,
+        "sd_us": 353.325,
+        "min_us": -1478.0,
+        "max_us": 1368.5,
+        "p50_us": 780.2,
+        "p95_us": 1234.3,
+        "p99_us": 1288.8
+      },
+      "T_reserve_excl": {
+        "n": 100,
+        "mean_us": 7195.636,
+        "sd_us": 7199.761,
+        "min_us": 4396.5,
+        "max_us": 70503.6,
+        "p50_us": 5492.8,
+        "p95_us": 13415.9,
+        "p99_us": 30805.6
+      },
+      "T_handler": {
+        "n": 100,
+        "mean_us": 1.527,
+        "sd_us": 0.593,
+        "min_us": 1.1,
+        "max_us": 5.7,
+        "p50_us": 1.4,
+        "p95_us": 1.9,
+        "p99_us": 4.8
+      },
+      "T_complete_excl": {
+        "n": 100,
+        "mean_us": 4804.785,
+        "sd_us": 2862.822,
+        "min_us": 4079.0,
+        "max_us": 31977.2,
+        "p50_us": 4378.6,
+        "p95_us": 4907.5,
+        "p99_us": 10876.4
+      },
+      "T_glue": {
+        "n": 100,
+        "mean_us": 18.704,
+        "sd_us": 4.279,
+        "min_us": 15.3,
+        "max_us": 44.1,
+        "p50_us": 17.4,
+        "p95_us": 26.9,
+        "p99_us": 38.2
+      }
+    },
+    "share_pct": {
+      "T_commit": 23.507,
+      "T_verify_cli": 40.204,
+      "T_admission_excl": 2.164,
+      "T_reserve_excl": 20.428,
+      "T_handler": 0.004,
+      "T_complete_excl": 13.64,
+      "T_glue": 0.053
+    },
+    "leaf_mean_sum_us": 35225.175,
+    "share_sum_pct": 100.0,
+    "decomposition_check": {
+      "max_sample_abs_error_us": 0.0,
+      "leaf_mean_sum_minus_e2e_us": -0.0,
+      "share_sum_pct": 100.0
+    },
+    "negative_admission_excl": {
+      "count": 2,
+      "samples": [
+        {
+          "sample": 10,
+          "value_us": -1478.0
+        },
+        {
+          "sample": 90,
+          "value_us": -679.6
+        }
+      ],
+      "min_us": -1478.0,
+      "policy": "retained; no clamping and no outlier removal"
+    }
+  },
+  "concurrency": {
+    "experiment": "E4_CONCURRENCY",
+    "source": "results/p5/20261211T064314Z-3c836d1-e4-aggregate",
+    "concurrencies": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "by_c": {
+      "1": {
+        "c": 1,
+        "operations_total": 60,
+        "success": 60,
+        "throughput": {
+          "mean_ops_per_second": 18.94,
+          "sd_ops_per_second": 2.699,
+          "min_ops_per_second": 16.543,
+          "max_ops_per_second": 21.864,
+          "ratio_vs_c1": 1.0,
+          "efficiency_vs_c1": 1.0
+        },
+        "metrics": {
+          "T_e2e_inc": {
+            "n": 60,
+            "mean_us": 52984.125,
+            "p50_us": 52659.1,
+            "p95_us": 65894.5,
+            "p99_us": 72493.5,
+            "p50_us_ratio_vs_c1": 1.0,
+            "p95_us_ratio_vs_c1": 1.0,
+            "p99_us_ratio_vs_c1": 1.0
+          },
+          "T_verify_cli": {
+            "n": 60,
+            "mean_us": 21612.09,
+            "p50_us": 21939.3,
+            "p95_us": 28359.2,
+            "p99_us": 29999.8,
+            "p50_us_ratio_vs_c1": 1.0,
+            "p95_us_ratio_vs_c1": 1.0,
+            "p99_us_ratio_vs_c1": 1.0
+          },
+          "T_reserve": {
+            "n": 60,
+            "mean_us": 10280.237,
+            "p50_us": 9016.7,
+            "p95_us": 15919.1,
+            "p99_us": 19329.0,
+            "p50_us_ratio_vs_c1": 1.0,
+            "p95_us_ratio_vs_c1": 1.0,
+            "p99_us_ratio_vs_c1": 1.0
+          },
+          "T_complete": {
+            "n": 60,
+            "mean_us": 6300.038,
+            "p50_us": 6330.5,
+            "p95_us": 8624.2,
+            "p99_us": 9765.7,
+            "p50_us_ratio_vs_c1": 1.0,
+            "p95_us_ratio_vs_c1": 1.0,
+            "p99_us_ratio_vs_c1": 1.0
+          }
+        }
+      },
+      "2": {
+        "c": 2,
+        "operations_total": 120,
+        "success": 120,
+        "throughput": {
+          "mean_ops_per_second": 36.864,
+          "sd_ops_per_second": 13.038,
+          "min_ops_per_second": 28.957,
+          "max_ops_per_second": 51.913,
+          "ratio_vs_c1": 1.946,
+          "efficiency_vs_c1": 0.973
+        },
+        "metrics": {
+          "T_e2e_inc": {
+            "n": 120,
+            "mean_us": 57528.199,
+            "p50_us": 59428.1,
+            "p95_us": 80662.5,
+            "p99_us": 109635.3,
+            "p50_us_ratio_vs_c1": 1.129,
+            "p95_us_ratio_vs_c1": 1.224,
+            "p99_us_ratio_vs_c1": 1.512
+          },
+          "T_verify_cli": {
+            "n": 120,
+            "mean_us": 21915.598,
+            "p50_us": 22292.4,
+            "p95_us": 31872.4,
+            "p99_us": 38193.8,
+            "p50_us_ratio_vs_c1": 1.016,
+            "p95_us_ratio_vs_c1": 1.124,
+            "p99_us_ratio_vs_c1": 1.273
+          },
+          "T_reserve": {
+            "n": 120,
+            "mean_us": 11502.197,
+            "p50_us": 11852.5,
+            "p95_us": 18900.5,
+            "p99_us": 20822.9,
+            "p50_us_ratio_vs_c1": 1.315,
+            "p95_us_ratio_vs_c1": 1.187,
+            "p99_us_ratio_vs_c1": 1.077
+          },
+          "T_complete": {
+            "n": 120,
+            "mean_us": 8722.218,
+            "p50_us": 7637.5,
+            "p95_us": 12211.8,
+            "p99_us": 50635.7,
+            "p50_us_ratio_vs_c1": 1.206,
+            "p95_us_ratio_vs_c1": 1.416,
+            "p99_us_ratio_vs_c1": 5.185
+          }
+        }
+      },
+      "4": {
+        "c": 4,
+        "operations_total": 240,
+        "success": 240,
+        "throughput": {
+          "mean_ops_per_second": 53.59,
+          "sd_ops_per_second": 2.771,
+          "min_ops_per_second": 51.521,
+          "max_ops_per_second": 56.738,
+          "ratio_vs_c1": 2.829,
+          "efficiency_vs_c1": 0.707
+        },
+        "metrics": {
+          "T_e2e_inc": {
+            "n": 240,
+            "mean_us": 71638.663,
+            "p50_us": 63962.6,
+            "p95_us": 118260.1,
+            "p99_us": 152406.4,
+            "p50_us_ratio_vs_c1": 1.215,
+            "p95_us_ratio_vs_c1": 1.795,
+            "p99_us_ratio_vs_c1": 2.102
+          },
+          "T_verify_cli": {
+            "n": 240,
+            "mean_us": 24174.95,
+            "p50_us": 23642.1,
+            "p95_us": 30045.9,
+            "p99_us": 32608.9,
+            "p50_us_ratio_vs_c1": 1.078,
+            "p95_us_ratio_vs_c1": 1.059,
+            "p99_us_ratio_vs_c1": 1.087
+          },
+          "T_reserve": {
+            "n": 240,
+            "mean_us": 14232.235,
+            "p50_us": 11722.7,
+            "p95_us": 38622.4,
+            "p99_us": 54500.3,
+            "p50_us_ratio_vs_c1": 1.3,
+            "p95_us_ratio_vs_c1": 2.426,
+            "p99_us_ratio_vs_c1": 2.82
+          },
+          "T_complete": {
+            "n": 240,
+            "mean_us": 11569.937,
+            "p50_us": 8822.9,
+            "p95_us": 30147.3,
+            "p99_us": 49115.0,
+            "p50_us_ratio_vs_c1": 1.394,
+            "p95_us_ratio_vs_c1": 3.496,
+            "p99_us_ratio_vs_c1": 5.029
+          }
+        }
+      },
+      "8": {
+        "c": 8,
+        "operations_total": 480,
+        "success": 480,
+        "throughput": {
+          "mean_ops_per_second": 70.021,
+          "sd_ops_per_second": 6.169,
+          "min_ops_per_second": 64.078,
+          "max_ops_per_second": 76.394,
+          "ratio_vs_c1": 3.697,
+          "efficiency_vs_c1": 0.462
+        },
+        "metrics": {
+          "T_e2e_inc": {
+            "n": 480,
+            "mean_us": 94600.747,
+            "p50_us": 73327.5,
+            "p95_us": 197279.6,
+            "p99_us": 393463.0,
+            "p50_us_ratio_vs_c1": 1.392,
+            "p95_us_ratio_vs_c1": 2.994,
+            "p99_us_ratio_vs_c1": 5.428
+          },
+          "T_verify_cli": {
+            "n": 480,
+            "mean_us": 20539.613,
+            "p50_us": 18865.0,
+            "p95_us": 29156.6,
+            "p99_us": 38971.2,
+            "p50_us_ratio_vs_c1": 0.86,
+            "p95_us_ratio_vs_c1": 1.028,
+            "p99_us_ratio_vs_c1": 1.299
+          },
+          "T_reserve": {
+            "n": 480,
+            "mean_us": 22599.662,
+            "p50_us": 11345.3,
+            "p95_us": 64478.1,
+            "p99_us": 208384.7,
+            "p50_us_ratio_vs_c1": 1.258,
+            "p95_us_ratio_vs_c1": 4.05,
+            "p99_us_ratio_vs_c1": 10.781
+          },
+          "T_complete": {
+            "n": 480,
+            "mean_us": 22620.344,
+            "p50_us": 10214.5,
+            "p95_us": 57123.0,
+            "p99_us": 212104.2,
+            "p50_us_ratio_vs_c1": 1.614,
+            "p95_us_ratio_vs_c1": 6.624,
+            "p99_us_ratio_vs_c1": 21.719
+          }
+        }
+      }
+    },
+    "unclassified_overhead": "E4 records only T_e2e_inc, T_verify_cli, T_reserve and T_complete. It has no T_commit, T_admission_excl or T_handler leaves, so no full concurrency percentage decomposition is reported."
+  },
+  "e1_reference_only": {
+    "experiment": "E1_CRYPTO_REFERENCE",
+    "source": "results/p5/20261211T034544Z-c33599e",
+    "metrics": {
+      "T_setup": {
+        "n": 10,
+        "mean_us": 333021.64,
+        "sd_us": 4025.427,
+        "min_us": 327051.6,
+        "p50_us": 331216.4,
+        "p95_us": 337798.8,
+        "max_us": 337798.8
+      },
+      "T_prove": {
+        "n": 30,
+        "mean_us": 415266.003,
+        "sd_us": 10823.029,
+        "min_us": 396976.3,
+        "p50_us": 414111.1,
+        "p95_us": 432296.7,
+        "max_us": 439019.2
+      },
+      "T_verify_core": {
+        "n": 30,
+        "mean_us": 2888.953,
+        "sd_us": 157.235,
+        "min_us": 2742.3,
+        "p50_us": 2823.1,
+        "p95_us": 3157.1,
+        "max_us": 3292.8
+      },
+      "T_verify_cli": {
+        "n": 30,
+        "mean_us": 13840.453,
+        "sd_us": 420.114,
+        "min_us": 12975.2,
+        "p50_us": 13816.3,
+        "p95_us": 14511.6,
+        "max_us": 14955.3
+      }
+    },
+    "usage": "context only; not added to E2 leaves and not pooled with E4"
+  },
+  "separation": {
+    "e2_and_e4_statistics_merged": false,
+    "e5_persistence_increment_merged_into_e2_shares": false,
+    "verify_core_added_to_mode_a_leaf_set": false,
+    "process_start_or_protocol_io_added_to_mode_a_leaf_set": false
+  },
+  "interpretation_limits": [
+    "Mode A treats T_verify_cli as one complete leaf including subprocess startup and protocol IO; it is not the pure Groth16 math core.",
+    "Setup and Prove occur outside Runtime T_e2e_inc.",
+    "T_admission_excl is a derived value; two negative samples are retained without clamping.",
+    "E4 lacks Commit, Admission and Handler leaves; no full concurrency percentage decomposition is claimed.",
+    "The association between persistence-path tail growth and E2E tail growth is evidence of a bottleneck locus, not proof of SQLite internal lock-wait or fsync root cause.",
+    "E2 and E4 use different workloads; cross-experiment comparisons are mechanism explanations only."
+  ]
+}
