@@ -1,0 +1,158 @@
+# P5-A — Performance Evaluation Protocol
+
+**Status: PROTOCOL_FROZEN_PENDING_REVIEW**
+
+本文件只冻结性能评估协议与历史基线口径，不修改生产代码、不提前运行新 Benchmark。后续 P5-B 必须按本协议执行；任何偏离都必须在结果报告中单独记录。
+
+## 1. 研究问题
+
+| 编号 | 问题 | 对应实验 |
+| --- | --- | --- |
+| Q1 | Groth16 Setup / Prove / Verify 的耗时与分布 | E1 |
+| Q2 | 单次 Agent 授权调用的 Runtime 开销 | E2 |
+| Q3 | 多次调用时 Prove / Verify 成本如何变化 | E3 |
+| Q4 | 并发 Agent 数增加时吞吐与延迟如何变化 | E4 |
+| Q5 | SQLite 预算与防重放带来的额外开销 | E5 |
+| Q6 | 主要瓶颈在密码学、Runtime 还是存储 | E6（分解） |
+
+## 2. 历史基线（HISTORICAL，不得与新数据混组）
+
+以下数据来自已关闭阶段，环境记录不完整或与 P5-B 运行环境不可比。**只能作为“历史参考值”，不得与新测量合并计算均值/分位数，也不得据此宣称性能回归或提升。**
+
+| 来源 | 指标 | 数值 | 环境 / 条件 |
+| --- | --- | --- | --- |
+| P2-A（`experiments/p2_5_2_private_invocation_proof/results/P2_A_CIRCUIT_REPORT.md`） | Constraints | 21,329 | BLS12-381，Instance 10（9 PI + constant），Witness 21,264 |
+| P2-A | Setup | 335.156 ms | release；i7-14700 / 32 GB / Windows；rustc 1.98.1；arkworks 0.5.0 |
+| P2-A | Prove p50 / p95 | 409.843 / 420.017 ms | 3 次 warm-up，10 次测量 |
+| P2-A | Verify p50 / p95 | 2.083 / 2.933 ms | 同上 |
+| P2-A | Proof size | 192 bytes | compressed |
+| P3-A（`reports/P3_A_RUNTIME_ADMISSION_REPORT.md` §14） | 完整 Admission（含 Rust 子进程） p50 / p95 | 27.943 / 28.818 ms | i7-14700，28 logical cores；Windows；rustc 1.98.1；Python 3.14.7 |
+| P3-A | 仅 Groth16 verify CLI（含子进程） p50 / p95 | 17.341 / 18.386 ms | 同上 |
+| P3-A | 4 项承诺重算 p50 / p95 | 16.061 / 16.784 ms | 同上 |
+| P4-B1 / B2 | 功能证据（无延迟测量） | — | 多 operation 预算耗尽、多进程竞争、崩溃状态；不含性能数据 |
+
+历史基线只用于判断“新环境数据是否在合理量级”，不用于显著性比较。
+
+## 3. 指标定义
+
+### 3.1 密码学指标
+
+| 符号 | 定义 | 计时边界 |
+| --- | --- | --- |
+| `T_setup` | Groth16 setup 墙钟时间 | 从调用 setup 到返回 `(pk, vk)`；不含序列化 |
+| `T_setup_io` | setup + VK/PK 序列化 | 仅作参考，单列 |
+| `T_prove` | 单份 proof 生成 | 从 `prove()` 入口到返回；不含 witness 构造 |
+| `T_verify_cli` | 一次 CLI 验证往返 | 父进程 `subprocess` 启动到退出；含进程启动、JSON 编解码 |
+| `T_verify_core` | 验证核心（若 P5-B 提供进程内入口） | `verify()` 入口到返回；不含进程启动 |
+| `T_proof_size` | 序列化 proof 大小 | compressed bytes |
+
+### 3.2 Runtime 指标
+
+| 符号 | 定义 | 计时边界 |
+| --- | --- | --- |
+| `T_commit` | 四项复合承诺重算 | 纯 Python 重算调用 |
+| `T_admission` | 完整 Admission | `admit_authorization()` 入口到返回（含 verify、时钟、撤销检查） |
+| `T_reserve` | Store Reserve | `reserve()` 入口到返回（含 `BEGIN IMMEDIATE`、重放与预算检查、插入） |
+| `T_handler` | Handler 执行 | demo Handler 入口到返回（固定 stub，不做真实 IO） |
+| `T_e2e` | 端到端成功调用 | `runtime.invoke()` 入口到返回 |
+| `T_reject` | 失败调用（重放/超额） | `invoke()` 入口到异常抛出 |
+
+### 3.3 吞吐与并发
+
+- 吞吐：单位时间**成功** operation 数（ops/s），另单列拒绝数。
+- 并发度：独立 `spawn` 进程数 `c ∈ {1,2,4,8}`，每个进程独立 Runtime，共享同一 `executions.db`。
+- 延迟：按进程内 `invoke` 计时；聚合时报告 p50/p95/p99 与成功/失败计数，不混算失败调用耗时为成功延迟。
+
+## 4. 冷启动 / 热启动 / 稳态
+
+| 状态 | 定义 | 记录方式 |
+| --- | --- | --- |
+| Cold | 新建进程 + 首次调用；文件系统缓存状态不可强制控制，需记录实际条件 | 单独标注，不与稳态混合 |
+| Warm | 同进程内前 `w` 次不计入统计 | `w_crypto = 3`，`w_e2e = 5` |
+| Steady | warm-up 后的连续调用 | 主统计口径 |
+
+不能强制清空 OS 页缓存时，必须写明“cold”只是进程级冷启动，不是存储级冷启动。
+
+## 5. 测量与统计规范
+
+1. 计时源：Python `time.perf_counter_ns()`；Rust 侧使用 `std::time::Instant`；单位统一为 µs（报告保留 3 位小数）。
+2. 重复次数：
+   - E1（Setup/Prove/Verify）：每配置 `n ≥ 30` 次测量；Setup 因成本高可 `n = 10`，但必须单列。
+   - E2/E3（单 Agent 延迟）：`n ≥ 100` 次。
+   - E4（并发）：每个并发度至少 3 次独立 run，每次 run 固定 operation 数（建议 `ops_per_process = 20`）；报告 run 间波动。
+3. 分位数：nearest-rank；同时报告 n、mean、SD、min、max。
+4. 置信区间：对 p50/p95 用 bootstrap（10,000 次重采样）给 95% CI；run 级指标按 run 聚合后再统计。
+5. 异常值：不删除离群点；若剔除，必须同时报告剔除前后结果与剔除规则。
+6. 时钟/计时误差：记录 OS 计时器精度；`subprocess` 往返必须与核心验证分开报告。
+7. 每次 run 必须记录开始/结束时间、Git SHA、机器负载（CPU 占用）、电源计划、是否插电、后台进程说明。
+
+## 6. 环境记录模板（每次 run 必填）
+
+```yaml
+run_id: <UTC timestamp + short sha>
+git_sha: <HEAD>
+branch: <branch>
+cpu: <model, physical/logical cores>
+ram_gb: <>
+os: <Windows build>
+rustc: <version>            # rustc -V
+cargo_profile: release      # [profile.release] opt-level / lto / codegen-units
+python: <version>
+arkworks: <version from Cargo.lock>
+sqlite: <python sqlite3 version / libsqlite3 version>
+power_plan: <high performance / balanced>
+background_load: <none / described>
+cold_or_warm: <cold / warm / steady>
+n: <repetitions per configuration>
+warmup: <count>
+notes: <any deviation>
+```
+
+构建命令固定为：
+
+```
+cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/Cargo.toml
+```
+
+## 7. 实验矩阵
+
+| 编号 | 目的 | 因子与水平 | 指标 | 样本量 |
+| --- | --- | --- | --- | --- |
+| E1 | 密码学基线 | Setup / Prove / Verify | `T_setup`、`T_prove`、`T_verify_core`、`T_verify_cli`、proof size | Setup n=10；Prove/Verify n≥30 |
+| E2 | 单 Agent 端到端分解 | 一次成功调用 | `T_commit`、`T_admission`、`T_reserve`、`T_handler`、`T_e2e` | n≥100 |
+| E3 | 多次调用 | 连续 k=1,10,50 次成功调用（每 operation 唯一 proof） | 每调用 `T_e2e`、累计吞吐、存储增长 | 每 k 组 3 runs |
+| E4 | 并发 | c=1,2,4,8 独立进程；共享 DB | 吞吐、p50/p95/p99、成功/拒绝数 | 每 c 3 runs × 20 ops/process |
+| E5 | 存储开销 | 无 Store / 仅 Reserve+Complete / 全链路 | `T_reserve` 占比、每 operation DB 写放大 | n≥100 |
+| E6 | 瓶颈分解 | 由 E1/E2/E4 汇总 | 各阶段占总 `T_e2e` 比例 | 汇总 |
+
+E3/E4 的每份请求必须使用唯一 `operation_id` 与 Nullifier（P4-B1 生成器批量产出）；预算 quota 需按测量规模配置，避免把 `BUDGET_EXCEEDED` 误计为性能失败。若需多次 run，每次 use 全新数据库与适配的 proof 批次；具体批次生成方式在 P5-B 记录。
+
+## 8. 数据与产物规范
+
+- 原始数据：`results/p5/<run_id>/raw.csv`（逐次样本）与 `summary.json`（聚合统计）。
+- 每次 run 必须附 `env.yaml` 与命令历史。
+- 图表只从 `summary.json` 生成，不得手工改数。
+- 报告表格必须标注 `n`、单位、profile 与是否含子进程启动。
+- 历史基线单列一节，永不与新数据同表求均值。
+
+## 9. 有效性威胁
+
+| 威胁 | 处理 |
+| --- | --- |
+| Windows 子进程启动抖动 | `T_verify_cli` 与 `T_verify_core` 分开；报告进程启动单项 |
+| 文件系统缓存不可控 | 冷启动单列；不声称存储级 cold |
+| SQLite WAL/磁盘抖动 | E5 单独重复 3 runs；报告 min/max |
+| CPU 频率/温度漂移 | 固定电源计划；每次 run 记录时长与负载；run 间比较 |
+| 防病毒/索引干扰 | 启动前说明；异常 run 标记而非静默剔除 |
+| 测试 Setup 非生产 | 所有性能结论限定为测试 Setup 与测试 VK |
+| 历史数据不可比 | 只作量级参考，不并入统计 |
+
+## 10. 协议冻结与偏离
+
+- 本协议经独立审查后冻结；P5-B 执行时不得修改指标定义与统计口径。
+- 新增指标或改变样本量必须在结果报告中列为“协议偏离”，并同时保留原口径结果。
+- 不修改 Runtime / Store / Schema / 电路 / 既有测试；测量通过外部计时包装完成。
+
+## 11. 停止条件
+
+本轮只提交协议，不运行 Benchmark、不启动 P5-B、不合并、不修改 main。
