@@ -33,10 +33,10 @@ fn load_vk(bundle: &Path) -> Result<VerifyingKey<Bls12_381>, String> {
     VerifyingKey::deserialize_compressed(bytes.as_slice()).map_err(|e| e.to_string())
 }
 
-fn run_setup(bundle: &Path, samples: usize) -> Result<(), String> {
+fn run_setup(bundle: &Path, samples: usize, warmup: usize) -> Result<(), String> {
     fs::create_dir_all(bundle).map_err(|e| e.to_string())?;
     let public = PublicInputs::from_witness(&common::base_witness(common::E2_QUOTA, common::E2_COST));
-    let total = samples.max(1);
+    let total = warmup + samples;
     let mut last: Option<(ProvingKey<Bls12_381>, VerifyingKey<Bls12_381>)> = None;
     for index in 0..total {
         let mut rng = thread_rng();
@@ -44,10 +44,10 @@ fn run_setup(bundle: &Path, samples: usize) -> Result<(), String> {
         let keys = Groth16::<Bls12_381>::setup(Circuit::setup_shape(public.clone()), &mut rng)
             .map_err(|e| format!("setup failed: {e}"))?;
         let elapsed = micros(start);
-        if index < samples {
+        if index >= warmup {
             common::emit("T_setup", elapsed);
+            last = Some(keys);
         }
-        last = Some(keys);
     }
     let (pk, vk) = last.ok_or("setup produced no keys")?;
     let mut pk_bytes = Vec::new();
@@ -144,7 +144,7 @@ fn main() {
     let warmup: usize = args[4].parse().unwrap_or(0);
 
     let result = match mode {
-        "setup" => run_setup(&bundle, samples),
+        "setup" => run_setup(&bundle, samples, warmup),
         "prove" => run_prove(&bundle, samples, warmup),
         "verify-core" => run_verify(&bundle, samples, warmup),
         _ => Err(format!("unknown mode: {mode}")),

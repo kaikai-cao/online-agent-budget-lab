@@ -1,0 +1,38 @@
+{
+  "git_sha": "189b4659fdad1e605f226f613dcaeb3694a1a2d4",
+  "branch": "research/p5-b-r1-r2-measurement-corrections",
+  "generated_at_utc": "2026-12-11T04:15:54.854158+00:00",
+  "experiment": "E1_SETUP_RETEST",
+  "protocol": "reports/P5_A_PERFORMANCE_PROTOCOL.md",
+  "measured": {
+    "T_setup": 10
+  },
+  "setup_warmup": 3,
+  "harness_source_sha256": {
+    "harness/collect_environment.py": "e93c1fbd752866fce61ff57744e2631696b9bcc426b147e6a4120be3e6fab8b9",
+    "harness/common.py": "ec97c7c0ee0b8584b7c3ef84937204cc294ec1e6447e551ff8d70c77794dd3d0",
+    "harness/run_e1.py": "b61701bb6bcb9957578c9f7b95ef99586231efbd9bfc892de0147cf0fc48a953",
+    "harness/run_e2.py": "e723513f0347ee606b9bd4845895e2fc1c97c7738532fa0ab42525a563d0cd96",
+    "harness/statistics.py": "e0c38f99d054f1a21606f8e08d7c2917e895c9ca481249ac7e7701972fca0563",
+    "harness/validate_results.py": "daf43b968c443009eb02646408dfe9ce99dee1db30278c0b997c62e61a9e4c6e",
+    "rust/src/bin/e1_crypto.rs": "24bcecb7d0bb4446857164e6b0cc8fa4f0f4b5f16f2c41728a2b6e101106ce72",
+    "rust/src/bin/e2_batch.rs": "556b900db0faa5198dd5af79bcec9e213ff7916c8d3e0bec2f5db63abbf7c6e7",
+    "rust/src/common.rs": "73700ca514c51d594f478183f6eb9394ff6d2637c7f4a3b823c33e92188fe27f",
+    "rust/Cargo.toml": "9a5b2c1d96f224dc897cba6185bab63ab133023cd4aaa5b880de17ae93113a23",
+    "rust/Cargo.lock": "97d7ece91beed4fe8026db938419a9cbfff6845e4d320e4d59b36d1572366a17"
+  },
+  "verification_key_sha256": "fbf238de9d7bc2cda2f4b227b8144586b52b0dc16fa9400acd586fb010af58a1",
+  "deviations": [
+    "Standalone Setup retest: 3 crypto warm-up setups are executed but not timed; only the 10 timed samples are recorded.",
+    "This run is separate from the R1 E1 run; R1 Setup samples used warm-up=0 and are non-steady.",
+    "The test setup is a CSPRNG one-shot setup, not a production trusted setup."
+  ],
+  "result_files_sha256": {
+    "artifacts/e1/proving_key.bin": "dfb29b0dfd8385fe6bf0a179dc1c3ce57ff9cd4d0b57d144c947e02bc2566ccf",
+    "artifacts/e1/verification_key.bin": "fbf238de9d7bc2cda2f4b227b8144586b52b0dc16fa9400acd586fb010af58a1",
+    "command_history.txt": "f7bb932ce70fa4ba3f8423765d627254645f220ba81cf752222e4a1ddca8a48e",
+    "env.yaml": "231f38fd3d5ff5e6ed423b359a8887575289e48b9e2469edb59eb13528a9e3dc",
+    "raw_e1.csv": "5c5d62d37a754c23bbd6923e087022e9e99c9a5e91aefa2fbf9fd4b8a75f555e",
+    "summary.json": "4213c353fbf45ad3066b343f9e3a32d3091618d8024862532f3a14c6893d4c8d"
+  }
+}

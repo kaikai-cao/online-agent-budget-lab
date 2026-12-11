@@ -17,6 +17,7 @@ from common import (
     BENCH_ROOT,
     REPO_ROOT,
     RESULTS_ROOT,
+    harness_source_hashes,
     new_run_id,
     parse_metric_lines,
     run_logged,
@@ -51,6 +52,11 @@ def main() -> int:
     parser.add_argument("--setups", type=int, default=10)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--run-id", default=None)
+    parser.add_argument(
+        "--setup-only",
+        action="store_true",
+        help="Standalone Setup retest with crypto warm-up; does not reuse R1 samples.",
+    )
     args = parser.parse_args()
 
     run_id = args.run_id or new_run_id()
@@ -80,12 +86,47 @@ def main() -> int:
 
     e1_bin = release_binary("e1_crypto")
     rows: list[dict] = []
+    source_hashes = harness_source_hashes()
 
     setup = run_logged(
-        [str(e1_bin), "setup", str(artifacts), str(args.setups), "0"], history
+        [str(e1_bin), "setup", str(artifacts), str(args.setups), str(args.warmup)], history
     )
     for index, item in enumerate(parse_metric_lines(setup.stdout)):
         rows.append({"metric": "T_setup", "sample": index, "value_us": item["us"]})
+
+    if args.setup_only:
+        write_rows(run_dir / "raw_e1.csv", rows)
+        values = [float(row["value_us"]) for row in rows]
+        summary = {
+            "run_id": run_id,
+            "warmup": args.warmup,
+            "samples": {"T_setup": len(values)},
+            "metrics": {"T_setup": statistics.summarize(values)},
+        }
+        (run_dir / "summary.json").write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        env = collect_environment.collect(REPO_ROOT)
+        collect_environment.write_yaml(run_dir / "env.yaml", env)
+        write_manifest(
+            run_dir,
+            {
+                "experiment": "E1_SETUP_RETEST",
+                "protocol": "reports/P5_A_PERFORMANCE_PROTOCOL.md",
+                "measured": {"T_setup": args.setups},
+                "setup_warmup": args.warmup,
+                "harness_source_sha256": source_hashes,
+                "verification_key_sha256": sha256_file(artifacts / "verification_key.bin"),
+                "deviations": [
+                    "Standalone Setup retest: 3 crypto warm-up setups are executed but not timed; only the 10 timed samples are recorded.",
+                    "This run is separate from the R1 E1 run; R1 Setup samples used warm-up=0 and are non-steady.",
+                    "The test setup is a CSPRNG one-shot setup, not a production trusted setup.",
+                ],
+            },
+        )
+        write_sha256sums(run_dir)
+        print(str(run_dir))
+        return 0
 
     prove = run_logged(
         [str(e1_bin), "prove", str(artifacts), str(args.samples), str(args.warmup)], history
@@ -147,6 +188,8 @@ def main() -> int:
         {
             "experiment": "E1",
             "protocol": "reports/P5_A_PERFORMANCE_PROTOCOL.md",
+            "setup_warmup": args.warmup,
+            "harness_source_sha256": source_hashes,
             "measured": {
                 "T_setup": args.setups,
                 "T_prove": args.samples,
@@ -162,6 +205,7 @@ def main() -> int:
                 "T_verify_cli uses the P3-A CLI bridge and includes process start and protocol IO (E6 mode A).",
                 "T_verify_core is timed inside the Rust benchmark binary, not inside the Runtime process.",
                 "The test setup is a CSPRNG one-shot setup, not a production trusted setup.",
+                "Harness sources are bound by harness_source_sha256; the git SHA alone does not identify the executed harness revision.",
             ],
         },
     )

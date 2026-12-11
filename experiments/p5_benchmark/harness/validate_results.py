@@ -121,8 +121,14 @@ def validate_run(run_dir: Path) -> list[str]:
         errors.append("env.yaml missing")
     e1_path = run_dir / "raw_e1.csv"
     e2_path = run_dir / "raw_e2.csv"
+    experiment = manifest.get("experiment")
+    e1_minimums = dict(E1_MIN)
+    if experiment == "E1_SETUP_RETEST":
+        e1_minimums = {"T_setup": 10}
+        if "harness_source_sha256" not in manifest:
+            errors.append("E1_SETUP_RETEST manifest missing harness_source_sha256")
     if e1_path.is_file():
-        errors.extend(validate_rows(read_rows(e1_path), E1_MIN, False))
+        errors.extend(validate_rows(read_rows(e1_path), e1_minimums, False))
     if e2_path.is_file():
         errors.extend(validate_rows(read_rows(e2_path), E2_MIN, True))
     if not e1_path.is_file() and not e2_path.is_file():

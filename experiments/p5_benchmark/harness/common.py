@@ -102,6 +102,20 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def harness_source_hashes() -> dict[str, str]:
+    """Bind a run to the exact harness sources that produced it."""
+    files: list[Path] = []
+    files.extend(sorted((BENCH_ROOT / "harness").glob("*.py")))
+    files.extend(sorted((BENCH_ROOT / "rust" / "src").rglob("*.rs")))
+    files.append(BENCH_ROOT / "rust" / "Cargo.toml")
+    files.append(BENCH_ROOT / "rust" / "Cargo.lock")
+    return {
+        path.relative_to(BENCH_ROOT).as_posix(): sha256_file(path)
+        for path in files
+        if path.is_file()
+    }
+
+
 def write_sha256sums(run_dir: Path) -> None:
     lines = []
     for path in sorted(run_dir.rglob("*")):
