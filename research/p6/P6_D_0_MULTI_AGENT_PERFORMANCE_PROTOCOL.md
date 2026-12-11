@@ -179,10 +179,11 @@ T_multiagent_extra = median(D-06 t_composition) − median(D-01 t_group)
 ratio              = median(D-06 t_composition) / median(D-01 t_group)
 ```
 
-`T_multiagent_extra` is the extra cost of moving from one child to two. It is
-**not** an overhead decomposition: it contains the second child's three-proof
-verification, the second Authority call, the binding work for both children, and
-the cross-group comparisons.
+`T_multiagent_extra` is the **only** permitted difference between two measurements,
+and it is descriptive only. It is not a proof-time estimate and not an overhead
+decomposition: it contains the second child's three-proof verification, the second
+Authority call, the binding work for both children, and the cross-group
+comparisons, none of which are separable from it by arithmetic on totals.
 
 #### No subtracted proof-time estimate
 
@@ -196,8 +197,9 @@ quantity. Two reasons, both fatal to that construction:
 
 `t_group` is therefore reported as it is: the time to verify three proofs
 **including** CLI subprocess overhead. Component cost is expressed by measuring the
-components directly (D-03, D-04, D-05) and by the D-01/D-02 difference, never by
-subtracting one measurement from another.
+components directly (D-03, D-04, D-05) and by the single permitted D-06/D-01
+difference, never by subtracting one measurement from another to isolate proof or
+startup time.
 
 #### Component sum
 
@@ -233,15 +235,33 @@ not claim to measure cold behaviour.
 | `warm_process` | the only mode used for formal comparison | the Python harness process is reused across iterations and the CLI binary is expected to be resident in the page cache after the first call |
 | `first_call` | descriptive only, never compared | iteration 1 of a series, recorded separately and excluded from every statistic |
 
+### 5.1 Iteration budget and ordering (unambiguous)
+
+`first_call` and warm-up are **different iterations**, not the same one. Every series
+follows exactly this order:
+
+| Iterations | `mode` | `warmup` | In statistics |
+| --- | --- | --- | --- |
+| 1 | `first_call` | `false` | no — single descriptive observation |
+| 2 – 6 | `warm_process` | `true` | no — warm-up |
+| 7 onward | `warm_process` | `false` | **yes** |
+
+A series therefore needs at least `1 + 5 + 30 = 36` iterations to yield the
+required 30 counted samples; the target of 100 counted samples needs 106.
+
+The `iteration` field is 1-based and continuous across all three phases, so a reader
+can reconstruct the order from the raw file alone.
+
 Rules:
 
 * Every CLI invocation is its own process in **both** modes. "Warm" never means a
   reused CLI process, because the frozen implementation cannot reuse one.
 * Interpreter start is excluded from every metric. It is not "cold start".
-* The first 5 iterations of a warm series are discarded as warm-up; they are still
-  written with `warmup=true` and excluded from statistics.
-* `first_call` records are written with `mode="first_call"` and reported as a single
-  observation per series: no percentile, no CI, no comparison.
+* Warm-up records are still written with `warmup=true` and excluded from statistics.
+* `first_call` records are written with `mode="first_call"`, `warmup=false`, and
+  reported as a single observation per series: no percentile, no CI, no comparison.
+* `first_call` is never counted toward the 30-sample minimum, and it is never
+  counted as one of the 5 warm-up iterations either.
 * A `cold_process` mode may be reinstated only when a later stage adds a
   reproducible cache-control procedure **and** records evidence that it ran. A field
   named `cold_process` without that evidence must not be produced, and a series of
@@ -352,7 +372,7 @@ typed by hand. The script must be committed and its seed recorded.
 
 | Not claimable | Why |
 | --- | --- |
-| Per-proof Groth16 verification time | the CLI emits no internal timing, so only the group total and a startup ceiling exist |
+| Per-proof Groth16 verification time | the CLI emits no internal timing, so only the three-proof group total exists; the `WIRE_ERROR` round-trip is a separate diagnostic, not a startup measurement |
 | Exact subprocess startup cost | `t_wire_error_roundtrip` is a diagnostic round-trip, not a startup measurement |
 | Runtime end-to-end latency | `RuntimeProofGate` is not wired to the composition verifier |
 | Dispatch-path cost | `require_dispatch_eligible()` refuses unconditionally; there is no successful dispatch path |
@@ -392,9 +412,10 @@ IDs, the mode, the sample size and the CI it comes from.
 | Prompt states how many CLI invocations per group and why | done (§2.1) |
 | Each experiment has a stated measurement boundary | done (§4) |
 | Component overheads isolated from Groth16 time | done (§3, §4.1) |
-| No derived quantity subtracts one measurement from another | done (§4.1) |
+| Subtraction is forbidden to isolate proof or startup time; the single descriptive D-06/D-01 difference is explicitly permitted | done (§4.1) |
 | D-07 spawn validity conditions stated | done (§3) |
 | Cold mode either controlled or dropped | dropped, with the reinstatement condition (§5) |
+| Iteration order for `first_call`, warm-up and counted samples is stated with counts | done (§5.1) |
 | Statistical pairing defined before use | done (§6) |
 | Nested measurement marked non-additive | done (§4.1) |
 | Cold and warm defined without conflating interpreter, process and page cache | done (§5) |
@@ -407,7 +428,18 @@ IDs, the mode, the sample size and the CI it comes from.
 
 ---
 
-## 12. Revision note (P6-D-0-R1)
+## 12. Revision notes
+
+### 12.1 P6-D-0-R2 — internal consistency
+
+| Defect | Correction |
+| --- | --- |
+| §9 still described a "startup ceiling" that R1 had retired | reworded to the group total plus an independent `WIRE_ERROR` round-trip diagnostic (§9) |
+| §4.1 permitted a difference while §11 forbade "subtracting one measurement from another" | §4.1 names `T_multiagent_extra` as the single permitted descriptive difference and denies it is a proof-time estimate or decomposition; §11 now forbids subtraction only for isolating proof or startup time (§4.1, §11) |
+| §4.1 called the difference "D-01/D-02" | corrected to D-06/D-01 (§4.1) |
+| whether `first_call` counted as one of the 5 warm-up iterations was undefined | §5.1 fixes the order and the counts: 1 `first_call`, then iterations 2–6 warm-up, then counted samples from 7, requiring 36 iterations for 30 measured samples |
+
+### 12.2 P6-D-0-R1 — measurement semantics
 
 Independent review of `03bdeab` found four measurement-semantics defects. All four
 are corrected above; the experiment matrix keeps D-01 … D-07 unchanged.
