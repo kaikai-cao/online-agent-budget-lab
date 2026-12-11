@@ -7,9 +7,11 @@ module never computes statistics - that is :mod:`summarize`.
 Two deliberate design constraints:
 
 * The production wiring is built by :func:`build_production_components`, which fails
-  closed with :class:`HarnessConfigError` when the source tree, the CLI executable or
-  the fixture bundles are not all present. It is not executed during tests, because a
-  real fixture and a built CLI binary are not part of the repository.
+  closed with :class:`HarnessConfigError` when the CLI executable or the fixture
+  bundles are not present. The real wiring is exercised by
+  ``RealProductionWiringTests``, which skips with an explicit ``BLOCKED`` reason when
+  the fixture, the provisioning directory or the binary is unavailable. No mock is
+  substituted for a missing prerequisite.
 * Every measurement takes its probes by injection, so the measurement boundaries can
   be exercised without a real proof set while keeping the boundaries themselves in
   one place.
@@ -26,7 +28,7 @@ import json
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -330,6 +332,44 @@ class Harness:
                 record["pair_scope"] = None
 
 
+EXPERIMENTS_PROOFS_PER_CALL = 3
+
+
+class CountingRunner:
+    """Delegates to a real ``ProofCliRunner`` and counts the calls that reached it.
+
+    A probe can therefore report the CLI invocations it actually caused instead of
+    the number it expected. The wrapped runner is the production one; nothing here
+    produces a result of its own.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.calls = 0
+
+    def reset(self) -> None:
+        self.calls = 0
+
+    def verify(self, payload: Any, request_id: str) -> Any:
+        self.calls += 1
+        return self.inner.verify(payload, request_id)
+
+
+def _observed(measurement: Measurement, runner: CountingRunner) -> Measurement:
+    """Replace declared call counts with the ones the runner actually observed."""
+
+    calls = runner.calls
+    proofs = 0
+    if measurement.status == STATUS_OK:
+        proofs = EXPERIMENTS_PROOFS_PER_CALL * calls
+    return replace(
+        measurement,
+        cli_invocations=calls,
+        proofs_verified=proofs,
+        spawn_observed=calls > 0,
+    )
+
+
 def group_probe(runner: Any, payload: bytes, request_id: str) -> Measurement:
     """D-01 / D-02 probe: one runner call carrying one three-proof group."""
 
@@ -385,42 +425,206 @@ def wire_error_probe(runner: Any, payload: bytes, request_id: str) -> Measuremen
     )
 
 
-def build_production_components(fixture_root: Path, cli_executable: Path | None):
-    """Wire the harness to the real implementation, or refuse.
+def build_production_components(
+    fixture_dir: Path | str,
+    provision_dir: Path | str,
+    cli_executable: Path | str | None,
+    *,
+    fixture_sha256: str | None = None,
+) -> dict[str, Callable[[], Measurement]]:
+    """Wire D-01 … D-07 to the real components, or refuse.
 
-    Called only by the CLI entry point in P6-D-2. Every prerequisite is checked here
-    so a missing piece becomes a loud error instead of a silent substituted
-    measurement.
+    Every prerequisite is checked, the fixture and the Authority are made to agree on
+    the root task commitment, and the manifest is signed with the persisted deployment
+    key. No probe substitutes a synthetic result: D-06 returns whatever the real
+    collaboration verifier returns, including its own rejections.
     """
 
-    fixture_root = Path(fixture_root)
+    import provision as provision_module
+    from online_budget.collaboration_composition import (
+        ChildProofBundle,
+        CollaborationCompositionVerifier,
+        canonical_child_request_bytes,
+        child_request_fingerprint,
+        child_request_operation_id,
+        manifest_signed_bytes,
+        parse_manifest,
+    )
+    from online_budget.root_task_mapping_authority import RootTaskMappingAuthority
+    from web.proof_cli import ProofCliConfig, ProofCliRunner
+
+    fixture_dir = Path(fixture_dir)
+    provision_dir = Path(provision_dir)
     missing: list[str] = []
     if cli_executable is None:
         missing.append("--cli-executable")
     elif not Path(cli_executable).is_file():
         missing.append(f"cli executable not found: {cli_executable}")
-    for name in ("bundle_a.json", "bundle_b.json", "config_a", "state_a",
-                 "config_b", "state_b"):
-        if not (fixture_root / name).exists():
-            missing.append(f"fixture item missing: {name}")
+    if not (fixture_dir / "bundle_a.json").is_file():
+        missing.append("fixture item missing: bundle_a.json")
+    if not (fixture_dir / "bundle_b.json").is_file():
+        missing.append("fixture item missing: bundle_b.json")
     if missing:
         raise HarnessConfigError(
             "cannot wire production components: " + "; ".join(missing)
         )
-    raise HarnessConfigError(
-        "prerequisites present, but production wiring is intentionally deferred to "
-        "P6-D-2: a real run also needs a provisioned Authority database, a pinned "
-        "signer key and a signed collaboration manifest, none of which belong in a "
-        "harness-implementation stage"
+
+    env = provision_module.provision(
+        fixture_dir, provision_dir, fixture_sha256=fixture_sha256
     )
+    fixture = fixture_module.load_fixture(fixture_dir, fixture_sha256)
+
+    runners: dict[str, Any] = {}
+    for child, suffix in (("child_a", "a"), ("child_b", "b")):
+        anchor_key = (fixture_dir / f"signer_{suffix}.txt").read_text(encoding="utf-8").strip()
+        runners[child] = ProofCliRunner(
+            ProofCliConfig(
+                executable=Path(cli_executable).resolve(),
+                config_dir=env.config_dirs[child].resolve(),
+                state_dir=env.state_dirs[child].resolve(),
+                signer_public_key_hex=anchor_key,
+            )
+        )
+
+    issuer_key = env.issuer_key_path()
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    issuer = Ed25519PrivateKey.from_private_bytes(
+        bytes.fromhex(issuer_key.read_text(encoding="utf-8").strip())
+    )
+    authority = RootTaskMappingAuthority(
+        env.authority_db,
+        issuer_key_id=env.issuer_key_id,
+        signing_key=issuer,
+        trusted_issuer_keys={env.issuer_key_id: issuer.public_key()},
+    )
+    counted = {child: CountingRunner(runners[child]) for child in ("child_a", "child_b")}
+    verifier = CollaborationCompositionVerifier(
+        signers=env.pinned_signers(),
+        authority=authority,
+        proof_runner=dict(counted),
+        clock=lambda: int(time.time()),
+    )
+
+    requests = dict(env.child_requests)
+    payloads = {
+        child: canonical_child_request_bytes(requests[child])
+        for child in ("child_a", "child_b")
+    }
+    manifest = parse_manifest(env.manifest)
+    signature = env.manifest_signature
+
+    def d01() -> Measurement:
+        runner = counted["child_a"]
+        runner.reset()
+        return _observed(
+            group_probe(runner, payloads["child_a"], env.request_ids["child_a"]), runner
+        )
+
+    def d02() -> Measurement:
+        first_runner, second_runner = counted["child_a"], counted["child_b"]
+        first_runner.reset()
+        second_runner.reset()
+        first = group_probe(first_runner, payloads["child_a"], env.request_ids["child_a"])
+        second = group_probe(second_runner, payloads["child_b"], env.request_ids["child_b"])
+        calls = first_runner.calls + second_runner.calls
+        if first.status != STATUS_OK or second.status != STATUS_OK:
+            return Measurement(
+                duration_ns=0,
+                status=first.status if first.status != STATUS_OK else second.status,
+                outcome=first.outcome if first.status != STATUS_OK else second.outcome,
+                cli_invocations=calls,
+            )
+        both_valid = first.outcome == "VALID" and second.outcome == "VALID"
+        return Measurement(
+            duration_ns=0,
+            status=STATUS_OK,
+            outcome="VALID" if both_valid else "REJECTED",
+            cli_invocations=calls,
+            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * calls,
+            spawn_observed=calls > 0,
+        )
+
+    def d03() -> Measurement:
+        signed = manifest_signed_bytes(manifest)
+        signer = env.pinned_signers().get(manifest.signer_key_id)
+        if signer is None:
+            return Measurement(
+                duration_ns=0,
+                status=STATUS_UNEXPECTED,
+                outcome=f"signer {manifest.signer_key_id!r} is not pinned",
+            )
+        try:
+            signer.public_key.verify(bytes.fromhex(signature), signed)
+        except Exception as exc:  # noqa: BLE001
+            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome=str(exc))
+        return Measurement(duration_ns=0, outcome="OK")
+
+    def d04() -> Measurement:
+        try:
+            authority.verify_proof_pi2(env.root_task_ref, env.root_task_commit)
+        except Exception as exc:  # noqa: BLE001
+            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome=str(exc))
+        return Measurement(duration_ns=0, outcome="OK")
+
+    def d05() -> Measurement:
+        fingerprints = [child_request_fingerprint(requests[c]) for c in requests]
+        operations = [child_request_operation_id(requests[c]) for c in requests]
+        if fingerprints[0] == fingerprints[1] or operations[0] == operations[1]:
+            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome="identical children")
+        return Measurement(duration_ns=0, outcome="OK")
+
+    def d06() -> Measurement:
+        for runner in counted.values():
+            runner.reset()
+        result = verifier.verify(
+            manifest=env.manifest,
+            manifest_signature=signature,
+            child_a=ChildProofBundle(env.request_ids["child_a"], requests["child_a"]),
+            child_b=ChildProofBundle(env.request_ids["child_b"], requests["child_b"]),
+        )
+        calls = sum(runner.calls for runner in counted.values())
+        return Measurement(
+            duration_ns=0,
+            status=STATUS_OK,
+            outcome=result.outcome,
+            cli_invocations=calls,
+            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * calls,
+            spawn_observed=calls > 0,
+        )
+
+    def d07() -> Measurement:
+        runner = counted["child_a"]
+        runner.reset()
+        measurement = wire_error_probe(
+            runner, b'{"not":"a valid proof bundle"}', str(uuid.uuid4())
+        )
+        return replace(
+            measurement,
+            cli_invocations=runner.calls,
+            proofs_verified=0,
+            spawn_observed=runner.calls > 0,
+        )
+
+    return {
+        "D-01": d01,
+        "D-02": d02,
+        "D-03": d03,
+        "D-04": d04,
+        "D-05": d05,
+        "D-06": d06,
+        "D-07": d07,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point.
 
     `--dry-run` prints the frozen matrix and the iteration budget per scope and
-    exits 0 without touching a fixture. A real run requires the fixture digest and
-    the CLI executable, and still refuses at the wiring step until P6-D-2.
+    exits 0 without touching a fixture. A real run requires the fixture digest, the
+    provisioning directory and the CLI executable; it wires D-01 … D-07 to the real
+    components and prints what was wired. It performs no timing run: the formal
+    experiment belongs to P6-D-3.
     """
 
     import argparse
@@ -430,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture", help="fixture root directory")
     parser.add_argument("--fixture-sha256", help="expected fixture digest")
     parser.add_argument("--cli-executable", help="Rust proof-verify CLI binary")
+    parser.add_argument("--provision", help="provisioning directory")
     parser.add_argument("--raw-out", help="raw jsonl output path")
     parser.add_argument("--counted", type=int, default=DEFAULT_COUNTED)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
@@ -453,10 +658,15 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, required) is None:
             parser.error(f"--{required.replace('_', '-')} is required for a real run")
 
-    loaded = fixture_module.load_fixture(args.fixture, args.fixture_sha256)
-    build_production_components(
-        loaded.root, Path(args.cli_executable) if args.cli_executable else None
+    if args.provision is None:
+        parser.error("--provision is required for a real run")
+    probes = build_production_components(
+        Path(args.fixture),
+        Path(args.provision),
+        Path(args.cli_executable) if args.cli_executable else None,
+        fixture_sha256=args.fixture_sha256,
     )
+    print("wired: " + ", ".join(sorted(probes)))
     return 0
 
 

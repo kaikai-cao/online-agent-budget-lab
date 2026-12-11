@@ -727,19 +727,117 @@ class ProductionWiringTests(unittest.TestCase):
     def test_missing_prerequisites_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(HarnessConfigError) as raised:
-                harness_module.build_production_components(Path(tmp) / "absent", None)
+                harness_module.build_production_components(
+                    Path(tmp) / "absent", Path(tmp) / "prov", None
+                )
             message = str(raised.exception)
             self.assertIn("--cli-executable", message)
             self.assertIn("fixture item missing", message)
 
-    def test_complete_prerequisites_still_refuse_until_d2(self) -> None:
+    def test_bundles_without_executable_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = make_fixture(Path(tmp) / "fx")
-            executable = Path(tmp) / "cli.exe"
-            executable.write_bytes(b"stub")
             with self.assertRaises(HarnessConfigError) as raised:
-                harness_module.build_production_components(root, executable)
-            self.assertIn("P6-D-2", str(raised.exception))
+                harness_module.build_production_components(root, Path(tmp) / "prov", None)
+            self.assertIn("--cli-executable", str(raised.exception))
+
+
+class RealProductionWiringTests(unittest.TestCase):
+    """Wires D-01…D-07 to the real components, then measures each one.
+
+    Skipped with an explicit BLOCKED reason when the real fixture, the provisioning
+    directory or the Rust CLI binary is unavailable. Nothing here is mocked.
+    """
+
+    ENV = ("P6_D_FIXTURE_DIR", "P6_D_PROVISION_DIR", "WEB_PROOF_CLI_EXECUTABLE")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        missing = [name for name in cls.ENV if not os.environ.get(name)]
+        if missing:
+            raise unittest.SkipTest(f"BLOCKED: real environment unavailable: {missing}")
+        root = Path(__file__).resolve().parents[4]
+        for entry in (str(root / "src"), str(root)):
+            if entry not in sys.path:
+                sys.path.insert(0, entry)
+        cls.fixture_dir = Path(os.environ["P6_D_FIXTURE_DIR"])
+        cls.provision_dir = Path(os.environ["P6_D_PROVISION_DIR"])
+        cls.executable = Path(os.environ["WEB_PROOF_CLI_EXECUTABLE"])
+        cls.probes = harness_module.build_production_components(
+            cls.fixture_dir, cls.provision_dir, cls.executable
+        )
+
+    def _measure(self, experiment: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = build_harness(Path(tmp))
+            return harness.run_experiment(experiment, self.probes[experiment])
+
+    def test_all_seven_experiments_are_wired(self) -> None:
+        self.assertEqual(
+            sorted(self.probes), ["D-01", "D-02", "D-03", "D-04", "D-05", "D-06", "D-07"]
+        )
+
+    def test_d01_real_three_proof_group_is_valid(self) -> None:
+        measurement = self._measure("D-01")
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "VALID")
+        self.assertEqual(measurement.cli_invocations, 1)
+        self.assertEqual(measurement.proofs_verified, 3)
+
+    def test_d02_real_six_proof_groups_are_valid(self) -> None:
+        measurement = self._measure("D-02")
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "VALID")
+        self.assertEqual(measurement.cli_invocations, 2)
+        self.assertEqual(measurement.proofs_verified, 6)
+
+    def test_d03_manifest_signature_verifies_against_the_pinned_key(self) -> None:
+        measurement = self._measure("D-03")
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "OK")
+        self.assertFalse(measurement.spawn_observed)
+
+    def test_d04_authority_accepts_the_real_mapping(self) -> None:
+        measurement = self._measure("D-04")
+        self.assertEqual(measurement.status, STATUS_OK)
+
+    def test_d05_binding_separates_the_two_children(self) -> None:
+        measurement = self._measure("D-05")
+        self.assertEqual(measurement.status, STATUS_OK)
+
+    def test_d06_real_composition_is_accepted(self) -> None:
+        measurement = self._measure("D-06")
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "ACCEPT")
+
+    def test_d07_real_cli_returns_wire_error(self) -> None:
+        measurement = self._measure("D-07")
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "WIRE_ERROR")
+        self.assertTrue(measurement.spawn_observed)
+
+    def test_provisioning_document_records_what_was_measured(self) -> None:
+        document = json.loads(
+            (self.provision_dir / "provision.json").read_text(encoding="utf-8")
+        )
+        import provision as provision_module
+
+        expected = fixture_module.fixture_digest(self.fixture_dir)
+        self.assertEqual(document["fixture_digest"], expected)
+        self.assertEqual(document["signer_key_id"], provision_module.SIGNER_KEY_ID)
+        self.assertEqual(document["issuer_key_id"], provision_module.ISSUER_KEY_ID)
+        self.assertNotEqual(
+            document["request_ids"]["child_a"], document["request_ids"]["child_b"]
+        )
+        self.assertEqual(
+            document["root_task_commit"],
+            document["manifest"]["root_task_commit"],
+        )
+
+    def test_repository_contains_no_benchmark_result(self) -> None:
+        root = Path(__file__).resolve().parents[4]
+        raw = root / "research" / "p6" / "benchmarks" / "raw"
+        self.assertFalse(raw.exists(), "raw timing data must not be committed")
 
 
 class RealCliDiagnosticTests(unittest.TestCase):

@@ -10,10 +10,11 @@ committed here**, and no production code is imported or modified.
 | File | Role |
 | --- | --- |
 | `fixture.py` | Loads the frozen proof fixture and verifies its digest |
-| `harness.py` | D-01 … D-07 measurement entry points, iteration order, pairing |
+| `harness.py` | D-01 … D-07 measurement entry points, iteration order, pairing, production wiring |
+| `provision.py` | Builds the real experiment environment: Authority database, pinned signer, signed manifest |
 | `stats.py` | Nearest-rank percentiles, Tukey flags, paired and independent bootstrap |
 | `summarize.py` | Raw JSONL → `benchmark_summary.json` |
-| `tests/test_benchmark_harness.py` | Protocol-constraint tests |
+| `tests/test_benchmark_harness.py` | Protocol-constraint tests plus real-wiring tests |
 
 ## Usage
 
@@ -21,17 +22,21 @@ committed here**, and no production code is imported or modified.
 # Print the frozen matrix and the iteration budget; touches no fixture
 python research/p6/benchmarks/harness.py --dry-run
 
-# Validate a fixture, then attempt to wire a real run
+# Wire D-01 … D-07 to the real components and print what was wired
 python research/p6/benchmarks/harness.py `
   --fixture D:\path\to\fixture `
   --fixture-sha256 <64 hex> `
+  --provision D:\path\to\provisioning `
   --cli-executable D:\path\to\p2-5-1-proof-verify-cli.exe `
   --raw-out D:\path\to\raw\dual_agent.jsonl
 
 # Derive a summary from raw records
 python research/p6/benchmarks/summarize.py --raw D:\path\to\raw --out summary.json --seed 0
 
-# Tests
+# Tests, including the real-wiring suite
+$env:P6_D_FIXTURE_DIR = "D:\path\to\fixture"
+$env:P6_D_PROVISION_DIR = "D:\path\to\provisioning"
+$env:WEB_PROOF_CLI_EXECUTABLE = "D:\path\to\p2-5-1-proof-verify-cli.exe"
 python -m pytest research/p6/benchmarks/tests -q
 ```
 
@@ -51,8 +56,46 @@ digest = sha256(concatenation)
 Expect the fixture to contain `bundle_a.json`, `bundle_b.json`, `config_a/`,
 `state_a/`, `config_b/`, `state_b/`.
 
+## Provisioning (`provision.py`)
+
+The fixture carries two real Groth16 three-proof bundles and two independent
+config/state pairs, but it does not carry the collaboration trust material. Provisioning
+builds it from real components, once, into a directory outside the repository:
+
+1. Load and digest the fixture (caller-supplied digest is enforced when given).
+2. Load the two Ed25519 keys from `keys/`, generating and persisting them only on the
+   first run. They are **benchmark deployment keys**, not a production trust root; the
+   key IDs are `p6-d-2-authority-issuer` and `p6-d-2-collaboration-signer`.
+3. Create a real `RootTaskMappingAuthority` over SQLite and `issue()` the root-task
+   mapping, then `lookup()` it back.
+4. Assert that the fixture's proof public input `PI[2]` equals the Fr derived from the
+   root-task commitment. If it does not, provisioning raises instead of adjusting the
+   request to fit, because a match produced after the fact would not be evidence.
+5. Build the collaboration manifest, sign `manifest_signed_bytes(manifest)` with the
+   signer key, and re-parse the signature.
+6. Give each child its own `authorization_request_id` derived from the fixture digest.
+   The fixture reuses one id across both bundles, which makes the two children
+   indistinguishable at the binding layer; the derived ids keep the children distinct
+   while staying reproducible.
+7. Copy both anchor states into the provisioning directory and write `provision.json`
+   recording the fixture digest, key IDs and public keys, root task ref and commit,
+   manifest, signature, manifest digest and both request ids.
+
+`build_production_components()` then reopens that environment: one `ProofCliRunner` per
+child over its own `config_dir`/`state_dir`, a `RootTaskMappingAuthority` over the same
+database, and one `CollaborationCompositionVerifier` bound to the pinned signers, the
+authority and both runners. No synthetic object stands in for a real one.
+
 ## Boundaries implemented here
 
+* D-01 … D-07 are wired to those real components and nothing else:
+  D-01 one CLI three-proof group, D-02 two of them, D-03 `parse_manifest` + signature
+  verification against the pinned key, D-04 `verify_proof_pi2`, D-05 the two child
+  fingerprints and operation ids (which must differ), D-06 the real
+  `CollaborationCompositionVerifier.verify()`, D-07 the strict wire diagnostic.
+* D-06's success value comes from the composition verifier itself and is asserted as
+  `ACCEPT`. `ACCEPT`/`REJECT` is the composition level; `VALID` belongs to
+  `ProofCliRunner.verify`. Mixing the two would fail a genuinely accepted composition.
 * D-01 and D-02 each cost exactly one CLI subprocess carrying three proofs; D-02 costs
   two. `Harness.measure` marks a probe `harness_error` when its declared
   `cli_invocations` or `proofs_verified` disagree with the frozen matrix, so a
@@ -94,18 +137,27 @@ Expect the fixture to contain `bundle_a.json`, `bundle_b.json`, `config_a/`,
 
 ## Boundaries deliberately not implemented here
 
-* `build_production_components` validates its prerequisites and then refuses, because a
-  real run also needs a provisioned Authority database, a pinned signer key and a
-  signed collaboration manifest. Those belong to P6-D-2 provisioning, not to harness
-  implementation, and refusing is preferable to substituting a synthetic measurement.
+* No formal timing run. P6-D-2 wires and provisions; the experiment matrix is
+  measured in P6-D-3. `--raw-out` is accepted by the CLI, and no raw record is committed
+  to this repository.
 * No cold-start mode: the protocol removed it (§5) because no reproducible cache
   control exists.
 * No per-proof Groth16 timing: the CLI reports none.
 
 ## Tests that skip
 
-`RealCliDiagnosticTests` runs D-07 against the real Rust CLI and is skipped with an
-explicit `BLOCKED` reason when these are unset:
+Two suites run against real components and skip with an explicit `BLOCKED` reason when
+their environment is absent.
+
+`RealProductionWiringTests` (D-01 … D-07 end to end) needs:
+
+```
+P6_D_FIXTURE_DIR
+P6_D_PROVISION_DIR
+WEB_PROOF_CLI_EXECUTABLE
+```
+
+`RealCliDiagnosticTests` (D-07 alone) needs:
 
 ```
 WEB_PROOF_CLI_EXECUTABLE
@@ -116,4 +168,4 @@ P6_C_2_2_BUNDLE_A
 ```
 
 The skip is reported, not hidden: the remaining suite still verifies the probe
-contract, and the real-CLI assertions are not replaced by mocks.
+contract, and the real assertions are not replaced by mocks.
