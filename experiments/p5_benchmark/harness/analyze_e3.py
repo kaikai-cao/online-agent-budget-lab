@@ -104,6 +104,59 @@ def fit(points: list[tuple[float, float]]) -> dict:
     }
 
 
+def series_semantics() -> dict:
+    """State what the k axis means for each series (P5-B-E3-R1 correction)."""
+    return {
+        "runtime_k": (
+            "k is the consecutive-call sequence length. Calls are grouped into sequences of k in "
+            "runtime_cumulative.csv and the cumulative verify cost is reset at each sequence boundary. "
+            "The per-call code path is identical for every k, so the k axis measures grouping, not workload."
+        ),
+        "prove_k": (
+            "k is a collection-block label only. Each block is an independent time window holding 3 runs x "
+            "100 prove samples; the Prove workload, the setup and the proving key are identical in every "
+            "block. Prove cost does not depend on k and no k-effect fit is reported."
+        ),
+    }
+
+
+def build_fits(runtime_k_summary: dict, ks: list[int]) -> dict:
+    """Runtime-only fits; the Prove series intentionally has no k-effect fit."""
+    return {
+        "runtime_e2e_p50_vs_sequence_length": fit(
+            [(k, runtime_k_summary[str(k)]["pooled"]["T_e2e_inc"]["p50_us"]) for k in ks]
+        ),
+        "runtime_verify_p50_vs_sequence_length": fit(
+            [(k, runtime_k_summary[str(k)]["pooled"]["T_verify_cli"]["p50_us"]) for k in ks]
+        ),
+        "runtime_reserve_p50_vs_sequence_length": fit(
+            [(k, runtime_k_summary[str(k)]["pooled"]["T_reserve"]["p50_us"]) for k in ks]
+        ),
+        "note": (
+            "These slopes are a no-trend diagnostic over sequence lengths, not a causal k effect. "
+            "E3-Prove has no equivalent fit: its k values are collection-block labels."
+        ),
+    }
+
+
+def build_prove_block_spread(prove_k_summary: dict, ks: list[int]) -> dict:
+    """Between-block variation for E3-Prove, without any k-slope interpretation."""
+    by_block = {str(k): prove_k_summary[str(k)]["pooled"]["p50_us"] for k in ks}
+    values = [by_block[str(k)] for k in ks]
+    mean = sum(values) / len(values)
+    return {
+        "blocks": ks,
+        "p50_us_by_block": by_block,
+        "max_minus_min_us": round(max(values) - min(values), 3),
+        "spread_pct_of_mean": round(100 * (max(values) - min(values)) / mean, 3),
+        "cv_pct_across_blocks": round(100 * _sd(values) / mean, 3),
+        "note": (
+            "k is a collection-block label; the spread describes time-window to time-window variation "
+            "(shared desktop, no isolation) and must not be read as a k effect."
+        ),
+    }
+
+
 def write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames, lineterminator="\n")
@@ -288,14 +341,11 @@ def main() -> int:
         "branch": git_branch(),
         "bootstrap": {"iterations": stats.BOOTSTRAP_ITERATIONS, "seed": stats.BOOTSTRAP_SEED, "method": "nearest-rank, percentile bootstrap"},
         "ks": ks,
+        "series_semantics": series_semantics(),
         "runtime": runtime_k_summary,
         "prove": prove_k_summary,
-        "fits": {
-            "runtime_e2e_p50_vs_k": fit([(k, runtime_k_summary[str(k)]["pooled"]["T_e2e_inc"]["p50_us"]) for k in ks]),
-            "runtime_verify_p50_vs_k": fit([(k, runtime_k_summary[str(k)]["pooled"]["T_verify_cli"]["p50_us"]) for k in ks]),
-            "runtime_reserve_p50_vs_k": fit([(k, runtime_k_summary[str(k)]["pooled"]["T_reserve"]["p50_us"]) for k in ks]),
-            "prove_p50_vs_k": fit([(k, prove_k_summary[str(k)]["pooled"]["p50_us"]) for k in ks]),
-        },
+        "fits": build_fits(runtime_k_summary, ks),
+        "prove_block_spread": build_prove_block_spread(prove_k_summary, ks),
     }
     (out_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"

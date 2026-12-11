@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
+import analyze_e3
 import validate_results
 
 
@@ -89,6 +90,41 @@ class ResultSchemaTests(unittest.TestCase):
             errors = validate_results.validate_e3_sizes(run_dir, data)
             self.assertTrue(any("cum_verify_us mismatch" in error for error in errors))
             self.assertTrue(any("cum_e2e_us mismatch" in error for error in errors))
+
+    def test_e3_runtime_k_is_sequence_length(self) -> None:
+        semantics = analyze_e3.series_semantics()
+        self.assertIn("sequence length", semantics["runtime_k"])
+        self.assertIn("grouping", semantics["runtime_k"])
+
+    def test_e3_prove_k_is_collection_block_label(self) -> None:
+        semantics = analyze_e3.series_semantics()
+        self.assertIn("collection-block label", semantics["prove_k"])
+        self.assertIn("no k-effect fit", semantics["prove_k"])
+
+    def test_e3_fits_cover_runtime_only(self) -> None:
+        runtime = {
+            str(k): {
+                "pooled": {
+                    "T_e2e_inc": {"p50_us": 33682.1},
+                    "T_verify_cli": {"p50_us": 14164.9},
+                    "T_reserve": {"p50_us": 5572.1},
+                }
+            }
+            for k in (1, 10, 50)
+        }
+        fits = analyze_e3.build_fits(runtime, [1, 10, 50])
+        self.assertFalse(any("prove" in key for key in fits))
+        self.assertIn("runtime_e2e_p50_vs_sequence_length", fits)
+
+    def test_e3_prove_block_spread_has_no_k_slope(self) -> None:
+        prove = {
+            str(k): {"pooled": {"p50_us": value}}
+            for k, value in ((1, 398026.0), (10, 421257.9), (50, 404144.4))
+        }
+        spread = analyze_e3.build_prove_block_spread(prove, [1, 10, 50])
+        self.assertNotIn("slope_us_per_k", spread)
+        self.assertEqual(spread["blocks"], [1, 10, 50])
+        self.assertEqual(spread["max_minus_min_us"], 23231.9)
 
 
 if __name__ == "__main__":

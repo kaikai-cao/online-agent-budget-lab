@@ -1,7 +1,7 @@
 {
-  "generated_at_utc": "2026-12-11T05:06:37.858739+00:00",
-  "git_sha": "60ddb6d86cbce0f2711cfbbaf5b21d933b9caa51",
-  "branch": "research/p5-b-e3-repeated-call",
+  "generated_at_utc": "2026-12-11T06:13:10.699760+00:00",
+  "git_sha": "588b1fb80ae9f75892cbd12cc243a1cc63c8a2cf",
+  "branch": "research/p5-b-e3-r1-prove-interpretation",
   "bootstrap": {
     "iterations": 10000,
     "seed": 20261211,
@@ -12,6 +12,10 @@
     10,
     50
   ],
+  "series_semantics": {
+    "runtime_k": "k is the consecutive-call sequence length. Calls are grouped into sequences of k in runtime_cumulative.csv and the cumulative verify cost is reset at each sequence boundary. The per-call code path is identical for every k, so the k axis measures grouping, not workload.",
+    "prove_k": "k is a collection-block label only. Each block is an independent time window holding 3 runs x 100 prove samples; the Prove workload, the setup and the proving key are identical in every block. Prove cost does not depend on k and no k-effect fit is reported."
+  },
   "runtime": {
     "1": {
       "runs": [
@@ -476,7 +480,7 @@
     }
   },
   "fits": {
-    "runtime_e2e_p50_vs_k": {
+    "runtime_e2e_p50_vs_sequence_length": {
       "slope_us_per_k": -3.321,
       "intercept_us": 33802.63,
       "r2": 0.299823,
@@ -495,7 +499,7 @@
         }
       ]
     },
-    "runtime_verify_p50_vs_k": {
+    "runtime_verify_p50_vs_sequence_length": {
       "slope_us_per_k": 0.003,
       "intercept_us": 14112.976,
       "r2": 2e-06,
@@ -514,7 +518,7 @@
         }
       ]
     },
-    "runtime_reserve_p50_vs_k": {
+    "runtime_reserve_p50_vs_sequence_length": {
       "slope_us_per_k": -1.384,
       "intercept_us": 5652.882,
       "r2": 0.139515,
@@ -533,24 +537,22 @@
         }
       ]
     },
-    "prove_p50_vs_k": {
-      "slope_us_per_k": -43.031,
-      "intercept_us": 408684.391,
-      "r2": 0.008688,
-      "points": [
-        {
-          "k": 1,
-          "value_us": 398026.0
-        },
-        {
-          "k": 10,
-          "value_us": 421257.9
-        },
-        {
-          "k": 50,
-          "value_us": 404144.4
-        }
-      ]
-    }
+    "note": "These slopes are a no-trend diagnostic over sequence lengths, not a causal k effect. E3-Prove has no equivalent fit: its k values are collection-block labels."
+  },
+  "prove_block_spread": {
+    "blocks": [
+      1,
+      10,
+      50
+    ],
+    "p50_us_by_block": {
+      "1": 398026.0,
+      "10": 421257.9,
+      "50": 404144.4
+    },
+    "max_minus_min_us": 23231.9,
+    "spread_pct_of_mean": 5.697,
+    "cv_pct_across_blocks": 2.953,
+    "note": "k is a collection-block label; the spread describes time-window to time-window variation (shared desktop, no isolation) and must not be read as a k effect."
   }
 }
