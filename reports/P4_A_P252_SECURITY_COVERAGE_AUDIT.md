@@ -25,7 +25,9 @@ proof + 9 个 public inputs         (parent_commit↔key↔key_digest)
 scope envelope  ─────────────┐     ├─ scope 签名 / 有效期
 delegation envelope ─────────┤     ├─ delegation 签名 / quota≤parent / 有效期
 credential envelope ─────────┘     └─ credential 签名 / 有效期 / 撤销
-                              ──►  六项承诺重算 + PI0–PI8 比对
+                              ──►  四项复合承诺重算 + PI0–PI8 比对
+      (parent_scope_commit / delegation_commit /
+       attribute_credential_commit / invocation_commit)
                               ──►  固定 VK 的 Groth16 verify
                               ──►  (tool_id,schema_id) 精确匹配注册表
                               ──►  ┌──────────────────────────────────────┐
@@ -40,6 +42,15 @@ credential envelope ─────────┘     └─ credential 签名 
                                    · 写入失败 = EXECUTION_STATE_UNCERTAIN
                                    · IN_PROGRESS 永不自动释放
 ```
+
+Runtime 重算的是**四项复合承诺**：
+
+1. `parent_scope_commit`
+2. `delegation_commit`
+3. `attribute_credential_commit`
+4. `invocation_commit`
+
+`parent_commit`、`child_commit`、`attribute_commit`、`holder_commit` 只作为签名锚点或一致性检查，不属于 Runtime 的“承诺重算”。
 
 边界之外（本系统明确不保证）：
 
@@ -60,8 +71,17 @@ credential envelope ─────────┘     └─ credential 签名 
 | PI0–PI7 与本地重算承诺逐一比对 | `p252_admission.py:210-248` | `test_each_host_public_input_tampered` | IMPLEMENTED + TESTED |
 | 固定 VK 的 Groth16 验证 | `p252_admission.py:286` | `test_proof_tampered`、`test_wrong_verifying_key` | IMPLEMENTED + TESTED |
 | PI8 Nullifier 只校验格式、不重算 | `p252_admission.py:250-254` | `test_nullifier_tampered_rejected_by_groth16`、`test_nullifier_out_of_field`、`admission_source_does_not_recompute_nullifier` | IMPLEMENTED + TESTED |
+| PI8 Nullifier 的 Python 类型严格性 | 当前使用 `isinstance(nullifier, int)`，未排除 bool | 缺少 `True` / `False` 输入测试 | **GAP（类型校验不一致）** |
 | `operation_id` 与证明绑定（operation_tag 进入 PI5） | `p252_admission.py:226-228` | 无专门测试（仅 `test_operation_id_format` 覆盖格式） | **GAP（实现存在，测试缺失）** |
 | 每次 invoke 恰好调用 verifier 一次 | `p252_dispatch.py:147` 单次调用 | `test_handler_runs_after_full_groth16_verification` 只断言顺序，不断言次数 | **GAP（弱证据）** |
+
+PI8 类型检查的具体情况：
+
+1. PI0–PI7 的规范性检查明确排除了 bool（`p252_admission.py:119-120`：`isinstance(value, bool) or not isinstance(value, int) ...` 直接拒绝）。
+2. PI8 当前检查为 `isinstance(nullifier, int) and 0 <= nullifier < c.p`（`p252_admission.py:252`）。
+3. Python 中 bool 是 int 的子类，因此 `True`（等于 1）和 `False`（等于 0）能通过该宿主侧类型检查。
+4. 这不意味着 Groth16 证明验证被绕过：验证仍会执行，PI8 仍须与证明中的公开输入一致；问题仅是宿主侧类型标签不一致。
+5. 建议后续在 Runtime 中统一采用严格整数检查（显式排除 bool），并增加 PI8 的 `True` / `False` 拒绝测试。
 
 ### S2 授权对象完整性
 
@@ -213,3 +233,14 @@ $env:PYTHONPATH="$PWD\src"; python -m pytest \
 - **VERIFIED**：父提交、Worktree 状态、源码行号引用、157 项 P252 测试 + 113 subtests 实际通过、测试清单映射。
 - **REPORTED**：安全边界图、覆盖矩阵判断、缺口影响与优先级。
 - **NOT IMPLEMENTED**：第 7 节列出的全部能力。
+
+## 12. P4-A-R1 审计勘误
+
+本次仅修正审计报告中的两项遗漏：
+
+1. 补充 PI8 Nullifier 的 Python bool 子类类型校验问题。
+2. 将安全边界图中的承诺重算数量修正为四项复合承诺。
+
+本次未修改 Runtime、Groth16 电路、数据库 Schema 或测试文件。
+原 P4-A 测试执行证据保持不变。
+PI8 类型问题留待后续独立实现任务处理。
