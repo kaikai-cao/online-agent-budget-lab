@@ -114,12 +114,25 @@ generation is never part of a verification measurement.
 | D-04 | Root Task Authority lookup | 0 | 0 | Persistence + mapping-signature cost |
 | D-05 | ExecutionBinding only | 0 | 0 | Canonicalisation + fingerprint cost |
 | D-06 | Full composition (steps 1–6) | 6 | 2 | System total |
-| D-07 | CLI process startup ceiling | 0 | 1 | Startup cost, upper bound |
+| D-07 | `WIRE_ERROR` round-trip diagnostic | 0 | 1 | Round-trip for a request the Rust wire parser rejects; diagnostic only |
 
-D-07 exists because the CLI reports no internal timing. It submits a request that
-fails envelope parsing (`WIRE_ERROR`), so the process pays startup, stdin write and
-JSON parse but performs no Groth16 verification. This is a **ceiling** for
-process overhead, not an exact startup figure — see §9.
+D-07 exists because the CLI reports no internal timing: it gives an observable
+process round-trip that performs no Groth16 verification. It is a **diagnostic
+observation only** and is never subtracted from D-01 or D-02, for the reasons in
+§4.1.
+
+D-07 is only valid under all four of the following conditions:
+
+1. the submitted payload is a JSON **object** that `ProofCliRunner`
+   `_serialize_request` accepts, i.e. it passes the Python-side checks
+   (valid UTF-8 JSON, a dict, under 8 MiB, no embedded `request_id`);
+2. the rejection therefore happens in the Rust CLI's wire-protocol parsing and the
+   returned outcome is `WIRE_ERROR`;
+3. a process spawn actually occurred — evidenced by a parsed CLI response, not by
+   an exception. `ProofCliInputError` raised *before* `Popen` means no spawn and
+   invalidates the record;
+4. the raw record stores the returned status and `spawn_observed`, not an
+   inference from an exception type.
 
 D-03, D-04 and D-05 are measured as isolated in-process microbenchmarks so that
 their cost is never folded into "Groth16 time". D-06 is the only experiment whose
@@ -140,8 +153,8 @@ converted for reporting only.
 
 | Metric | Start | Stop | Includes |
 | --- | --- | --- | --- |
-| `t_group` | before `ProofCliRunner.verify(...)` | after it returns | request serialisation, `Popen`, stdin write, CLI verify of 3 proofs, stdout read, response parse |
-| `t_spawn_ceiling` | before `verify(...)` with a malformed envelope | after the `WIRE_ERROR` result returns | process start, stdin write, envelope parse, process exit |
+| `t_group` | before `ProofCliRunner.verify(...)` | after it returns | request serialisation, `Popen`, stdin write, CLI verify of 3 proofs, stdout read, response parse — **the group cost including CLI subprocess overhead** |
+| `t_wire_error_roundtrip` | before `verify(...)` with a wire-invalid but JSON-valid object | after the `WIRE_ERROR` result returns | process start, stdin write, Rust parse rejection, process exit — diagnostic only |
 | `t_manifest` | before `parse_manifest` | after signature + window checks | envelope parse, canonical byte build, Ed25519 verify |
 | `t_authority` | before `verify_proof_pi2` | after it returns or raises | SQLite read, head check, Ed25519 verify, Fr recompute |
 | `t_authority_lookup` | before `lookup` | after it returns | SQLite read, head check, Ed25519 verify, Fr recompute |
@@ -159,44 +172,81 @@ overhead.
 
 ### 4.1 Derived quantities
 
+Only two derived quantities are permitted, and both are descriptive:
+
 ```
-T_proof_group      = t_group − t_spawn_ceiling        (upper bound on in-CLI verification)
-T_multiagent_extra = t_composition(D-06) − t_group(D-01)
-T_system_overhead  = t_manifest + t_authority(×2) + t_binding
+T_multiagent_extra = median(D-06 t_composition) − median(D-01 t_group)
+ratio              = median(D-06 t_composition) / median(D-01 t_group)
 ```
 
-`T_proof_group` is an **upper bound**: subtracting a startup ceiling can only
-under-subtract. It must always be reported with that qualifier.
+`T_multiagent_extra` is the extra cost of moving from one child to two. It is
+**not** an overhead decomposition: it contains the second child's three-proof
+verification, the second Authority call, the binding work for both children, and
+the cross-group comparisons.
+
+#### No subtracted proof-time estimate
+
+There is deliberately no `T_proof_group = t_group − t_wire_error_roundtrip`
+quantity. Two reasons, both fatal to that construction:
+
+1. subtracting an overhead **ceiling** from a total yields a **lower** bound on the
+   remaining work, not an upper bound — the sign of the inference is backwards;
+2. a `WIRE_ERROR` round-trip is not proven to bound the startup cost of a *valid*
+   request's path, so even the premise is unestablished.
+
+`t_group` is therefore reported as it is: the time to verify three proofs
+**including** CLI subprocess overhead. Component cost is expressed by measuring the
+components directly (D-03, D-04, D-05) and by the D-01/D-02 difference, never by
+subtracting one measurement from another.
+
+#### Component sum
+
+```
+T_measured_component_sum = t_manifest + t_authority(per child) × 2 + t_binding
+```
+
+The name says exactly what it is: the sum of the components this protocol measures.
+It is **not** total system overhead. It excludes the cross-group comparisons, the
+per-child binding checks beyond the two fingerprint computations, the Authority's
+second call's effect on scheduling, and any work not listed here.
+
+`t_authority_lookup` is measured **nested inside** `t_authority` — it is a
+sub-component observation, not an additive one. It must never be added to
+`t_authority` or to `T_measured_component_sum`; doing so would double-count.
 
 ### 4.2 Ratio
 
 Reported as `t_composition(D-06) / t_group(D-01)` with a bootstrap CI. It is a
-ratio of medians, not a ratio of means, and the CI comes from resampling paired
-samples.
+ratio of medians, not a ratio of means. Its CI follows the pairing rule in §6: pair
+resampling when `pair_id` is present, independent-sample resampling otherwise.
 
 ---
 
 ## 5. Cold versus warm
 
-| Mode | Definition | What is "cold" |
+A "cold" measurement requires control over the operating-system file cache. This
+project has no reproducible cross-platform way to force that, so the protocol does
+not claim to measure cold behaviour.
+
+| Mode | Status | Definition |
 | --- | --- | --- |
-| `cold_process` | each measured CLI call runs in a freshly started process, and the operating-system page cache for the CLI binary is not warmed by a previous iteration | the CLI process only |
-| `warm_process` | the Python harness process is reused across iterations and the CLI binary is resident in page cache | nothing is cold |
+| `warm_process` | the only mode used for formal comparison | the Python harness process is reused across iterations and the CLI binary is expected to be resident in the page cache after the first call |
+| `first_call` | descriptive only, never compared | iteration 1 of a series, recorded separately and excluded from every statistic |
 
 Rules:
 
 * Every CLI invocation is its own process in **both** modes. "Warm" never means a
   reused CLI process, because the frozen implementation cannot reuse one.
-* "Cold" never means a cold Python interpreter; interpreter start is excluded from
-  all metrics. If interpreter start is to be reported it must be a separate,
-  clearly named metric.
-* The first 5 iterations of every warm series are discarded as warm-up and are
-  still written to the raw file, marked `warmup=true`, but excluded from
-  statistics. Cold series have no warm-up discard.
-* The mode is a mandatory field on every raw record. Mixed-mode aggregation is
-  forbidden.
-
----
+* Interpreter start is excluded from every metric. It is not "cold start".
+* The first 5 iterations of a warm series are discarded as warm-up; they are still
+  written with `warmup=true` and excluded from statistics.
+* `first_call` records are written with `mode="first_call"` and reported as a single
+  observation per series: no percentile, no CI, no comparison.
+* A `cold_process` mode may be reinstated only when a later stage adds a
+  reproducible cache-control procedure **and** records evidence that it ran. A field
+  named `cold_process` without that evidence must not be produced, and a series of
+  consecutive calls must not be labelled cold merely because it is the first block
+  executed.
 
 ## 6. Repetitions, statistics and outliers
 
@@ -208,8 +258,17 @@ Rules:
   `index = ceil(p/100 × n) − 1`. `p50` is the median. No interpolation.
 * Dispersion: report mean, standard deviation, min, max, and the full sorted
   sample vector.
-* Confidence intervals: 10 000 bootstrap resamples over the sample vector,
-  percentile method, seed recorded per run. This is the same method used in P5-A.
+* Pairing: interleaved execution is not by itself statistical pairing. A D-01
+  iteration and a D-02 iteration form a pair only when they run back-to-back inside
+  the same interleaved block; both then carry the same `pair_id`, and the raw record
+  schema stores it.
+* Confidence intervals for `ratio` and `T_multiagent_extra` resample **pairs**, so
+  the pairing is preserved. If back-to-back execution cannot be guaranteed for any
+  iteration, that iteration gets no `pair_id`, pairing is abandoned for the whole
+  series, and an independent-sample bootstrap is used instead — which of the two was
+  used must be stated with the result.
+* CI method: 10 000 bootstrap resamples, percentile method, seed recorded per run
+  (the same method as P5-A).
 * **Outliers are never removed.** Every sample is written. A separate
   `outlier_flag` may be computed with Tukey's 1.5 × IQR rule, and summaries must be
   published both with and without flagged samples. Deleting a slow sample is a
@@ -262,7 +321,8 @@ Raw record schema (one JSON object per line, append-only):
 {
   "run_id": "uuid",
   "experiment": "D-01",
-  "mode": "warm_process",
+  "mode": "warm_process | first_call",
+  "pair_id": "<uuid | null>",
   "iteration": "<int>",
   "warmup": "<bool>",
   "status": "ok",
@@ -271,6 +331,7 @@ Raw record schema (one JSON object per line, append-only):
   "components_ns": {"<component>": "<int>"},
   "cli_invocations": "<int>",
   "proofs_verified": "<int>",
+  "spawn_observed": "<bool>",
   "harness_sha": "<40 hex>",
   "fixture_id": "p6c22-dual-bundle-v1",
   "fixture_sha256": "<64 hex>",
@@ -292,9 +353,13 @@ typed by hand. The script must be committed and its seed recorded.
 | Not claimable | Why |
 | --- | --- |
 | Per-proof Groth16 verification time | the CLI emits no internal timing, so only the group total and a startup ceiling exist |
-| Exact subprocess startup cost | `t_spawn_ceiling` is an upper bound, obtained from a failing request |
+| Exact subprocess startup cost | `t_wire_error_roundtrip` is a diagnostic round-trip, not a startup measurement |
 | Runtime end-to-end latency | `RuntimeProofGate` is not wired to the composition verifier |
 | Dispatch-path cost | `require_dispatch_eligible()` refuses unconditionally; there is no successful dispatch path |
+| Complete non-proof system overhead | `T_measured_component_sum` covers only the listed components; cross-group checks are not separately measured |
+| A proof-only Groth16 figure obtained by subtraction | no subtraction is defined, and the sign of any such bound is wrong |
+| Cold-start cost | cold mode is not measured in this stage |
+| That D-06 − D-01 isolates multi-agent overhead from the second proof group | the difference mixes extra verification, an extra Authority call and binding |
 | Concurrency or throughput | single-process, serial measurement only; see P5-B-E4 for concurrency |
 | Cross-machine generality | measurements come from one host; hardware is recorded, not generalised |
 | Proving-system comparison | out of scope; P6-E |
@@ -327,6 +392,11 @@ IDs, the mode, the sample size and the CI it comes from.
 | Prompt states how many CLI invocations per group and why | done (§2.1) |
 | Each experiment has a stated measurement boundary | done (§4) |
 | Component overheads isolated from Groth16 time | done (§3, §4.1) |
+| No derived quantity subtracts one measurement from another | done (§4.1) |
+| D-07 spawn validity conditions stated | done (§3) |
+| Cold mode either controlled or dropped | dropped, with the reinstatement condition (§5) |
+| Statistical pairing defined before use | done (§6) |
+| Nested measurement marked non-additive | done (§4.1) |
 | Cold and warm defined without conflating interpreter, process and page cache | done (§5) |
 | Repeat count, percentile rule, CI method fixed | done (§6) |
 | Outlier and failure policy fixed | done (§6, §7) |
@@ -337,7 +407,19 @@ IDs, the mode, the sample size and the CI it comes from.
 
 ---
 
-## 12. Changed files
+## 12. Revision note (P6-D-0-R1)
+
+Independent review of `03bdeab` found four measurement-semantics defects. All four
+are corrected above; the experiment matrix keeps D-01 … D-07 unchanged.
+
+| Defect | Correction |
+| --- | --- |
+| `T_proof_group` claimed an upper bound while the arithmetic yields a lower bound | metric deleted; `t_group` reported as the group cost including subprocess overhead (§4.1) |
+| D-07 could measure a Python-side rejection instead of a Rust wire rejection | four validity conditions added, including proof of spawn (§3) |
+| cold/warm had no executable cache-control definition | `cold_process` removed from formal comparison; `first_call` recorded separately (§5) |
+| pairing assumed from interleaving, component sum misnamed, nested measurement addable | `pair_id` and pair-bootstrap defined, `T_measured_component_sum` named and scoped, `t_authority_lookup` marked non-additive (§4.1, §6) |
+
+## 13. Changed files
 
 ```
 research/p6/P6_D_0_MULTI_AGENT_PERFORMANCE_PROTOCOL.md
