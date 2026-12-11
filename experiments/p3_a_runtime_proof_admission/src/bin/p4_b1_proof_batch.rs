@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use agent_iam_zkp::relation::Scalar;
 use ark_bls12_381::Bls12_381;
-use ark_ff::{BigInteger, PrimeField};
+use ark_ff::PrimeField;
 use ark_groth16::Groth16;
 use ark_serialize::CanonicalSerialize;
 use ark_snark::{CircuitSpecificSetupSNARK, SNARK};

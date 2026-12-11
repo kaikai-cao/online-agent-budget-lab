@@ -116,7 +116,7 @@ admission_start
 
 ```
 cargo build --release --bin p4-b1-proof-batch
-→ exit 0（仅有非本二进制的既有 warning）
+→ exit 0（生成器无 warning；仅有 P2.5.2 库的既有 warning）
 
 python -m pytest tests/test_p252_budget_e2e.py -v
 → exit 0：2 passed in 2.65s
