@@ -1,0 +1,12 @@
+{
+  "c": 4,
+  "run_index": 1,
+  "ops_per_process": 20,
+  "total_operations": 80,
+  "tag_offset": 41000,
+  "operation_assignment": "process p executes batch operations [p*ops_per_process, (p+1)*ops_per_process)",
+  "key_derivation": "Ed25519 private key = sha256('p5-b-e4/{c}-{run_index}-{authority|parent|issuer}')",
+  "barrier": "each worker writes ready_<p> after initialisation; the parent writes go after all are ready",
+  "wal_sampler_interval_s": 0.02,
+  "store_busy_timeout_ms": 5000
+}

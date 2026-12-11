@@ -1,0 +1,93 @@
+$ cargo build --release --manifest-path experiments/p5_benchmark/harness/e4_prover/Cargo.toml
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.23s
+[exit] 0
+$ cargo build --release --manifest-path experiments/p3_a_runtime_proof_admission/Cargo.toml --bin p3-a-runtime-proof-admission
+[stderr]
+[1m[93mwarning[0m[1m[97m: unused import: `crate::commitments`[0m
+ [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\relation.rs:1:5
+  [1m[96m|[0m
+[1m[96m1[0m [1m[96m|[0m use crate::commitments;
+  [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^[0m
+  [1m[96m|[0m
+  [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: function `one` is never used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:31:4
+   [1m[96m|[0m
+[1m[96m31[0m [1m[96m|[0m fn one() -> FpVar<Scalar> {
+   [1m[96m|[0m    [1m[93m^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:53:9
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), now_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\circuit.rs:54:9
+   [1m[96m|[0m
+[1m[96m54[0m [1m[96m|[0m         enforce_u64_range_for_var(cs.clone(), policy_version_pi.clone(), None)?;
+   [1m[96m|[0m         [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: unused array of `Boolean` that must be used[0m
+  [1m[96m--> [0mD:\Research\worktrees\p5-b-e4-concurrency\experiments\p2_5_2_private_invocation_proof\src\gadgets\integer.rs:53:5
+   [1m[96m|[0m
+[1m[96m53[0m [1m[96m|[0m     enforce_u64_range_for_var(cs.clone(), var.clone(), None)?;
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m: `p2-5-2-private-invocation-proof` (lib) generated 5 warnings (run `cargo fix --lib -p p2-5-2-private-invocation-proof` to apply 1 suggestion)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 0.25s
+[exit] 0
+$ D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_prover\target\release\e4_prover.exe D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\artifacts\batch 160 83000 1000 5
+D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\artifacts\batch
+[exit] 0
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 0 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_0 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_0.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 1 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_1 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_1.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 2 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_2 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_2.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 3 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_3 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_3.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 4 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_4 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_4.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 5 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_5 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_5.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 6 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_6 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_6.csv
+$ C:\Users\dell\AppData\Local\Programs\Python\Python314\python.exe D:\Research\worktrees\p5-b-e4-concurrency\experiments\p5_benchmark\harness\e4_worker.py --run-dir D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3 --run-id 20261211T064110Z-3c836d1-e4-c8-run3 --c 8 --run-index 3 --process-index 7 --ops-per-process 20 --go-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\go --ready-file D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\ready_7 --out-csv D:\Research\worktrees\p5-b-e4-concurrency\results\p5\20261211T064110Z-3c836d1-e4-c8-run3\workers\worker_7.csv
