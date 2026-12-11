@@ -230,8 +230,8 @@ $env:PYTHONPATH="$PWD\src"; python -m pytest \
 
 ## 11. 证据标记
 
-- **VERIFIED**：父提交、Worktree 状态、源码行号引用、157 项 P252 测试 + 113 subtests 实际通过、测试清单映射。
-- **REPORTED**：安全边界图、覆盖矩阵判断、缺口影响与优先级。
+- **VERIFIED**：远端父提交与本次审计报告内容；本次独立审查核对的源码实现、相关代码位置及报告修正内容。
+- **REPORTED**：P4-A Worktree 中执行 `cargo build --release` 和 6 组 P252 pytest 的结果（157 passed，113 subtests passed）。该执行记录来自本地交付报告，尚未由独立审查方在同一 Worktree 复跑。
 - **NOT IMPLEMENTED**：第 7 节列出的全部能力。
 
 ## 12. P4-A-R1 审计勘误
