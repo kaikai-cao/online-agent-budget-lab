@@ -22,7 +22,10 @@ What this module does:
 3. Performs the cross-group checks: equal root task, equal parent agent,
    per-child child/subtask/assignment binding, pairwise distinct identities,
    distinct subtasks and assignments, and an exact 2-of-2 participant set.
-4. Re-verifies the root task binding against the P6-C-2-1 Trusted Root Task
+4. Binds the signed ``execution_binding`` to the requests that were actually
+   verified: each child's operation id and request fingerprint are recomputed
+   from the submitted request and compared positionally with the manifest.
+5. Re-verifies the root task binding against the P6-C-2-1 Trusted Root Task
    Mapping Authority for *each* child independently.
 
 Wire encoding note: section 4.1 freezes the manifest *fields* but not a wire
@@ -38,11 +41,20 @@ Result semantics are binary: ``ACCEPT`` only when every check passes, otherwise
 Explicitly not claimed here: cross-database atomicity, atomicity of child
 external effects, race-free revocation-to-dispatch, or one-time consumption of
 ``manifest_nonce``. Those belong to later state and attack stages.
+
+Also not claimed: authenticity of the ``authorization_reference`` delegations
+(C8). This module accepts an optional :class:`ParentDelegationContext` per child
+and checks it against the manifest and proofs, but delegation credential
+verification against the Registry is out of scope. An ``ACCEPT`` built without
+delegation contexts reports ``authorization_reference_verified = False`` and
+:meth:`CompositionResult.require_dispatch_eligible` refuses it, so a future
+Runtime entry point cannot dispatch on a partial claim.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -60,6 +72,7 @@ from .root_task_mapping_authority import (
 __all__ = [
     "ACCEPT",
     "CHILD_LAYOUTS",
+    "CHILD_REQUEST_FINGERPRINT_DOMAIN",
     "MANIFEST_DIGEST_DOMAIN",
     "MANIFEST_SCHEMA_VERSION",
     "MANIFEST_SIGNATURE_DOMAIN",
@@ -72,6 +85,9 @@ __all__ = [
     "REJECT_ASSIGNMENT_BINDING",
     "REJECT_AUTHORITY",
     "REJECT_CHILD_AGENT_BINDING",
+    "REJECT_CHILD_FINGERPRINT",
+    "REJECT_CHILD_OPERATION_ID",
+    "REJECT_DELEGATION",
     "REJECT_EXECUTION_BINDING",
     "REJECT_IDENTITY_COLLISION",
     "REJECT_MANIFEST_EXPIRED",
@@ -89,11 +105,16 @@ __all__ = [
     "CollaborationCompositionVerifier",
     "CollaborationManifest",
     "CompositionCheck",
+    "CompositionNotDispatchEligible",
     "CompositionResult",
     "ExecutionBinding",
     "ManifestParticipant",
+    "ParentDelegationContext",
     "PinnedCollaborationSigner",
     "PinnedCollaborationSigners",
+    "canonical_child_request_bytes",
+    "child_request_fingerprint",
+    "child_request_operation_id",
     "manifest_digest",
     "manifest_signed_bytes",
 ]
@@ -104,6 +125,9 @@ REJECT: Final[str] = "REJECT"
 MANIFEST_SCHEMA_VERSION: Final[int] = 1
 MANIFEST_SIGNATURE_DOMAIN: Final[bytes] = b"P6_C_2_2_COLLABORATION_MANIFEST_V1"
 MANIFEST_DIGEST_DOMAIN: Final[bytes] = b"P6_C_2_2_COLLABORATION_MANIFEST_DIGEST_V1"
+CHILD_REQUEST_FINGERPRINT_DOMAIN: Final[bytes] = (
+    b"P6_C_2_2_CHILD_REQUEST_FINGERPRINT_V1"
+)
 EXPECTED_PARTICIPANT_COUNT: Final[int] = 2
 
 # 0-based positions of `RAuthPublicInputs::as_vec()`. These are vector indices,
@@ -124,6 +148,9 @@ REJECT_PARTICIPANT_COUNT: Final[str] = "PARTICIPANT_COUNT_INVALID"
 REJECT_IDENTITY_COLLISION: Final[str] = "IDENTITY_COLLISION"
 REJECT_SUBTASK_NOT_UNIQUE: Final[str] = "SUBTASK_NOT_UNIQUE"
 REJECT_EXECUTION_BINDING: Final[str] = "EXECUTION_BINDING_INVALID"
+REJECT_CHILD_OPERATION_ID: Final[str] = "CHILD_OPERATION_ID_MISMATCH"
+REJECT_CHILD_FINGERPRINT: Final[str] = "CHILD_REQUEST_FINGERPRINT_MISMATCH"
+REJECT_DELEGATION: Final[str] = "AUTHORIZATION_REFERENCE_MISMATCH"
 REJECT_PROOF_REJECTED: Final[str] = "THREE_PROOF_REJECTED"
 REJECT_PROOF_RUNTIME: Final[str] = "THREE_PROOF_RUNTIME_FAILURE"
 REJECT_ROOT_TASK: Final[str] = "ROOT_TASK_MISMATCH"
@@ -416,6 +443,50 @@ def manifest_digest(manifest: CollaborationManifest) -> str:
     ).hexdigest()
 
 
+def canonical_child_request_bytes(request: Mapping[str, Any]) -> bytes:
+    """Canonical serialization of a child request.
+
+    This is byte-for-byte the serialization ``ProofCliRunner`` sends to the CLI
+    (``sort_keys=True``, ``separators=(",", ":")``, UTF-8, no ASCII escaping), so
+    a fingerprint taken over these bytes commits to exactly what was verified.
+    """
+
+    if not isinstance(request, Mapping):
+        raise ManifestFormatError("child request must be a mapping")
+    try:
+        return json.dumps(
+            dict(request),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ManifestFormatError(f"child request is not serializable: {exc}") from None
+
+
+def child_request_fingerprint(request: Mapping[str, Any]) -> str:
+    """Domain-separated ``SHA-256`` over the canonical child request bytes."""
+
+    return hashlib.sha256(
+        CHILD_REQUEST_FINGERPRINT_DOMAIN
+        + b"\x00"
+        + canonical_child_request_bytes(request)
+    ).hexdigest()
+
+
+def child_request_operation_id(request: Mapping[str, Any]) -> str:
+    """The child sub-operation id carried by the request envelope."""
+
+    if not isinstance(request, Mapping):
+        raise ManifestFormatError("child request must be a mapping")
+    value = request.get("authorization_request_id")
+    if not isinstance(value, str) or not _UUID_RE.fullmatch(value):
+        raise ManifestFormatError(
+            "child request authorization_request_id must be a canonical lowercase UUID"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class PinnedCollaborationSigner:
     """One deployment-pinned collaboration authorisation key."""
@@ -464,6 +535,22 @@ class ChildProofBundle:
 
 
 @dataclass(frozen=True)
+class ParentDelegationContext:
+    """Caller-supplied delegation context for one child.
+
+    This is **trusted input**, not something the composition verifier derives:
+    the caller must obtain it from ``verify_parent_delegation_runtime`` (Registry
+    signature, validity window and revocation checks). This module only checks
+    that the context is consistent with the signed manifest and with the proofs;
+    it does not re-verify the delegation credential itself.
+    """
+
+    authorization_reference: str
+    parent_agent_commit: str
+    child_agent_commit: str
+
+
+@dataclass(frozen=True)
 class CompositionCheck:
     name: str
     passed: bool
@@ -478,6 +565,7 @@ class CompositionResult:
     manifest_digest: str | None = None
     root_task_commit: str | None = None
     child_public_inputs: tuple[Mapping[str, Any], ...] = ()
+    authorization_reference_verified: bool = False
 
     @property
     def accepted(self) -> bool:
@@ -485,6 +573,28 @@ class CompositionResult:
 
     def failed_checks(self) -> tuple[CompositionCheck, ...]:
         return tuple(check for check in self.checks if not check.passed)
+
+    def require_dispatch_eligible(self) -> None:
+        """Gate for any future Runtime entry point.
+
+        Dispatch is allowed only for ``ACCEPT`` **and** a verified delegation
+        context. C8 (authorization reference authenticity) stays open until the
+        Runtime wires ``verify_parent_delegation_runtime`` in, so an ACCEPT built
+        without ``delegations`` must never reach Dispatch.
+        """
+
+        if self.outcome != ACCEPT:
+            raise CompositionNotDispatchEligible(
+                "composition outcome is not ACCEPT: " + ",".join(self.reason_codes)
+            )
+        if not self.authorization_reference_verified:
+            raise CompositionNotDispatchEligible(
+                "authorization reference authenticity (C8) was not verified"
+            )
+
+
+class CompositionNotDispatchEligible(RuntimeError):
+    """Raised by :meth:`CompositionResult.require_dispatch_eligible`."""
 
 
 class _Rejected(Exception):
@@ -644,7 +754,12 @@ class CollaborationCompositionVerifier:
                 raise _Rejected(
                     REJECT_PROOF_REJECTED, f"{label}: r_auth_public_inputs.{field_name}"
                 )
-        return public_inputs, label
+        try:
+            operation_id = child_request_operation_id(child.request)
+            fingerprint = child_request_fingerprint(child.request)
+        except ManifestFormatError as exc:
+            raise _Rejected(REJECT_EXECUTION_BINDING, f"{label}: {exc}") from None
+        return public_inputs, operation_id, fingerprint
 
     # -- composition ------------------------------------------------------
 
@@ -655,8 +770,16 @@ class CollaborationCompositionVerifier:
         manifest_signature: object,
         child_a: ChildProofBundle,
         child_b: ChildProofBundle,
+        delegations: Sequence[ParentDelegationContext] | None = None,
     ) -> CompositionResult:
-        """Return ``ACCEPT`` only when every manifest, proof and binding check passes."""
+        """Return ``ACCEPT`` only when every manifest, proof and binding check passes.
+
+        ``delegations`` is optional. When omitted, the result is still ``ACCEPT``
+        for the six-proof and cross-group scope but reports
+        ``authorization_reference_verified = False``; :meth:`require_dispatch_eligible`
+        then refuses the decision. Delegation authenticity (Registry signature,
+        validity window, revocation) is not verified here.
+        """
 
         checks: list[CompositionCheck] = []
 
@@ -700,18 +823,37 @@ class CollaborationCompositionVerifier:
                 )
 
         try:
-            inputs_a, _ = self._verify_child(child_a, "child_a")
+            inputs_a, operation_id_a, fingerprint_a = self._verify_child(child_a, "child_a")
         except _Rejected as exc:
             record("child_a_three_proof", False, exc.detail or exc.code)
             return reject(exc.code, exc.detail)
         record("child_a_three_proof", True, "outcome=VALID")
 
         try:
-            inputs_b, _ = self._verify_child(child_b, "child_b")
+            inputs_b, operation_id_b, fingerprint_b = self._verify_child(child_b, "child_b")
         except _Rejected as exc:
             record("child_b_three_proof", False, exc.detail or exc.code)
             return reject(exc.code, exc.detail)
         record("child_b_three_proof", True, "outcome=VALID")
+
+        # ExecutionBinding must describe the requests that were actually verified,
+        # not merely be internally well formed.
+        binding = verified_manifest.execution_binding
+        if operation_id_a != binding.child_operation_ids[0]:
+            record("child_a_operation_id", False, "child A operation id mismatch")
+            return reject(REJECT_CHILD_OPERATION_ID, "child_a operation id")
+        if operation_id_b != binding.child_operation_ids[1]:
+            record("child_b_operation_id", False, "child B operation id mismatch")
+            return reject(REJECT_CHILD_OPERATION_ID, "child_b operation id")
+        record("child_operation_ids_bound", True)
+
+        if fingerprint_a != binding.child_request_fingerprints[0]:
+            record("child_a_fingerprint", False, "child A request fingerprint mismatch")
+            return reject(REJECT_CHILD_FINGERPRINT, "child_a request fingerprint")
+        if fingerprint_b != binding.child_request_fingerprints[1]:
+            record("child_b_fingerprint", False, "child B request fingerprint mismatch")
+            return reject(REJECT_CHILD_FINGERPRINT, "child_b request fingerprint")
+        record("child_request_fingerprints_bound", True)
 
         first, second = verified_manifest.participants
 
@@ -770,6 +912,39 @@ class CollaborationCompositionVerifier:
             return reject(REJECT_IDENTITY_COLLISION, "child B equals the parent")
         record("cross_group_identity", True)
 
+        # Optional C8 surface: bind the manifest authorization references to
+        # caller-supplied delegation contexts. The delegation credential itself
+        # is verified by the Runtime, not here.
+        delegation_verified = False
+        if delegations is not None:
+            if not isinstance(delegations, (list, tuple)) or len(delegations) != 2:
+                record("delegations", False, "exactly two delegation contexts required")
+                return reject(REJECT_DELEGATION, "delegation count")
+            for label, context, participant in zip(
+                CHILD_LAYOUTS, delegations, (first, second)
+            ):
+                if not isinstance(context, ParentDelegationContext):
+                    record(
+                        f"{label}_delegation",
+                        False,
+                        "context must be a ParentDelegationContext",
+                    )
+                    return reject(REJECT_DELEGATION, f"{label} context type")
+                if context.authorization_reference != participant.authorization_reference:
+                    record(f"{label}_delegation", False, "authorization reference")
+                    return reject(REJECT_DELEGATION, f"{label} authorization reference")
+                if context.child_agent_commit != participant.child_agent_commit:
+                    record(f"{label}_delegation", False, "delegated child agent")
+                    return reject(REJECT_DELEGATION, f"{label} child agent")
+                if context.parent_agent_commit != verified_manifest.parent_agent_commit:
+                    record(f"{label}_delegation", False, "delegating parent agent")
+                    return reject(REJECT_DELEGATION, f"{label} parent agent")
+            if len({context.parent_agent_commit for context in delegations}) != 1:
+                record("delegations", False, "delegations must share one parent")
+                return reject(REJECT_DELEGATION, "shared parent")
+            delegation_verified = True
+            record("delegations", True, "authorization references bound")
+
         # Trusted root task binding, re-verified per child by the Authority.
         ref = verified_manifest.web_root_task_ref
         for label, inputs in (("child_a", inputs_a), ("child_b", inputs_b)):
@@ -787,4 +962,5 @@ class CollaborationCompositionVerifier:
             manifest_digest=digest,
             root_task_commit=verified_manifest.root_task_commit,
             child_public_inputs=(inputs_a, inputs_b),
+            authorization_reference_verified=delegation_verified,
         )

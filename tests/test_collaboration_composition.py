@@ -21,6 +21,9 @@ from online_budget.collaboration_composition import (  # noqa: E402
     REJECT_ASSIGNMENT_BINDING,
     REJECT_AUTHORITY,
     REJECT_CHILD_AGENT_BINDING,
+    REJECT_CHILD_FINGERPRINT,
+    REJECT_CHILD_OPERATION_ID,
+    REJECT_DELEGATION,
     REJECT_EXECUTION_BINDING,
     REJECT_IDENTITY_COLLISION,
     REJECT_MANIFEST_EXPIRED,
@@ -36,8 +39,13 @@ from online_budget.collaboration_composition import (  # noqa: E402
     REJECT_SUBTASK_NOT_UNIQUE,
     ChildProofBundle,
     CollaborationCompositionVerifier,
+    CompositionNotDispatchEligible,
+    ParentDelegationContext,
     PinnedCollaborationSigner,
     PinnedCollaborationSigners,
+    canonical_child_request_bytes,
+    child_request_fingerprint,
+    child_request_operation_id,
     manifest_digest,
     manifest_signed_bytes,
     parse_manifest,
@@ -111,7 +119,7 @@ def rauth_inputs(**overrides) -> dict[str, str]:
 
 
 class TransferRunner:
-    """Stand-in for ProofCliRunner; returns a fixed outcome per child label."""
+    """Stand-in for ProofCliRunner; returns a fixed outcome per operation id."""
 
     def __init__(self, outcomes: dict[str, str] | None = None) -> None:
         self.outcomes = outcomes or {}
@@ -119,21 +127,21 @@ class TransferRunner:
 
     def verify(self, request, request_id):
         self.calls.append((request, request_id))
-        label = request.get("__label__", "")
-        outcome = self.outcomes.get(label, "VALID")
+        operation_id = request.get("authorization_request_id", "")
+        outcome = self.outcomes.get(operation_id, "VALID")
         if outcome == "RAISE":
             raise RuntimeError("adapter crashed")
         return SimpleNamespace(
-            outcome=outcome, request_id=request_id, authorization_request_id="a" * 8
+            outcome=outcome, request_id=request_id, authorization_request_id=operation_id
         )
 
 
 def child_bundle(label: str, inputs: dict[str, str]) -> ChildProofBundle:
+    operation_id = CHILD_OP_A if label == "child_a" else CHILD_OP_B
     return ChildProofBundle(
-        request_id=f"00000000-0000-4000-8000-00000000000{len(label)}",
+        request_id=f"00000000-0000-4000-8000-00000000000{1 if label == 'child_a' else 2}",
         request={
-            "__label__": label,
-            "authorization_request_id": ROOT_REF,
+            "authorization_request_id": operation_id,
             "vk_set_id": "p2_5_1_trusted_vk_set",
             "resource_edge_root_id": ROOT_REF,
             "o2_proof": "AA==",
@@ -195,7 +203,19 @@ class CompositionTestBase(unittest.TestCase):
         options.update(kwargs)
         return CollaborationCompositionVerifier(**options)
 
-    def manifest_wire(self, **overrides) -> dict:
+    def manifest_wire(self, bundles=None, **overrides) -> dict:
+        (bundle_a, bundle_b) = bundles or self.bundles()
+        binding = {
+            "collaboration_operation_id": OPERATION_ID,
+            "child_operation_ids": [
+                child_request_operation_id(bundle_a.request),
+                child_request_operation_id(bundle_b.request),
+            ],
+            "child_request_fingerprints": [
+                child_request_fingerprint(bundle_a.request),
+                child_request_fingerprint(bundle_b.request),
+            ],
+        }
         body = {
             "schema_version": 1,
             "manifest_id": "7d3f1a92-6b4c-4d2e-8f10-3a5b7c9e1d42",
@@ -207,11 +227,7 @@ class CompositionTestBase(unittest.TestCase):
             "web_root_task_ref": ROOT_REF,
             "parent_agent_commit": PARENT_AGENT,
             "participant_count": 2,
-            "execution_binding": {
-                "collaboration_operation_id": OPERATION_ID,
-                "child_operation_ids": [CHILD_OP_A, CHILD_OP_B],
-                "child_request_fingerprints": [FINGERPRINT_A, FINGERPRINT_B],
-            },
+            "execution_binding": binding,
             "participants": [
                 {
                     "child_agent_commit": CHILD_AGENT_A,
@@ -253,8 +269,18 @@ class CompositionTestBase(unittest.TestCase):
         base.update(overrides)
         return self.inputs(**base)
 
-    def run_composition(self, wire=None, signature=None, a_inputs=None, b_inputs=None):
-        wire = self.manifest_wire() if wire is None else wire
+    def bundles(self, a_inputs=None, b_inputs=None):
+        return (
+            child_bundle("child_a", a_inputs or self.child_inputs("child_a")),
+            child_bundle("child_b", b_inputs or self.child_inputs("child_b")),
+        )
+
+    def run_composition(self, wire=None, signature=None, a_inputs=None, b_inputs=None,
+                        delegations=None):
+        bundle_a, bundle_b = self.bundles(a_inputs, b_inputs)
+        wire = (
+            self.manifest_wire(bundles=(bundle_a, bundle_b)) if wire is None else wire
+        )
         if signature is None:
             try:
                 signature = self.sign(wire)
@@ -265,8 +291,9 @@ class CompositionTestBase(unittest.TestCase):
         return self.verifier.verify(
             manifest=wire,
             manifest_signature=signature,
-            child_a=child_bundle("child_a", a_inputs or self.child_inputs("child_a")),
-            child_b=child_bundle("child_b", b_inputs or self.child_inputs("child_b")),
+            child_a=bundle_a,
+            child_b=bundle_b,
+            delegations=delegations,
         )
 
 
@@ -471,25 +498,25 @@ class ManifestTrustTests(CompositionTestBase):
 
 class ThreeProofTests(CompositionTestBase):
     def test_child_b_proof_failure_rejects_whole_collaboration(self) -> None:
-        self.runner = TransferRunner({"child_b": "PROOF_INVALID"})
+        self.runner = TransferRunner({CHILD_OP_B: "PROOF_INVALID"})
         self.verifier = self.make_verifier(proof_runner=self.runner)
         result = self.run_composition()
         self.assertEqual(result.outcome, REJECT)
         self.assertEqual(result.reason_codes, (REJECT_PROOF_REJECTED,))
 
     def test_child_a_root_untrusted_rejects_whole_collaboration(self) -> None:
-        self.runner = TransferRunner({"child_a": "ROOT_UNTRUSTED"})
+        self.runner = TransferRunner({CHILD_OP_A: "ROOT_UNTRUSTED"})
         self.verifier = self.make_verifier(proof_runner=self.runner)
         result = self.run_composition()
         self.assertEqual(result.reason_codes, (REJECT_PROOF_REJECTED,))
 
     def test_each_child_is_verified_exactly_once(self) -> None:
         self.run_composition()
-        labels = [request["__label__"] for request, _ in self.runner.calls]
-        self.assertEqual(labels, ["child_a", "child_b"])
+        operation_ids = [request["authorization_request_id"] for request, _ in self.runner.calls]
+        self.assertEqual(operation_ids, [CHILD_OP_A, CHILD_OP_B])
 
     def test_runner_failure_is_fail_closed(self) -> None:
-        self.runner = TransferRunner({"child_a": "RAISE"})
+        self.runner = TransferRunner({CHILD_OP_A: "RAISE"})
         self.verifier = self.make_verifier(proof_runner=self.runner)
         result = self.run_composition()
         self.assertEqual(result.reason_codes, (REJECT_PROOF_RUNTIME,))
@@ -640,6 +667,183 @@ class AuthorityBindingTests(CompositionTestBase):
         self.assertEqual(result.reason_codes, (REJECT_AUTHORITY,))
 
 
+class ExecutionBindingTests(CompositionTestBase):
+    """R1: the signed execution_binding must describe the verified requests."""
+
+    def _bundle_with(self, label: str, **request_overrides) -> ChildProofBundle:
+        base = child_bundle(label, self.child_inputs(label))
+        request = dict(base.request)
+        request.update(request_overrides)
+        return ChildProofBundle(request_id=base.request_id, request=request)
+
+    def test_fingerprint_commits_to_canonical_request_bytes(self) -> None:
+        import hashlib
+
+        bundle = child_bundle("child_a", self.child_inputs("child_a"))
+        expected = hashlib.sha256(
+            b"P6_C_2_2_CHILD_REQUEST_FINGERPRINT_V1"
+            + b"\x00"
+            + canonical_child_request_bytes(bundle.request)
+        ).hexdigest()
+        self.assertEqual(child_request_fingerprint(bundle.request), expected)
+        self.assertEqual(child_request_operation_id(bundle.request), CHILD_OP_A)
+
+    def test_fingerprint_changes_with_any_request_byte(self) -> None:
+        base = child_request_fingerprint(
+            child_bundle("child_a", self.child_inputs("child_a")).request
+        )
+        for override in (
+            {"r_auth_proof": "AQ=="},
+            {"o2_proof": "AQ=="},
+            {"b318_proof": "AQ=="},
+            {"vk_set_id": "other"},
+        ):
+            with self.subTest(override=tuple(override)):
+                mutated = self._bundle_with("child_a", **override)
+                self.assertNotEqual(child_request_fingerprint(mutated.request), base)
+
+    def test_fingerprint_is_lowercase_hex_256(self) -> None:
+        bundle = child_bundle("child_a", self.child_inputs("child_a"))
+        value = child_request_fingerprint(bundle.request)
+        self.assertRegex(value, r"^[0-9a-f]{64}$")
+
+    def test_operation_id_mismatch_is_rejected(self) -> None:
+        wire = self.manifest_wire()
+        wire["execution_binding"]["child_operation_ids"] = [
+            "11111111-1111-4111-8111-111111111111",
+            CHILD_OP_B,
+        ]
+        result = self.run_composition(wire=wire)
+        self.assertEqual(result.outcome, REJECT)
+        self.assertEqual(result.reason_codes, (REJECT_CHILD_OPERATION_ID,))
+
+    def test_fingerprint_mismatch_is_rejected(self) -> None:
+        wire = self.manifest_wire()
+        wire["execution_binding"]["child_request_fingerprints"] = [
+            "00" * 32,
+            wire["execution_binding"]["child_request_fingerprints"][1],
+        ]
+        result = self.run_composition(wire=wire)
+        self.assertEqual(result.outcome, REJECT)
+        self.assertEqual(result.reason_codes, (REJECT_CHILD_FINGERPRINT,))
+
+    def test_manifest_does_not_describe_the_submitted_request(self) -> None:
+        # Manifest bound to the pristine child A request, but the verified
+        # request has different proof bytes.
+        wire = self.manifest_wire()
+        mutated = self._bundle_with("child_a", r_auth_proof="AQ==")
+        signature = self.sign(wire)
+        result = self.verifier.verify(
+            manifest=wire,
+            manifest_signature=signature,
+            child_a=mutated,
+            child_b=child_bundle("child_b", self.child_inputs("child_b")),
+        )
+        self.assertEqual(result.outcome, REJECT)
+        self.assertEqual(result.reason_codes, (REJECT_CHILD_FINGERPRINT,))
+
+    def test_swapped_child_requests_are_rejected(self) -> None:
+        wire = self.manifest_wire()
+        signature = self.sign(wire)
+        result = self.verifier.verify(
+            manifest=wire,
+            manifest_signature=signature,
+            child_a=child_bundle("child_b", self.child_inputs("child_b")),
+            child_b=child_bundle("child_a", self.child_inputs("child_a")),
+        )
+        self.assertEqual(result.outcome, REJECT)
+        self.assertEqual(result.reason_codes, (REJECT_CHILD_OPERATION_ID,))
+
+    def test_collaboration_operation_id_is_covered_by_the_signature(self) -> None:
+        wire = self.manifest_wire()
+        signature = self.sign(wire)
+        wire["execution_binding"] = dict(wire["execution_binding"])
+        wire["execution_binding"]["collaboration_operation_id"] = (
+            "33333333-3333-4333-8333-333333333333"
+        )
+        result = self.run_composition(wire=wire, signature=signature)
+        self.assertEqual(result.reason_codes, (REJECT_MANIFEST_SIGNATURE,))
+
+
+class DelegationBoundaryTests(CompositionTestBase):
+    """R1: C8 delegation authenticity is a declared, gated boundary."""
+
+    def _contexts(self, **overrides) -> list[ParentDelegationContext]:
+        base = [
+            ParentDelegationContext(
+                authorization_reference=DELEGATION_A,
+                parent_agent_commit=PARENT_AGENT,
+                child_agent_commit=CHILD_AGENT_A,
+            ),
+            ParentDelegationContext(
+                authorization_reference=DELEGATION_B,
+                parent_agent_commit=PARENT_AGENT,
+                child_agent_commit=CHILD_AGENT_B,
+            ),
+        ]
+        base[0] = ParentDelegationContext(
+            **{**base[0].__dict__, **overrides}
+        )
+        return base
+
+    def test_accept_without_delegations_is_not_dispatch_eligible(self) -> None:
+        result = self.run_composition()
+        self.assertEqual(result.outcome, ACCEPT)
+        self.assertFalse(result.authorization_reference_verified)
+        with self.assertRaises(CompositionNotDispatchEligible):
+            result.require_dispatch_eligible()
+
+    def test_accept_with_consistent_delegations_is_dispatch_eligible(self) -> None:
+        result = self.run_composition(delegations=self._contexts())
+        self.assertEqual(result.outcome, ACCEPT)
+        self.assertTrue(result.authorization_reference_verified)
+        result.require_dispatch_eligible()
+
+    def test_delegation_count_must_be_two(self) -> None:
+        for contexts in ([], self._contexts()[:1], self._contexts() * 2):
+            with self.subTest(count=len(contexts)):
+                result = self.run_composition(delegations=contexts)
+                self.assertEqual(result.reason_codes, (REJECT_DELEGATION,))
+
+    def test_authorization_reference_mismatch_is_rejected(self) -> None:
+        contexts = self._contexts()
+        contexts[0] = ParentDelegationContext(
+            authorization_reference="other-delegation",
+            parent_agent_commit=PARENT_AGENT,
+            child_agent_commit=CHILD_AGENT_A,
+        )
+        result = self.run_composition(delegations=contexts)
+        self.assertEqual(result.reason_codes, (REJECT_DELEGATION,))
+
+    def test_delegated_child_mismatch_is_rejected(self) -> None:
+        contexts = self._contexts()
+        contexts[1] = ParentDelegationContext(
+            authorization_reference=DELEGATION_B,
+            parent_agent_commit=PARENT_AGENT,
+            child_agent_commit=CHILD_AGENT_A,
+        )
+        result = self.run_composition(delegations=contexts)
+        self.assertEqual(result.reason_codes, (REJECT_DELEGATION,))
+
+    def test_delegating_parent_mismatch_is_rejected(self) -> None:
+        contexts = self._contexts()
+        contexts[0] = ParentDelegationContext(
+            authorization_reference=DELEGATION_A,
+            parent_agent_commit="ff" * 32,
+            child_agent_commit=CHILD_AGENT_A,
+        )
+        result = self.run_composition(delegations=contexts)
+        self.assertEqual(result.reason_codes, (REJECT_DELEGATION,))
+
+    def test_accept_without_delegations_still_rejects_bad_bindings(self) -> None:
+        result = self.run_composition(
+            b_inputs=self.child_inputs("child_b", parent_agent_commit="ab" * 32)
+        )
+        self.assertEqual(result.reason_codes, (REJECT_PARENT_AGENT,))
+        with self.assertRaises(CompositionNotDispatchEligible):
+            result.require_dispatch_eligible()
+
+
 class RealSixProofTests(unittest.TestCase):
     """Real Groth16 six-proof acceptance through the real Rust CLI.
 
@@ -695,6 +899,11 @@ class RealSixProofTests(unittest.TestCase):
 
         self.request_a = json.loads(Path(os.environ["P6_C_2_2_BUNDLE_A"]).read_text("utf-8"))
         self.request_b = json.loads(Path(os.environ["P6_C_2_2_BUNDLE_B"]).read_text("utf-8"))
+        # The envelope id is not covered by any proof input, so two distinct
+        # child sub-operation ids are assigned here; the real CLI is then
+        # re-run on these exact bytes to prove the proofs still verify.
+        self.request_a["authorization_request_id"] = CHILD_OP_A
+        self.request_b["authorization_request_id"] = CHILD_OP_B
         self.pi_a = self.request_a["r_auth_public_inputs"]
         self.pi_b = self.request_b["r_auth_public_inputs"]
 
@@ -747,8 +956,14 @@ class RealSixProofTests(unittest.TestCase):
             "participant_count": 2,
             "execution_binding": {
                 "collaboration_operation_id": OPERATION_ID,
-                "child_operation_ids": [CHILD_OP_A, CHILD_OP_B],
-                "child_request_fingerprints": [FINGERPRINT_A, FINGERPRINT_B],
+                "child_operation_ids": [
+                    child_request_operation_id(self.request_a),
+                    child_request_operation_id(self.request_b),
+                ],
+                "child_request_fingerprints": [
+                    child_request_fingerprint(self.request_a),
+                    child_request_fingerprint(self.request_b),
+                ],
             },
             "participants": [
                 {
@@ -790,6 +1005,8 @@ class RealSixProofTests(unittest.TestCase):
                 "manifest",
                 "child_a_three_proof",
                 "child_b_three_proof",
+                "child_operation_ids_bound",
+                "child_request_fingerprints_bound",
                 "root_task_equal",
                 "parent_agent_equal",
                 "child_a_bindings",
