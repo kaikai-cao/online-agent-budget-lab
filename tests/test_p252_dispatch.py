@@ -197,5 +197,127 @@ class P252ToolDispatchTests(unittest.TestCase):
         self.assertEqual(public_api, {"invoke"})
 
 
+class ExplodingVerifier:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def verify(self, public_inputs, proof):  # noqa: ANN001
+        self.calls += 1
+        raise AssertionError("Groth16 verifier must not run for invalid argument containers")
+
+
+class MutableArgs:
+    def __init__(self, values) -> None:  # noqa: ANN001
+        self.values = list(values)
+
+    def __iter__(self):
+        return iter(self.values)
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def __getitem__(self, index):
+        return self.values[index]
+
+
+class TupleArgs(tuple):
+    pass
+
+
+class P252ImmutableArgsGuardTests(unittest.TestCase):
+    """R1: only a plain tuple may reach admission, and it keeps its identity."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.authority = Ed25519PrivateKey.generate()
+        self.parent = Ed25519PrivateKey.generate()
+        self.issuer = Ed25519PrivateKey.generate()
+        self.clock = AdmissionClock(self.root / "clock.db", clock=lambda: W.now)
+        self.revocations = CredentialRevocationStore(self.root / "revocations.db")
+        self.registry_record, self.authority_pin = make_registry(
+            self.authority, public_bytes(self.parent)
+        )
+        self.scope = make_scope(self.parent)
+        self.delegation = make_delegation(self.parent)
+        self.credential, self.issuer_pin = make_credential(self.issuer)
+        self.verifier = RustGroth16Verifier(cli_path(), TESTDATA / "verification_key.bin")
+        self.calls: list[object] = []
+        self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
+        self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
+        self.runtime = P252ToolRuntime(self.registry)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def handler(self, args) -> object:  # noqa: ANN001
+        self.calls.append(args)
+        return {"accepted": True, "value": sum(args)}
+
+    def invoke(self, request=None, runtime=None, **overrides):
+        kwargs = dict(
+            registry_record=self.registry_record,
+            authority_pins=[self.authority_pin],
+            scope=self.scope,
+            delegation=self.delegation,
+            credential=self.credential,
+            issuer_pins=[self.issuer_pin],
+            revocations=self.revocations,
+            clock=self.clock,
+            verifier=self.verifier,
+        )
+        kwargs.update(overrides)
+        return (runtime or self.runtime).invoke(request or make_request(), **kwargs)
+
+    def assert_invalid_container(self, args, verifier) -> None:  # noqa: ANN001
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(make_request(args=args), verifier=verifier)
+        self.assertEqual(ctx.exception.code, "INVALID_ARGUMENT_CONTAINER")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(verifier.calls, 0)
+
+    def test_list_arguments_are_rejected(self) -> None:
+        self.assert_invalid_container(list(W.args), ExplodingVerifier())
+
+    def test_mutable_custom_sequence_arguments_are_rejected(self) -> None:
+        self.assert_invalid_container(MutableArgs(W.args), ExplodingVerifier())
+
+    def test_tuple_subclass_arguments_are_rejected(self) -> None:
+        self.assert_invalid_container(TupleArgs(W.args), ExplodingVerifier())
+
+    def test_plain_tuple_passes_admission_and_keeps_identity(self) -> None:
+        request = make_request()
+        self.assertIs(type(request.args), tuple)
+        result = self.invoke(request)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIs(self.calls[0], request.args)
+        self.assertEqual(self.calls[0], tuple(W.args))
+        self.assertTrue(result.admission.accepted)
+
+    def test_invalid_container_never_calls_verifier(self) -> None:
+        verifier = ExplodingVerifier()
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(make_request(args=list(W.args)), verifier=verifier)
+        self.assertEqual(ctx.exception.code, "INVALID_ARGUMENT_CONTAINER")
+        self.assertEqual(verifier.calls, 0)
+        self.assertEqual(self.calls, [])
+
+    def test_registry_mapping_cannot_be_modified(self) -> None:
+        with self.assertRaises(TypeError):
+            self.registry._tools[(1, 2)] = self.handler
+
+    def test_registry_internal_mapping_cannot_be_replaced(self) -> None:
+        with self.assertRaises(AttributeError):
+            self.registry._tools = {}
+
+    def test_registered_handler_cannot_be_replaced(self) -> None:
+        with self.assertRaises(TypeError):
+            self.registry._tools[self.default_tool] = self.handler
+        with self.assertRaises(AttributeError):
+            self.registry.resolve = lambda *_: None
+        with self.assertRaises(AttributeError):
+            self.registry.extra = object()
+
+
 if __name__ == "__main__":
     unittest.main()

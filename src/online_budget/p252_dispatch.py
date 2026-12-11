@@ -43,8 +43,11 @@ class P252ToolRegistry:
 
     Handlers come from deployment configuration only; a request can never name
     a module, callable or program. The registry cannot be mutated after
-    construction.
+    construction: ``__slots__`` plus a blocking ``__setattr__`` prevent both
+    rebinding the internal mapping and attaching a replacement handler.
     """
+
+    __slots__ = ("_tools",)
 
     def __init__(self, entries: Iterable[tuple[int, int, ToolHandler]]) -> None:
         tools: dict[tuple[int, int], ToolHandler] = {}
@@ -59,7 +62,15 @@ class P252ToolRegistry:
                     "INVALID_HANDLER", f"handler for tool {key} is not callable"
                 )
             tools[key] = handler
-        self._tools: Mapping[tuple[int, int], ToolHandler] = MappingProxyType(tools)
+        object.__setattr__(
+            self, "_tools", MappingProxyType(tools)
+        )
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("P252ToolRegistry is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("P252ToolRegistry is immutable")
 
     def resolve(self, tool_id: int, schema_id: int) -> ToolHandler | None:
         """Return the exact handler for the pair, or ``None``; never a fallback."""
@@ -106,6 +117,14 @@ class P252ToolRuntime:
         verifier: object,
         commitments: P252Commitments | None = None,
     ) -> P252DispatchResult:
+        # The argument container must be an immutable plain tuple *before* any
+        # admission work starts, so a mutable sequence can never be edited
+        # between Groth16 verification and handler dispatch.
+        if type(request.args) is not tuple:
+            raise P252DispatchError(
+                "INVALID_ARGUMENT_CONTAINER",
+                "request.args must be a plain tuple",
+            )
         try:
             admission = admit_authorization(
                 request,
