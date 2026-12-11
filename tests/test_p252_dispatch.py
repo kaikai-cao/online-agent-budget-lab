@@ -1,0 +1,201 @@
+from __future__ import annotations
+
+import dataclasses
+import inspect
+import tempfile
+import unittest
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from online_budget.admission_clock import AdmissionClock
+from online_budget.p252_credential import CredentialRevocationStore
+from online_budget.p252_dispatch import (
+    P252DispatchError,
+    P252ToolRegistry,
+    P252ToolRuntime,
+)
+from online_budget.p252_verifier import RustGroth16Verifier
+
+from p252_helpers import (
+    TESTDATA,
+    W,
+    cli_path,
+    make_credential,
+    make_delegation,
+    make_registry,
+    make_request,
+    make_scope,
+    public_bytes,
+)
+
+
+class P252ToolDispatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.authority = Ed25519PrivateKey.generate()
+        self.parent = Ed25519PrivateKey.generate()
+        self.issuer = Ed25519PrivateKey.generate()
+        self.clock = AdmissionClock(self.root / "clock.db", clock=lambda: W.now)
+        self.revocations = CredentialRevocationStore(self.root / "revocations.db")
+        self.registry_record, self.authority_pin = make_registry(
+            self.authority, public_bytes(self.parent)
+        )
+        self.scope = make_scope(self.parent)
+        self.delegation = make_delegation(self.parent)
+        self.credential, self.issuer_pin = make_credential(self.issuer)
+        self.verifier = RustGroth16Verifier(cli_path(), TESTDATA / "verification_key.bin")
+        self.calls: list[tuple[int, int, int, int, int]] = []
+        self.default_tool = (W.delegation.tool_id, W.delegation.schema_id)
+        self.registry = P252ToolRegistry([(*self.default_tool, self.handler)])
+        self.runtime = P252ToolRuntime(self.registry)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def handler(self, args: tuple[int, int, int, int, int]) -> object:
+        self.calls.append(args)
+        return {"accepted": True, "value": sum(args)}
+
+    def invoke(self, request=None, runtime=None, **overrides):
+        kwargs = dict(
+            registry_record=self.registry_record,
+            authority_pins=[self.authority_pin],
+            scope=self.scope,
+            delegation=self.delegation,
+            credential=self.credential,
+            issuer_pins=[self.issuer_pin],
+            revocations=self.revocations,
+            clock=self.clock,
+            verifier=self.verifier,
+        )
+        kwargs.update(overrides)
+        return (runtime or self.runtime).invoke(request or make_request(), **kwargs)
+
+    def assert_dispatch_error(self, code: str, request=None, runtime=None, **overrides):
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(request, runtime=runtime, **overrides)
+        self.assertEqual(ctx.exception.code, code)
+        self.assertEqual(self.calls, [])
+        return ctx.exception
+
+    def test_valid_request_dispatches_registered_tool(self) -> None:
+        result = self.invoke()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(result.operation_id, f"{W.operation_tag:032x}")
+        self.assertEqual(result.tool_id, self.default_tool[0])
+        self.assertEqual(result.schema_id, self.default_tool[1])
+        self.assertTrue(result.admission.accepted)
+        self.assertEqual(result.tool_result, {"accepted": True, "value": sum(W.args)})
+
+    def test_invalid_groth16_proof_never_reaches_handler(self) -> None:
+        request = make_request(proof=make_request().proof[:-1] + b"\x00")
+        error = self.assert_dispatch_error("ADMISSION_REJECTED", request=request)
+        self.assertIn("PROOF_REJECTED", str(error))
+
+    def test_bad_credential_signature_never_reaches_handler(self) -> None:
+        credential = dataclasses.replace(self.credential, signature="A" * 88)
+        self.assert_dispatch_error("ADMISSION_REJECTED", credential=credential)
+
+    def test_scope_without_requested_tool_never_reaches_handler(self) -> None:
+        scope = make_scope(
+            self.parent,
+            slots=[
+                {"tool_id": 8, "schema_id": 9, "enabled": True},
+                {"tool_id": 0, "schema_id": 0, "enabled": False},
+                {"tool_id": 0, "schema_id": 0, "enabled": False},
+                {"tool_id": 0, "schema_id": 0, "enabled": False},
+            ],
+        )
+        self.assert_dispatch_error("ADMISSION_REJECTED", scope=scope)
+
+    def test_delegation_tool_mismatch_never_reaches_handler(self) -> None:
+        delegation = make_delegation(self.parent, tool_id=8, schema_id=9)
+        self.assert_dispatch_error("ADMISSION_REJECTED", delegation=delegation)
+
+    def test_admitted_request_for_unregistered_tool_is_rejected(self) -> None:
+        runtime = P252ToolRuntime(P252ToolRegistry([]))
+        self.assert_dispatch_error("TOOL_NOT_REGISTERED", runtime=runtime)
+
+    def test_same_tool_with_different_schema_is_not_dispatched(self) -> None:
+        other_calls: list[tuple[int, int, int, int, int]] = []
+
+        def other(args: tuple[int, int, int, int, int]) -> object:
+            other_calls.append(args)
+            return "other"
+
+        runtime = P252ToolRuntime(
+            P252ToolRegistry([(self.default_tool[0], self.default_tool[1] + 1, other)])
+        )
+        self.assert_dispatch_error("TOOL_NOT_REGISTERED", runtime=runtime)
+        self.assertEqual(other_calls, [])
+
+    def test_duplicate_tool_registration_is_rejected(self) -> None:
+        with self.assertRaises(P252DispatchError) as ctx:
+            P252ToolRegistry(
+                [(*self.default_tool, self.handler), (*self.default_tool, self.handler)]
+            )
+        self.assertEqual(ctx.exception.code, "DUPLICATE_TOOL")
+
+    def test_handler_failure_is_reported_as_execution_failure(self) -> None:
+        def explode(args: tuple[int, int, int, int, int]) -> object:
+            self.calls.append(args)
+            raise RuntimeError("boom")
+
+        runtime = P252ToolRuntime(P252ToolRegistry([(*self.default_tool, explode)]))
+        with self.assertRaises(P252DispatchError) as ctx:
+            self.invoke(runtime=runtime)
+        self.assertEqual(ctx.exception.code, "TOOL_EXECUTION_FAILED")
+        self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_handler_receives_the_exact_authorized_arguments(self) -> None:
+        request = make_request()
+        self.invoke(request)
+        self.assertIs(self.calls[0], request.args)
+        self.assertEqual(self.calls[0], tuple(W.args))
+
+    def test_handler_runs_after_full_groth16_verification(self) -> None:
+        events: list[str] = []
+        inner_verifier = self.verifier
+
+        class TracingVerifier:
+            def verify(self, public_inputs, proof):
+                events.append("groth16_verify")
+                return inner_verifier.verify(public_inputs, proof)
+
+        class TracingClock(AdmissionClock):
+            def record(self, now: int) -> None:
+                events.append("admission_success")
+                super().record(now)
+
+        def handler(args: tuple[int, int, int, int, int]) -> object:
+            events.append("tool_dispatch")
+            return "ok"
+
+        clock = TracingClock(self.root / "trace-clock.db", clock=lambda: W.now)
+        runtime = P252ToolRuntime(P252ToolRegistry([(*self.default_tool, handler)]))
+        events.append("admission_start")
+        result = self.invoke(runtime=runtime, clock=clock, verifier=TracingVerifier())
+        self.assertEqual(
+            events,
+            ["admission_start", "groth16_verify", "admission_success", "tool_dispatch"],
+        )
+        self.assertEqual(result.tool_result, "ok")
+
+    def test_arguments_cannot_be_substituted_after_admission(self) -> None:
+        args = list(W.args)
+        args[0] += 1
+        self.assert_dispatch_error("ADMISSION_REJECTED", request=make_request(args=tuple(args)))
+
+    def test_invoke_does_not_accept_precomputed_admission(self) -> None:
+        parameters = set(inspect.signature(P252ToolRuntime.invoke).parameters)
+        self.assertNotIn("admission", parameters)
+        self.assertNotIn("admission_result", parameters)
+        public_api = {name for name in dir(self.runtime) if not name.startswith("_")}
+        self.assertEqual(public_api, {"invoke"})
+
+
+if __name__ == "__main__":
+    unittest.main()
