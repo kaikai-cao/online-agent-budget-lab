@@ -18,3 +18,12 @@ rand = { version = "0.8", features = ["std", "std_rng", "getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+
+[[bin]]
+name = "p3-a-runtime-proof-admission"
+path = "src/main.rs"
+
+# P4-B1 test-only batch proof generator; keeps the default adapter untouched.
+[[bin]]
+name = "p4-b1-proof-batch"
+path = "src/bin/p4_b1_proof_batch.rs"
