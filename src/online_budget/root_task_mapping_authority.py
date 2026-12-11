@@ -35,6 +35,13 @@ SQLite file (there is no external monotonic anchor).  It does defend against
 row substitution, i.e. replacing a stored signed record with an older signed
 record for the same reference, which is what the persisted per-reference head
 table detects.
+
+Trust boundary: Python cannot make an in-process object unforgeable, so this
+module makes no such claim. There is no capability token and no object whose
+identity proves anything. A trust assertion exists only as
+:meth:`RootTaskMappingAuthority.verify_proof_pi2`, which re-reads and
+re-verifies the pinned record on every call. `RootTaskMappingView` is plain
+data and must never be used as evidence of authenticity.
 """
 
 from __future__ import annotations
@@ -43,7 +50,7 @@ import hashlib
 import re
 import sqlite3
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Final, Mapping
 
@@ -62,7 +69,6 @@ __all__ = [
     "MAPPING_DOMAIN",
     "MAPPING_SCHEMA_VERSION",
     "ROOT_TASK_FR_DST",
-    "ROOT_TASK_MAPPING_CAPABILITY_FORGED",
     "ROOT_TASK_MAPPING_EPOCH_ROLLBACK",
     "ROOT_TASK_MAPPING_EXISTS",
     "ROOT_TASK_MAPPING_FR_MISMATCH",
@@ -79,7 +85,7 @@ __all__ = [
     "RootTaskMappingAuthority",
     "RootTaskMappingError",
     "RootTaskMappingRecord",
-    "VerifiedRootTaskMapping",
+    "RootTaskMappingView",
     "root_task_commit_from_commitment",
     "root_task_preimage",
     "web_root_task_commitment",
@@ -97,7 +103,6 @@ COMMITMENT_LENGTH: Final[int] = 32
 _U64_MAX: Final[int] = (1 << 64) - 1
 
 ROOT_TASK_MAPPING_NOT_FOUND = "ROOT_TASK_MAPPING_NOT_FOUND"
-ROOT_TASK_MAPPING_CAPABILITY_FORGED = "ROOT_TASK_MAPPING_CAPABILITY_FORGED"
 ROOT_TASK_MAPPING_CONFLICT = "ROOT_TASK_MAPPING_CONFLICT"
 ROOT_TASK_MAPPING_EXISTS = ROOT_TASK_MAPPING_CONFLICT
 ROOT_TASK_MAPPING_SIGNATURE_INVALID = "ROOT_TASK_MAPPING_SIGNATURE_INVALID"
@@ -388,53 +393,25 @@ class RootTaskMappingRecord:
         }
 
 
-_CAPABILITY_TOKEN: Final[object] = object()
-
-
 @dataclass(frozen=True)
-class VerifiedRootTaskMapping:
-    """Capability produced only by :meth:`RootTaskMappingAuthority.lookup`.
+class RootTaskMappingView:
+    """Plain data view of one verified mapping record.
 
-    The leading ``_token`` is a module-private sentinel rather than a
-    convention: construction with any other value fails closed in
-    ``__post_init__``, so a caller cannot hand-assemble a "verified" mapping and
-    pass :meth:`require_pi2`. ``require_pi2`` re-checks it as well, so even a
-    forged instance produced by circumventing ``__init__`` is rejected.
+    This is **not** a capability and carries **no** authority: Python cannot
+    stop another in-process module from constructing an identical object, so an
+    object identity check would be security theatre. Trust is expressed only by
+    calling :meth:`RootTaskMappingAuthority.verify_proof_pi2`, which re-reads
+    and re-verifies the persisted record every time. This type exists so callers
+    can read field values; a `RootTaskMappingView` must never be treated as
+    evidence that the mapping or its `Fr` value is authentic.
     """
 
-    _token: object = field(repr=False, compare=False)
     root_task_ref: str
     web_root_task_commitment: str
     root_task_commit: str
     issuer_key_id: str
     state_version: int
     epoch: int
-
-    def __post_init__(self) -> None:
-        if self._token is not _CAPABILITY_TOKEN:
-            raise _fail(
-                ROOT_TASK_MAPPING_CAPABILITY_FORGED,
-                "a verified mapping capability can only be produced by "
-                "RootTaskMappingAuthority.lookup",
-            )
-
-    def require_pi2(self, proof_root_task_commit_hex: str) -> None:
-        """Reject unless ``PI[2]`` equals the trusted mapping."""
-
-        if self._token is not _CAPABILITY_TOKEN:
-            raise _fail(
-                ROOT_TASK_MAPPING_CAPABILITY_FORGED,
-                "capability token is not the Authority-issued sentinel",
-            )
-        if not isinstance(proof_root_task_commit_hex, str) or not _LOWER_HEX_32.fullmatch(
-            proof_root_task_commit_hex
-        ):
-            raise _fail("INVALID_FR_HEX", "PI[2] must be 64 lowercase hex characters")
-        if proof_root_task_commit_hex != self.root_task_commit:
-            raise _fail(
-                ROOT_TASK_PIN_MISMATCH,
-                "R_auth PI[2] does not equal the trusted root task mapping",
-            )
 
 
 def _open(db_path: str | Path) -> sqlite3.Connection:
@@ -614,8 +591,12 @@ class RootTaskMappingAuthority:
         finally:
             connection.close()
 
-    def lookup(self, root_task_ref: str) -> VerifiedRootTaskMapping:
-        """Return a verified capability for ``root_task_ref``; never trusts input."""
+    def lookup(self, root_task_ref: str) -> RootTaskMappingView:
+        """Verify the stored record for ``root_task_ref`` and return its data.
+
+        The returned view is plain data with no authority attached; use
+        :meth:`verify_proof_pi2` for any trust decision.
+        """
 
         _canonical_uuid("root_task_ref", root_task_ref)
         connection = _open(self._db_path)
@@ -653,8 +634,7 @@ class RootTaskMappingAuthority:
             )
         if record.revoked:
             raise _fail(ROOT_TASK_MAPPING_REVOKED, record.revoked_reason or "revoked")
-        return VerifiedRootTaskMapping(
-            _token=_CAPABILITY_TOKEN,
+        return RootTaskMappingView(
             root_task_ref=record.root_task_ref,
             web_root_task_commitment=record.web_root_task_commitment,
             root_task_commit=record.root_task_commit,
@@ -662,6 +642,32 @@ class RootTaskMappingAuthority:
             state_version=record.state_version,
             epoch=record.epoch,
         )
+
+    def verify_proof_pi2(
+        self,
+        root_task_ref: str,
+        proof_root_task_commit_hex: str,
+    ) -> RootTaskMappingView:
+        """Trusted decision: the R_auth `PI[2]` equals the Authority record.
+
+        This is the **only** supported way to assert that a proof's
+        `root_task_commit` is bound to a trusted root task. It re-runs the full
+        lookup verification against the pinned database on every call, so no
+        caller-supplied object, commitment, `Fr` value or token can shorten it.
+        Raises `RootTaskMappingError` on any mismatch.
+        """
+
+        if not isinstance(proof_root_task_commit_hex, str) or not _LOWER_HEX_32.fullmatch(
+            proof_root_task_commit_hex
+        ):
+            raise _fail("INVALID_FR_HEX", "PI[2] must be 64 lowercase hex characters")
+        view = self.lookup(root_task_ref)
+        if proof_root_task_commit_hex != view.root_task_commit:
+            raise _fail(
+                ROOT_TASK_PIN_MISMATCH,
+                "R_auth PI[2] does not equal the trusted root task mapping",
+            )
+        return view
 
     def current(self, root_task_ref: str) -> RootTaskMappingRecord | None:
         """Raw stored record for audit. Never a trusted capability."""

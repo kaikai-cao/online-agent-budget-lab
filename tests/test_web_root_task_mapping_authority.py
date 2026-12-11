@@ -22,7 +22,6 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from online_budget.root_task_mapping_authority import (  # noqa: E402
-    ROOT_TASK_MAPPING_CAPABILITY_FORGED,
     ROOT_TASK_MAPPING_CONFLICT,
     ROOT_TASK_MAPPING_FR_MISMATCH,
     ROOT_TASK_MAPPING_ISSUER_NOT_PINNED,
@@ -35,7 +34,7 @@ from online_budget.root_task_mapping_authority import (  # noqa: E402
     RootTaskMappingAuthority,
     RootTaskMappingError,
     RootTaskMappingRecord,
-    VerifiedRootTaskMapping,
+    RootTaskMappingView,
     root_task_commit_from_commitment,
     root_task_preimage,
     web_root_task_commitment,
@@ -186,11 +185,12 @@ class AuthorityTests(AuthorityTestBase):
         self.assertEqual(issued.state_version, 0)
         self.assertEqual(issued.epoch, 1)
 
-        verified = self.authority.lookup(description().root_task_ref)
+        verified = self.authority.verify_proof_pi2(
+            description().root_task_ref, EXPECTED_ROOT_TASK_COMMIT
+        )
         self.assertEqual(verified.root_task_commit, EXPECTED_ROOT_TASK_COMMIT)
         self.assertEqual(verified.web_root_task_commitment, EXPECTED_COMMITMENT)
         self.assertEqual(verified.issuer_key_id, ISSUER_KEY_ID)
-        verified.require_pi2(EXPECTED_ROOT_TASK_COMMIT)
 
     # 2. 相同 ref 重复绑定相同 commitment -> 幂等
     def test_repeated_identical_binding_is_idempotent(self) -> None:
@@ -290,63 +290,94 @@ class AuthorityTests(AuthorityTestBase):
     # 12. PI[2] 与可信映射不一致 -> 拒绝
     def test_pi2_mismatch_is_rejected(self) -> None:
         self.authority.issue(description(), provenance=PROVENANCE)
-        verified = self.authority.lookup(description().root_task_ref)
         with self.assertRaises(RootTaskMappingError) as raised:
-            verified.require_pi2("00" * 32)
+            self.authority.verify_proof_pi2(description().root_task_ref, "00" * 32)
         self.assertEqual(raised.exception.code, ROOT_TASK_PIN_MISMATCH)
 
 
-class CapabilityAuthenticityTests(unittest.TestCase):
-    """R1: a verified mapping capability cannot be hand-assembled."""
+class TrustBoundaryTests(unittest.TestCase):
+    """R2: trust is a method call on the Authority, not an object property."""
 
-    def test_direct_construction_with_foreign_token_fails_closed(self) -> None:
-        with self.assertRaises(RootTaskMappingError) as raised:
-            VerifiedRootTaskMapping(
-                _token=object(),
-                root_task_ref=description().root_task_ref,
-                web_root_task_commitment=EXPECTED_COMMITMENT,
-                root_task_commit=EXPECTED_ROOT_TASK_COMMIT,
-                issuer_key_id=ISSUER_KEY_ID,
-                state_version=0,
-                epoch=1,
-            )
-        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_CAPABILITY_FORGED)
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.db_path = Path(self._tmp.name) / "mapping.sqlite3"
+        self.authority = RootTaskMappingAuthority(
+            self.db_path,
+            issuer_key_id=ISSUER_KEY_ID,
+            signing_key=signing_key(),
+            trusted_issuer_keys={ISSUER_KEY_ID: public_key()},
+        )
+        self.authority.issue(description(), provenance=PROVENANCE)
 
-    def test_bypassing_post_init_still_cannot_pass_pi2(self) -> None:
-        forged = object.__new__(VerifiedRootTaskMapping)
-        object.__setattr__(forged, "_token", object())
-        object.__setattr__(forged, "root_task_ref", description().root_task_ref)
-        object.__setattr__(forged, "web_root_task_commitment", EXPECTED_COMMITMENT)
-        object.__setattr__(forged, "root_task_commit", EXPECTED_ROOT_TASK_COMMIT)
-        object.__setattr__(forged, "issuer_key_id", ISSUER_KEY_ID)
-        object.__setattr__(forged, "state_version", 0)
-        object.__setattr__(forged, "epoch", 1)
-        with self.assertRaises(RootTaskMappingError) as raised:
-            forged.require_pi2(EXPECTED_ROOT_TASK_COMMIT)
-        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_CAPABILITY_FORGED)
-
-    def test_authority_capability_still_passes_pi2(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            authority = RootTaskMappingAuthority(
-                Path(tmp) / "mapping.sqlite3",
-                issuer_key_id=ISSUER_KEY_ID,
-                signing_key=signing_key(),
-                trusted_issuer_keys={ISSUER_KEY_ID: public_key()},
-            )
-            authority.issue(description(), provenance=PROVENANCE)
-            verified = authority.lookup(description().root_task_ref)
-            verified.require_pi2(EXPECTED_ROOT_TASK_COMMIT)
-            with self.assertRaises(RootTaskMappingError) as raised:
-                verified.require_pi2("00" * 32)
-            self.assertEqual(raised.exception.code, ROOT_TASK_PIN_MISMATCH)
-
-    def test_token_is_not_reachable_from_the_module_namespace(self) -> None:
+    def test_module_exposes_no_capability_token(self) -> None:
         import online_budget.root_task_mapping_authority as module
 
-        token = module._CAPABILITY_TOKEN
-        self.assertIsInstance(token, object)
-        # The sentinel is module-private and is not exported.
-        self.assertNotIn("_CAPABILITY_TOKEN", module.__all__)
+        # The R1 sentinel is gone entirely: there is nothing to steal.
+        self.assertFalse(hasattr(module, "_CAPABILITY_TOKEN"))
+        self.assertFalse(hasattr(module, "VerifiedRootTaskMapping"))
+        self.assertNotIn("_CAPABILITY_TOKEN", dir(module))
+
+    def test_lookup_result_carries_no_token(self) -> None:
+        view = self.authority.lookup(description().root_task_ref)
+        self.assertFalse(hasattr(view, "_token"))
+        self.assertFalse(hasattr(view, "require_pi2"))
+
+    def test_forged_view_cannot_assert_pi2_binding(self) -> None:
+        # A caller can build a plain view claiming any Fr value...
+        forged = RootTaskMappingView(
+            root_task_ref=description().root_task_ref,
+            web_root_task_commitment=EXPECTED_COMMITMENT,
+            root_task_commit="11" * 32,
+            issuer_key_id=ISSUER_KEY_ID,
+            state_version=0,
+            epoch=1,
+        )
+        self.assertEqual(forged.root_task_commit, "11" * 32)
+        # ...but it grants nothing: the Authority re-verifies from its database.
+        with self.assertRaises(RootTaskMappingError) as raised:
+            self.authority.verify_proof_pi2(
+                description().root_task_ref, forged.root_task_commit
+            )
+        self.assertEqual(raised.exception.code, ROOT_TASK_PIN_MISMATCH)
+
+    def test_forged_view_does_not_suppress_revocation(self) -> None:
+        self.authority.revoke(description().root_task_ref, reason="superseded")
+        forged = RootTaskMappingView(
+            root_task_ref=description().root_task_ref,
+            web_root_task_commitment=EXPECTED_COMMITMENT,
+            root_task_commit=EXPECTED_ROOT_TASK_COMMIT,
+            issuer_key_id=ISSUER_KEY_ID,
+            state_version=0,
+            epoch=1,
+        )
+        with self.assertRaises(RootTaskMappingError) as raised:
+            self.authority.verify_proof_pi2(
+                description().root_task_ref, forged.root_task_commit
+            )
+        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_REVOKED)
+
+    def test_authority_accepts_matching_pi2(self) -> None:
+        view = self.authority.verify_proof_pi2(
+            description().root_task_ref, EXPECTED_ROOT_TASK_COMMIT
+        )
+        self.assertEqual(view.root_task_commit, EXPECTED_ROOT_TASK_COMMIT)
+
+    def test_verify_proof_pi2_rejects_malformed_pi2(self) -> None:
+        for bad in ("", "0x" + "00" * 32, "00" * 31, "zz" * 32, None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(RootTaskMappingError) as raised:
+                    self.authority.verify_proof_pi2(
+                        description().root_task_ref, bad  # type: ignore[arg-type]
+                    )
+                self.assertEqual(raised.exception.code, "INVALID_FR_HEX")
+
+    def test_verify_proof_pi2_rejects_unknown_ref(self) -> None:
+        with self.assertRaises(RootTaskMappingError) as raised:
+            self.authority.verify_proof_pi2(
+                "00000000-0000-4000-8000-000000000000", EXPECTED_ROOT_TASK_COMMIT
+            )
+        self.assertEqual(raised.exception.code, ROOT_TASK_MAPPING_NOT_FOUND)
 
 
 class AuthorityTrustBoundaryTests(AuthorityTestBase):
