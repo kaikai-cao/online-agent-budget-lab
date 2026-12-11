@@ -77,13 +77,19 @@ def build_request(run_dir: Path, index: int, operation: dict):
 
 
 class CountingVerifier:
-    def __init__(self, inner) -> None:
+    def __init__(self, inner, verified_barrier=None) -> None:
         self.inner = inner
+        self.verified_barrier = verified_barrier
         self.calls = 0
 
     def verify(self, public_inputs, proof):  # noqa: ANN001
         self.calls += 1
-        return self.inner.verify(public_inputs, proof)
+        verified = self.inner.verify(public_inputs, proof)
+        if verified and self.verified_barrier is not None:
+            # Test-only rendezvous: every racer has completed a real Groth16
+            # verification before any of them proceeds to Clock/Store.
+            self.verified_barrier.wait(120)
+        return verified
 
 
 def build_context(run_dir: Path, db_path: Path, index: int, handler):
@@ -113,17 +119,19 @@ def build_context(run_dir: Path, db_path: Path, index: int, handler):
     return runtime, envelopes, store
 
 
-def _verifier(run_dir: Path) -> CountingVerifier:
+def _verifier(run_dir: Path, verified_barrier=None) -> CountingVerifier:
     return CountingVerifier(
         RustGroth16Verifier(
             cli_path(), Path(run_dir) / "generated" / "verification_key.bin"
-        )
+        ),
+        verified_barrier=verified_barrier,
     )
 
 
 def _report(queue, index, outcome, verified, operation_id, detail=None) -> None:
     payload = {
         "index": index,
+        "pid": os.getpid(),
         "outcome": outcome,
         "verified": verified,
         "operation_id": operation_id,
@@ -145,7 +153,7 @@ def budget_race_worker(payload: dict) -> None:
         run_dir, Path(payload["db_path"]), payload["index"], handler
     )
     request = build_request(run_dir, payload["index"], payload["operation"])
-    verifier = _verifier(run_dir)
+    verifier = _verifier(run_dir, payload.get("verified_barrier"))
     payload["barrier"].wait(120)
     try:
         result = runtime.invoke(request, verifier=verifier, **envelopes)
@@ -178,7 +186,7 @@ def replay_race_worker(payload: dict) -> None:
         run_dir, Path(payload["db_path"]), payload["index"], handler
     )
     request = build_request(run_dir, 1, payload["operation"])
-    verifier = _verifier(run_dir)
+    verifier = _verifier(run_dir, payload.get("verified_barrier"))
     payload["barrier"].wait(120)
     try:
         result = runtime.invoke(request, verifier=verifier, **envelopes)
@@ -281,11 +289,16 @@ class P252MultiprocessCrashTests(unittest.TestCase):
                 if proc.is_alive():
                     proc.kill()
                     proc.join(10)
+        for proc in procs:
+            self.assertEqual(
+                proc.exitcode, 0, f"worker exited abnormally: {proc.exitcode}"
+            )
         return results
 
     def test_three_processes_compete_for_shared_budget(self) -> None:
         queue = self.ctx.Queue()
         barrier = self.ctx.Barrier(3)
+        verified_barrier = self.ctx.Barrier(3)
         payloads = [
             {
                 "index": i + 1,
@@ -294,6 +307,7 @@ class P252MultiprocessCrashTests(unittest.TestCase):
                 "operation": op,
                 "queue": queue,
                 "barrier": barrier,
+                "verified_barrier": verified_barrier,
                 "marker_dir": str(self.marker_dir),
             }
             for i, op in enumerate(self.operations)
@@ -306,9 +320,17 @@ class P252MultiprocessCrashTests(unittest.TestCase):
         )
         self.assertEqual([item["verified"] for item in results], [1, 1, 1])
 
+        accepted = [item for item in results if item["outcome"] == "accepted"]
         markers = sorted(self.marker_dir.glob("operation_*.marker"))
         self.assertEqual(len(markers), 2)
-        self.assertNotEqual(markers[0].read_text(encoding="utf-8"), markers[1].read_text(encoding="utf-8"))
+        self.assertEqual(
+            {marker.stem for marker in markers},
+            {f"operation_{item['index']}" for item in accepted},
+        )
+        for item in accepted:
+            marker = self.marker_dir / f"operation_{item['index']}.marker"
+            self.assertEqual(marker.read_text(encoding="utf-8"), str(item["pid"]))
+        self.assertEqual(len({item["pid"] for item in accepted}), 2)
 
         store = P252ExecutionStore(self.db_path)
         succeeded = [
@@ -328,18 +350,20 @@ class P252MultiprocessCrashTests(unittest.TestCase):
     def test_two_processes_cannot_consume_same_authorization(self) -> None:
         queue = self.ctx.Queue()
         barrier = self.ctx.Barrier(2)
+        verified_barrier = self.ctx.Barrier(2)
         shared = self.operations[0]
         payloads = [
             {
-                "index": 1,
+                "index": index,
                 "run_dir": str(self.run_dir),
                 "db_path": str(self.db_path),
                 "operation": shared,
                 "queue": queue,
                 "barrier": barrier,
+                "verified_barrier": verified_barrier,
                 "marker_dir": str(self.marker_dir),
             }
-            for _ in range(2)
+            for index in (1, 2)
         ]
         results = self._run_workers(replay_race_worker, payloads)
 
@@ -348,7 +372,22 @@ class P252MultiprocessCrashTests(unittest.TestCase):
             ["REPLAY_DETECTED", "accepted"],
         )
         self.assertEqual([item["verified"] for item in results], [1, 1])
-        self.assertEqual(len(list(self.marker_dir.glob("*.marker"))), 1)
+
+        accepted = [item for item in results if item["outcome"] == "accepted"][0]
+        rejected = [item for item in results if item["outcome"] == "REPLAY_DETECTED"][0]
+        markers = sorted(self.marker_dir.glob("*.marker"))
+        self.assertEqual(len(markers), 1)
+        self.assertEqual(markers[0].stem, f"operation_{accepted['index']}")
+        self.assertEqual(markers[0].read_text(encoding="utf-8"), str(accepted["pid"]))
+        self.assertNotEqual(accepted["pid"], rejected["pid"])
+        self.assertFalse(
+            (self.marker_dir / f"operation_{rejected['index']}.marker").exists()
+        )
+        # Independent Worker-side auxiliary databases, shared Execution Store.
+        self.assertTrue((self.run_dir / "clock_1.db").is_file())
+        self.assertTrue((self.run_dir / "clock_2.db").is_file())
+        self.assertTrue((self.run_dir / "revocations_1.db").is_file())
+        self.assertTrue((self.run_dir / "revocations_2.db").is_file())
 
         store = P252ExecutionStore(self.db_path)
         record = store.get_execution(shared["operation_id"])
