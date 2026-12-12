@@ -4,7 +4,7 @@
 
 [2] NARULA N, VASQUEZ W, VIRZA M. zkLedger: Privacy-preserving auditing for distributed ledgers[C]//Proceedings of the 15th USENIX Symposium on Networked Systems Design and Implementation (NSDI). Berkeley: USENIX Association, 2018: 65-80.
 
-[3] WEI Z, AMEER O M, ZHANG Y, et al. Prezta: Provable remote execution of zero-trust authorization using SNARKs[EB/OL]. arXiv:2607.11466, 2026[2026-12-12]. https://arxiv.org/abs/2607.11466. DOI: 10.48550/arXiv.2607.11466.
+[3] WEI Z, AMEER O M, ZHANG Y, et al. Prezta: Provable remote execution of zero-trust authorization using SNARKs[C]//Proceedings of the 35th USENIX Security Symposium (USENIX Security 26). Berkeley: USENIX Association, 2026: 5811-5830. 预印本见 arXiv:2607.11466.
 
 [4] BIRGISSON A, POLITZ J G, ERLINGSSON Ú, et al. Macaroons: Cookies with contextual caveats for decentralized authorization in the cloud[C]//Proceedings of the 2014 Network and Distributed System Security Symposium (NDSS). Reston: Internet Society, 2014.
 
@@ -22,7 +22,7 @@
 
 [11] SOUTH T, MARRO S, HARDJONO T, et al. Authenticated delegation and authorized AI agents[EB/OL]. arXiv:2501.09674, 2025[2026-12-12]. https://arxiv.org/abs/2501.09674. DOI: 10.48550/arXiv.2501.09674.
 
-[12] GOSWAMI A. Secure intent protocol: JWT compatible agentic identity and workflow management: draft-goswami-agentic-jwt-01[S/OL]. Internet Engineering Task Force, 2026[2026-12-12]. https://www.ietf.org/archive/id/draft-goswami-agentic-jwt-01.html.
+[12] GOSWAMI A. Secure intent protocol: JWT compatible agentic identity and workflow management: draft-goswami-agentic-jwt-01[EB/OL]. Internet-Draft, Work in Progress. Internet Engineering Task Force, 2026[2026-12-12]. https://www.ietf.org/archive/id/draft-goswami-agentic-jwt-01.html.
 
 [13] SUN H, LI J, ZHANG H. zkLLM: Zero knowledge proofs for large language models[C]//Proceedings of the 2024 ACM SIGSAC Conference on Computer and Communications Security (CCS). New York: ACM, 2024. DOI: 10.1145/3658644.3670334.
 
@@ -36,10 +36,12 @@
 
 [18] Midnight Network. midnight-zk: midnight-proofs and midnight-curves, revision 4575056ad96a2e70321f0bd8577dea2cd8d8b2e3[CP/OL]. 2025[2026-12-12]. https://github.com/midnightntwrk/midnight-zk.
 
-[19] Zcash contributors. halo2: A Rust library for the halo2 proof system[CP/OL]. 2023[2026-12-12]. https://github.com/zcash/halo2.
+[19] Privacy Scaling Explorations. halo2: PSE's fork of the halo2 proof system, version 0.3.0[CP/OL]. 2023[2026-12-12]. https://github.com/privacy-scaling-explorations/halo2.
 
 [20] JOSEFSSON S, LIUSVAARA I. Edwards-curve digital signature algorithm (EdDSA): RFC 8032[S/OL]. Internet Research Task Force, 2017[2026-12-12]. https://www.rfc-editor.org/rfc/rfc8032.html.
 
 [21] HYNDMAN R J, FAN Y. Sample quantiles in statistical packages[J]. The American Statistician, 1996, 50(4): 361-365. DOI: 10.1080/00031305.1996.10473566.
 
 [22] EFRON B. Bootstrap methods: Another look at the jackknife[J]. The Annals of Statistics, 1979, 7(1): 1-26. DOI: 10.1214/aos/1176344552.
+
+[23] DICICCIO T J, EFRON B. Bootstrap confidence intervals[J]. Statistical Science, 1996, 11(3): 189-228. DOI: 10.1214/ss/1032280214.
