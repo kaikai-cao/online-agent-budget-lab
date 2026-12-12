@@ -101,11 +101,16 @@ authority and both runners. No synthetic object stands in for a real one.
   same production function and are therefore part of this measurement.
   A malformed, expired or wrongly signed manifest is `unexpected_outcome`, never a
   sample.
-* D-04 times `verify_proof_pi2` and records `lookup` separately in
-  `components_ns["t_authority_lookup"]`. The lookup is a nested observation (§4.1): it
-  is never added to `t_authority` and never enters the component sum, so the SQLite
-  read can be compared with the composed operation without double counting. The
-  production Authority is not modified.
+* D-04 times `verify_proof_pi2` and observes the lookup that this call performs
+  itself. `verify_proof_pi2` does its own read, so the instance method is shadowed for
+  the duration of the call and restored in a `finally`; a second standalone lookup
+  after the call would time a different query with a different cache state and would
+  say nothing about the operation's own read. `components_ns["t_authority_lookup"]` is
+  that in-call measurement, `components_ns["lookup_calls"]` records how many lookups
+  the operation performed (one), and `t_authority` contains the lookup plus the
+  wrapper's own call overhead. It stays a nested observation (§4.1): never added to
+  `t_authority` and never entering the component sum. The production Authority is not
+  modified, and the shadow is removed on both the success and the rejection path.
 * D-05 recomputes both children's operation ids and fingerprints and compares each one
   with its own entry in the signed manifest's `execution_binding`. Two children that
   merely differ from each other prove nothing about what the manifest committed to, so
@@ -173,9 +178,15 @@ authority and both runners. No synthetic object stands in for a real one.
 
 `ManifestProbeTests`, `AuthorityProbeTests`, `BindingProbeTests` and
 `CountingRunnerTests` pin the boundary classification without needing the real
-fixture: a rejected or expired manifest, a nested lookup outside `t_authority`, a
-binding entry that does not match the manifest, and a call that never spawned all
-have to be recorded as such.
+fixture: a rejected or expired manifest, a delayed in-call lookup, a binding entry
+that does not match the manifest, and a call that never spawned all have to be
+recorded as such.
+
+`RealAuthorityLookupTests` runs against the real `RootTaskMappingAuthority` over a
+temporary SQLite database and needs no fixture or CLI. It proves that D-04 captures
+the lookup performed inside `verify_proof_pi2` (including a delay injected into the
+real lookup path), that exactly one lookup happens, and that the shadow is removed
+again after both success and rejection.
 
 `RealProductionWiringTests` additionally drives those boundaries against the real
 verifier, Authority and manifest, including a tampered signature, a re-signed but

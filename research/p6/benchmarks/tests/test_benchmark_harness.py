@@ -821,7 +821,7 @@ class ManifestProbeTests(unittest.TestCase):
 
 
 class AuthorityProbeTests(unittest.TestCase):
-    """D-04 times verify_proof_pi2 and observes lookup without double counting."""
+    """D-04 observes the lookup that verify_proof_pi2 performs itself."""
 
     COMMIT = "ab" * 32
 
@@ -830,16 +830,21 @@ class AuthorityProbeTests(unittest.TestCase):
         verify_error = kwargs.get("verify_error")
         lookup_error = kwargs.get("lookup_error")
         lookup_delay = kwargs.get("lookup_delay", 0.0)
-        order = kwargs.setdefault("order", [])
+        after_lookup_error = kwargs.get("after_lookup_error")
+        state = kwargs.setdefault("state", {"lookups": 0})
 
         class FakeAuthority:
             def verify_proof_pi2(self, ref, root_task_commit):
-                order.append("verify")
                 if verify_error is not None:
                     raise verify_error
+                view = self.lookup(ref)
+                if view.root_task_commit != root_task_commit:
+                    raise RuntimeError("ROOT_TASK_PIN_MISMATCH")
+                if after_lookup_error is not None:
+                    raise after_lookup_error
 
             def lookup(self, ref):
-                order.append("lookup")
+                state["lookups"] += 1
                 if lookup_error is not None:
                     raise lookup_error
                 if lookup_delay:
@@ -855,43 +860,173 @@ class AuthorityProbeTests(unittest.TestCase):
         self.assertEqual(measurement.status, STATUS_OK)
         self.assertGreater(measurement.duration_ns, 0)
         self.assertIn("t_authority_lookup", measurement.components_ns)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 1)
 
-    def test_lookup_time_is_not_folded_into_the_operation(self) -> None:
+    def test_a_delay_inside_the_internal_lookup_is_inside_the_operation(self) -> None:
         measurement = harness_module.authority_probe(
             self._authority(lookup_delay=0.08), "ref", self.COMMIT
         )
         self.assertEqual(measurement.status, STATUS_OK)
         self.assertGreaterEqual(measurement.components_ns["t_authority_lookup"], 70_000_000)
-        self.assertLess(
+        self.assertGreaterEqual(
             measurement.duration_ns,
-            50_000_000,
-            "t_authority must not include the nested lookup observation",
+            measurement.components_ns["t_authority_lookup"],
+            "the lookup happens inside verify_proof_pi2, so t_authority contains it",
         )
 
-    def test_the_operation_runs_before_the_observation(self) -> None:
-        order: list[str] = []
-        harness_module.authority_probe(self._authority(order=order), "ref", self.COMMIT)
-        self.assertEqual(order, ["verify", "lookup"])
+    def test_exactly_one_lookup_happens_inside_the_operation(self) -> None:
+        state = {"lookups": 0}
+        harness_module.authority_probe(
+            self._authority(state=state), "ref", self.COMMIT
+        )
+        self.assertEqual(
+            state["lookups"], 1, "no second lookup may be issued after the operation"
+        )
+
+    def test_the_original_lookup_is_restored_after_success(self) -> None:
+        authority = self._authority()
+        harness_module.authority_probe(authority, "ref", self.COMMIT)
+        self.assertNotIn("lookup", authority.__dict__)
+        self.assertTrue(callable(authority.lookup))
 
     def test_a_rejected_proof_is_not_ok(self) -> None:
         measurement = harness_module.authority_probe(
-            self._authority(verify_error=RuntimeError("ROOT_TASK_MISMATCH")), "ref", self.COMMIT
+            self._authority(verify_error=RuntimeError("INVALID_FR_HEX")), "ref", self.COMMIT
         )
         self.assertEqual(measurement.status, STATUS_UNEXPECTED)
-        self.assertIn("ROOT_TASK_MISMATCH", measurement.outcome)
+        self.assertIn("INVALID_FR_HEX", measurement.outcome)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 0)
 
     def test_a_failed_lookup_is_not_ok(self) -> None:
         measurement = harness_module.authority_probe(
             self._authority(lookup_error=RuntimeError("db closed")), "ref", self.COMMIT
         )
         self.assertEqual(measurement.status, STATUS_UNEXPECTED)
-        self.assertIn("lookup failed", measurement.outcome)
+        self.assertIn("db closed", measurement.outcome)
 
     def test_a_lookup_that_returns_another_commit_is_not_ok(self) -> None:
         measurement = harness_module.authority_probe(
             self._authority(commit="cd" * 32), "ref", self.COMMIT
         )
         self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+    def test_the_original_lookup_is_restored_after_a_rejection(self) -> None:
+        authority = self._authority(
+            after_lookup_error=RuntimeError("ROOT_TASK_PIN_MISMATCH")
+        )
+        measurement = harness_module.authority_probe(authority, "ref", self.COMMIT)
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 1)
+        self.assertNotIn("lookup", authority.__dict__)
+        self.assertTrue(callable(authority.lookup))
+
+
+class RealAuthorityLookupTests(unittest.TestCase):
+    """D-04 against the real Authority, with no fixture or CLI required.
+
+    The delay test subclasses the production class only to slow its own `lookup`
+    down: the sleep happens inside the real `verify_proof_pi2` call path, which is the
+    only place the nested observation can be proven to come from.
+    """
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[4]
+        for entry in (str(root / "src"), str(root)):
+            if entry not in sys.path:
+                sys.path.insert(0, entry)
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from online_budget.root_task_mapping_authority import (
+            RootTaskDescription,
+            RootTaskMappingAuthority,
+            root_task_commit_from_commitment,
+            web_root_task_commitment,
+        )
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.db_path = Path(directory.name) / "authority.sqlite3"
+        self.description = RootTaskDescription(
+            root_task_ref="3f2b9c14-7d51-4a0e-9b62-1c8de5f40a71",
+            op="Collaborate",
+            target="ledger://acme/settlement",
+            resource="acct-0001",
+            role=None,
+            requested_cost=100,
+            arguments_digest="0f" * 32,
+            created_at="2026-12-11T00:00:00Z",
+        )
+        self.commit = root_task_commit_from_commitment(
+            web_root_task_commitment(self.description)
+        )
+        key = Ed25519PrivateKey.generate()
+        self.key = key
+        self.authority_class = RootTaskMappingAuthority
+        self.authority = self._build()
+        self.authority.issue(self.description, provenance="p6-d-2-r2:test")
+
+    def _build(self):
+        return self.authority_class(
+            self.db_path,
+            issuer_key_id="r2-test-issuer",
+            signing_key=self.key,
+            trusted_issuer_keys={"r2-test-issuer": self.key.public_key()},
+        )
+
+    def test_the_operation_captures_its_own_lookup(self) -> None:
+        measurement = harness_module.authority_probe(
+            self.authority, self.description.root_task_ref, self.commit
+        )
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 1)
+        self.assertGreater(measurement.components_ns["t_authority_lookup"], 0)
+        self.assertGreaterEqual(
+            measurement.duration_ns, measurement.components_ns["t_authority_lookup"]
+        )
+
+    def test_a_delay_inside_the_real_lookup_is_captured(self) -> None:
+        base = self.authority_class
+
+        class SlowAuthority(base):
+            def lookup(self, root_task_ref):
+                time.sleep(0.08)
+                return super().lookup(root_task_ref)
+
+        slow = SlowAuthority(
+            self.db_path,
+            issuer_key_id="r2-test-issuer",
+            signing_key=self.key,
+            trusted_issuer_keys={"r2-test-issuer": self.key.public_key()},
+        )
+        measurement = harness_module.authority_probe(
+            slow, self.description.root_task_ref, self.commit
+        )
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 1)
+        self.assertGreaterEqual(measurement.components_ns["t_authority_lookup"], 70_000_000)
+        self.assertGreaterEqual(
+            measurement.duration_ns,
+            measurement.components_ns["t_authority_lookup"],
+            "the delayed lookup is inside verify_proof_pi2, so t_authority contains it",
+        )
+
+    def test_the_original_lookup_is_restored_after_success(self) -> None:
+        harness_module.authority_probe(
+            self.authority, self.description.root_task_ref, self.commit
+        )
+        self.assertNotIn("lookup", self.authority.__dict__)
+
+    def test_a_mismatched_commit_still_restores_lookup(self) -> None:
+        measurement = harness_module.authority_probe(
+            self.authority, self.description.root_task_ref, "cd" * 32
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertEqual(measurement.components_ns["lookup_calls"], 1)
+        self.assertNotIn("lookup", self.authority.__dict__)
+        recovered = harness_module.authority_probe(
+            self.authority, self.description.root_task_ref, self.commit
+        )
+        self.assertEqual(recovered.status, STATUS_OK)
 
 
 class BindingProbeTests(unittest.TestCase):
@@ -1073,6 +1208,11 @@ class RealProductionWiringTests(unittest.TestCase):
         self.assertGreater(measurement.duration_ns, 0)
         self.assertIn("t_authority_lookup", measurement.components_ns)
         self.assertGreater(measurement.components_ns["t_authority_lookup"], 0)
+        self.assertEqual(
+            measurement.components_ns["lookup_calls"],
+            1,
+            "verify_proof_pi2 performs exactly one lookup and no extra query is issued",
+        )
 
     def test_d05_binding_matches_the_signed_manifest(self) -> None:
         measurement = self._measure("D-05")

@@ -465,44 +465,81 @@ def manifest_probe(verifier: Any, manifest_wire: Any, signature: Any) -> Measure
 def authority_probe(
     authority: Any, root_task_ref: str, root_task_commit: str
 ) -> Measurement:
-    """D-04: `verify_proof_pi2` in full, with `lookup` observed separately.
+    """D-04: `verify_proof_pi2` in full, with its own `lookup` observed.
 
-    `t_authority` covers `verify_proof_pi2` only. The `lookup` timing is recorded in
-    ``components_ns`` as a nested observation (§4.1): it describes the same read path
-    and is never added to `t_authority` or to the component sum.
+    `verify_proof_pi2` performs its lookup itself, so the nested observation has to
+    happen during that call. Timing a second, standalone lookup afterwards would
+    measure a different query with a different cache state and would say nothing about
+    what the operation actually spent inside the read path.
+
+    The instance method is therefore shadowed for the duration of the call and restored
+    in a `finally`, so a rejection cannot leave the Authority altered. The wrapper's own
+    cost is inside `t_authority`; that overhead is the price of observing the nested
+    call without touching the production implementation. The result stays a nested
+    observation (§4.1): it is never added to `t_authority` or to the component sum.
     """
 
+    original = authority.lookup
+    own = getattr(authority, "__dict__", {}).get("lookup")
+    observed: list[int] = []
+
+    def timed_lookup(*args: Any, **kwargs: Any) -> Any:
+        lookup_started = _now_ns()
+        try:
+            return original(*args, **kwargs)
+        finally:
+            observed.append(_now_ns() - lookup_started)
+
     started = _now_ns()
+    authority.lookup = timed_lookup
+    failure: Exception | None = None
     try:
         authority.verify_proof_pi2(root_task_ref, root_task_commit)
-    except Exception as exc:  # noqa: BLE001
-        return Measurement(
-            duration_ns=_now_ns() - started,
-            status=STATUS_UNEXPECTED,
-            outcome=f"{type(exc).__name__}: {exc}",
-        )
-    duration = _now_ns() - started
+        duration = _now_ns() - started
+    except Exception as exc:  # noqa: BLE001 - a rejection is a result, not a crash
+        duration = _now_ns() - started
+        failure = exc
+    finally:
+        _restore_lookup(authority, own)
 
-    lookup_started = _now_ns()
+    if failure is not None:
+        return Measurement(
+            duration_ns=duration,
+            status=STATUS_UNEXPECTED,
+            outcome=f"{type(failure).__name__}: {failure}",
+            components_ns=_lookup_components(observed),
+        )
+    return Measurement(
+        duration_ns=duration,
+        outcome="OK",
+        components_ns=_lookup_components(observed),
+    )
+
+
+def _lookup_components(observed: list[int]) -> dict[str, int]:
+    """Nested lookup observation, plus the count that shows there was only one."""
+
+    components = {"lookup_calls": len(observed)}
+    if observed:
+        components["t_authority_lookup"] = observed[0]
+    return components
+
+
+def _restore_lookup(authority: Any, own: Any) -> None:
+    """Undo the shadow, restoring what the instance itself held before.
+
+    A bound method is rebuilt on every attribute access, so identity comparison is
+    useless here; the instance dict is the authoritative record of whether the object
+    had its own ``lookup`` before it was shadowed.
+    """
+
+    if own is not None:
+        authority.lookup = own
+        return
     try:
-        view = authority.lookup(root_task_ref)
-    except Exception as exc:  # noqa: BLE001
-        return Measurement(
-            duration_ns=duration,
-            status=STATUS_UNEXPECTED,
-            outcome=f"lookup failed: {type(exc).__name__}: {exc}",
-        )
-    lookup_ns = _now_ns() - lookup_started
-
-    components = {"t_authority_lookup": lookup_ns}
-    if getattr(view, "root_task_commit", None) != root_task_commit:
-        return Measurement(
-            duration_ns=duration,
-            status=STATUS_UNEXPECTED,
-            outcome="lookup returned a different root task commit",
-            components_ns=components,
-        )
-    return Measurement(duration_ns=duration, outcome="OK", components_ns=components)
+        del authority.lookup
+    except AttributeError:  # pragma: no cover - only if the shadow was never set
+        pass
 
 
 def binding_probe(manifest: Any, requests: Mapping[str, Any]) -> Measurement:
