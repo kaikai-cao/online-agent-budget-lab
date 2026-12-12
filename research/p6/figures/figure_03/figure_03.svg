@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="960" viewBox="0 0 1500 960" font-family="SimHei, 'Microsoft YaHei', sans-serif">
+  <rect width="1500" height="960" fill="#ffffff"/>
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#333333"/>
+    </marker>
+    <marker id="a3d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a5a00"/>
+    </marker>
+  </defs>
+
+  <!-- 层级标签 -->
+  <text x="30" y="200" font-size="14" fill="#a33a3a">派发层</text>
+  <text x="30" y="452" font-size="14" fill="#1f3a5f">协作关系层</text>
+  <text x="30" y="700" font-size="14" fill="#1f3a5f">扩展字段层</text>
+  <text x="30" y="862" font-size="14" fill="#1f3a5f">证明组层</text>
+
+  <!-- 派发层 -->
+  <rect x="100" y="140" width="1050" height="120" rx="4" fill="#fbf0f0" stroke="#c98a8a"/>
+  <text x="120" y="172" font-size="15" fill="#a33a3a">执行侧派发判定</text>
+  <text x="120" y="200" font-size="13" fill="#333333">对当前全部组合结果保持拒绝：合法协作、控制用例与派发尝试一律不获许可</text>
+  <rect x="1000" y="156" width="130" height="30" rx="15" fill="#a33a3a"/>
+  <text x="1065" y="177" font-size="13" fill="#ffffff" text-anchor="middle">fail-closed</text>
+  <text x="120" y="232" font-size="12" fill="#555555">派发层的保留不是实现缺陷，而是组合判定尚未闭合到授权决策的显式边界</text>
+
+  <!-- 分隔线：无因果箭头 -->
+  <line x1="100" y1="278" x2="1150" y2="278" stroke="#a33a3a" stroke-width="1.6" stroke-dasharray="8 6"/>
+  <text x="330" y="272" font-size="12" fill="#a33a3a">分隔线：不画组合接受指向派发许可的因果箭头</text>
+
+  <!-- 协作关系层 -->
+  <rect x="100" y="300" width="1050" height="320" rx="4" fill="#f4f7fb" stroke="#8aa4c0"/>
+  <text x="118" y="328" font-size="14" fill="#1f3a5f">第三层：协作关系层（验证方执行，非电路内约束）</text>
+  <rect x="120" y="344" width="300" height="120" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="136" y="370" font-size="13" fill="#222222">清单有效性检查</text>
+  <text x="136" y="394" font-size="11" fill="#555555">结构合法、固定签发者签名、</text>
+  <text x="136" y="414" font-size="11" fill="#555555">处于有效期内</text>
+  <text x="136" y="444" font-size="11" fill="#777777">签到来源与完整性，不等于内容为真</text>
+
+  <rect x="440" y="344" width="380" height="160" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="456" y="370" font-size="13" fill="#222222">六项协作关系条件</text>
+  <text x="456" y="396" font-size="11" fill="#555555">C1 根任务标量两组相同且等于清单声明</text>
+  <text x="456" y="418" font-size="11" fill="#555555">C2 父主体承诺一致</text>
+  <text x="456" y="440" font-size="11" fill="#555555">C3 子主体与清单参与者逐项绑定</text>
+  <text x="456" y="462" font-size="11" fill="#555555">C4 子任务与分配逐项绑定</text>
+  <text x="456" y="484" font-size="11" fill="#555555">C5 参与者身份、子任务与分配互异</text>
+  <text x="456" y="503" font-size="11" fill="#555555">C6 子主体互异且均不等于父主体</text>
+
+  <rect x="840" y="344" width="290" height="120" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="856" y="370" font-size="13" fill="#222222">执行绑定</text>
+  <text x="856" y="394" font-size="11" fill="#555555">子操作标识与请求指纹，</text>
+  <text x="856" y="414" font-size="11" fill="#555555">绑定到同一份请求快照</text>
+  <text x="856" y="444" font-size="11" fill="#777777">与六项条件同层，但不是同一类约束</text>
+
+  <rect x="120" y="486" width="300" height="112" rx="4" fill="#ffffff" stroke="#bbbbbb" stroke-dasharray="6 4"/>
+  <text x="136" y="512" font-size="12" fill="#333333">独立环节：根任务映射权威复核</text>
+  <text x="136" y="536" font-size="11" fill="#555555">以外部受信记录判断两组根任务标量</text>
+  <text x="136" y="556" font-size="11" fill="#555555">是否等于权威记录，不在 C1–C6 之内</text>
+  <text x="136" y="580" font-size="11" fill="#777777">记录不含主体字段：不认证归属</text>
+
+  <!-- 外部参与者 -->
+  <rect x="1180" y="330" width="300" height="110" rx="4" fill="#eef3f9" stroke="#8aa4c0"/>
+  <text x="1196" y="356" font-size="13" fill="#1f3a5f">协作清单（签名对象）</text>
+  <text x="1196" y="380" font-size="11" fill="#555555">根任务引用与标量、父主体、</text>
+  <text x="1196" y="400" font-size="11" fill="#555555">两个参与者及其子任务与分配</text>
+  <text x="1196" y="424" font-size="11" fill="#777777">签名只证签发来源与完整性</text>
+  <line x1="1180" y1="380" x2="1090" y2="380" stroke="#333333" stroke-width="1.6" marker-end="url(#a3)"/>
+
+  <rect x="1180" y="460" width="300" height="110" rx="4" fill="#fdf6e6" stroke="#8a5a00" stroke-dasharray="6 4"/>
+  <text x="1196" y="486" font-size="13" fill="#8a5a00">根任务映射权威（受信记录）</text>
+  <text x="1196" y="510" font-size="11" fill="#555555">根任务引用 ↔ 描述承诺的可信映射，</text>
+  <text x="1196" y="530" font-size="11" fill="#555555">含版本、纪元与撤销标志</text>
+  <text x="1196" y="554" font-size="11" fill="#777777">是受信记录，不是额外的密码学信任源</text>
+  <line x1="1180" y1="510" x2="1060" y2="510" stroke="#8a5a00" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a3d)"/>
+  <text x="1074" y="502" font-size="10" fill="#8a5a00">查询比对</text>
+
+  <!-- 扩展字段层 -->
+  <text x="100" y="648" font-size="13" fill="#1f3a5f">第二层：每组对外暴露的五项承诺（跨组条件只读取这五项）</text>
+  <g font-size="13" fill="#222222">
+    <rect x="120" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+    <text x="210" y="692" text-anchor="middle">根任务承诺</text>
+    <rect x="320" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+    <text x="410" y="692" text-anchor="middle">父主体承诺</text>
+    <rect x="520" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+    <text x="610" y="692" text-anchor="middle">终端执行主体</text>
+    <rect x="720" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+    <text x="810" y="692" text-anchor="middle">子任务承诺</text>
+    <rect x="920" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+    <text x="1010" y="692" text-anchor="middle">分配承诺</text>
+  </g>
+  <line x1="430" y1="712" x2="430" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+  <line x1="900" y1="712" x2="900" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+
+  <!-- 证明组层 -->
+  <text x="100" y="750" font-size="13" fill="#1f3a5f">第一层：两个独立证明组（私有输入互不共享）</text>
+  <rect x="120" y="762" width="470" height="160" rx="4" fill="#ffffff" stroke="#5f8f5f"/>
+  <text x="136" y="788" font-size="13" fill="#2f5d2f">证明组 1（子智能体 1）</text>
+  <rect x="140" y="800" width="130" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="205" y="827" font-size="11" text-anchor="middle" fill="#222222">授权证明</text>
+  <rect x="285" y="800" width="130" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="350" y="827" font-size="11" text-anchor="middle" fill="#222222">委托链证明</text>
+  <rect x="430" y="800" width="140" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="500" y="827" font-size="11" text-anchor="middle" fill="#222222">资源状态证明</text>
+  <text x="136" y="876" font-size="11" fill="#555555">组内：三次独立验证 + 六项公共输入相等性检查</text>
+  <text x="136" y="898" font-size="11" fill="#555555">+ 一项资源根承诺与可信资源锚点比较</text>
+
+  <rect x="700" y="762" width="470" height="160" rx="4" fill="#ffffff" stroke="#5f8f5f"/>
+  <text x="716" y="788" font-size="13" fill="#2f5d2f">证明组 2（子智能体 2）</text>
+  <rect x="720" y="800" width="130" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="785" y="827" font-size="11" text-anchor="middle" fill="#222222">授权证明</text>
+  <rect x="865" y="800" width="130" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="930" y="827" font-size="11" text-anchor="middle" fill="#222222">委托链证明</text>
+  <rect x="1010" y="800" width="140" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>
+  <text x="1080" y="827" font-size="11" text-anchor="middle" fill="#222222">资源状态证明</text>
+  <text x="716" y="876" font-size="11" fill="#555555">组内：三次独立验证 + 六项公共输入相等性检查</text>
+  <text x="716" y="898" font-size="11" fill="#555555">+ 一项资源根承诺与可信资源锚点比较</text>
+
+  <text x="600" y="800" font-size="16" fill="#a33a3a">×</text>
+
+  <!-- 组 → 字段 -->
+  <line x1="300" y1="762" x2="300" y2="712" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+  <line x1="880" y1="762" x2="880" y2="712" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+</svg>

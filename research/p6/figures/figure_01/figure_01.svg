@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="860" viewBox="0 0 1360 860" font-family="SimHei, 'Microsoft YaHei', sans-serif">
+  <rect width="1360" height="860" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#333333"/>
+    </marker>
+    <marker id="arrowD" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a5a00"/>
+    </marker>
+  </defs>
+
+  <!-- 列标题 -->
+  <rect x="40" y="40" width="340" height="46" rx="4" fill="#1f3a5f"/>
+  <text x="210" y="70" font-size="19" fill="#ffffff" text-anchor="middle">授权证明</text>
+  <rect x="450" y="40" width="340" height="46" rx="4" fill="#1f3a5f"/>
+  <text x="620" y="70" font-size="19" fill="#ffffff" text-anchor="middle">委托链证明</text>
+  <rect x="860" y="40" width="340" height="46" rx="4" fill="#1f3a5f"/>
+  <text x="1030" y="70" font-size="19" fill="#ffffff" text-anchor="middle">资源状态证明</text>
+
+  <!-- 第一列 -->
+  <rect x="40" y="106" width="340" height="130" rx="4" fill="#eef3f9" stroke="#8aa4c0"/>
+  <text x="56" y="132" font-size="14" fill="#1f3a5f">私有输入族</text>
+  <text x="56" y="160" font-size="14" fill="#222222">持有者身份与属性</text>
+  <text x="56" y="186" font-size="14" fill="#222222">请求内容与操作目标</text>
+  <text x="56" y="212" font-size="14" fill="#222222">审批载荷与授权标签</text>
+  <rect x="40" y="252" width="340" height="112" rx="4" fill="#f7f9fc" stroke="#8aa4c0"/>
+  <text x="56" y="278" font-size="14" fill="#1f3a5f">关系与输出</text>
+  <text x="56" y="304" font-size="14" fill="#222222">授权相关属性、请求承诺、</text>
+  <text x="56" y="330" font-size="14" fill="#222222">策略版本与操作摘要之间的关系</text>
+  <rect x="40" y="380" width="340" height="330" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="56" y="406" font-size="14" fill="#1f3a5f">公开字段（5 项）</text>
+  <text x="56" y="440" font-size="14" fill="#222222">审批标签</text>
+  <text x="56" y="480" font-size="14" fill="#222222">请求承诺</text>
+  <text x="56" y="520" font-size="14" fill="#222222">策略版本</text>
+  <text x="56" y="560" font-size="14" fill="#222222">操作摘要</text>
+  <text x="56" y="600" font-size="14" fill="#222222">一次性标识</text>
+
+  <!-- 第二列 -->
+  <rect x="450" y="106" width="340" height="130" rx="4" fill="#eef3f9" stroke="#8aa4c0"/>
+  <text x="466" y="132" font-size="14" fill="#1f3a5f">私有输入族</text>
+  <text x="466" y="160" font-size="14" fill="#222222">根授权与凭据链</text>
+  <text x="466" y="186" font-size="14" fill="#222222">委托路径与资源边映射路径</text>
+  <text x="466" y="212" font-size="14" fill="#222222">任务、分配与终端参数</text>
+  <rect x="450" y="252" width="340" height="112" rx="4" fill="#f7f9fc" stroke="#8aa4c0"/>
+  <text x="466" y="278" font-size="14" fill="#1f3a5f">关系与输出</text>
+  <text x="466" y="304" font-size="14" fill="#222222">委托路径连续、四维作用域不扩张、</text>
+  <text x="466" y="330" font-size="14" fill="#222222">状态转换与终端选择、请求体绑定</text>
+  <rect x="450" y="380" width="340" height="330" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="466" y="406" font-size="14" fill="#1f3a5f">公开字段（17 项）</text>
+  <text x="466" y="436" font-size="14" fill="#222222">根授权承诺、终端凭据承诺</text>
+  <text x="466" y="462" font-size="14" fill="#222222">根任务、子任务、分配、父主体</text>
+  <text x="466" y="492" font-size="14" fill="#222222">请求承诺</text>
+  <text x="466" y="528" font-size="14" fill="#222222">策略版本</text>
+  <text x="466" y="564" font-size="14" fill="#222222">操作摘要</text>
+  <text x="466" y="600" font-size="14" fill="#222222">分配状态承诺</text>
+  <text x="466" y="636" font-size="14" fill="#222222">资源边绑定承诺</text>
+  <text x="466" y="672" font-size="14" fill="#222222">资源根承诺</text>
+  <text x="466" y="700" font-size="13" fill="#555555">终端参数、成本、执行主体、资源承诺</text>
+
+  <!-- 第三列 -->
+  <rect x="860" y="106" width="340" height="130" rx="4" fill="#eef3f9" stroke="#8aa4c0"/>
+  <text x="876" y="132" font-size="14" fill="#1f3a5f">私有输入族</text>
+  <text x="876" y="160" font-size="14" fill="#222222">分配状态原像</text>
+  <text x="876" y="186" font-size="14" fill="#222222">固定槽位的成员选择</text>
+  <text x="876" y="212" font-size="14" fill="#222222">边标识与资源承诺</text>
+  <rect x="860" y="252" width="340" height="112" rx="4" fill="#f7f9fc" stroke="#8aa4c0"/>
+  <text x="876" y="278" font-size="14" fill="#1f3a5f">关系与输出</text>
+  <text x="876" y="304" font-size="14" fill="#222222">分配状态、请求边绑定与</text>
+  <text x="876" y="330" font-size="14" fill="#222222">成员关系之间的一致性</text>
+  <rect x="860" y="380" width="340" height="330" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
+  <text x="876" y="406" font-size="14" fill="#1f3a5f">公开字段（3 项）</text>
+  <text x="876" y="492" font-size="14" fill="#222222">请求承诺</text>
+  <text x="876" y="600" font-size="14" fill="#222222">分配状态承诺</text>
+  <text x="876" y="636" font-size="14" fill="#222222">资源边绑定承诺</text>
+
+  <!-- 六条相等性比较连线：授权证明 ↔ 委托链证明 -->
+  <line x1="380" y1="480" x2="450" y2="480" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="386" y="452" width="58" height="18" fill="#ffffff"/>
+  <text x="415" y="466" font-size="11" fill="#333333" text-anchor="middle">请求承诺</text>
+  <line x1="380" y1="520" x2="450" y2="520" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="386" y="526" width="58" height="18" fill="#ffffff"/>
+  <text x="415" y="540" font-size="11" fill="#333333" text-anchor="middle">策略版本</text>
+  <line x1="380" y1="560" x2="450" y2="560" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="386" y="566" width="58" height="18" fill="#ffffff"/>
+  <text x="415" y="580" font-size="11" fill="#333333" text-anchor="middle">操作摘要</text>
+
+  <!-- 六条相等性比较连线：委托链证明 ↔ 资源状态证明 -->
+  <line x1="790" y1="492" x2="860" y2="492" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="796" y="464" width="58" height="18" fill="#ffffff"/>
+  <text x="825" y="478" font-size="11" fill="#333333" text-anchor="middle">请求承诺</text>
+  <line x1="790" y1="600" x2="860" y2="600" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="790" y="572" width="72" height="18" fill="#ffffff"/>
+  <text x="826" y="586" font-size="11" fill="#333333" text-anchor="middle">分配状态承诺</text>
+  <line x1="790" y1="648" x2="860" y2="648" stroke="#333333" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="790" y="620" width="72" height="18" fill="#ffffff"/>
+  <text x="826" y="634" font-size="11" fill="#333333" text-anchor="middle">资源边绑定</text>
+
+  <!-- 第七项：与可信资源锚点比较（非等式） -->
+  <path d="M 620 714 L 620 760 L 1000 760" stroke="#8a5a00" stroke-width="1.8" stroke-dasharray="7 5" fill="none" marker-end="url(#arrowD)"/>
+  <rect x="640" y="726" width="196" height="20" fill="#ffffff"/>
+  <text x="738" y="741" font-size="12" fill="#8a5a00" text-anchor="middle">第七项：比较（非等式）</text>
+  <rect x="1000" y="726" width="320" height="70" rx="4" fill="#fdf6e6" stroke="#8a5a00"/>
+  <text x="1016" y="752" font-size="14" fill="#8a5a00">可信资源锚点</text>
+  <text x="1016" y="778" font-size="12" fill="#555555">独立节点：不是任何证明的公开输入</text>
+
+  <!-- 底部说明 -->
+  <rect x="40" y="800" width="960" height="48" rx="4" fill="#f2f2f2" stroke="#bbbbbb"/>
+  <text x="56" y="820" font-size="12" fill="#333333">三份证明分别独立验证、各自使用独立的验证密钥；图中不含聚合节点与合取节点。</text>
+  <text x="56" y="840" font-size="12" fill="#333333">六条实线为跨证明公共输入相等性检查，棕色虚线为第七项锚点比较，两者不是同一类操作。</text>
+</svg>
