@@ -293,11 +293,13 @@ memory, and the timer stops when verification returns. Two distinct kinds of ver
 work must not be conflated. **One-off work** — key generation and its serialisation — is
 performed before the timed region and is outside the timer on both sides. **Per-verification
 preparation** is inside the timer on both sides: Groth16 calls `verify_raw`, which internally
-re-runs `prepare_verifying_key` on every verification, and Halo2-derived initialises the
-transcript from proof bytes and derives verifier parameters inside the timed call. The
-comparison therefore includes each backend's own preparation path; it excludes only key
-generation, not repeated preparation. Thirty counted samples per backend per metric,
-alternating order within one process after three warm-up iterations.
+re-runs `prepare_verifying_key` on every verification, and Halo2-derived runs
+`CircuitTranscript::init_from_bytes`, `prepare`, and `Guard::verify(&params.verifier_params())`
+inside the timed region. The Halo2-derived parameters and SRS are constructed once before the
+run and only borrowed during verification; the timed path does not regenerate them. The
+comparison therefore includes each backend's own per-call preparation path; it excludes only
+one-off key generation, not repeated preparation. Thirty counted samples per backend per
+metric, alternating order within one process after three warm-up iterations.
 
 ### 5.2 Results
 
@@ -460,7 +462,7 @@ These are stated as open, not as future work already completed.
 | Trusted resource anchor | `experiments/p2_5_1_c1_resource_edge_root_trust/README.md` | `38e0db4f7828117ac3644eadce2d9cbf01c31fdc` | experiment logs in that directory |
 | Chain boundaries and evidence map | `research/p6/P6_A_SCOPE_AND_EVIDENCE_MAP.md` §B | `93286cf3d096d860b0a37914810245536ef1e82d` | document |
 | Multi-agent model and threat boundary | `research/p6/P6_C_1_MULTI_AGENT_MODEL.md` | `bb2733028e6ec776907119a97fcf5360563eda8b` | document |
-| Composition verifier behaviour | `web/collaboration_composition.py` (unchanged) | see P6-C-2-2 branch history | tests |
+| Composition verifier behaviour | `src/online_budget/collaboration_composition.py`; `tests/test_collaboration_composition.py` | `ff2fecfe6d8b23865ac4aa4131e8809df0d383ea` | tests |
 | Attack matrix | `research/p6/P6_C_2_3_MA09_ATTACK_VALIDATION.md` | `798067cd45e734464358a08a7dd1acf6c89aeb99` | matrix table |
 | Measurement protocol | `research/p6/P6_D_0_MULTI_AGENT_PERFORMANCE_PROTOCOL.md` | `24dfef2a827fef0d49f5a63fb655e87583ec92c0` | document |
 | Formal performance run | `research/p6/P6_D_3_FORMAL_PERFORMANCE_REPORT.md` | `49ab5f76b420cced6ac6d289baa02486e15c9d38` | `D:\Research\p6-d-3-results\raw\*.jsonl` |
