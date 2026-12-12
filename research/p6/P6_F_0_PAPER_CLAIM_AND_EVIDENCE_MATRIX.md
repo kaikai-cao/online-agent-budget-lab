@@ -204,13 +204,15 @@ P6-D-1-R2 修正的问题），论文的图表与正文必须保持这一区分�
 
 | 维度 | 行数 | 结果 |
 | --- | --- | --- |
-| composition（组合验证） | 41 | 39 `REJECT`，2 `ACCEPT`（`CTRL-01` 完整协作正例、`E-05` 快照对照） |
+| composition（组合验证） | 40 | 39 `REJECT`，1 `ACCEPT`（`CTRL-01` 完整协作正例） |
+| snapshot（快照不可变性） | 1 | 1 `ACCEPT`（`E-05`：调用中修改映射不能改变已验证字节，`ACCEPT` 是该对照的正确结果） |
 | dispatch（派发门） | 5 | 5 `ACCEPT`（`CTRL-02` 正例，`C-01`…`C-04` 为"组合接受后被派发门拒绝"） |
 | authority_api（权威 API） | 1 | `NOT_APPLICABLE`（未产生组合结果） |
 
 按结果值统计：组合结果 **7 个 `ACCEPT`**（`CTRL-01`、`CTRL-02`、`E-05`、`C-01`…`C-04`）、
 **39 个 `REJECT`**、**1 个 `NOT_APPLICABLE`**；派发状态 **46 个 `REFUSED`**、**1 个
-`NOT_APPLICABLE`**、**0 个 `PERMITTED`**。
+`NOT_APPLICABLE`**、**0 个 `PERMITTED`**。维度归属与结果值是两套统计：`E-05` 属于
+`snapshot` 维度，其 `ACCEPT` 是对照组的预期结果，不计入 composition 维度。
 
 按层统计被拒的 39 行：
 
@@ -223,10 +225,12 @@ P6-D-1-R2 修正的问题），论文的图表与正文必须保持这一区分�
 | cross-group | 2 | `M-09`（参与者对调）、`A-02`（root task 被替换） | `VERIFIED_PROTECTED` |
 | root-task-authority | 2 | `A-01`、`A-04` | `VERIFIED_PROTECTED`（各 2 次证明验证后拒绝） |
 
-### D.3 三个维度不可混淆
+### D.3 四个维度不可混淆
 
 - **Composition**：协作关系是否成立。`ACCEPT` 表示"在本模型内关系一致"，不表示"派发
   允许"。
+- **Snapshot**：调用进行中篡改请求映射，不能改变已被验证的字节。这一维度只有对照用例
+  `E-05`，其 `ACCEPT` 是正确结果，不能与组合维度的 `ACCEPT` 混为一谈。
 - **Authority API**：权威自身的写入语义（重复签发被拒绝、原映射仍有效）。它不产生组合
   结果，因此派发维度记 `NOT_APPLICABLE`。
 - **Dispatch**：`require_dispatch_eligible()` 是否在真实结果上被调用并拒绝。三态字段
