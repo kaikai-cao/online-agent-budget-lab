@@ -187,7 +187,8 @@ Five qualifications are part of the result, not footnotes to it.
 | Proofs are bound to the trusted anchor | anchor mismatch cases | verified |
 | Children share root task and parent | cross-group cases | verified |
 | Child identities are distinct | duplicate-identity cases | verified |
-| Manifest integrity and signer pinning | 13 manifest-layer rejections | verified |
+| Manifest integrity | 13 manifest-layer rejections | verified |
+| Signer pinning | 1 signer-pin-layer rejection | verified |
 | Root task mapping authenticity | 2 authority-layer rejections | verified |
 | Dispatch refuses on non-acceptable composition | 46 refusals | verified for tested set |
 
@@ -259,13 +260,17 @@ T_measured_component_sum = p50(D-03) + 2·p50(D-04) + p50(D-05)
 `t_authority_lookup` is a nested observation inside D-04 and is never added again. D-07 is
 diagnostic and excluded from the sum.
 
-### 4.5 Where the time goes
+### 4.5 How the measured components relate to call cost
 
 Two observations, both measured rather than inferred:
 
-1. **The three measured components total 1.12 ms**, i.e. three orders of magnitude below a
-   D-06 call at 58.061 ms. The difference is not cryptography: it is process spawn, JSON
-   encoding/decoding, and per-call setup on the CLI path.
+1. **The three measured components total 1.1178 ms at p50**, against a D-06 p50 of
+   58.061 ms — a factor of roughly 52. This is a statement about two separately measured
+   quantities, not a cost decomposition. The three components cover manifest verification,
+   authority verification and execution binding; they do not cover the six Groth16
+   verifications inside D-06, and they are not a complete account of non-proof work. The
+   protocol therefore forbids attributing the remaining difference to process startup, JSON
+   encoding, or any other specific source.
 2. **D-01 is one CLI invocation verifying three proofs.** Dividing 27.611 ms by three would
    produce a quantity that was never measured; the protocol forbids it, and this document
    does not report such a number anywhere.
@@ -284,11 +289,15 @@ end-to-end runtime latency: the runtime gate is not on the measured path.
 
 Both backends implement the same O2 relation and consume the same witness and public-input
 types. The comparable metric is `verify_from_bytes_ns`: serialised proof bytes are in
-memory, and the timer stops when verification returns. Groth16 deserialises the proof and
-calls `verify_raw`, which internally prepares the verifying key. Halo2-derived initialises
-the transcript from the same bytes and verifies. Verifying keys are prebuilt and outside the
-timer on both sides. Thirty counted samples per backend per metric, alternating order within
-one process after three warm-up iterations.
+memory, and the timer stops when verification returns. Two distinct kinds of verifying-key
+work must not be conflated. **One-off work** — key generation and its serialisation — is
+performed before the timed region and is outside the timer on both sides. **Per-verification
+preparation** is inside the timer on both sides: Groth16 calls `verify_raw`, which internally
+re-runs `prepare_verifying_key` on every verification, and Halo2-derived initialises the
+transcript from proof bytes and derives verifier parameters inside the timed call. The
+comparison therefore includes each backend's own preparation path; it excludes only key
+generation, not repeated preparation. Thirty counted samples per backend per metric,
+alternating order within one process after three warm-up iterations.
 
 ### 5.2 Results
 
@@ -302,6 +311,13 @@ one process after three warm-up iterations.
 | VK size | 632 B | 3 170 B |
 | PK size | 2.82 MB | 17.30 MB |
 | SRS | not applicable | 3.15 MB |
+
+*Boundary note.* The two `Prove mean` figures are observations under **different API
+boundaries**: the Groth16 figure times its own proving API including internal synthesis, and
+the Halo2-derived figure times `create_proof` including that implementation's synthesis
+(separately observed at 3.21 ms p50 but not fully separable from the rest). The pair is
+therefore reported as two measured values from one run, **not** as a comparison of core
+proving speed, and no percentage advantage is derived from it.
 
 Paired verification ratio (Groth16 / Halo2-derived): mean 1.3504, bootstrap 95% CI
 [1.2922, 1.4045], median 1.3499. Per-pair ratios range from 0.9425 to 1.5882, so individual
@@ -353,13 +369,23 @@ dispatch refusal (46) is not evidence about registry authenticity.
 
 ### RQ3 — What is the performance cost of proof-based authorization?
 
-At the call level, one child costs 27.611 ms and two children 55.089 ms (p50), with paired
-ratios of 2.02 and 2.08 relative to the single-child baseline. At the component level, the
-three measured components total 1.12 ms, which is three orders of magnitude below the call
-cost. The dominant cost is therefore integration — process spawn and serialisation — rather
-than the cryptographic verification itself. This is a design-relevant finding: optimising
-the proving backend would not move the call-level latency materially, whereas reducing
-process and encoding overhead could.
+At the call level the two measured series answer different questions and are reported
+separately. D-01 (27.611 ms p50) verifies one child's three proofs in one CLI invocation.
+D-02 (55.089 ms p50) verifies **six proofs for two children** and is a pure doubling of the
+verification work; its paired ratio is 2.0233 [1.9966, 2.0450] against the D-01 baseline.
+D-06 (58.061 ms p50) is the **full dual-group composition**, which includes the six
+verifications plus manifest, authority and cross-group checks; its paired ratio against an
+independent D-01 baseline is 2.0818 [2.0576, 2.1009]. The two ratios therefore measure
+different things: the first isolates the effect of adding a second child to the verification
+path, the second adds composition on top of it.
+
+At the component level, the three measured non-proof components total 1.1178 ms, about 52×
+below the D-06 call. That gap cannot be decomposed with the available evidence: the
+protocol excludes inferring proving time, process startup or encoding time from these
+measurements, and the six verifications inside D-06 were never measured in isolation. What
+can be said is that the three components are small in absolute terms and that the call-level
+cost is dominated by work outside their measured boundary — without attributing it to a
+specific mechanism.
 
 ### RQ4 — How should the proving backend be selected?
 
@@ -374,10 +400,12 @@ migration was measured, so the main line remains Groth16.
 
 ### Cross-cutting observations
 
-**Security and performance pull in different directions but not on the same axis.** The
-composition layer adds checks whose cost is measured in hundreds of microseconds, while the
-call path costs tens of milliseconds for integration reasons; strengthening the former does
-not meaningfully worsen the latter.
+**Composition checks are small relative to the call, though the remainder is unattributed.**
+The composition layer adds checks measured in hundreds of microseconds, while a complete
+call is measured in tens of milliseconds. Because the protocol forbids decomposing the
+difference, the claim is limited to scale: adding the measured composition checks does not
+by itself account for the call-level cost, and the evidence does not establish which
+mechanism accounts for the rest.
 
 **Proof systems and the authorisation protocol divide labour.** Groth16 supplies
 succinctness; the protocol supplies relational semantics. Neither alone yields the property
@@ -426,17 +454,19 @@ These are stated as open, not as future work already completed.
 
 ## Appendix A — Evidence Traceability Matrix
 
-| Claim area | Source | Commit | Raw artefact |
+| Claim area | Source | Commit (last change to that file) | Raw artefact |
 | --- | --- | --- | --- |
-| Three-proof chain, runtime E2E, anchor | `research/p2_5_1_multi_agent_minimal_relation/P2_5_1_B_3_2_END_TO_END_PROOF_COMPOSITION.md`; `experiments/p2_5_1_c1_resource_edge_root_trust/README.md`; `research/p6/P6_A_SCOPE_AND_EVIDENCE_MAP.md` §B | P6-B / P6-A branches | experiment logs in the respective directories |
-| Multi-agent model and threat boundary | `research/p6/P6_C_1_MULTI_AGENT_MODEL.md` | P6-C-1 | document |
-| Composition verifier behaviour | `web/collaboration_composition.py` (unchanged) | P6-C-2-2 | tests |
-| Attack matrix | `research/p6/P6_C_2_3_MA09_ATTACK_VALIDATION.md` | P6-C-2-3-R2 | matrix table |
-| Measurement protocol | `research/p6/P6_D_0_MULTI_AGENT_PERFORMANCE_PROTOCOL.md` | P6-D-0-R3 | document |
-| Formal performance run | `research/p6/P6_D_3_FORMAL_PERFORMANCE_REPORT.md` | P6-D-3-R2 | `D:\Research\p6-d-3-results\raw\*.jsonl` |
-| Backend scope and inventory | `research/p6/P6_E_0_HALO2_COMPARISON_SCOPE.md` | P6-E-0-R1 | document |
-| Backend measurements | `experiments/p6_e1_o2_fairness/results/` | P6-E-1 | `samples_interleaved.jsonl`, `corpus_check.jsonl`, `SHA256SUMS.txt` |
-| Backend analysis | `research/p6/P6_E_2_HALO2_COMPARISON_ANALYSIS.md` | P6-E-2-R1 | document |
+| Three-proof chain, runtime E2E | `research/p2_5_1_multi_agent_minimal_relation/P2_5_1_B_3_2_END_TO_END_PROOF_COMPOSITION.md` | `30a2ec69f3bf53c29370950291249ae68f130061` | experiment logs in that directory |
+| Trusted resource anchor | `experiments/p2_5_1_c1_resource_edge_root_trust/README.md` | `38e0db4f7828117ac3644eadce2d9cbf01c31fdc` | experiment logs in that directory |
+| Chain boundaries and evidence map | `research/p6/P6_A_SCOPE_AND_EVIDENCE_MAP.md` §B | `93286cf3d096d860b0a37914810245536ef1e82d` | document |
+| Multi-agent model and threat boundary | `research/p6/P6_C_1_MULTI_AGENT_MODEL.md` | `bb2733028e6ec776907119a97fcf5360563eda8b` | document |
+| Composition verifier behaviour | `web/collaboration_composition.py` (unchanged) | see P6-C-2-2 branch history | tests |
+| Attack matrix | `research/p6/P6_C_2_3_MA09_ATTACK_VALIDATION.md` | `798067cd45e734464358a08a7dd1acf6c89aeb99` | matrix table |
+| Measurement protocol | `research/p6/P6_D_0_MULTI_AGENT_PERFORMANCE_PROTOCOL.md` | `24dfef2a827fef0d49f5a63fb655e87583ec92c0` | document |
+| Formal performance run | `research/p6/P6_D_3_FORMAL_PERFORMANCE_REPORT.md` | `49ab5f76b420cced6ac6d289baa02486e15c9d38` | `D:\Research\p6-d-3-results\raw\*.jsonl` |
+| Backend scope and inventory | `research/p6/P6_E_0_HALO2_COMPARISON_SCOPE.md` | `38b20c219c5bd836edd9b098ba4c41564edc5370` | document |
+| Backend measurements | `experiments/p6_e1_o2_fairness/results/` | `561ce96856b140b2684b36454c17b111c0864563` | `samples_interleaved.jsonl`, `corpus_check.jsonl`, `SHA256SUMS.txt` |
+| Backend analysis | `research/p6/P6_E_2_HALO2_COMPARISON_ANALYSIS.md` | `5f4df0aa542afd9edc48f8438b9e23632b1f8d50` | document |
 
 Phase 0 note: the P6-B material exists under the P2.5.1 paths above rather than under a
 `P6_B_*` filename; its content matches what `P6_A_SCOPE_AND_EVIDENCE_MAP.md` §B cites.
@@ -449,11 +479,11 @@ than silently resolved.
 | --- | --- | --- | --- | --- |
 | C1 | Each child's three proofs are bound to one another and to the anchor | 6 equalities; anchor cases | measured | intra-child only |
 | C2 | Two children are bound to one root task and parent | cross-group cases | measured | two-child model |
-| C3 | Manifest binds specific child requests and is signer-pinned | 13 manifest-layer rejections | measured | test keys |
+| C3 | Manifest binds specific child requests and its signature is checked against a pinned key | 13 manifest-layer rejections, 1 signer-pin rejection | measured | test keys |
 | C4 | Root task mapping is authenticated independently | `verify_proof_pi2`; 2 authority rejections | measured | single SQLite store |
 | C5 | Malformed requests are refused before dispatch | 46 `REFUSED` | measured | tested set only |
 | C6 | One child call costs 27.6 ms, two cost 55.1 ms | D-01, D-02 | measured | one machine |
-| C7 | Components total 1.12 ms of the call path | D-03–D-05 | derived by frozen formula | measured boundary |
+| C7 | The three measured components sum to 1.1178 ms at p50 | D-03–D-05 | derived by frozen formula | measured boundary; not a decomposition of D-06 |
 | C8 | Control backend verifies faster on this relation | E-1 paired ratio 1.35 [1.29, 1.40] | measured | O2 only |
 | C9 | Control backend needs materially larger artefacts | 13.4× / 5.0× / 6.1× | measured | encoding differs |
 | C10 | Backend choice should follow deployment constraints | C8 + C9 | design implication | not a ranking |
@@ -485,7 +515,8 @@ than silently resolved.
 > rejection layers; the correct reading is fail-closed behaviour within the tested boundary,
 > not comprehensive coverage. On the measured call path, one child costs 27.6 ms and two
 > children 55.1 ms (p50, paired ratio 2.02); the three measured authorisation components
-> account for 1.12 ms, so integration overhead dominates cryptographic verification. On the
+> account for 1.1178 ms at p50, roughly 52× below a full composition call, although that gap
+> cannot be attributed to a specific mechanism with the measurements taken. On the
 > same O2 relation, a Halo2-derived control backend verifies faster in this run (paired ratio
 > 1.35, 95% CI 1.29–1.40) with a smaller p95 gap, but requires 13.4× larger proofs, 5.0×
 > larger verifying keys and 6.1× larger proving keys plus a universal SRS. Backend selection
