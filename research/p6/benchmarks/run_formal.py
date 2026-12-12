@@ -325,15 +325,23 @@ def _drop_pairing_on_disk(path: Path, scope: str) -> None:
 def _series_plan(
     experiment: str, records: list[dict[str, Any]], warmup: int
 ) -> dict[str, Any]:
+    """Plan for one series, counted over that series' own records only.
+
+    The four independent series share one JSONL file, so the records read back from
+    disk contain the earlier series as well. Without this filter an interrupted or
+    failing series would inherit its predecessors' attempts and statuses.
+    """
+
+    own = [record for record in records if record["experiment"] == experiment]
     counted = [
         record
-        for record in records
+        for record in own
         if not record["warmup"] and record["mode"] == MODE_WARM
     ]
     statuses = Counter(str(record["status"]) for record in counted)
     return {
         "experiment": experiment,
-        "iterations": len(records),
+        "iterations": len(own),
         "counted": len(counted),
         "warmup": warmup,
         "statuses": dict(sorted(statuses.items())),

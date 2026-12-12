@@ -53,6 +53,22 @@ def _record(experiment: str, iteration: int, duration_ns: int, **overrides) -> d
     return record
 
 
+def _series_probe(experiment: str):
+    """A probe that satisfies the matrix expectation for `experiment`."""
+
+    def probe() -> Measurement:
+        if experiment == "D-07":
+            return Measurement(
+                duration_ns=1_000,
+                outcome="WIRE_ERROR",
+                cli_invocations=1,
+                spawn_observed=True,
+            )
+        return Measurement(duration_ns=1_000, outcome="OK")
+
+    return probe
+
+
 class ArgumentTests(unittest.TestCase):
     def test_protocol_defaults(self) -> None:
         args = formal.build_parser().parse_args([])
@@ -236,6 +252,65 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual(formal.run_status({}, True), 2)
         self.assertEqual(formal.run_status({"D-03": {"harness_errors": 1}}, False), 2)
         self.assertEqual(formal.run_status({}, False), 0)
+
+
+class SeriesIsolationTests(unittest.TestCase):
+    """Four series share one file; each plan must count only its own records."""
+
+    def test_each_plan_counts_only_its_own_series(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            harness = _harness(root)
+            plans = {}
+            for experiment in formal.SERIES_EXPERIMENTS:
+                plans[experiment] = formal.run_series(
+                    harness,
+                    experiment,
+                    _series_probe(experiment),
+                    counted=3,
+                    warmup=1,
+                )
+            for experiment in formal.SERIES_EXPERIMENTS:
+                plan = plans[experiment]
+                self.assertEqual(plan["experiment"], experiment)
+                self.assertEqual(plan["iterations"], 5)
+                self.assertEqual(plan["counted"], 3)
+                self.assertEqual(plan["failed_counted"], 0)
+            records = formal._read_records(root / "raw.jsonl")
+            self.assertEqual(len(records), 5 * len(formal.SERIES_EXPERIMENTS))
+
+    def test_an_interrupted_series_does_not_inherit_its_predecessor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            harness = _harness(root)
+            formal.run_series(
+                harness,
+                "D-03",
+                lambda: Measurement(duration_ns=1_000, outcome="OK"),
+                counted=4,
+                warmup=1,
+            )
+            calls = {"n": 0}
+
+            def interrupt_after_three():
+                calls["n"] += 1
+                if calls["n"] > 3:
+                    raise KeyboardInterrupt
+                return Measurement(duration_ns=1_000, outcome="OK")
+
+            plan = formal.run_series(
+                harness,
+                "D-04",
+                interrupt_after_three,
+                counted=4,
+                warmup=1,
+            )
+            self.assertTrue(plan["interrupted"])
+            self.assertEqual(
+                plan["iterations"], 3, "only the interrupted series' own rows count"
+            )
+            self.assertEqual(plan["counted"], 1)
+            self.assertEqual(plan["statuses"], {"ok": 1})
 
 
 class SummaryTests(unittest.TestCase):
