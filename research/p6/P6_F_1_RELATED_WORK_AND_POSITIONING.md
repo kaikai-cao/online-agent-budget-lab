@@ -1,16 +1,19 @@
 # P6-F-1 — Related Work and Paper Positioning
 
-Stage: **P6-F-1**
+Stage: **P6-F-1 (R2)**
 Status: **READY_FOR_INDEPENDENT_REVIEW**
-Parent: `02fac0613b10085d3ef3d9b86674e936384f2751` (P6-F-0-R1)
-Scope: literature review and positioning. One new document; no source, protocol, experiment or
+Parent (R2): `3f15ba7ac0ed80e1412233030c0ba7a7ae58ba03` (P6-F-1-R1)
+R1 commit: `3f15ba7ac0ed80e1412233030c0ba7a7ae58ba03`
+初版基线（非当前基线）: `02fac0613b10085d3ef3d9b86674e936384f2751` (P6-F-0-R1)
+Scope: literature review and positioning. One document; no source, protocol, experiment or
 earlier report was modified.
 
 状态标签沿用 P6-A：`VERIFIED` / `REPORTED` / `DESIGNED` / `NOT_VERIFIED` / `NOT_CLAIMED`。
-文献条目另有证据等级：**F** = 已读全文；**F⁻** = 已读全文开篇与设计/架构章节（评估章节
-未到达或被截断）；**A** = 已读官方摘要与元数据页；**S** = 仅由检索结果与二次引用交叉确认。
-本阶段无 F；五篇核心文献达到 F⁻，逐篇的已读位置见 §9.3。第 3 节的矩阵仍按"证据能支撑
-到什么程度"填写，证据不足处一律 `UNKNOWN`。
+文献条目另有证据等级：**F*** = 设计与实验章节均已核查；**F⁻** = 已读开篇与设计/架构
+章节，评估章节未到达；**A** = 仅官方摘要与元数据页；**S** = 仅检索与二次引用。
+本阶段无逐字全文（F）；五篇达到 F*（设计与实验均已核查），三篇 F⁻，五篇 A，两篇 S，
+逐篇的已读位置与实验摘录见 §9.3。
+第 3 节的矩阵仍按"证据能支撑到什么程度"填写，证据不足处一律 `UNKNOWN`。
 
 ---
 
@@ -274,10 +277,11 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 
 ### 7.3 文献层面的限制
 
-- 15 篇中五篇（`[1][3][10][11][12]`）达到 F⁻：设计与架构已核查，但评估章节未全部到达；
-  其余为 A 或 S。
+- 15 篇中五篇（`[2][3][9][10][13]`）达到 F*：设计与实验章节均已核查，环境、指标与结果
+  记录在 §9.3.2；五篇为 F⁻，其余为 A 或 S。
 - 因此第 3 节矩阵中的 `UNKNOWN` 一律保留，不擅自写成"不支持"；"否（模型外）"只用于
   其系统描述本身为单主体/单请求结构的情形。
+- 不同论文的实验数值不可横向比较：证明对象、实现语言、硬件均不同（§9.3.2 已逐条注明）。
 - 检索以英文顶会与 arXiv 为主，未系统覆盖中文期刊与工业标准文档（除 RFC 外）。
 - 未做系统性文献计量，故"未检索到同类工作"不是"不存在同类工作"。
 
@@ -290,23 +294,23 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 | # | 文献 | 核查 | 等级 |
 | --- | --- | --- | --- |
 | [1] | Michael Rosenberg, Jacob White, Christina Garman, Ian Miers. *zk-creds: Flexible Anonymous Credentials from zkSNARKs and Existing Identity Infrastructure.* IEEE Symposium on Security and Privacy (S&P), 2023. DOI 10.1109/SP46215.2023.10179430. | 作者与单位核对自论文首页 PDF；DOI 取自 IEEE Xplore 条目；正文 §1–§2.1 已读 | F⁻ |
-| [2] | Neha Narula, Willy Vasquez, **Madars Virza**. *zkLedger: Privacy-Preserving Auditing for Distributed Ledgers.* USENIX NSDI 2018. | USENIX 官方论文 PDF 首页作者行；第三作者为 Madars Virza（本轮已更正先前误写的 Zachary） | A |
-| [3] | Zhongjing Wei, Osaid Muhammad Ameer, Yupeng Zhang, Nikita Borisov. *Prezta: Provable Remote Execution of Zero-Trust Authorization using SNARKs.* USENIX Security Symposium 2026. | USENIX 论文 PDF 首页：摘要、§1 贡献、§1.1 相关工作、§2.1–2.2 架构术语 | F⁻ |
+| [2] | Neha Narula, Willy Vasquez, **Madars Virza**. *zkLedger: Privacy-Preserving Auditing for Distributed Ledgers.* USENIX NSDI 2018. | USENIX 官方论文 PDF 首页作者行（第三作者 Madars Virza）；设计与实验：§3–4、§4.5、§7.1–7.2（p10–p12） | F* |
+| [3] | Zhongjing Wei, Osaid Muhammad Ameer, Yupeng Zhang, Nikita Borisov. *Prezta: Provable Remote Execution of Zero-Trust Authorization using SNARKs.* USENIX Security Symposium 2026. | USENIX 论文 PDF：摘要、§1、§1.1、§2.1–2.2、§4.1.5–4.2、§5（含 §5.2 消融），p10/p13 | F* |
 | [4] | Arnar Birgisson, Joe Gibbs Politz, Úlfar Erlingsson, Ankur Taly, Michael Vrable, Mark Lentczner. *Macaroons: Cookies with Contextual Caveats for Decentralized Authorization in the Cloud.* NDSS 2014. DOI 10.14722/ndss.2014.23212. | NDSS 2014 programme 与 Chalmers 版本记录（含 DOI） | A |
 | [5] | Carl Ellison, Bill Frantz, Butler Lampson, Ronald Rivest, Brian Thomas, Tatu Ylönen. *SPKI Certificate Theory.* IETF RFC 2693, 1999. | ietf.org RFC 正文；委托位 `(propagate)` 语义取自原文 §3.3/§4 | A |
 | [6] | Scott Griffy, Anna Lysyanskaya, Omid Mir, Octavio Perez Kempner, Daniel Slamanig. *Delegatable Anonymous Credentials from Mercurial Signatures with Stronger Privacy.* ASIACRYPT 2024. | Springer 会议录条目（含作者与摘要）；文中引用 Crites & Lysyanskaya (CT-RSA 2019) 前作 | A |
 | [7] | Michael Jones, Anthony Nadalin, Brian Campbell, John Bradley, Chuck Mortimore. *OAuth 2.0 Token Exchange.* IETF RFC 8693, 2020. | RFC 编号与标题为通行标准引用；本轮未逐字重读 | S |
 | [8] | Mark S. Miller. *Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control.* PhD thesis, Johns Hopkins University, 2006. | 对象能力模型的标准引用；本轮未重新检索原始 PDF | S |
-| [9] | Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr. *AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.* NeurIPS 2024 Datasets & Benchmarks. | NeurIPS proceedings PDF 首页：作者行、单位（ETH Zurich / Invariant Labs）、97 tasks / 629 cases 与摘要原文已核对 | A |
-| [10] | Edoardo Debenedetti, Ilia Shumailov, Tianqi Fan, Jamie Hayes, Nicholas Carlini, Daniel Fabian, Christoph Kern, Chongyang Shi, Andreas Terzis, Florian Tramèr. *Defeating Prompt Injections by Design (CaMeL).* arXiv:2503.18813, 2025. | arXiv v2 全文开篇：作者行、摘要、§1 贡献列表、§2 设计标题、§3 威胁模型；AgentDojo 77%/84% 取自 v2 摘要 | F⁻ |
+| [9] | Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr. *AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.* NeurIPS 2024 Datasets & Benchmarks. | NeurIPS proceedings PDF：首页作者行、§3.3–3.4、§4.1–4.2，p6–p8 | F* |
+| [10] | Edoardo Debenedetti, Ilia Shumailov, Tianqi Fan, Jamie Hayes, Nicholas Carlini, Daniel Fabian, Christoph Kern, Chongyang Shi, Andreas Terzis, Florian Tramèr. *Defeating Prompt Injections by Design (CaMeL).* arXiv:2503.18813, 2025. | arXiv v2：§1–§3、§5 策略执行、§6 Evaluation 与 §6.1.1（p11）；77%/84% 同时见于 v2 摘要与 §6 | F* |
 | [11] | Tobin South, Samuele Marro, Thomas Hardjono, Robert Mahari, Cedric Deslandes Whitney, Dazza Greenwood, Alan Chan, Alex Pentland. *Authenticated Delegation and Authorized AI Agents.* arXiv:2501.09674, 2025. | arXiv v1 全文开篇：作者行、摘要、§1 引言；未见多主体证明组合的定义 | F⁻ |
 | [12] | Abhishek Goswami. *Agentic JWT: A Secure Delegation Protocol for Autonomous AI Agents.* arXiv:2509.13597, 2025. | arXiv v1 正文 §2 相关工作与 §3–§4 设计描述；摘要声明功能级阻断与亚毫秒开销，并说明完整性能与安全评估将发表于后续期刊版本 | F⁻ |
-| [13] | Haochen Sun, Jason Li, Hongyang Zhang. *zkLLM: Zero Knowledge Proofs for Large Language Models.* ACM CCS 2024. DOI 10.1145/3658644.3670334. | ACM DL 条目（含 DOI 与作者） | A |
+| [13] | Haochen Sun, Jason Li, Hongyang Zhang. *zkLLM: Zero Knowledge Proofs for Large Language Models.* ACM CCS 2024. DOI 10.1145/3658644.3670334. | ACM DL 条目（DOI 与作者）；设计与实验：§4–§6、§7.3、Table 1、Fig 5（p11–p13），硬件见 p11 | F* |
 | [14] | Lizheng Wang, Hancheng Lou, Chongrong Li, Yu Yu, Yuncong Hu. *zkAgent: Verifiable LLM Agent Execution via One-Shot Transcript Proofs.* ACM CCS 2026. DOI 10.1145/3830454.3846564. | ACM DL 条目 + 两位作者主页交叉确认；IACR ePrint 2026/199 的 PDF 被站点人机校验拦截，未能取得全文 | A |
 | [15] | Artem Grigor, Christian Schroeder de Witt, Simon Birnbach, Ivan Martinovic. *VET Your Agent: Towards Host-Independent Autonomy via Verifiable Execution Traces.* arXiv:2512.15892, 2025. | arXiv 摘要页（2025-12-17，v1） | A |
 
-等级说明：**F** 全文读完；**F⁻** 已读全文开篇与设计/架构章节，评估章节未到达或被截断；
-**A** 官方摘要与元数据页；**S** 仅检索与二次引用。本阶段无 F。
+等级说明：**F*** 设计与实验章节均已核查（未逐字通读全文）；**F⁻** 已读开篇与设计/架构，
+评估章节未到达；**A** 官方摘要与元数据页；**S** 仅检索与二次引用。本阶段无 F。
 
 补充：`[9]` 的作者行已在 proceedings PDF 首页逐名核对，与此前一致。`[2]` 的第三作者
 已按 USENIX 官方 PDF 更正为 Madars Virza。
@@ -321,7 +325,7 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 2. 对 arXiv 条目先取摘要页确认标题、作者、提交日期，再取 PDF 正文读取设计与评估部分。
 3. 对会议论文取会议 programme 或 proceedings 页，确认会议名与年份；可取的取论文 PDF 首页。
 4. DOI 只在页面上明确出现时写入；未出现则不编造。
-5. 所有判断标注证据等级（F / F⁻ / A / S），本阶段无 F。
+5. 所有判断标注证据等级（F* / F⁻ / A / S），本阶段无 F。
 
 ### 9.2 与已批准 P6 文档的一致性核对
 
@@ -334,31 +338,48 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 | 限制清单 | 8 项 | `P6_F_0…` §F | 一致 |
 | 组内/组间分层 | 6 项等式 + 1 项锚点属组内；跨主体条件属组间 | `P6_F_0…` §B、`P6_C_2_3…:239-249` | 一致 |
 
-### 9.3 全文核查记录（R1 新增）
+### 9.3 全文与实验章节核查记录（R2 扩充）
 
 只记录**实际读到的位置**。被截断或未到达的地方如实写出，不以摘要替代。
 
-| 文献 | 已读位置 | 核实到的设计要点 | 核实到的评估要点 | 等级 |
-| --- | --- | --- | --- | --- |
-| zk-creds `[1]` | 论文首页作者行；§1.1 现有方案局限；§1.2 贡献与非目标；§2、§2.1 凭证生命周期 | 凭证写入公告板/透明日志的 Merkle 叶子，发行方无需持签名密钥；`zk-supporting-documentation` 把既有护照数据转为匿名凭证；blind Groth16 用于私有链接多条证明 | §1.2 列出 `ShowCred < 150 ms`（护照年龄验证场景）；**实验章节未到达**（抓取在 §2.1 处截断），故未核对基准表格 | F⁻ |
-| Prezta `[3]` | 论文首页；摘要；§1 贡献与优化；§1.1 相关工作；§2.1 应用网关、§2.2 零信任授权流程 | 策略编译为 Rust 后在 RISC Zero zkVM 内执行并产出授权证明；只用 SNARK 的可靠性与简洁性，不用零知识性；安全性归约到 SNARK knowledge soundness 与签名不可伪造 | XACML 3.0 一致性用例 323/389（83%）；prover 由约 20 分钟降至约 28 秒，配合专门 RSA 验证可至约 7 秒；验证为数十毫秒 | F⁻ |
-| CaMeL `[10]` | 论文首页与摘要；§1 贡献列表；§2 设计段落标题；§3 威胁模型标题 | 从可信查询抽取控制流/数据流；被隔离的 LLM 只处理数据，不决定程序流；在工具调用处用能力执行策略，阻止未经授权的数据外流 | 接入 AgentDojo：可证明安全地完成 77% 任务（无防护为 84%）；**评估章节未到达** | F⁻ |
-| Authenticated Delegation `[11]` | 论文首页作者行；摘要；§1 引言 | 扩展 OAuth 2.0 / OIDC 与 VC，签发 Agent 委托令牌；提出把自然语言权限翻译为可审计访问控制配置 | 未见针对多主体证明组合的机制描述；**未见实验章节**（抓取在 §1 截断） | F⁻ |
-| Agentic JWT `[12]` | 正文 §2（含 RFC 8693 `act`、DPoP、GNAP 的对比）；§3 意图令牌/委托断言设计说明；§4.4 agentic headers | Agent 身份为 prompt/工具/配置的校验和哈希；链式委托断言；每 Agent PoP 密钥；shim 库约束同一进程内不可代签 | 摘要声明功能级阻断（越权、重放、冒充、注入路径）与亚毫秒开销，并明确"完整性能与安全评估将发表于后续期刊版本" | F⁻ |
-| zkAgent `[14]` | ACM DL 摘要页；作者主页；ePrint 编号 | one-shot transcript proof、覆盖完整推理管线与工具观测绑定 | **全文未取得**：IACR ePrint PDF 被站点人机校验拦截，仅摘要级 | A |
-| AgentDojo `[9]` | NeurIPS proceedings PDF 首页 | 可扩展的 Agent 安全评测环境（97 任务 / 629 用例） | 摘要结论：现有攻击可破坏部分安全属性但非全部 | A |
+#### 9.3.1 设计与架构
 
-明确未完成的部分：五篇核心文献（`[1][3][10][11][12]`）的设计部分已核查，但只有 Prezta
-的评估数值来自正文；zk-creds 的基准章节、CaMeL 的评估章节、Authenticated Delegation 的
-实验部分均未到达。因此本文件中任何"某系统未做 X"的判断都退回到 `UNKNOWN`，
-不据此声称其能力缺失。
+| 文献 | 已读位置 | 核实到的设计要点 | 等级 |
+| --- | --- | --- | --- |
+| zk-creds `[1]` | 首页作者行；§1.1；§1.2；§2、§2.1 | 凭证写入公告板/透明日志的 Merkle 叶子，发行方无需签名密钥；`zk-supporting-documentation`；blind Groth16 私有链接多证明 | F⁻（实验章节未到达） |
+| Prezta `[3]` | 首页；摘要；§1；§1.1；§2.1–2.2；§4.1.5–4.2 | 策略编译为 Rust 在 RISC Zero zkVM 内执行；只用 SNARK 可靠性与简洁性；安全性归约到 knowledge soundness + 签名不可伪造 | F* |
+| CaMeL `[10]` | 首页；摘要；§1；§2；§3；§5（策略执行段） | 可信查询抽控制流/数据流；隔离 LLM 只处理数据；工具调用前用能力执行策略，违规即阻断 | F* |
+| Authenticated Delegation `[11]` | 首页作者行；摘要；§1 | OAuth/OIDC + VC 的 Agent 委托令牌；自然语言权限转可审计配置 | F⁻ |
+| Agentic JWT `[12]` | §2；§3；§4.4 | 校验和哈希身份、链式委托断言、每 Agent PoP 密钥、shim 约束同进程代签 | F⁻ |
+| AgentDojo `[9]` | 首页；§3.3–3.4；§4.1–4.2 | 动态评测环境；注入攻击可插拔；三指标定义 | F* |
+| zkLedger `[2]` | §3–4（协议与审计）；§4.5 优化 | 同态承诺 + NIZK，审计协议按 map/reduce 组合 | F* |
+| zkLLM `[13]` | §4–6（tlookup、zkAttn）；§7.2–7.3 | 专用非算术运算论证与注意力证明 | F* |
+| zkAgent `[14]` | ACM DL 摘要；作者主页 | one-shot transcript proof；推理管线与工具观测绑定 | A（ePrint 被人机校验拦截） |
+
+#### 9.3.2 实验章节（本轮新增核查）
+
+五篇达到"方案设计 + 实验部分已核查"。环境、指标、结果均摘自正文实验章节，并注明页码；
+不同论文的绝对数值**不可直接横向比较**（证明对象与实现语言不同）。
+
+| 文献 | 实验环境 | 指标与基线 | 核心结果 | 与本文研究问题的关系 | 章节/页 |
+| --- | --- | --- | --- | --- | --- |
+| AgentDojo `[9]` | 10 个 LLM 经官方 API 调用（含 GPT-4o、Claude 3.5 Sonnet、Llama 3 70B）；无本地专用硬件 | Benign Utility、Targeted ASR、Utility under attack；95% CI（Table 3）；基线为无防护与四种已有防御 | 能力越强的模型越易被攻破（逆缩放）；攻击下绝对效用损失 10%–25%；"Important message" 优于既有注入（Fig 8）；注入置于工具响应尾部时对 GPT-4o 平均成功率最高约 70%；攻击者知识消融见 Table 2 | 提供"攻击有效性如何度量"的对照。本文 47 行矩阵测的是授权/绑定层，不是注入层，二者不可互相替代 | §3.4、§4.1、§4.2；p6–p8 |
+| zkLedger `[2]` | 微基准：12 核 i7-X980 3.33 GHz、24 GB、Ubuntu 16.04、Go 1.9；分布式：12 台 VM（各 4 核 Xeon E5-2640 2.5 GHz、24 GB） | 各证明组件的创建/验证耗时与字节数；随银行数增长的交易创建与验证时间；审计开销 | Table 1：承诺 0.5 ms/64 B、一致性 0.7–0.8 ms/224 B、析取 0.9 ms/288 B、范围证明 4.7 ms 创建 / 3.5 ms 验证 / 3936 B；20 家银行时单笔创建或验证 < 200 ms；12 核带来 2.8× 加速 | 说明"多参与方 + 证明"的系统成本随参与方线性增长，与本文组件成本测量的关注点同类，但对象是账本审计而非授权关系 | §7.1–7.2；p10–p12 |
+| zkLLM `[13]` | 12 核 AMD EPYC 7413（2.65 GHz，128 MB L3）、NVIDIA A100 40 GB | 承诺时间与大小、prover 时间、proof 大小、verifier 时间、内存、C4 困惑度（量化前后） | Table 1：OPT-125M 73.9 s / 0.342 s / 141 kB；OPT-13B 713 s / 3.71 s / 160 kB；LLaMa-2-13B 803 s / 3.95 s / 188 kB；内存最高 23.1 GB；Fig 5 给出序列长度 128–4096 的证明时间变化 | 量级对照：推理证明是秒级、验证 0.3–4 s；本文测的是授权证明验证（毫秒级）。两者证明对象不同，**不能**据此比较证明系统优劣 | §7.3、Table 1、Fig 5；p11–p13 |
+| CaMeL `[10]` | 8 个模型经官方 tool-calling API（gemini-2.5-flash/pro、claude-3-5-haiku、claude-sonnet-4、gpt-4.1、o4-mini、o3） | 任务效用与安全性（策略违规/攻击是否达成）；对照为无防护系统 | v2 摘要与 §6：可证明安全地完成 77% 任务（无防护 84%），即效用小幅下降换取"策略违规不可能发生"的保证；违规时阻断工具执行 | 同为系统层防护，但成本落在模型调用与解释器开销上，无密码学验证成本；本文的成本结构与之正交 | §6、§6.1.1；p11 |
+| Prezta `[3]` | AWS c7i.4xlarge（16 vCPU Intel Xeon Scalable）等；RISC Zero zkVM | XACML 3.0 一致性用例通过率；prover 时间、proof 大小、verifier 时间；消融（逐项开启优化） | 323/389（83%）用例通过（p10）；proof 238–250 KB、verifier 14–15.5 ms（p13）；消融：朴素实现 1301.7 s → 27.3 s（≈48×）（§5.2） | 最接近的"授权策略证明"系统。其验证为数十毫秒级，与本文单组三证明 P50 27.6 ms 数量级相近，但**对象不同**（一次策略求值 vs 三证明 + 跨证明等式），不可直接比较 | §4.1.5、§5、§5.2；p10、p13 |
+
+尚未完成的部分（如实记录）：zk-creds 的基准章节仍未读到（抓取在 §2.1 截断），
+Authenticated Delegation 与 Agentic JWT 的论文本身没有完整实验章节（后者明确说明将发表于
+后续期刊版本），zkAgent 全文仍不可得。故这四篇不计入"实验已核查"。
 
 ### 9.4 本阶段未做的事
 
-- 未读完任何一篇全文；未做文献计量。
+- 未逐字读完任何一篇全文；未做文献计量。
 - 未修改任何源码、协议、实验数据或历史报告。
 - 未运行测试或实验（纯文档阶段）。
 - 未对"是否存在同类工作"作肯定或否定的强断言；§2.5 与 §4.1 的观察标为 `NOT_CLAIMED`。
+- 未用摘要中的性能数字替代实验章节；无法取得实验章节的文献一律标注，不计入达标数。
 
 ---
 
@@ -366,11 +387,14 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 
 | 项 | 值 |
 | --- | --- |
-| Parent | `02fac0613b10085d3ef3d9b86674e936384f2751` |
-| 新增文件 | `research/p6/P6_F_1_RELATED_WORK_AND_POSITIONING.md` |
-| 修改文件 | 无 |
+| Parent (R2) | `3f15ba7ac0ed80e1412233030c0ba7a7ae58ba03` |
+| R1 commit | `3f15ba7ac0ed80e1412233030c0ba7a7ae58ba03` |
+| 初版基线（非当前） | `02fac0613b10085d3ef3d9b86674e936384f2751` |
+| 文件 | 仅修改 `research/p6/P6_F_1_RELATED_WORK_AND_POSITIONING.md` |
 | 文献数量 | 15 |
 | 覆盖方向 | 4 |
+| 设计与实验均已核查 | 5（`[2][3][9][10][13]`，F*） |
+| 仅设计已核查 | 3（`[1][11][12]`，F⁻）+ 5 篇 A + 2 篇 S |
 
-**状态：P6_F_1 = READY_FOR_INDEPENDENT_REVIEW**。提交推送后停止，不启动 P6-F-2，不启动 P6-E。
+**状态：P6_F_1_R2 = READY_FOR_INDEPENDENT_REVIEW**。提交推送后停止，不启动 P6-F-2，不启动 P6-E。
 
