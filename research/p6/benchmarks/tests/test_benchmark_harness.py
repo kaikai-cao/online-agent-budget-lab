@@ -13,7 +13,9 @@ import os
 import random
 import sys
 import tempfile
+import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1]
@@ -742,6 +744,234 @@ class ProductionWiringTests(unittest.TestCase):
             self.assertIn("--cli-executable", str(raised.exception))
 
 
+class CountingRunnerTests(unittest.TestCase):
+    """Call count and spawn evidence are separate observations."""
+
+    def _observed(self, inner):
+        runner = harness_module.CountingRunner(inner)
+        measurement = harness_module.group_probe(runner, b"{}", "req")
+        return harness_module._observed(measurement, runner.calls, runner.responses)
+
+    def test_a_returned_result_is_spawn_evidence(self) -> None:
+        class Returning:
+            def verify(self, payload, request_id):
+                return type("Result", (), {"outcome": "VALID"})()
+
+        measurement = self._observed(Returning())
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.cli_invocations, 1)
+        self.assertEqual(measurement.proofs_verified, 3)
+        self.assertTrue(measurement.spawn_observed)
+
+    def test_a_pre_spawn_rejection_is_not_a_spawn(self) -> None:
+        class Rejecting:
+            def verify(self, payload, request_id):
+                raise RuntimeError("rejected before Popen")
+
+        measurement = self._observed(Rejecting())
+        self.assertEqual(measurement.status, "process_error")
+        self.assertEqual(measurement.cli_invocations, 1)
+        self.assertEqual(measurement.proofs_verified, 0)
+        self.assertFalse(
+            measurement.spawn_observed,
+            "an exception before Popen must not be recorded as a spawn",
+        )
+
+
+class ManifestProbeTests(unittest.TestCase):
+    """D-03 accepts only a fully verified manifest."""
+
+    class _Rejected(Exception):
+        def __init__(self, code: str, detail: str = "") -> None:
+            super().__init__(code)
+            self.code = code
+            self.detail = detail
+
+    def _verify(self, error: Exception | None):
+        class FakeVerifier:
+            def _verify_manifest(self, wire, signature):
+                if error is not None:
+                    raise error
+                return object(), "digest"
+
+        return harness_module.manifest_probe(FakeVerifier(), {}, "00" * 64)
+
+    def test_a_verified_manifest_is_ok(self) -> None:
+        measurement = self._verify(None)
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "OK")
+        self.assertGreater(measurement.duration_ns, 0)
+        self.assertFalse(measurement.spawn_observed)
+
+    def test_a_rejection_carries_the_production_reason_code(self) -> None:
+        measurement = self._verify(self._Rejected("MANIFEST_SIGNATURE"))
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("MANIFEST_SIGNATURE", measurement.outcome)
+
+    def test_an_expired_manifest_is_not_ok(self) -> None:
+        measurement = self._verify(
+            self._Rejected("MANIFEST_OUTSIDE_VALIDITY_WINDOW", "now=1")
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("MANIFEST_OUTSIDE_VALIDITY_WINDOW", measurement.outcome)
+
+    def test_a_malformed_manifest_is_not_ok(self) -> None:
+        measurement = self._verify(self._Rejected("MANIFEST_MALFORMED", "missing field"))
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+
+class AuthorityProbeTests(unittest.TestCase):
+    """D-04 times verify_proof_pi2 and observes lookup without double counting."""
+
+    COMMIT = "ab" * 32
+
+    def _authority(self, **kwargs):
+        commit = kwargs.get("commit", self.COMMIT)
+        verify_error = kwargs.get("verify_error")
+        lookup_error = kwargs.get("lookup_error")
+        lookup_delay = kwargs.get("lookup_delay", 0.0)
+        order = kwargs.setdefault("order", [])
+
+        class FakeAuthority:
+            def verify_proof_pi2(self, ref, root_task_commit):
+                order.append("verify")
+                if verify_error is not None:
+                    raise verify_error
+
+            def lookup(self, ref):
+                order.append("lookup")
+                if lookup_error is not None:
+                    raise lookup_error
+                if lookup_delay:
+                    time.sleep(lookup_delay)
+                return type("View", (), {"root_task_commit": commit})()
+
+        return FakeAuthority()
+
+    def test_the_composed_operation_is_ok_and_lookup_is_recorded(self) -> None:
+        measurement = harness_module.authority_probe(
+            self._authority(), "ref", self.COMMIT
+        )
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertGreater(measurement.duration_ns, 0)
+        self.assertIn("t_authority_lookup", measurement.components_ns)
+
+    def test_lookup_time_is_not_folded_into_the_operation(self) -> None:
+        measurement = harness_module.authority_probe(
+            self._authority(lookup_delay=0.08), "ref", self.COMMIT
+        )
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertGreaterEqual(measurement.components_ns["t_authority_lookup"], 70_000_000)
+        self.assertLess(
+            measurement.duration_ns,
+            50_000_000,
+            "t_authority must not include the nested lookup observation",
+        )
+
+    def test_the_operation_runs_before_the_observation(self) -> None:
+        order: list[str] = []
+        harness_module.authority_probe(self._authority(order=order), "ref", self.COMMIT)
+        self.assertEqual(order, ["verify", "lookup"])
+
+    def test_a_rejected_proof_is_not_ok(self) -> None:
+        measurement = harness_module.authority_probe(
+            self._authority(verify_error=RuntimeError("ROOT_TASK_MISMATCH")), "ref", self.COMMIT
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("ROOT_TASK_MISMATCH", measurement.outcome)
+
+    def test_a_failed_lookup_is_not_ok(self) -> None:
+        measurement = harness_module.authority_probe(
+            self._authority(lookup_error=RuntimeError("db closed")), "ref", self.COMMIT
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("lookup failed", measurement.outcome)
+
+    def test_a_lookup_that_returns_another_commit_is_not_ok(self) -> None:
+        measurement = harness_module.authority_probe(
+            self._authority(commit="cd" * 32), "ref", self.COMMIT
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+
+
+class BindingProbeTests(unittest.TestCase):
+    """D-05 compares each child with the manifest, not with the other child."""
+
+    REQUESTS = {
+        "child_a": {
+            "authorization_request_id": "11111111-1111-4111-8111-111111111111",
+            "value": 1,
+        },
+        "child_b": {
+            "authorization_request_id": "22222222-2222-4222-8222-222222222222",
+            "value": 2,
+        },
+    }
+
+    def _production(self):
+        from online_budget.collaboration_composition import (
+            child_request_fingerprint,
+            child_request_operation_id,
+        )
+
+        return child_request_operation_id, child_request_fingerprint
+
+    def _binding(self, operation_ids, fingerprints):
+        binding = type("Binding", (), {})()
+        binding.child_operation_ids = tuple(operation_ids)
+        binding.child_request_fingerprints = tuple(fingerprints)
+        return type("Manifest", (), {"execution_binding": binding})()
+
+    def _real_binding(self):
+        operation_id, fingerprint = self._production()
+        return (
+            [operation_id(self.REQUESTS[child]) for child in ("child_a", "child_b")],
+            [fingerprint(self.REQUESTS[child]) for child in ("child_a", "child_b")],
+        )
+
+    def test_a_matching_binding_is_ok(self) -> None:
+        operations, fingerprints = self._real_binding()
+        measurement = harness_module.binding_probe(
+            self._binding(operations, fingerprints), self.REQUESTS
+        )
+        self.assertEqual(measurement.status, STATUS_OK)
+        self.assertGreater(measurement.duration_ns, 0)
+        self.assertIn("t_binding_compare", measurement.components_ns)
+
+    def test_a_child_a_operation_id_mismatch_is_rejected(self) -> None:
+        operations, fingerprints = self._real_binding()
+        operations[0] = "33333333-3333-4333-8333-333333333333"
+        measurement = harness_module.binding_probe(
+            self._binding(operations, fingerprints), self.REQUESTS
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("child_a operation id", measurement.outcome)
+
+    def test_a_child_b_fingerprint_mismatch_is_rejected(self) -> None:
+        operations, fingerprints = self._real_binding()
+        fingerprints[1] = "0" * 64
+        measurement = harness_module.binding_probe(
+            self._binding(operations, fingerprints), self.REQUESTS
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("child_b fingerprint", measurement.outcome)
+
+    def test_children_that_differ_but_do_not_match_the_manifest_are_rejected(self) -> None:
+        operations, fingerprints = self._real_binding()
+        self.assertNotEqual(operations[0], operations[1])
+        self.assertNotEqual(fingerprints[0], fingerprints[1])
+        swapped = self._binding(
+            [operations[1], operations[0]], [fingerprints[1], fingerprints[0]]
+        )
+        measurement = harness_module.binding_probe(swapped, self.REQUESTS)
+        self.assertEqual(
+            measurement.status,
+            STATUS_UNEXPECTED,
+            "distinct children are not the same as children bound to the manifest",
+        )
+        self.assertIn("child_a", measurement.outcome)
+
+
 class RealProductionWiringTests(unittest.TestCase):
     """Wires D-01…D-07 to the real components, then measures each one.
 
@@ -763,9 +993,10 @@ class RealProductionWiringTests(unittest.TestCase):
         cls.fixture_dir = Path(os.environ["P6_D_FIXTURE_DIR"])
         cls.provision_dir = Path(os.environ["P6_D_PROVISION_DIR"])
         cls.executable = Path(os.environ["WEB_PROOF_CLI_EXECUTABLE"])
-        cls.probes = harness_module.build_production_components(
+        cls.wiring = harness_module.build_production_wiring(
             cls.fixture_dir, cls.provision_dir, cls.executable
         )
+        cls.probes = cls.wiring.probes
 
     def _measure(self, experiment: str):
         with tempfile.TemporaryDirectory() as tmp:
@@ -797,13 +1028,71 @@ class RealProductionWiringTests(unittest.TestCase):
         self.assertEqual(measurement.outcome, "OK")
         self.assertFalse(measurement.spawn_observed)
 
+    def test_d03_rejects_a_tampered_signature(self) -> None:
+        signature = self.wiring.manifest_signature
+        flipped = ("1" if signature[-1] == "0" else "0")
+        measurement = harness_module.manifest_probe(
+            self.wiring.verifier, self.wiring.manifest_wire, signature[:-1] + flipped
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("MANIFEST_SIGNATURE", measurement.outcome)
+
+    def test_d03_rejects_a_malformed_manifest(self) -> None:
+        wire = json.loads(json.dumps(self.wiring.manifest_wire))
+        wire.pop("participants")
+        measurement = harness_module.manifest_probe(
+            self.wiring.verifier, wire, self.wiring.manifest_signature
+        )
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("MANIFEST_MALFORMED", measurement.outcome)
+
+    def test_d03_rejects_an_expired_manifest(self) -> None:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from online_budget.collaboration_composition import (
+            manifest_signed_bytes,
+            parse_manifest,
+        )
+
+        wire = json.loads(json.dumps(self.wiring.manifest_wire))
+        now = int(time.time())
+        wire["not_before"] = now - 7200
+        wire["expires_at"] = now - 3600
+        key_hex = self.wiring.environment.signer_key_path().read_text(encoding="utf-8").strip()
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(key_hex))
+        signature = key.sign(manifest_signed_bytes(parse_manifest(wire))).hex()
+        measurement = harness_module.manifest_probe(self.wiring.verifier, wire, signature)
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("MANIFEST_OUTSIDE_VALIDITY_WINDOW", measurement.outcome)
+
     def test_d04_authority_accepts_the_real_mapping(self) -> None:
         measurement = self._measure("D-04")
         self.assertEqual(measurement.status, STATUS_OK)
 
-    def test_d05_binding_separates_the_two_children(self) -> None:
+    def test_d04_records_the_nested_lookup(self) -> None:
+        measurement = self._measure("D-04")
+        self.assertGreater(measurement.duration_ns, 0)
+        self.assertIn("t_authority_lookup", measurement.components_ns)
+        self.assertGreater(measurement.components_ns["t_authority_lookup"], 0)
+
+    def test_d05_binding_matches_the_signed_manifest(self) -> None:
         measurement = self._measure("D-05")
         self.assertEqual(measurement.status, STATUS_OK)
+        self.assertEqual(measurement.outcome, "OK")
+
+    def test_d05_rejects_a_manifest_binding_that_does_not_match(self) -> None:
+        tampered = replace(
+            self.wiring.manifest,
+            execution_binding=replace(
+                self.wiring.manifest.execution_binding,
+                child_request_fingerprints=(
+                    "0" * 64,
+                    self.wiring.manifest.execution_binding.child_request_fingerprints[1],
+                ),
+            ),
+        )
+        measurement = harness_module.binding_probe(tampered, self.wiring.requests)
+        self.assertEqual(measurement.status, STATUS_UNEXPECTED)
+        self.assertIn("child_a fingerprint", measurement.outcome)
 
     def test_d06_real_composition_is_accepted(self) -> None:
         measurement = self._measure("D-06")

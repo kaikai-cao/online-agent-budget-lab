@@ -25,9 +25,10 @@ excluded member is not a valid resampling unit.
 from __future__ import annotations
 
 import json
+import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -336,37 +337,47 @@ EXPERIMENTS_PROOFS_PER_CALL = 3
 
 
 class CountingRunner:
-    """Delegates to a real ``ProofCliRunner`` and counts the calls that reached it.
+    """Delegates to a real ``ProofCliRunner`` and separates calls from spawns.
 
-    A probe can therefore report the CLI invocations it actually caused instead of
-    the number it expected. The wrapped runner is the production one; nothing here
-    produces a result of its own.
+    ``calls`` counts invocations of ``verify()``. ``responses`` counts the calls that
+    returned a parsed CLI result, which is the spawn evidence the protocol accepts
+    (§3 condition 3): a return value means the child process ran and answered, while
+    an exception raised before ``Popen`` means no process ever started. Recording
+    the two separately keeps a Python-side rejection from being reported as a spawn.
     """
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.calls = 0
+        self.responses = 0
 
     def reset(self) -> None:
         self.calls = 0
+        self.responses = 0
 
     def verify(self, payload: Any, request_id: str) -> Any:
         self.calls += 1
-        return self.inner.verify(payload, request_id)
+        result = self.inner.verify(payload, request_id)
+        self.responses += 1
+        return result
 
 
-def _observed(measurement: Measurement, runner: CountingRunner) -> Measurement:
-    """Replace declared call counts with the ones the runner actually observed."""
+def _observed(
+    measurement: Measurement,
+    calls: int,
+    responses: int,
+    proofs_per_call: int = EXPERIMENTS_PROOFS_PER_CALL,
+) -> Measurement:
+    """Report observed call and spawn evidence instead of declared values."""
 
-    calls = runner.calls
     proofs = 0
     if measurement.status == STATUS_OK:
-        proofs = EXPERIMENTS_PROOFS_PER_CALL * calls
+        proofs = proofs_per_call * responses
     return replace(
         measurement,
         cli_invocations=calls,
         proofs_verified=proofs,
-        spawn_observed=calls > 0,
+        spawn_observed=responses > 0,
     )
 
 
@@ -425,13 +436,174 @@ def wire_error_probe(runner: Any, payload: bytes, request_id: str) -> Measuremen
     )
 
 
-def build_production_components(
+def manifest_probe(verifier: Any, manifest_wire: Any, signature: Any) -> Measurement:
+    """D-03: the production manifest-verification path, from parse to window check.
+
+    ``t_manifest`` (§4) starts before ``parse_manifest`` and stops after the signature
+    and validity-window checks. The benchmark calls the verifier's own manifest
+    routine rather than a second implementation of those steps, because a benchmark
+    copy could drift from what the production composition actually enforces. That
+    routine also runs the participant-set well-formedness checks; they are part of
+    the same production function and are reported as part of `t_manifest`.
+    """
+
+    started = _now_ns()
+    try:
+        verifier._verify_manifest(manifest_wire, signature)
+    except Exception as exc:  # noqa: BLE001 - a rejection is a result, not a crash
+        elapsed = _now_ns() - started
+        code = getattr(exc, "code", None) or type(exc).__name__
+        detail = getattr(exc, "detail", "") or str(exc)
+        return Measurement(
+            duration_ns=elapsed,
+            status=STATUS_UNEXPECTED,
+            outcome=f"{code}: {detail}".strip(),
+        )
+    return Measurement(duration_ns=_now_ns() - started, outcome="OK")
+
+
+def authority_probe(
+    authority: Any, root_task_ref: str, root_task_commit: str
+) -> Measurement:
+    """D-04: `verify_proof_pi2` in full, with `lookup` observed separately.
+
+    `t_authority` covers `verify_proof_pi2` only. The `lookup` timing is recorded in
+    ``components_ns`` as a nested observation (§4.1): it describes the same read path
+    and is never added to `t_authority` or to the component sum.
+    """
+
+    started = _now_ns()
+    try:
+        authority.verify_proof_pi2(root_task_ref, root_task_commit)
+    except Exception as exc:  # noqa: BLE001
+        return Measurement(
+            duration_ns=_now_ns() - started,
+            status=STATUS_UNEXPECTED,
+            outcome=f"{type(exc).__name__}: {exc}",
+        )
+    duration = _now_ns() - started
+
+    lookup_started = _now_ns()
+    try:
+        view = authority.lookup(root_task_ref)
+    except Exception as exc:  # noqa: BLE001
+        return Measurement(
+            duration_ns=duration,
+            status=STATUS_UNEXPECTED,
+            outcome=f"lookup failed: {type(exc).__name__}: {exc}",
+        )
+    lookup_ns = _now_ns() - lookup_started
+
+    components = {"t_authority_lookup": lookup_ns}
+    if getattr(view, "root_task_commit", None) != root_task_commit:
+        return Measurement(
+            duration_ns=duration,
+            status=STATUS_UNEXPECTED,
+            outcome="lookup returned a different root task commit",
+            components_ns=components,
+        )
+    return Measurement(duration_ns=duration, outcome="OK", components_ns=components)
+
+
+def binding_probe(manifest: Any, requests: Mapping[str, Any]) -> Measurement:
+    """D-05: recompute both children and compare them with the signed manifest.
+
+    `t_binding` (§4) is the two ``child_request_fingerprint`` calls. The comparison
+    against ``manifest.execution_binding`` is the check the experiment exists for: two
+    children that merely differ from each other prove nothing about what the manifest
+    committed to, so each operation id and each fingerprint must match its own entry.
+    The comparison cost is recorded separately and is not part of the component sum.
+    """
+
+    children = ("child_a", "child_b")
+    binding = manifest.execution_binding
+
+    from online_budget.collaboration_composition import (
+        child_request_fingerprint,
+        child_request_operation_id,
+    )
+
+    started = _now_ns()
+    try:
+        fingerprints = {
+            child: child_request_fingerprint(requests[child]) for child in children
+        }
+    except Exception as exc:  # noqa: BLE001
+        return Measurement(
+            duration_ns=_now_ns() - started,
+            status=STATUS_HARNESS_ERROR,
+            outcome=f"{type(exc).__name__}: {exc}",
+        )
+    duration = _now_ns() - started
+
+    compare_started = _now_ns()
+    problems: list[str] = []
+    try:
+        operation_ids = {
+            child: child_request_operation_id(requests[child]) for child in children
+        }
+    except Exception as exc:  # noqa: BLE001
+        return Measurement(
+            duration_ns=duration,
+            status=STATUS_HARNESS_ERROR,
+            outcome=f"{type(exc).__name__}: {exc}",
+        )
+    for index, child in enumerate(children):
+        if operation_ids[child] != binding.child_operation_ids[index]:
+            problems.append(f"{child} operation id does not match the manifest binding")
+        if fingerprints[child] != binding.child_request_fingerprints[index]:
+            problems.append(f"{child} fingerprint does not match the manifest binding")
+    compare_ns = _now_ns() - compare_started
+
+    components = {"t_binding_compare": compare_ns}
+    if problems:
+        return Measurement(
+            duration_ns=duration,
+            status=STATUS_UNEXPECTED,
+            outcome="; ".join(problems),
+            components_ns=components,
+        )
+    return Measurement(duration_ns=duration, outcome="OK", components_ns=components)
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _ensure_production_imports() -> None:
+    """Make the repository root and ``src`` importable for the production modules.
+
+    The benchmark lives three levels down, so a direct run of ``harness.py`` does not
+    put ``web`` or ``online_budget`` on the path on its own.
+    """
+
+    for entry in (str(_REPO_ROOT), str(_REPO_ROOT / "src")):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+@dataclass
+class ProductionWiring:
+    """The real objects behind the probes, kept reachable for the wiring tests."""
+
+    fixture: Any
+    environment: Any
+    runners: dict[str, CountingRunner]
+    authority: Any
+    verifier: Any
+    manifest: Any
+    manifest_wire: Any
+    manifest_signature: str
+    requests: dict[str, Any]
+    probes: dict[str, Callable[[], Measurement]]
+
+
+def build_production_wiring(
     fixture_dir: Path | str,
     provision_dir: Path | str,
     cli_executable: Path | str | None,
     *,
     fixture_sha256: str | None = None,
-) -> dict[str, Callable[[], Measurement]]:
+) -> ProductionWiring:
     """Wire D-01 … D-07 to the real components, or refuse.
 
     Every prerequisite is checked, the fixture and the Authority are made to agree on
@@ -440,14 +612,13 @@ def build_production_components(
     collaboration verifier returns, including its own rejections.
     """
 
+    _ensure_production_imports()
+
     import provision as provision_module
     from online_budget.collaboration_composition import (
         ChildProofBundle,
         CollaborationCompositionVerifier,
         canonical_child_request_bytes,
-        child_request_fingerprint,
-        child_request_operation_id,
-        manifest_signed_bytes,
         parse_manifest,
     )
     from online_budget.root_task_mapping_authority import RootTaskMappingAuthority
@@ -517,9 +688,8 @@ def build_production_components(
     def d01() -> Measurement:
         runner = counted["child_a"]
         runner.reset()
-        return _observed(
-            group_probe(runner, payloads["child_a"], env.request_ids["child_a"]), runner
-        )
+        measurement = group_probe(runner, payloads["child_a"], env.request_ids["child_a"])
+        return _observed(measurement, runner.calls, runner.responses)
 
     def d02() -> Measurement:
         first_runner, second_runner = counted["child_a"], counted["child_b"]
@@ -528,12 +698,14 @@ def build_production_components(
         first = group_probe(first_runner, payloads["child_a"], env.request_ids["child_a"])
         second = group_probe(second_runner, payloads["child_b"], env.request_ids["child_b"])
         calls = first_runner.calls + second_runner.calls
+        responses = first_runner.responses + second_runner.responses
         if first.status != STATUS_OK or second.status != STATUS_OK:
             return Measurement(
                 duration_ns=0,
                 status=first.status if first.status != STATUS_OK else second.status,
                 outcome=first.outcome if first.status != STATUS_OK else second.outcome,
                 cli_invocations=calls,
+                spawn_observed=responses > 0,
             )
         both_valid = first.outcome == "VALID" and second.outcome == "VALID"
         return Measurement(
@@ -541,38 +713,18 @@ def build_production_components(
             status=STATUS_OK,
             outcome="VALID" if both_valid else "REJECTED",
             cli_invocations=calls,
-            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * calls,
-            spawn_observed=calls > 0,
+            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * responses,
+            spawn_observed=responses > 0,
         )
 
     def d03() -> Measurement:
-        signed = manifest_signed_bytes(manifest)
-        signer = env.pinned_signers().get(manifest.signer_key_id)
-        if signer is None:
-            return Measurement(
-                duration_ns=0,
-                status=STATUS_UNEXPECTED,
-                outcome=f"signer {manifest.signer_key_id!r} is not pinned",
-            )
-        try:
-            signer.public_key.verify(bytes.fromhex(signature), signed)
-        except Exception as exc:  # noqa: BLE001
-            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome=str(exc))
-        return Measurement(duration_ns=0, outcome="OK")
+        return manifest_probe(verifier, env.manifest, signature)
 
     def d04() -> Measurement:
-        try:
-            authority.verify_proof_pi2(env.root_task_ref, env.root_task_commit)
-        except Exception as exc:  # noqa: BLE001
-            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome=str(exc))
-        return Measurement(duration_ns=0, outcome="OK")
+        return authority_probe(authority, env.root_task_ref, env.root_task_commit)
 
     def d05() -> Measurement:
-        fingerprints = [child_request_fingerprint(requests[c]) for c in requests]
-        operations = [child_request_operation_id(requests[c]) for c in requests]
-        if fingerprints[0] == fingerprints[1] or operations[0] == operations[1]:
-            return Measurement(duration_ns=0, status=STATUS_UNEXPECTED, outcome="identical children")
-        return Measurement(duration_ns=0, outcome="OK")
+        return binding_probe(manifest, requests)
 
     def d06() -> Measurement:
         for runner in counted.values():
@@ -584,13 +736,14 @@ def build_production_components(
             child_b=ChildProofBundle(env.request_ids["child_b"], requests["child_b"]),
         )
         calls = sum(runner.calls for runner in counted.values())
+        responses = sum(runner.responses for runner in counted.values())
         return Measurement(
             duration_ns=0,
             status=STATUS_OK,
             outcome=result.outcome,
             cli_invocations=calls,
-            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * calls,
-            spawn_observed=calls > 0,
+            proofs_verified=EXPERIMENTS_PROOFS_PER_CALL * responses,
+            spawn_observed=responses > 0,
         )
 
     def d07() -> Measurement:
@@ -599,14 +752,9 @@ def build_production_components(
         measurement = wire_error_probe(
             runner, b'{"not":"a valid proof bundle"}', str(uuid.uuid4())
         )
-        return replace(
-            measurement,
-            cli_invocations=runner.calls,
-            proofs_verified=0,
-            spawn_observed=runner.calls > 0,
-        )
+        return _observed(measurement, runner.calls, runner.responses, proofs_per_call=0)
 
-    return {
+    probes = {
         "D-01": d01,
         "D-02": d02,
         "D-03": d03,
@@ -615,6 +763,32 @@ def build_production_components(
         "D-06": d06,
         "D-07": d07,
     }
+    return ProductionWiring(
+        fixture=fixture,
+        environment=env,
+        runners=counted,
+        authority=authority,
+        verifier=verifier,
+        manifest=manifest,
+        manifest_wire=env.manifest,
+        manifest_signature=signature,
+        requests=requests,
+        probes=probes,
+    )
+
+
+def build_production_components(
+    fixture_dir: Path | str,
+    provision_dir: Path | str,
+    cli_executable: Path | str | None,
+    *,
+    fixture_sha256: str | None = None,
+) -> dict[str, Callable[[], Measurement]]:
+    """The seven wired probes. See :func:`build_production_wiring`."""
+
+    return build_production_wiring(
+        fixture_dir, provision_dir, cli_executable, fixture_sha256=fixture_sha256
+    ).probes
 
 
 def main(argv: list[str] | None = None) -> int:

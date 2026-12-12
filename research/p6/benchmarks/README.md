@@ -89,15 +89,40 @@ authority and both runners. No synthetic object stands in for a real one.
 ## Boundaries implemented here
 
 * D-01 … D-07 are wired to those real components and nothing else:
-  D-01 one CLI three-proof group, D-02 two of them, D-03 `parse_manifest` + signature
-  verification against the pinned key, D-04 `verify_proof_pi2`, D-05 the two child
-  fingerprints and operation ids (which must differ), D-06 the real
+  D-01 one CLI three-proof group, D-02 two of them, D-03 the manifest-verification
+  path, D-04 the Authority operation, D-05 the ExecutionBinding check, D-06 the real
   `CollaborationCompositionVerifier.verify()`, D-07 the strict wire diagnostic.
+* D-03 times the production manifest-verification routine, so `t_manifest` covers what
+  §4 requires — `parse_manifest`, canonical signed bytes, pinned-signer lookup,
+  Ed25519 verification and the validity window — instead of the signature check alone.
+  The benchmark calls the verifier's own routine rather than re-implementing those
+  steps, because a second copy could drift from what production enforces. That
+  routine also performs the participant-set well-formedness checks; they belong to the
+  same production function and are therefore part of this measurement.
+  A malformed, expired or wrongly signed manifest is `unexpected_outcome`, never a
+  sample.
+* D-04 times `verify_proof_pi2` and records `lookup` separately in
+  `components_ns["t_authority_lookup"]`. The lookup is a nested observation (§4.1): it
+  is never added to `t_authority` and never enters the component sum, so the SQLite
+  read can be compared with the composed operation without double counting. The
+  production Authority is not modified.
+* D-05 recomputes both children's operation ids and fingerprints and compares each one
+  with its own entry in the signed manifest's `execution_binding`. Two children that
+  merely differ from each other prove nothing about what the manifest committed to, so
+  every one of the four comparisons must hold; any mismatch is `unexpected_outcome`
+  naming the child and the field. `t_binding` is the two fingerprint computations;
+  the comparison cost is recorded in `components_ns["t_binding_compare"]` and is not
+  part of the component sum (§4.2).
+* CLI call count and spawn evidence are separate observations. `cli_invocations`
+  counts invocations of `ProofCliRunner.verify`; `spawn_observed` is true only when at
+  least one call returned a parsed CLI result, which is the spawn evidence §3 accepts.
+  A call that raised before `Popen` therefore increments the call count while leaving
+  `spawn_observed` false, and its `proofs_verified` stays 0.
 * D-06's success value comes from the composition verifier itself and is asserted as
   `ACCEPT`. `ACCEPT`/`REJECT` is the composition level; `VALID` belongs to
   `ProofCliRunner.verify`. Mixing the two would fail a genuinely accepted composition.
 * D-01 and D-02 each cost exactly one CLI subprocess carrying three proofs; D-02 costs
-  two. `Harness.measure` marks a probe `harness_error` when its declared
+  two. `Harness.measure` marks a probe `harness_error` when its observed
   `cli_invocations` or `proofs_verified` disagree with the frozen matrix, so a
   mis-wired measurement cannot enter the raw file as a valid sample.
 * Every experiment carries an `expect_outcome` in the matrix. The value follows the
@@ -143,6 +168,19 @@ authority and both runners. No synthetic object stands in for a real one.
 * No cold-start mode: the protocol removed it (§5) because no reproducible cache
   control exists.
 * No per-proof Groth16 timing: the CLI reports none.
+
+## Test layout
+
+`ManifestProbeTests`, `AuthorityProbeTests`, `BindingProbeTests` and
+`CountingRunnerTests` pin the boundary classification without needing the real
+fixture: a rejected or expired manifest, a nested lookup outside `t_authority`, a
+binding entry that does not match the manifest, and a call that never spawned all
+have to be recorded as such.
+
+`RealProductionWiringTests` additionally drives those boundaries against the real
+verifier, Authority and manifest, including a tampered signature, a re-signed but
+expired manifest, a manifest missing a required field, and a tampered
+`execution_binding`.
 
 ## Tests that skip
 
