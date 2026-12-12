@@ -1,0 +1,1304 @@
+{
+  "artifacts": {
+    "groth16": {
+      "constraint_system": {
+        "cohort": "interleaved",
+        "note": "IdentityDirectCircuit::setup_shape(V0) constraint system",
+        "timestamp_utc": "2026-12-12T01:57:31.546Z",
+        "unit": "count",
+        "value": {
+          "num_constraints": 8455,
+          "num_instance_variables": 6,
+          "num_witness_variables": 8464,
+          "public_inputs": 5
+        }
+      },
+      "proof": {
+        "cohort": "interleaved",
+        "note": "CanonicalSerialize, Compress::Yes, interleaved iteration 1",
+        "timestamp_utc": "2026-12-12T01:57:33.768Z",
+        "unit": "bytes",
+        "value": 192
+      },
+      "proving_key": {
+        "cohort": "interleaved",
+        "note": "CanonicalSerialize, Compress::Yes",
+        "timestamp_utc": "2026-12-12T01:57:31.534Z",
+        "unit": "bytes",
+        "value": 2819664
+      },
+      "verifying_key": {
+        "cohort": "interleaved",
+        "note": "CanonicalSerialize, Compress::Yes",
+        "timestamp_utc": "2026-12-12T01:57:31.534Z",
+        "unit": "bytes",
+        "value": 632
+      }
+    },
+    "halo2": {
+      "circuit_shape": {
+        "cohort": "interleaved",
+        "note": "O2Circuit::rows() after create_proof of vector V0, interleaved iteration 1",
+        "timestamp_utc": "2026-12-12T01:57:33.991Z",
+        "unit": "count",
+        "value": {
+          "advice_columns": 6,
+          "domain_size": 16384,
+          "fixed_columns": 18,
+          "k": 14,
+          "rows": 4545,
+          "selectors": 6
+        }
+      },
+      "proof": {
+        "cohort": "interleaved",
+        "note": "transcript.finalize(), interleaved iteration 1",
+        "timestamp_utc": "2026-12-12T01:57:33.991Z",
+        "unit": "bytes",
+        "value": 2580
+      },
+      "proving_key": {
+        "cohort": "interleaved",
+        "note": "ProvingKey::to_bytes(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:57:32.101Z",
+        "unit": "bytes",
+        "value": 17304814
+      },
+      "srs_params": {
+        "cohort": "interleaved",
+        "note": "ParamsKZG<Bls12>::write(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:57:31.752Z",
+        "unit": "bytes",
+        "value": 3146116
+      },
+      "verifying_key": {
+        "cohort": "interleaved",
+        "note": "VerifyingKey::to_bytes(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:57:32.101Z",
+        "unit": "bytes",
+        "value": 3170
+      }
+    }
+  },
+  "cohort_check": {
+    "groth16": {
+      "prove_total_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 237400800.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": 1607800.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 239008600.0
+      },
+      "synthesis_ns": {
+        "interleaved_n_success": 0,
+        "interleaved_p50_ns": null,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": null,
+        "separate_process_n_success": 0,
+        "separate_process_p50_ns": null
+      },
+      "verify_core_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 2499200.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": 149400.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 2648600.0
+      },
+      "verify_from_bytes_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 2813200.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": -42400.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 2770800.0
+      }
+    },
+    "halo2": {
+      "prove_total_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 217465400.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": 1466500.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 218931900.0
+      },
+      "synthesis_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 3214600.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": 82000.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 3296600.0
+      },
+      "verify_core_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 1999300.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": -33200.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 1966100.0
+      },
+      "verify_from_bytes_ns": {
+        "interleaved_n_success": 30,
+        "interleaved_p50_ns": 2083200.0,
+        "note": "supplementary consistency check only; the two cohorts are never merged",
+        "p50_difference_ns": -11000.0,
+        "separate_process_n_success": 30,
+        "separate_process_p50_ns": 2072200.0
+      }
+    }
+  },
+  "cohort_note": "formal statistics use the interleaved cohort only; the separate-process cohort is a supplementary consistency check and is never merged",
+  "cohorts_present": [
+    "interleaved",
+    "separate_process"
+  ],
+  "corpus": {
+    "failed": 0,
+    "failures": [],
+    "passed": 114,
+    "per_backend": {
+      "groth16": {
+        "passed": 57,
+        "total": 57
+      },
+      "halo2": {
+        "passed": 57,
+        "total": 57
+      }
+    },
+    "per_check": {
+      "circuit_shape": {
+        "passed": 1,
+        "total": 1
+      },
+      "structural_counts": {
+        "passed": 1,
+        "total": 1
+      },
+      "tampered_public_input_rejects": {
+        "passed": 80,
+        "total": 80
+      },
+      "valid_proof_accepts": {
+        "passed": 16,
+        "total": 16
+      },
+      "wrong_verifying_key_rejects": {
+        "passed": 16,
+        "total": 16
+      }
+    },
+    "shape": {
+      "groth16": {
+        "structural_counts": {
+          "num_constraints": 8455,
+          "num_instance_variables": 6,
+          "num_witness_variables": 8464,
+          "public_inputs": 5
+        }
+      },
+      "halo2": {
+        "circuit_shape": {
+          "advice_columns": 6,
+          "domain_size": 16384,
+          "fixed_columns": 18,
+          "k": 14,
+          "rows": 4545,
+          "selectors": 6
+        }
+      }
+    },
+    "total_cases": 114
+  },
+  "experiment_id": "p6-e-1-o2-fairness-reproduction",
+  "formal_cohort": "interleaved",
+  "generated_utc": "2026-12-12T02:03:37.709Z",
+  "metrics": {
+    "groth16": {
+      "prove_total_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 240536741.92308995,
+        "ci95_mean_low_ns": 237061138.07691005,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 251834800.0,
+        "mean_ns": 238798940.0,
+        "min_ns": 230115600.0,
+        "n_after_tukey_filter": 29,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 237400800.0,
+        "p50_ns": 237400800.0,
+        "p95_excluding_tukey_outliers_ns": 247778300.0,
+        "p95_ns": 248902200.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 4856292.417103174,
+        "tukey": {
+          "iqr_ns": 5813925.0,
+          "lower_fence_ns": 226915612.5,
+          "outlier_count": 1,
+          "outlier_values_ns": [
+            251834800.0
+          ],
+          "q1_ns": 235636500.0,
+          "q3_ns": 241450425.0,
+          "upper_fence_ns": 250171312.5
+        }
+      },
+      "synthesis_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": null,
+        "ci95_mean_low_ns": null,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": null,
+        "mean_ns": null,
+        "min_ns": null,
+        "n_after_tukey_filter": 0,
+        "n_attempts": 0,
+        "n_failed": 0,
+        "n_success": 0,
+        "p50_excluding_tukey_outliers_ns": null,
+        "p50_ns": null,
+        "p95_excluding_tukey_outliers_ns": null,
+        "p95_ns": null,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": false,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": null,
+        "tukey": {
+          "iqr_ns": null,
+          "lower_fence_ns": null,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": null,
+          "q3_ns": null,
+          "upper_fence_ns": null
+        }
+      },
+      "verify_core_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 2684763.0891364785,
+        "ci95_mean_low_ns": 2510310.2441968545,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 3104700.0,
+        "mean_ns": 2597536.6666666665,
+        "min_ns": 2344100.0,
+        "n_after_tukey_filter": 30,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2499200.0,
+        "p50_ns": 2499200.0,
+        "p95_excluding_tukey_outliers_ns": 3102100.0,
+        "p95_ns": 3102100.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 243754.48569995706,
+        "tukey": {
+          "iqr_ns": 380050.0,
+          "lower_fence_ns": 1797650.0,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": 2367725.0,
+          "q3_ns": 2747775.0,
+          "upper_fence_ns": 3317850.0
+        }
+      },
+      "verify_from_bytes_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 2913143.5742165344,
+        "ci95_mean_low_ns": 2782509.7591167986,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 3365800.0,
+        "mean_ns": 2847826.6666666665,
+        "min_ns": 2521400.0,
+        "n_after_tukey_filter": 29,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2813200.0,
+        "p50_ns": 2813200.0,
+        "p95_excluding_tukey_outliers_ns": 3088700.0,
+        "p95_ns": 3145200.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 182528.28393643987,
+        "tukey": {
+          "iqr_ns": 201600.0,
+          "lower_fence_ns": 2456750.0,
+          "outlier_count": 1,
+          "outlier_values_ns": [
+            3365800.0
+          ],
+          "q1_ns": 2759150.0,
+          "q3_ns": 2960750.0,
+          "upper_fence_ns": 3263150.0
+        }
+      }
+    },
+    "halo2": {
+      "prove_total_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 222600755.36192366,
+        "ci95_mean_low_ns": 217990297.97140965,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 236678700.0,
+        "mean_ns": 220295526.66666666,
+        "min_ns": 212937300.0,
+        "n_after_tukey_filter": 25,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 217306700.0,
+        "p50_ns": 217465400.0,
+        "p95_excluding_tukey_outliers_ns": 223889600.0,
+        "p95_ns": 234333500.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 6441968.145920739,
+        "tukey": {
+          "iqr_ns": 5046475.0,
+          "lower_fence_ns": 208625837.5,
+          "outlier_count": 5,
+          "outlier_values_ns": [
+            230032000.0,
+            231175600.0,
+            233467100.0,
+            234333500.0,
+            236678700.0
+          ],
+          "q1_ns": 216195550.0,
+          "q3_ns": 221242025.0,
+          "upper_fence_ns": 228811737.5
+        }
+      },
+      "synthesis_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 3785362.9290912384,
+        "ci95_mean_low_ns": 3084490.4042420946,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 7002600.0,
+        "mean_ns": 3434926.6666666665,
+        "min_ns": 2860200.0,
+        "n_after_tukey_filter": 28,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 3187000.0,
+        "p50_ns": 3214600.0,
+        "p95_excluding_tukey_outliers_ns": 3532300.0,
+        "p95_ns": 6932900.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 979295.1321313162,
+        "tukey": {
+          "iqr_ns": 351925.0,
+          "lower_fence_ns": 2486062.5,
+          "outlier_count": 2,
+          "outlier_values_ns": [
+            6932900.0,
+            7002600.0
+          ],
+          "q1_ns": 3013950.0,
+          "q3_ns": 3365875.0,
+          "upper_fence_ns": 3893762.5
+        }
+      },
+      "verify_core_ns": {
+        "boundary_note": "same_as_primary",
+        "ci95_mean_high_ns": 2053084.2442870815,
+        "ci95_mean_low_ns": 1961215.7557129185,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 2263600.0,
+        "mean_ns": 2007150.0,
+        "min_ns": 1743800.0,
+        "n_after_tukey_filter": 30,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 1999300.0,
+        "p50_ns": 1999300.0,
+        "p95_excluding_tukey_outliers_ns": 2260700.0,
+        "p95_ns": 2260700.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 128363.3763162622,
+        "tukey": {
+          "iqr_ns": 162625.0,
+          "lower_fence_ns": 1670662.5,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": 1914600.0,
+          "q3_ns": 2077225.0,
+          "upper_fence_ns": 2321162.5
+        }
+      },
+      "verify_from_bytes_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 2220102.375000422,
+        "ci95_mean_low_ns": 2044424.291666245,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 2938200.0,
+        "mean_ns": 2132263.3333333335,
+        "min_ns": 1819000.0,
+        "n_after_tukey_filter": 28,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2047500.0,
+        "p50_ns": 2083200.0,
+        "p95_excluding_tukey_outliers_ns": 2354100.0,
+        "p95_ns": 2734600.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 245466.4517892883,
+        "tukey": {
+          "iqr_ns": 246000.0,
+          "lower_fence_ns": 1594775.0,
+          "outlier_count": 2,
+          "outlier_values_ns": [
+            2734600.0,
+            2938200.0
+          ],
+          "q1_ns": 1963775.0,
+          "q3_ns": 2209775.0,
+          "upper_fence_ns": 2578775.0
+        }
+      }
+    }
+  },
+  "not_measured": [
+    {
+      "backend": "groth16",
+      "cohort": "separate_process",
+      "metric": "srs_setup_ns",
+      "reason": "Groth16::setup on BLS12-381 produces its circuit-specific SRS together with pk/vk inside one arkworks call; there is no separable SRS phase to time. The SRS cost is therefore inside setup_ns and cannot be reported as its own metric.",
+      "status": "NOT_MEASURED"
+    },
+    {
+      "backend": "groth16",
+      "cohort": "separate_process",
+      "metric": "synthesis_ns",
+      "reason": "arkworks Groth16::prove fuses constraint generation with proving and exposes no separable synthesis phase or counter, so the metric is NOT_MEASURED. No substitute timer is recorded because a standalone generate_constraints() call would not be the synthesis performed by prove().",
+      "status": "NOT_MEASURED"
+    },
+    {
+      "backend": "groth16",
+      "cohort": "interleaved",
+      "metric": "srs_setup_ns",
+      "reason": "Groth16::setup on BLS12-381 produces its circuit-specific SRS together with pk/vk inside one arkworks call; there is no separable SRS phase to time. The SRS cost is therefore inside setup_ns.",
+      "status": "NOT_MEASURED"
+    },
+    {
+      "backend": "groth16",
+      "cohort": "interleaved",
+      "metric": "synthesis_ns",
+      "reason": "arkworks Groth16::prove fuses constraint generation with proving and exposes no separable synthesis phase or counter, so the metric is NOT_MEASURED. No substitute timer is recorded because a standalone generate_constraints() call would not be the synthesis performed by prove().",
+      "status": "NOT_MEASURED"
+    }
+  ],
+  "one_shot": {
+    "groth16": {
+      "setup_ns": {
+        "cohort": "interleaved",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:57:31.528Z",
+        "value_ns": 201020600
+      }
+    },
+    "halo2": {
+      "setup_ns": {
+        "cohort": "interleaved",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:57:32.096Z",
+        "value_ns": 344413800
+      },
+      "srs_setup_ns": {
+        "cohort": "interleaved",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:57:31.748Z",
+        "value_ns": 201855300
+      }
+    }
+  },
+  "p50_convention": "nearest-rank: sorted index = ceil(p/100*n)-1, so with n=30 the p50 is the 15th smallest sample (index 14), not the average of samples 15 and 16",
+  "paired_verify_from_bytes": {
+    "bootstrap": {
+      "ci95_method": "percentile bootstrap of the mean ratio, nearest-rank 2.5/97.5",
+      "ci95_ratio_mean_high": 1.404485074589094,
+      "ci95_ratio_mean_low": 1.2921819545041997,
+      "resamples": 10000,
+      "seed": 0
+    },
+    "difference_definition": "H-G = halo2 verify_from_bytes_ns - groth16 verify_from_bytes_ns",
+    "difference_mean_ns": -715563.3333333334,
+    "difference_median_ns": -740800.0,
+    "metric": "verify_from_bytes_ns",
+    "n_pairs": 30,
+    "pairing": "paired by iteration index (both backends share the frozen alternation rule)",
+    "pairs": [
+      {
+        "difference_H_minus_G_ns": -1021800.0,
+        "groth16_ns": 2983000.0,
+        "halo2_ns": 1961200.0,
+        "iteration": 1,
+        "order": "G_first",
+        "ratio_G_over_H": 1.5210075464001631
+      },
+      {
+        "difference_H_minus_G_ns": -685000.0,
+        "groth16_ns": 2602800.0,
+        "halo2_ns": 1917800.0,
+        "iteration": 2,
+        "order": "H_first",
+        "ratio_G_over_H": 1.357180102200438
+      },
+      {
+        "difference_H_minus_G_ns": -384200.0,
+        "groth16_ns": 2738300.0,
+        "halo2_ns": 2354100.0,
+        "iteration": 3,
+        "order": "G_first",
+        "ratio_G_over_H": 1.163204621723801
+      },
+      {
+        "difference_H_minus_G_ns": -738200.0,
+        "groth16_ns": 2653800.0,
+        "halo2_ns": 1915600.0,
+        "iteration": 4,
+        "order": "H_first",
+        "ratio_G_over_H": 1.3853622885779913
+      },
+      {
+        "difference_H_minus_G_ns": -876700.0,
+        "groth16_ns": 2770500.0,
+        "halo2_ns": 1893800.0,
+        "iteration": 5,
+        "order": "G_first",
+        "ratio_G_over_H": 1.4629316717710423
+      },
+      {
+        "difference_H_minus_G_ns": -803300.0,
+        "groth16_ns": 2846900.0,
+        "halo2_ns": 2043600.0,
+        "iteration": 6,
+        "order": "H_first",
+        "ratio_G_over_H": 1.3930808377373263
+      },
+      {
+        "difference_H_minus_G_ns": -514700.0,
+        "groth16_ns": 2886100.0,
+        "halo2_ns": 2371400.0,
+        "iteration": 7,
+        "order": "G_first",
+        "ratio_G_over_H": 1.2170447836720923
+      },
+      {
+        "difference_H_minus_G_ns": 168900.0,
+        "groth16_ns": 2769300.0,
+        "halo2_ns": 2938200.0,
+        "iteration": 8,
+        "order": "H_first",
+        "ratio_G_over_H": 0.9425158260159281
+      },
+      {
+        "difference_H_minus_G_ns": -421400.0,
+        "groth16_ns": 2663200.0,
+        "halo2_ns": 2241800.0,
+        "iteration": 9,
+        "order": "G_first",
+        "ratio_G_over_H": 1.1879739495048622
+      },
+      {
+        "difference_H_minus_G_ns": -782600.0,
+        "groth16_ns": 3066400.0,
+        "halo2_ns": 2283800.0,
+        "iteration": 10,
+        "order": "H_first",
+        "ratio_G_over_H": 1.342674489885279
+      },
+      {
+        "difference_H_minus_G_ns": -1097800.0,
+        "groth16_ns": 2964100.0,
+        "halo2_ns": 1866300.0,
+        "iteration": 11,
+        "order": "G_first",
+        "ratio_G_over_H": 1.5882226865991533
+      },
+      {
+        "difference_H_minus_G_ns": -575200.0,
+        "groth16_ns": 2788800.0,
+        "halo2_ns": 2213600.0,
+        "iteration": 12,
+        "order": "H_first",
+        "ratio_G_over_H": 1.2598482110589087
+      },
+      {
+        "difference_H_minus_G_ns": -654500.0,
+        "groth16_ns": 2626000.0,
+        "halo2_ns": 1971500.0,
+        "iteration": 13,
+        "order": "G_first",
+        "ratio_G_over_H": 1.3319807253360385
+      },
+      {
+        "difference_H_minus_G_ns": -858000.0,
+        "groth16_ns": 2781100.0,
+        "halo2_ns": 1923100.0,
+        "iteration": 14,
+        "order": "H_first",
+        "ratio_G_over_H": 1.4461546461442463
+      },
+      {
+        "difference_H_minus_G_ns": -708400.0,
+        "groth16_ns": 2867600.0,
+        "halo2_ns": 2159200.0,
+        "iteration": 15,
+        "order": "G_first",
+        "ratio_G_over_H": 1.3280844757317525
+      },
+      {
+        "difference_H_minus_G_ns": -977600.0,
+        "groth16_ns": 2950700.0,
+        "halo2_ns": 1973100.0,
+        "iteration": 16,
+        "order": "H_first",
+        "ratio_G_over_H": 1.495463990674573
+      },
+      {
+        "difference_H_minus_G_ns": -1000800.0,
+        "groth16_ns": 2996200.0,
+        "halo2_ns": 1995400.0,
+        "iteration": 17,
+        "order": "G_first",
+        "ratio_G_over_H": 1.5015535732184022
+      },
+      {
+        "difference_H_minus_G_ns": -403900.0,
+        "groth16_ns": 2521400.0,
+        "halo2_ns": 2117500.0,
+        "iteration": 18,
+        "order": "H_first",
+        "ratio_G_over_H": 1.1907438016528926
+      },
+      {
+        "difference_H_minus_G_ns": -857300.0,
+        "groth16_ns": 2904800.0,
+        "halo2_ns": 2047500.0,
+        "iteration": 19,
+        "order": "G_first",
+        "ratio_G_over_H": 1.4187057387057387
+      },
+      {
+        "difference_H_minus_G_ns": -994200.0,
+        "groth16_ns": 2813200.0,
+        "halo2_ns": 1819000.0,
+        "iteration": 20,
+        "order": "H_first",
+        "ratio_G_over_H": 1.5465640461792194
+      },
+      {
+        "difference_H_minus_G_ns": -650100.0,
+        "groth16_ns": 2597000.0,
+        "halo2_ns": 1946900.0,
+        "iteration": 21,
+        "order": "G_first",
+        "ratio_G_over_H": 1.3339154553392574
+      },
+      {
+        "difference_H_minus_G_ns": -946900.0,
+        "groth16_ns": 3145200.0,
+        "halo2_ns": 2198300.0,
+        "iteration": 22,
+        "order": "H_first",
+        "ratio_G_over_H": 1.4307419369512806
+      },
+      {
+        "difference_H_minus_G_ns": -27100.0,
+        "groth16_ns": 2761700.0,
+        "halo2_ns": 2734600.0,
+        "iteration": 23,
+        "order": "G_first",
+        "ratio_G_over_H": 1.0099100416879983
+      },
+      {
+        "difference_H_minus_G_ns": -1236600.0,
+        "groth16_ns": 3365800.0,
+        "halo2_ns": 2129200.0,
+        "iteration": 24,
+        "order": "H_first",
+        "ratio_G_over_H": 1.580781514183731
+      },
+      {
+        "difference_H_minus_G_ns": -807100.0,
+        "groth16_ns": 2994400.0,
+        "halo2_ns": 2187300.0,
+        "iteration": 25,
+        "order": "G_first",
+        "ratio_G_over_H": 1.3689937365702007
+      },
+      {
+        "difference_H_minus_G_ns": -692000.0,
+        "groth16_ns": 2775200.0,
+        "halo2_ns": 2083200.0,
+        "iteration": 26,
+        "order": "H_first",
+        "ratio_G_over_H": 1.3321812596006144
+      },
+      {
+        "difference_H_minus_G_ns": -578500.0,
+        "groth16_ns": 2758300.0,
+        "halo2_ns": 2179800.0,
+        "iteration": 27,
+        "order": "G_first",
+        "ratio_G_over_H": 1.2653913203046152
+      },
+      {
+        "difference_H_minus_G_ns": -1104700.0,
+        "groth16_ns": 3088700.0,
+        "halo2_ns": 1984000.0,
+        "iteration": 28,
+        "order": "H_first",
+        "ratio_G_over_H": 1.556804435483871
+      },
+      {
+        "difference_H_minus_G_ns": -493800.0,
+        "groth16_ns": 2820000.0,
+        "halo2_ns": 2326200.0,
+        "iteration": 29,
+        "order": "G_first",
+        "ratio_G_over_H": 1.212277534175909
+      },
+      {
+        "difference_H_minus_G_ns": -743400.0,
+        "groth16_ns": 2934300.0,
+        "halo2_ns": 2190900.0,
+        "iteration": 30,
+        "order": "H_first",
+        "ratio_G_over_H": 1.3393126112556484
+      }
+    ],
+    "ratio_definition": "G/H = groth16 verify_from_bytes_ns / halo2 verify_from_bytes_ns",
+    "ratio_max": 1.5882226865991533,
+    "ratio_mean": 1.3503535952780992,
+    "ratio_median": 1.3499272960428583,
+    "ratio_min": 0.9425158260159281
+  },
+  "primary_metric": "verify_from_bytes_ns",
+  "raw_inputs": [
+    {
+      "file": "results/raw/artifacts_groth16.jsonl",
+      "rows": 4
+    },
+    {
+      "file": "results/raw/artifacts_halo2.jsonl",
+      "rows": 5
+    },
+    {
+      "file": "results/raw/artifacts_interleaved.jsonl",
+      "rows": 9
+    },
+    {
+      "file": "results/raw/corpus_check.jsonl",
+      "rows": 114
+    },
+    {
+      "file": "results/raw/samples_groth16.jsonl",
+      "rows": 90
+    },
+    {
+      "file": "results/raw/samples_halo2.jsonl",
+      "rows": 120
+    },
+    {
+      "file": "results/raw/samples_interleaved.jsonl",
+      "rows": 210
+    },
+    {
+      "file": "results/raw/setup_groth16.jsonl",
+      "rows": 3
+    },
+    {
+      "file": "results/raw/setup_halo2.jsonl",
+      "rows": 2
+    },
+    {
+      "file": "results/raw/setup_interleaved.jsonl",
+      "rows": 5
+    },
+    {
+      "file": "results/raw/warmup_groth16.jsonl",
+      "rows": 3
+    },
+    {
+      "file": "results/raw/warmup_halo2.jsonl",
+      "rows": 3
+    },
+    {
+      "file": "results/raw/warmup_interleaved.jsonl",
+      "rows": 6
+    }
+  ],
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "row_counts": {
+    "artifact_rows": 18,
+    "corpus_rows": 114,
+    "not_measured_rows": 4,
+    "one_shot_rows": 6,
+    "sample_rows_interleaved": 210,
+    "sample_rows_separate_process": 210,
+    "warmup_rows": 12
+  },
+  "schema": "p6_e1_o2_fairness_summary_v2",
+  "statistics_scope": "successful formal samples of the interleaved cohort only; failures counted separately",
+  "supplementary_artifacts": {
+    "groth16": {
+      "constraint_system": {
+        "cohort": "separate_process",
+        "note": "IdentityDirectCircuit::setup_shape(V0) constraint system",
+        "timestamp_utc": "2026-12-12T01:50:20.585Z",
+        "unit": "count",
+        "value": {
+          "num_constraints": 8455,
+          "num_instance_variables": 6,
+          "num_witness_variables": 8464,
+          "public_inputs": 5
+        }
+      },
+      "proof": {
+        "cohort": "separate_process",
+        "note": "CanonicalSerialize, Compress::Yes, iteration 1",
+        "timestamp_utc": "2026-12-12T01:50:21.647Z",
+        "unit": "bytes",
+        "value": 192
+      },
+      "proving_key": {
+        "cohort": "separate_process",
+        "note": "CanonicalSerialize, Compress::Yes",
+        "timestamp_utc": "2026-12-12T01:50:20.552Z",
+        "unit": "bytes",
+        "value": 2819664
+      },
+      "verifying_key": {
+        "cohort": "separate_process",
+        "note": "CanonicalSerialize, Compress::Yes",
+        "timestamp_utc": "2026-12-12T01:50:20.552Z",
+        "unit": "bytes",
+        "value": 632
+      }
+    },
+    "halo2": {
+      "circuit_shape": {
+        "cohort": "separate_process",
+        "note": "O2Circuit::rows() after create_proof of vector V0, iteration 1",
+        "timestamp_utc": "2026-12-12T01:47:38.559Z",
+        "unit": "count",
+        "value": {
+          "advice_columns": 6,
+          "domain_size": 16384,
+          "fixed_columns": 18,
+          "k": 14,
+          "rows": 4545,
+          "selectors": 6
+        }
+      },
+      "proof": {
+        "cohort": "separate_process",
+        "note": "transcript.finalize(), iteration 1",
+        "timestamp_utc": "2026-12-12T01:47:38.559Z",
+        "unit": "bytes",
+        "value": 2580
+      },
+      "proving_key": {
+        "cohort": "separate_process",
+        "note": "ProvingKey::to_bytes(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:47:37.634Z",
+        "unit": "bytes",
+        "value": 17304814
+      },
+      "srs_params": {
+        "cohort": "separate_process",
+        "note": "ParamsKZG<Bls12>::write(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:47:37.276Z",
+        "unit": "bytes",
+        "value": 3146116
+      },
+      "verifying_key": {
+        "cohort": "separate_process",
+        "note": "VerifyingKey::to_bytes(SerdeFormat::RawBytes)",
+        "timestamp_utc": "2026-12-12T01:47:37.634Z",
+        "unit": "bytes",
+        "value": 3170
+      }
+    }
+  },
+  "supplementary_cohort": "separate_process",
+  "supplementary_metrics": {
+    "groth16": {
+      "prove_total_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 247102397.22610918,
+        "ci95_mean_low_ns": 237782882.77389082,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 298964300.0,
+        "mean_ns": 242442640.0,
+        "min_ns": 228615300.0,
+        "n_after_tukey_filter": 28,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 238014200.0,
+        "p50_ns": 239008600.0,
+        "p95_excluding_tukey_outliers_ns": 252294900.0,
+        "p95_ns": 262025900.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 13021704.822641311,
+        "tukey": {
+          "iqr_ns": 8950150.0,
+          "lower_fence_ns": 221934050.0,
+          "outlier_count": 2,
+          "outlier_values_ns": [
+            262025900.0,
+            298964300.0
+          ],
+          "q1_ns": 235359275.0,
+          "q3_ns": 244309425.0,
+          "upper_fence_ns": 257734650.0
+        }
+      },
+      "synthesis_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": null,
+        "ci95_mean_low_ns": null,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": null,
+        "mean_ns": null,
+        "min_ns": null,
+        "n_after_tukey_filter": 0,
+        "n_attempts": 0,
+        "n_failed": 0,
+        "n_success": 0,
+        "p50_excluding_tukey_outliers_ns": null,
+        "p50_ns": null,
+        "p95_excluding_tukey_outliers_ns": null,
+        "p95_ns": null,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": false,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": null,
+        "tukey": {
+          "iqr_ns": null,
+          "lower_fence_ns": null,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": null,
+          "q3_ns": null,
+          "upper_fence_ns": null
+        }
+      },
+      "verify_core_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 2754423.4068544433,
+        "ci95_mean_low_ns": 2580543.2598122237,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 3193200.0,
+        "mean_ns": 2667483.3333333335,
+        "min_ns": 2382900.0,
+        "n_after_tukey_filter": 30,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2648600.0,
+        "p50_ns": 2648600.0,
+        "p95_excluding_tukey_outliers_ns": 3134200.0,
+        "p95_ns": 3134200.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 242954.2827483128,
+        "tukey": {
+          "iqr_ns": 353950.0,
+          "lower_fence_ns": 1919275.0,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": 2450200.0,
+          "q3_ns": 2804150.0,
+          "upper_fence_ns": 3335075.0
+        }
+      },
+      "verify_from_bytes_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 3170263.4816199187,
+        "ci95_mean_low_ns": 2752703.1850467483,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 5694300.0,
+        "mean_ns": 2961483.3333333335,
+        "min_ns": 2538000.0,
+        "n_after_tukey_filter": 29,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2770800.0,
+        "p50_ns": 2770800.0,
+        "p95_excluding_tukey_outliers_ns": 3357900.0,
+        "p95_ns": 3588500.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 583436.7182440631,
+        "tukey": {
+          "iqr_ns": 374025.0,
+          "lower_fence_ns": 2125337.5,
+          "outlier_count": 1,
+          "outlier_values_ns": [
+            5694300.0
+          ],
+          "q1_ns": 2686375.0,
+          "q3_ns": 3060400.0,
+          "upper_fence_ns": 3621437.5
+        }
+      }
+    },
+    "halo2": {
+      "prove_total_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 224311641.14240488,
+        "ci95_mean_low_ns": 219529832.19092843,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 240255300.0,
+        "mean_ns": 221920736.66666666,
+        "min_ns": 210218100.0,
+        "n_after_tukey_filter": 30,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 218931900.0,
+        "p50_ns": 218931900.0,
+        "p95_excluding_tukey_outliers_ns": 231340100.0,
+        "p95_ns": 231340100.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 6681389.358172876,
+        "tukey": {
+          "iqr_ns": 9195975.0,
+          "lower_fence_ns": 204100762.5,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": 217894725.0,
+          "q3_ns": 227090700.0,
+          "upper_fence_ns": 240884662.5
+        }
+      },
+      "synthesis_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 3365026.2854494075,
+        "ci95_mean_low_ns": 3214033.7145505925,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 3758100.0,
+        "mean_ns": 3289530.0,
+        "min_ns": 2950900.0,
+        "n_after_tukey_filter": 27,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 3289900.0,
+        "p50_ns": 3296600.0,
+        "p95_excluding_tukey_outliers_ns": 3484700.0,
+        "p95_ns": 3712900.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 210974.58443106854,
+        "tukey": {
+          "iqr_ns": 190425.0,
+          "lower_fence_ns": 2886812.5,
+          "outlier_count": 3,
+          "outlier_values_ns": [
+            3668300.0,
+            3712900.0,
+            3758100.0
+          ],
+          "q1_ns": 3172450.0,
+          "q3_ns": 3362875.0,
+          "upper_fence_ns": 3648512.5
+        }
+      },
+      "verify_core_ns": {
+        "boundary_note": "same_as_primary",
+        "ci95_mean_high_ns": 2064034.599548432,
+        "ci95_mean_low_ns": 1972205.400451568,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 2285400.0,
+        "mean_ns": 2018120.0,
+        "min_ns": 1829000.0,
+        "n_after_tukey_filter": 30,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 1966100.0,
+        "p50_ns": 1966100.0,
+        "p95_excluding_tukey_outliers_ns": 2274400.0,
+        "p95_ns": 2274400.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 128308.47903822821,
+        "tukey": {
+          "iqr_ns": 167875.0,
+          "lower_fence_ns": 1667537.5,
+          "outlier_count": 0,
+          "outlier_values_ns": [],
+          "q1_ns": 1919350.0,
+          "q3_ns": 2087225.0,
+          "upper_fence_ns": 2339037.5
+        }
+      },
+      "verify_from_bytes_ns": {
+        "boundary_note": "independent_metric",
+        "ci95_mean_high_ns": 2226854.2502483334,
+        "ci95_mean_low_ns": 2077792.4164183333,
+        "ci95_method": "normal approximation: mean +/- 1.96*sd/sqrt(n)",
+        "failures": [],
+        "max_ns": 2749600.0,
+        "mean_ns": 2152323.3333333335,
+        "min_ns": 1869000.0,
+        "n_after_tukey_filter": 29,
+        "n_attempts": 30,
+        "n_failed": 0,
+        "n_success": 30,
+        "p50_excluding_tukey_outliers_ns": 2072200.0,
+        "p50_ns": 2072200.0,
+        "p95_excluding_tukey_outliers_ns": 2472600.0,
+        "p95_ns": 2487600.0,
+        "percentile_method": "nearest-rank: sorted index = ceil(p/100*n)-1",
+        "sample_count_sufficient": true,
+        "sensitivity_note": "outlier-excluded percentiles are sensitivity only; main statistics use the full successful set",
+        "std_ddof": 1,
+        "std_ns": 208276.85931575976,
+        "tukey": {
+          "iqr_ns": 284900.0,
+          "lower_fence_ns": 1569450.0,
+          "outlier_count": 1,
+          "outlier_values_ns": [
+            2749600.0
+          ],
+          "q1_ns": 1996800.0,
+          "q3_ns": 2281700.0,
+          "upper_fence_ns": 2709050.0
+        }
+      }
+    }
+  },
+  "supplementary_one_shot": {
+    "groth16": {
+      "setup_ns": {
+        "cohort": "separate_process",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:50:20.547Z",
+        "value_ns": 205037100
+      }
+    },
+    "halo2": {
+      "setup_ns": {
+        "cohort": "separate_process",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:47:37.628Z",
+        "value_ns": 352176600
+      },
+      "srs_setup_ns": {
+        "cohort": "separate_process",
+        "error": null,
+        "n": 1,
+        "sample_count_note": "measured once per protocol; not a 30-sample metric",
+        "sample_count_sufficient": false,
+        "success": true,
+        "timestamp_utc": "2026-12-12T01:47:37.272Z",
+        "value_ns": 236814100
+      }
+    }
+  },
+  "supplementary_warmup": {
+    "groth16": {
+      "all_verified": true,
+      "count": 3
+    },
+    "halo2": {
+      "all_verified": true,
+      "count": 3
+    }
+  },
+  "warmup": {
+    "groth16": {
+      "all_verified": true,
+      "count": 3
+    },
+    "halo2": {
+      "all_verified": true,
+      "count": 3
+    }
+  }
+}

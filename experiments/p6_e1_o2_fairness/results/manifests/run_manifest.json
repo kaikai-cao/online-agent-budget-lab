@@ -1,0 +1,215 @@
+{
+  "cohorts": {
+    "interleaved": "FORMAL cohort: one process, both backends alternate inside every iteration (src/bin/interleaved_probe.rs)",
+    "separate_process": "SUPERSEDED supplementary cohort: one process per backend (src/bin/groth16_probe.rs, src/bin/halo2_probe.rs); kept on disk, never merged with the formal cohort"
+  },
+  "commands": [
+    {
+      "command": "cargo build --release --offline",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 101,
+      "note": "first attempt: compile error E0308 (Guard::verify needs &params.verifier_params()); no binary, no data"
+    },
+    {
+      "command": "cargo build --release --offline",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "after the borrow fix"
+    },
+    {
+      "cohort": null,
+      "command": "target\\release\\corpus_check.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "wrote results/raw/corpus_check.jsonl (114 rows)"
+    },
+    {
+      "cohort": "separate_process",
+      "command": "target\\release\\groth16_probe.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "superseded within session 1 by the re-run at 01:50:20Z after a NOT_MEASURED reason-string correction"
+    },
+    {
+      "cohort": "separate_process",
+      "command": "target\\release\\halo2_probe.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "wrote samples_halo2.jsonl / setup_halo2.jsonl / artifacts_halo2.jsonl / warmup_halo2.jsonl"
+    },
+    {
+      "command": "cargo build --release --offline",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "rebuild after the reason-string correction"
+    },
+    {
+      "cohort": "separate_process",
+      "command": "target\\release\\groth16_probe.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "data on disk for the groth16 separate-process cohort (start 2026-12-12T01:50:20.165Z, end 01:50:28.856Z)"
+    },
+    {
+      "command": "cargo build --release --offline",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "build including the new src/bin/interleaved_probe.rs (2 unused-variable warnings)"
+    },
+    {
+      "command": "cargo build --release --offline",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "rebuild after removing the unused variables; warning-free"
+    },
+    {
+      "cohort": "separate_process",
+      "command": "python <temp>\\p6e1_relabel_cohort.py",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "added cohort=\"separate_process\" to the 8 pre-existing per-backend files; key added only, all measured values and timestamps unchanged (asserted by the script)"
+    },
+    {
+      "cohort": "interleaved",
+      "command": "target\\release\\interleaved_probe.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": "not_observed",
+      "note": "aborted after the output pipe was closed by Select-Object -First 6; its partial rows were overwritten by the next run and no value from it survives on disk | exit code 0 observed and recorded by the finalize step after execution | exit code not observed: the process was terminated when the pipe closed; this attempt produced no surviving data"
+    },
+    {
+      "cohort": "interleaved",
+      "command": "target\\release\\interleaved_probe.exe <abs>\\results\\raw",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "data on disk for the formal cohort; the per-row timestamp_utc values in results/raw/*_interleaved.jsonl are the authoritative record of when each sample was taken"
+    },
+    {
+      "command": "python tools\\summarize.py",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "wrote results/summaries/summary.json and summary.md (cohort-aware, formal cohort = interleaved)"
+    },
+    {
+      "command": "python tools\\summarize.py --write-sums",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "runs immediately after this manifest; writes results/manifests/SHA256SUMS.txt | exit code 0 observed and recorded by the finalize step after execution"
+    },
+    {
+      "command": "python tools\\summarize.py --render",
+      "cwd": "experiments/p6_e1_o2_fairness",
+      "exit_code": 0,
+      "note": "runs last; renders report/P6_E_1_FAIRNESS_REPRODUCTION_REPORT.md from summary.json | exit code 0 observed and recorded by the finalize step after execution"
+    }
+  ],
+  "end_utc": "2026-12-12T02:01:46.805Z",
+  "end_utc_definition": "UTC time at which this manifest was written; the follow-on commands only format existing artifacts",
+  "environment_file": "results/manifests/environment.json",
+  "experiment_id": "p6-e-1-o2-fairness-reproduction",
+  "finalized_utc": "2026-12-12T02:01:51.099Z",
+  "finalized_utc_note": "the aborted attempt keeps exit_code=not_observed; finalize does not invent exit codes",
+  "git_head": "38b20c219c5bd836edd9b098ba4c41564edc5370",
+  "note": "no git commit, push, reset, clean, gc or repack was executed in this session",
+  "raw_row_total": 574,
+  "raw_rows": [
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/artifacts_groth16.jsonl",
+      "rows": 4
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/artifacts_halo2.jsonl",
+      "rows": 5
+    },
+    {
+      "cohorts": [
+        "interleaved"
+      ],
+      "file": "results/raw/artifacts_interleaved.jsonl",
+      "rows": 9
+    },
+    {
+      "cohorts": [],
+      "file": "results/raw/corpus_check.jsonl",
+      "rows": 114
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/samples_groth16.jsonl",
+      "rows": 90
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/samples_halo2.jsonl",
+      "rows": 120
+    },
+    {
+      "cohorts": [
+        "interleaved"
+      ],
+      "file": "results/raw/samples_interleaved.jsonl",
+      "rows": 210
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/setup_groth16.jsonl",
+      "rows": 3
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/setup_halo2.jsonl",
+      "rows": 2
+    },
+    {
+      "cohorts": [
+        "interleaved"
+      ],
+      "file": "results/raw/setup_interleaved.jsonl",
+      "rows": 5
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/warmup_groth16.jsonl",
+      "rows": 3
+    },
+    {
+      "cohorts": [
+        "separate_process"
+      ],
+      "file": "results/raw/warmup_halo2.jsonl",
+      "rows": 3
+    },
+    {
+      "cohorts": [
+        "interleaved"
+      ],
+      "file": "results/raw/warmup_interleaved.jsonl",
+      "rows": 6
+    }
+  ],
+  "relation_id": "p2-3-2-2-b-ac1-identity-direct-v1",
+  "schema": "p6_e1_run_manifest_v2",
+  "start_utc": "2026-12-12T01:47:05.384Z",
+  "start_utc_definition": "earliest timestamp_utc found in results/raw/*.jsonl",
+  "superseded_runs": [
+    "groth16_probe at 2026-12-12T01:47:23Z (overwritten at 01:50:20Z after a NOT_MEASURED reason-string correction)",
+    "the whole separate-process cohort (cohort=separate_process): superseded by the interleaved cohort; retained as a supplementary consistency check and re-labelled with the cohort key only",
+    "interleaved_probe attempt whose output pipe was closed early; its partial rows were overwritten and are not used",
+    "the pre-cohort tools/summarize.py output and the pre-finalization SHA256SUMS/SHA256 report rendering"
+  ]
+}
