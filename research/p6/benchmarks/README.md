@@ -223,15 +223,25 @@ Behaviour that matters for trust:
   reused, and they live in separate raw files.
 * D-03, D-04, D-05 and D-07 run as independent series into one file, with `pair_id`
   and `pair_scope` null throughout.
-* Every iteration is written, failures included. A counted `harness_error` marks the
-  series invalid in `run_manifest.json` and makes the run exit non-zero; the data is
-  kept as evidence and a rerun uses `--force` or a new `--raw-dir`, never an append.
+* Every iteration is written as it completes, failures included. `run_block_durable`
+  keeps `Harness.run_block`'s frozen order and record shape but writes each row
+  immediately, because `run_block` itself buffers the whole block and would lose it on
+  an interrupt. A `KeyboardInterrupt` leaves the finished attempts on disk, removes the
+  pairing from the partial block (`Harness._drop_pairing`, so a partial block can never
+  look complete), marks the series invalid in `run_manifest.json` and makes the run exit
+  non-zero.
+* A counted `harness_error` marks the series invalid the same way. The data is kept as
+  evidence and a rerun uses `--force` or a new `--raw-dir`, never an append.
 * `--counted` below the protocol minimum (30) is refused. The manifest records whether
   the run is `target` (100) or `minimum` (30) scale.
 * A smoke shot of all seven probes runs first. If any of them is not `ok`, the run
   stops before recording anything.
 * The environment record captures CPU, RAM, OS, Python, Rust, SQLite, power mode,
-  background load, the CLI binary SHA-256, the fixture digest and the harness commit.
+  background load, the CLI binary SHA-256, the fixture digest, the harness commit and
+  the SHA-256 of `run_formal.py` itself. For runs made before that field existed, a
+  `manifest/runner_provenance.json` can supply the executed commit's blob digest, and
+  the report states that provenance method explicitly rather than presenting it as a
+  run-time measurement.
 * Raw JSONL, the environment record and the summaries stay outside the repository; the
   report cites their paths and SHA-256.
 

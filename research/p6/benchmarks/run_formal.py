@@ -26,6 +26,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ import fixture as fixture_module
 import harness as harness_module
 import summarize as summarize_module
 from harness import (
+    BLOCKS,
     MODE_FIRST_CALL,
     MODE_WARM,
     SCOPE_D01_D02,
@@ -159,6 +161,11 @@ def collect_environment(
         "fixture_dir": str(fixture_dir),
         "fixture_sha256": fixture_digest,
         "harness_commit": _git_sha(repo),
+        "runner_source": {
+            "path": str(Path(__file__).resolve()),
+            "sha256": sha256_file(Path(__file__).resolve()),
+            "commit": _git_sha(repo),
+        },
         "host_label": platform.node(),
     }
 
@@ -176,34 +183,143 @@ def run_series(
 ) -> dict[str, Any]:
     """One independent series: 1 first_call, `warmup` warm-up, `counted` counted.
 
-    Every iteration is written, including failures. Independent series carry no
-    pairing, so `pair_id` and `pair_scope` are null throughout.
+    Every iteration is written as it completes, including failures, so an interrupt
+    leaves the finished attempts on disk instead of losing them with the block. An
+    interrupted series is reported as such and the caller stops scheduling.
     """
 
     total = 1 + warmup + counted
-    records: list[dict[str, Any]] = []
-    for iteration in range(1, total + 1):
-        if iteration == 1:
-            mode, is_warmup = MODE_FIRST_CALL, False
-        elif iteration <= 1 + warmup:
-            mode, is_warmup = MODE_WARM, True
-        else:
-            mode, is_warmup = MODE_WARM, False
-        measurement = harness.measure(MeasurementSpec(experiment, probe))
-        records.append(
-            harness.build_record(
-                experiment=experiment,
-                iteration=iteration,
-                mode=mode,
-                warmup=is_warmup,
-                measurement=measurement,
-                pair_id=None,
-                pair_scope=None,
+    written = 0
+    interrupted = False
+    try:
+        for iteration in range(1, total + 1):
+            if iteration == 1:
+                mode, is_warmup = MODE_FIRST_CALL, False
+            elif iteration <= 1 + warmup:
+                mode, is_warmup = MODE_WARM, True
+            else:
+                mode, is_warmup = MODE_WARM, False
+            measurement = harness.measure(MeasurementSpec(experiment, probe))
+            harness.writer.write(
+                harness.build_record(
+                    experiment=experiment,
+                    iteration=iteration,
+                    mode=mode,
+                    warmup=is_warmup,
+                    measurement=measurement,
+                    pair_id=None,
+                    pair_scope=None,
+                )
             )
-        )
-    for record in records:
-        harness.writer.write(record)
-    return _series_plan(experiment, records, warmup)
+            written += 1
+    except KeyboardInterrupt:
+        interrupted = True
+
+    plan = _series_plan(experiment, _read_records(harness.writer.path), warmup)
+    plan["interrupted"] = interrupted
+    plan["written"] = written
+    return plan
+
+
+def run_block_durable(
+    harness: Harness,
+    scope: str,
+    probes: dict[str, Any],
+    *,
+    counted: int,
+    warmup: int,
+) -> dict[str, Any]:
+    """The interleaved block of `Harness.run_block`, durable after every iteration.
+
+    `Harness.run_block` buffers the block and writes it once at the end, which is
+    correct for a completed run but loses everything on an interrupt. The iteration
+    order, record shape and pairing rule all come from the frozen harness (``BLOCKS``,
+    ``measure``, ``build_record``, ``Harness._drop_pairing``); only the write point
+    moves to the end of each iteration.
+
+    A partially executed block is not a block: on interrupt every row already written
+    for this scope has its pairing removed, and the plan reports `interrupted` and
+    `pairing_used = "independent"` (§6.3).
+    """
+
+    if scope not in BLOCKS:
+        raise FormalRunError(f"unknown pairing scope: {scope}")
+    first, second, _ = BLOCKS[scope]
+    for name in (first, second):
+        if name not in probes:
+            raise FormalRunError(f"block {scope} requires a probe for {name}")
+
+    total = 1 + warmup + counted
+    written = 0
+    interrupted = False
+    try:
+        for iteration in range(1, total + 1):
+            if iteration == 1:
+                mode, is_warmup = MODE_FIRST_CALL, False
+            elif iteration <= 1 + warmup:
+                mode, is_warmup = MODE_WARM, True
+            else:
+                mode, is_warmup = MODE_WARM, False
+
+            pair_id = None
+            if not is_warmup and mode == MODE_WARM:
+                pair_id = str(uuid.uuid4())
+
+            for experiment in (first, second):
+                measurement = harness.measure(
+                    MeasurementSpec(experiment, probes[experiment])
+                )
+                harness.writer.write(
+                    harness.build_record(
+                        experiment=experiment,
+                        iteration=iteration,
+                        mode=mode,
+                        warmup=is_warmup,
+                        measurement=measurement,
+                        pair_id=pair_id,
+                        pair_scope=scope if pair_id else None,
+                    )
+                )
+                written += 1
+    except KeyboardInterrupt:
+        interrupted = True
+
+    if interrupted:
+        _drop_pairing_on_disk(harness.writer.path, scope)
+
+    return {
+        "scope": scope,
+        "iterations": written // 2,
+        "counted_per_experiment": max(0, written // 2 - 1 - warmup),
+        "pairing_used": "independent" if interrupted else "paired",
+        "interrupted": interrupted,
+        "written": written,
+        "statuses": _status_counts(_read_records(harness.writer.path)),
+    }
+
+
+def _status_counts(records: list[dict[str, Any]]) -> dict[str, int]:
+    counted = [
+        record
+        for record in records
+        if not record["warmup"] and record["mode"] == MODE_WARM
+    ]
+    return dict(sorted(Counter(str(record["status"]) for record in counted).items()))
+
+
+def _drop_pairing_on_disk(path: Path, scope: str) -> None:
+    """Remove pairing from a partially written block.
+
+    Reuses the frozen un-pairing rule instead of restating it: a partial block must
+    not be able to look like a complete one.
+    """
+
+    records = _read_records(path)
+    Harness._drop_pairing(records, scope)
+    path.write_text(
+        "".join(json.dumps(record, sort_keys=True) + "\n" for record in records),
+        encoding="utf-8",
+    )
 
 
 def _series_plan(
@@ -236,25 +352,15 @@ def _read_records(path: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _block_plan(path: Path, scope: str, plan: dict[str, Any]) -> dict[str, Any]:
-    counted = [
-        record
-        for record in _read_records(path)
-        if not record["warmup"] and record["mode"] == MODE_WARM
-    ]
-    statuses = Counter(str(record["status"]) for record in counted)
-    return {
-        "scope": scope,
-        "iterations": plan["iterations"],
-        "counted_per_experiment": plan["counted_iterations"],
-        "pairing_used": plan["pairing_used"],
-        "interrupted": plan["interrupted"],
-        "statuses": dict(sorted(statuses.items())),
-        "failed_counted": sum(
-            count for status, count in statuses.items() if status != STATUS_OK
-        ),
-        "harness_errors": statuses.get(STATUS_HARNESS_ERROR, 0),
-    }
+def _block_summary(plan: dict[str, Any]) -> dict[str, Any]:
+    """Add the failed/harness-error counters to a block plan."""
+
+    statuses = plan["statuses"]
+    plan["failed_counted"] = sum(
+        count for status, count in statuses.items() if status != STATUS_OK
+    )
+    plan["harness_errors"] = statuses.get(STATUS_HARNESS_ERROR, 0)
+    return plan
 
 
 def _smoke(wiring: harness_module.ProductionWiring, results_dir: Path) -> dict[str, Any]:
@@ -351,26 +457,40 @@ def run_formal(args: argparse.Namespace) -> int:
         if args.force and target.exists():
             target.unlink()
         harness = new_harness(target)
-        plan = harness.run_block(
-            scope,
-            wiring.probes,
-            counted=args.counted,
-            warmup=args.warmup,
+        plans[scope] = _block_summary(
+            run_block_durable(
+                harness,
+                scope,
+                wiring.probes,
+                counted=args.counted,
+                warmup=args.warmup,
+            )
         )
-        plans[scope] = _block_plan(target, scope, plan)
+        if plans[scope]["interrupted"]:
+            break
 
     series_target = raw_dir / SERIES_FILE
     if args.force and series_target.exists():
         series_target.unlink()
-    series_harness = new_harness(series_target)
-    for experiment in SERIES_EXPERIMENTS:
-        plans[experiment] = run_series(
-            series_harness,
-            experiment,
-            wiring.probes[experiment],
-            counted=args.counted,
-            warmup=args.warmup,
-        )
+    if not any(plan["interrupted"] for plan in plans.values()):
+        series_harness = new_harness(series_target)
+        for experiment in SERIES_EXPERIMENTS:
+            plan = run_series(
+                series_harness,
+                experiment,
+                wiring.probes[experiment],
+                counted=args.counted,
+                warmup=args.warmup,
+            )
+            plan["failed_counted"] = sum(
+                count
+                for status, count in plan["statuses"].items()
+                if status != STATUS_OK
+            )
+            plan["harness_errors"] = plan["statuses"].get(STATUS_HARNESS_ERROR, 0)
+            plans[experiment] = plan
+            if plan["interrupted"]:
+                break
 
     environment = collect_environment(
         run_id=args.run_id,
@@ -392,6 +512,7 @@ def run_formal(args: argparse.Namespace) -> int:
         for name, plan in plans.items()
         if plan.get("harness_errors") or plan.get("interrupted")
     }
+    interrupted = any(plan.get("interrupted") for plan in plans.values())
     raw_files = {
         path.name: sha256_file(path) for path in sorted(raw_dir.glob("*.jsonl"))
     }
@@ -400,6 +521,7 @@ def run_formal(args: argparse.Namespace) -> int:
         "started_at": started_at,
         "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "parent_commit": harness_sha,
+        "runner_source": environment["runner_source"],
         "fixture_digest": digest,
         "cli_sha256": environment["release_build"]["sha256"],
         "counted_target": args.counted,
@@ -409,6 +531,7 @@ def run_formal(args: argparse.Namespace) -> int:
         "raw_files": raw_files,
         "smoke": smoke,
         "invalid_series": invalid,
+        "interrupted": interrupted,
         "status": "invalid" if invalid else "valid",
     }
     manifest_dir = results_dir / "manifest"
@@ -418,7 +541,17 @@ def run_formal(args: argparse.Namespace) -> int:
     )
 
     print(json.dumps(manifest, indent=2, sort_keys=True))
-    return 0 if not invalid else 2
+    return run_status(invalid, interrupted)
+
+
+def run_status(invalid: dict[str, Any], interrupted: bool) -> int:
+    """Non-zero when the run cannot be treated as a complete formal run.
+
+    Both an invalid series (a counted `harness_error`) and an interrupted run leave
+    data on disk, and neither may be mistaken for a finished experiment.
+    """
+
+    return 2 if (invalid or interrupted) else 0
 
 
 # -- summary -------------------------------------------------------------
@@ -534,6 +667,7 @@ def render_report(
     manifest: dict[str, Any],
     results_dir: Path,
     scope_summaries: dict[str, dict[str, Any]],
+    runner_provenance: dict[str, Any] | None = None,
 ) -> str:
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     experiments = summary["experiments"]
@@ -542,6 +676,9 @@ def render_report(
         path.name: sha256_file(path)
         for path in sorted((results_dir / "raw").glob("*.jsonl"))
     }
+    runner = manifest.get("runner_source") or environment.get("runner_source") or {}
+    if not runner and runner_provenance:
+        runner = runner_provenance
 
     lines: list[str] = []
     lines += [
@@ -575,6 +712,9 @@ def render_report(
         "| 项 | 值 |",
         "| --- | --- |",
         f"| Harness commit | `{environment['harness_commit']}` |",
+        f"| 执行入口 | `{runner.get('path', 'run_formal.py')}` |",
+        f"| 执行入口 SHA-256 | `{runner.get('sha256', 'not recorded')}` |",
+        f"| 执行入口来源 | {runner.get('method', 'recorded at run time')} |",
         f"| Fixture digest | `{environment['fixture_sha256']}` |",
         f"| CLI binary SHA-256 | `{environment['release_build']['sha256']}` |",
         f"| CLI binary 路径 | `{environment['release_build']['path']}` |",
@@ -728,12 +868,19 @@ def build_report(args: argparse.Namespace) -> int:
         path = summaries_dir / f"block_{scope}.json"
         if path.is_file():
             scope_summaries[scope] = json.loads(path.read_text(encoding="utf-8"))
+    provenance_path = results_dir / "manifest" / "runner_provenance.json"
+    runner_provenance = (
+        json.loads(provenance_path.read_text(encoding="utf-8"))
+        if provenance_path.is_file()
+        else None
+    )
     text = render_report(
         summary_path=summary_path,
         environment=environment,
         manifest=manifest,
         results_dir=results_dir,
         scope_summaries=scope_summaries,
+        runner_provenance=runner_provenance,
     )
     destination = Path(args.report).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)

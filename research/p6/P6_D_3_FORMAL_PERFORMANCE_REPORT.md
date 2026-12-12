@@ -25,6 +25,9 @@
 | 项 | 值 |
 | --- | --- |
 | Harness commit | `0dcfe96fcb36f1c82dd0a65d52263214bf6a6978` |
+| 执行入口 | `research/p6/benchmarks/run_formal.py` |
+| 执行入口 SHA-256 | `13a9b319c7d74925e2e23b08521040202af98228299b3cafb494bd2318d8b8f5` |
+| 执行入口来源 | recomputed from the git blob of the executed commit (git show 63facd1:research/p6/benchmarks/run_formal.py); the runner did not record its own digest at run time. Hash covers the repository blob content (LF line endings), which is the source of the executed script. |
 | Fixture digest | `9cde1690dbb2ddffadc24f4bf956f00f2a6529144a760a62aae9bb3befd4272b` |
 | CLI binary SHA-256 | `b92f86e32656652c9dd0e8492efa33f764bbb619968a9b138296cde029789e59` |
 | CLI binary 路径 | `D:\Research\worktrees\p6-c-2-2-dual-group-three-proof-composition\experiments\p2_5_1_web_proof_adapter\target\release\p2-5-1-proof-verify-cli.exe` |

@@ -169,6 +169,75 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(plan["failed_counted"], 3)
 
 
+class InterruptTests(unittest.TestCase):
+    """An interrupt must leave the finished attempts on disk and stop the run."""
+
+    def _interrupting(self, after: int):
+        calls = {"n": 0}
+
+        def probe():
+            calls["n"] += 1
+            if calls["n"] > after:
+                raise KeyboardInterrupt
+            return Measurement(duration_ns=1_000, outcome="OK")
+
+        return probe
+
+    def test_an_interrupted_block_keeps_rows_and_drops_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            harness = _harness(root)
+            calls = {"n": 0}
+
+            def probe():
+                calls["n"] += 1
+                if calls["n"] > 7:
+                    raise KeyboardInterrupt
+                return Measurement(duration_ns=1_000, outcome="OK")
+
+            plan = formal.run_block_durable(
+                harness,
+                formal.SCOPE_D01_D02,
+                {"D-01": probe, "D-02": probe},
+                counted=20,
+                warmup=1,
+            )
+            records = formal._read_records(root / "raw.jsonl")
+            self.assertTrue(plan["interrupted"])
+            self.assertEqual(plan["pairing_used"], "independent")
+            self.assertEqual(
+                len(records),
+                7,
+                "the finished attempts stay on disk, including the partial iteration",
+            )
+            self.assertTrue(
+                all(record["pair_scope"] is None for record in records),
+                "a partial block must not look like a complete paired block",
+            )
+            self.assertTrue(all(record["pair_id"] is None for record in records))
+
+    def test_an_interrupted_series_keeps_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            harness = _harness(root)
+            plan = formal.run_series(
+                harness,
+                "D-03",
+                self._interrupting(3),
+                counted=20,
+                warmup=1,
+            )
+            records = formal._read_records(root / "raw.jsonl")
+            self.assertTrue(plan["interrupted"])
+            self.assertEqual(len(records), 3)
+            self.assertLess(plan["counted"], 20)
+
+    def test_an_interrupt_makes_the_run_status_non_zero(self) -> None:
+        self.assertEqual(formal.run_status({}, True), 2)
+        self.assertEqual(formal.run_status({"D-03": {"harness_errors": 1}}, False), 2)
+        self.assertEqual(formal.run_status({}, False), 0)
+
+
 class SummaryTests(unittest.TestCase):
     def _results(self, root: Path) -> Path:
         raw = root / "raw"
@@ -235,6 +304,11 @@ class EnvironmentTests(unittest.TestCase):
                 started_at="2026-12-12T00:00:00Z",
             )
             self.assertEqual(environment["release_build"]["sha256"], formal.sha256_file(cli))
+            self.assertEqual(
+                environment["runner_source"]["sha256"],
+                formal.sha256_file(Path(formal.__file__).resolve()),
+                "the executed runner source must identify itself",
+            )
             for key in (
                 "cpu",
                 "ram_bytes",
