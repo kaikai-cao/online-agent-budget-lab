@@ -31,10 +31,12 @@ claimed. Modules that merely implement something are not listed separately.
   intra-group binding of each child's three proofs, then inter-group relational checks.
 - **Evidence.** Composition controls and cross-group rejection cases in the 47-record matrix
   (P6-C-2-3); P6-F-2 §2.2, §3.2.
-- **Difference from prior work.** ZKP access-control systems prove a *single* subject's
-  predicate; delegation systems authenticate a chain but not a multi-child relational state.
-  Closest neighbours (blind Groth16 multi-proof linkage, chained delegation tokens) either
-  link proofs for one holder or carry delegation state outside a proof.
+- **Difference from prior work (within the related-work scope reviewed in P6-F-1).** ZKP
+  access-control systems in that scope prove a *single* subject's predicate; delegation
+  systems in that scope authenticate a chain but not a multi-child relational state. Closest
+  neighbours (blind Groth16 multi-proof linkage for one holder, chained delegation tokens)
+  either link proofs for one holder or carry delegation state outside a proof. This is a
+  statement about the reviewed literature, not about the field as a whole.
 - **Not supported.** Formal equivalence of circuits; soundness beyond the tested corpus;
   generalisation past two children.
 
@@ -45,9 +47,10 @@ claimed. Modules that merely implement something are not listed separately.
 - **Implementation.** `RootTaskMappingAuthority.issue/lookup/verify_proof_pi2` with a
   persisted SQLite record; the root task commitment is bound into the O2 public input `PI[2]`.
 - **Evidence.** Authority-layer rejections in the matrix; P6-F-2 §2.3.
-- **Difference.** Transparency-log identity systems bind *issuance* events; this binds a
-  *task-to-agent mapping* that the verifier re-checks against persisted state rather than a
-  caller-supplied object.
+- **Difference.** Transparency-log identity systems, in the related-work scope reviewed here,
+  bind *issuance* events. Concretely, zk-creds `[1]` uses a public bulletin board to record
+  credential issuance facts. This work instead binds a *task-to-agent mapping* that the
+  verifier re-checks against persisted state rather than a caller-supplied object.
 - **Not supported.** Delegation-registry authenticity (C8); cross-store atomicity.
 
 ### C-3 (system) Separation of composition verdict and dispatch authorisation
@@ -96,24 +99,39 @@ Status vocabulary: `CONSISTENT` / `INCONSISTENT` / `INSUFFICIENT_EVIDENCE` /
 | 6 | Groth16 / Halo2-derived measurement boundaries | F-2 §5.1 post-R2 names one-off keygen (outside timer) versus per-call preparation (inside timer, including `prepare_verifying_key`). Consistent with P6-E-0 §3.3 limitation 2 and the P6-E-1 protocol definition; E-2 does not contradict it. | CONSISTENT |
 | 7 | Halo2 O2 result not extended to the three-proof chain | F-1 §7.1, F-2 §5.5, E-2 §8.1 all state O2-only. | CONSISTENT |
 | 8 | Related work scope descriptions | F-1 §3 uses `UNKNOWN` where abstract-level evidence is insufficient; F-2 cites no external performance number. No claim in F-2 depends on a `否（模型外）` cell. | CONSISTENT |
-| 9 | RQ set across documents | F-0 has RQ1–RQ3; F-1 has RQ1–RQ4; F-2 uses RQ1–RQ4. Different partitions of the same evidence. | NEEDS_CLARIFICATION |
+| 9 | RQ set across documents | F-0 has RQ1–RQ3, F-1 has RQ1–RQ4, F-2 uses RQ1–RQ4. The three sets are not the same partition; see the per-item mapping below. | NEEDS_CLARIFICATION |
 | 10 | Contribution numbering | F-0 §C.1–C.4 and F-1 §5.2 buckets describe the same work in different groupings; no contradiction, but the paper needs one numbering. | NEEDS_CLARIFICATION |
 | 11 | F-0 RQ3 wording "which components dominate the cost" | This phrasing presupposes a component attribution that F-2 post-R1 explicitly refuses to make. The wording, not the data, conflicts. | INCONSISTENT (wording) |
-| 12 | Single-agent runtime E2E coverage | F-2 §1.1 lists E1 citing P2.5.1-B.3.2, but F-0's evidence matrix does not carry an E1 row. Evidence exists; the matrix under-describes it. | INSUFFICIENT_EVIDENCE (documentation gap) |
+| 12 | Single-agent runtime E2E coverage | F-2 §1.1 lists E1 citing P2.5.1-B.3.2, but F-0's evidence matrix does not carry an E1 row. | NEEDS_CLARIFICATION (evidence-matrix coverage gap, not an evidence gap) |
 
 ### Resolutions
 
-- **#9 and #10** — adopt the F-2 set as canonical: **RQ1 composition semantics, RQ2 attack
-  rejection, RQ3 cost, RQ4 backend choice** (§D). F-1's RQ1/RQ2/RQ3 collapse into RQ1/RQ2;
-  F-0's RQ3 splits into RQ3 (cost) and RQ4 (backend). Record this mapping in the paper's
-  method section so no reviewer can find two RQ sets.
+- **#9** — adopt the F-2/F-3 four-question set as canonical and record the per-item mapping,
+  because the three documents do **not** partition the same evidence the same way:
+
+| F-0 | F-1 | F-3 (canonical) | Note |
+| --- | --- | --- | --- |
+| RQ1 composition mechanism | RQ1 root-task/child/agent binding; RQ2 cross-subject consistency conditions | **RQ1** | two F-1 questions merge into one F-3 question |
+| RQ2 attack rejection | RQ3 rejection under attack | **RQ2** | 1:1 |
+| RQ3 cost of composition | RQ4 verification and authorisation overhead | **RQ3** | 1:1 |
+| — | — | **RQ4 backend choice** | new in F-3; neither F-0 nor F-1 poses it, and it is supported only by P6-E-1 / E-2 |
+
+  F-0's RQ3 therefore maps straight to RQ3; it does **not** split into a backend question.
+  F-1's RQ4 maps to RQ3, not to RQ4. RQ4 exists because P6-E was added after F-0 and F-1,
+  and the paper must present it as such rather than retrofit it into older documents.
+- **#10** — contribution numbering follows §A (C-1…C-4) in the paper. F-1 §5.2's
+  system-mechanism bucket covers the items numbered C-1, C-2 and C-3 here, and its
+  experimental-evaluation bucket covers C-4. No new contribution is created by the
+  renumbering; the four boundaries in §A are unchanged.
 - **#11** — F-0 is frozen and may not be edited. The paper must use the rephrasing: *"How is
   the cost of composed authorisation distributed across measurable components, and which
   parts are not attributable with the measurements taken?"* F-2's wording governs; F-0's
   wording is superseded, and this document records the supersession explicitly rather than
   leaving two live formulations.
-- **#12** — the paper cites `P2_5_1_B_3_2_END_TO_END_PROOF_COMPOSITION.md` directly for E1
-  and does not rely on F-0's matrix for that row. No new evidence is created.
+- **#12** — this is an evidence-matrix coverage gap, not an evidence gap: the experiment
+  exists and is readable. The paper cites `P2_5_1_B_3_2_END_TO_END_PROOF_COMPOSITION.md`
+  directly for E1 instead of the matrix. No new evidence is created, and no statement should
+  suggest single-agent E2E lacks experimental support.
 
 ---
 
@@ -130,7 +148,7 @@ Ten sections; each states its goal, its central claim and the evidence it may ci
 | 5 | Multi-Agent Authorization and Composition | Explain manifest, mapping authority, inter-group checks | Composition adds relational predicates that no per-child proof encodes | F-2 §2.3–2.4; C-1, C-2 |
 | 6 | Security Evaluation | Report 47-record matrix with layer decomposition | Fail-closed within the tested boundary; 39 rejections across six layers | F-2 §3; P6-C-2-3 |
 | 7 | Performance Evaluation | Report D-01…D-07 with frozen statistics | 27.6 ms per child call, 55.1 ms for two, ratio 2.02; components total 1.1178 ms with no attribution | F-2 §4; P6-D-0, P6-D-3 |
-| 8 | Backend Comparison | Report Groth16 vs Halo2-derived on O2 only | Verification ratio 1.35 [1.29, 1.40]; resource inversion; p95 gap smaller than mean gap | F-2 §5; P6-E-1, E-2 |
+| 8 | Backend Comparison (supplementary) | Report Groth16 vs Halo2-derived on O2 only | Verification ratio 1.35 [1.29, 1.40]; resource inversion; p95 gap smaller than mean gap | F-2 §5; P6-E-1, E-2 |
 | 9 | Discussion and Limitations | Convert results into implications and limits | Backend choice is conditional; dispatch authorisation remains incomplete | F-2 §6–8 |
 | 10 | Conclusion | Restate contributions without enlargement | Four contributions, each bounded as in §A | this document §A, §D |
 
@@ -152,7 +170,12 @@ Writing constraints carried into the draft:
 | RQ1 | Can composition enforce cross-agent authorisation constraints? | C-1, C-2 | composition controls; cross-group and authority rejections | **Supported** for the frozen two-child model | no formal equivalence; two children only |
 | RQ2 | Can malformed or inconsistent attempts be rejected? | C-1, C-3 | 47 records: 39 `REJECT`, 7 `ACCEPT`, 1 `N.A.`; 46 `REFUSED` | **Supported** within the tested set | not an audit; C8 and replay untested |
 | RQ3 | What does composed authorisation cost, and what is measurable? | C-4 | D-01…D-07, 800 counted iterations, two paired ratios | **Supported** for call and component boundaries | gap to call cost unattributed; single machine |
-| RQ4 | How should the proving backend be selected? | C-4 (instrument) | O2 paired ratio 1.3504 [1.2922, 1.4045]; sizes 13.4×/5.0×/6.1×; SRS 3.15 MB | **Partially supported** | O2 only; no memory/concurrency; dev SRS |
+| RQ4 | How should the proving backend be selected? | **Supplementary engineering evaluation** — not one of C-1…C-4 | P6-E-1 O2 paired ratio 1.3504 [1.2922, 1.4045]; sizes 13.4×/5.0×/6.1×; SRS 3.15 MB | **Partially supported** | O2 only; no memory/concurrency; dev SRS |
+
+RQ4 is deliberately not attached to C-4. C-4 measures the cost of composed authorisation
+(P6-D); RQ4 compares two backends on a single relation (P6-E). Sharing the label
+"evaluation" does not make them one contribution, and attaching RQ4 to C-4 would claim
+novelty for a backend comparison that is an engineering study.
 
 Mapping rules applied: a design goal is never placed in the "Evidence" column; rejection
 counts are never converted into a count of defeated attack classes; the O2 comparison never
@@ -191,9 +214,9 @@ Changed files: research/p6/P6_F_3_PAPER_STRUCTURE_AND_CLAIM_ALIGNMENT.md (new on
 
 Consistency findings:
   CONSISTENT            8 items (#1-#8)
-  NEEDS_CLARIFICATION   2 items (#9 RQ partition, #10 contribution numbering)
+  NEEDS_CLARIFICATION   3 items (#9 RQ partitions, #10 contribution numbering,
+                        #12 evidence-matrix coverage gap for E1)
   INCONSISTENT          1 item  (#11 F-0 RQ3 wording presupposes attribution)
-  INSUFFICIENT_EVIDENCE 1 item  (#12 E1 row absent from F-0 matrix)
 
 Candidate contributions: C-1 composition layer; C-2 mapping authority;
   C-3 verdict/dispatch separation; C-4 reproducible cost measurement
