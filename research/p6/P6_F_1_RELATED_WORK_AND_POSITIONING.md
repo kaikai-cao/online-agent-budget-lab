@@ -7,9 +7,10 @@ Scope: literature review and positioning. One new document; no source, protocol,
 earlier report was modified.
 
 状态标签沿用 P6-A：`VERIFIED` / `REPORTED` / `DESIGNED` / `NOT_VERIFIED` / `NOT_CLAIMED`。
-文献条目另有证据等级：**F** = 已读全文；**A** = 已读官方摘要页（arXiv / USENIX / ACM / IETF）；
-**S** = 仅由检索结果与二次引用交叉确认。本阶段没有一条达到 **F**，因此第 3 节的所有
-外部系统判断都按摘要级证据给出，并在证据不足处标 `UNKNOWN`。
+文献条目另有证据等级：**F** = 已读全文；**F⁻** = 已读全文开篇与设计/架构章节（评估章节
+未到达或被截断）；**A** = 已读官方摘要与元数据页；**S** = 仅由检索结果与二次引用交叉确认。
+本阶段无 F；五篇核心文献达到 F⁻，逐篇的已读位置见 §9.3。第 3 节的矩阵仍按"证据能支撑
+到什么程度"填写，证据不足处一律 `UNKNOWN`。
 
 ---
 
@@ -94,27 +95,31 @@ Parent 相同、Child 不同。
 
 ## 3. Comparative Analysis
 
-判断依据：本系统一列来自已批准的 P6 文档与代码；外部系统一列仅基于官方摘要（证据等级 A）。
-"否（模型外）"表示该概念在其模型中不存在；`UNKNOWN` 表示摘要未涉及、无法判断。
+判断依据：本系统一列来自已批准的 P6 文档与代码；外部系统一列基于官方摘要与
+§9.4 记录的部分全文（证据等级 F⁻ / A）。填表规则：
+
+- `否（模型外）`：其系统描述本身是单主体/单请求结构，该机制在架构上没有位置；
+- `部分`：存在相近机制但目标不同，必须给出区别；
+- `UNKNOWN`：摘要与已读部分没有足够信息，**不得**据此写成"不支持"。
 
 | 维度 | 本工作（P6） | zk-creds `[1]` | Prezta `[3]` | Macaroons `[4]` | SPKI `[5]` | Auth. Delegation `[11]` | Agentic JWT `[12]` | CaMeL `[10]` | zkAgent `[14]` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| B1 Agent 身份与任务身份是否绑定 | 是（R_auth PI[3]/[4]/[15]，`VERIFIED`） | 否（模型外） | `UNKNOWN` | 否（模型外） | 否（模型外） | 部分（Agent ↔ 用户，非任务） | 部分（意图 ↔ 动作） | `UNKNOWN` | 否（模型外） |
-| B2 委托关系是否密码学验证 | 是（电路内四维非扩张，`VERIFIED`） | 否（凭证非委托链） | `UNKNOWN` | 是（HMAC 链，非 ZK） | 是（证书签名） | 是（签名令牌） | 是（签名断言） | 否（进程内能力） | 否（模型外） |
-| B3 多 Child 是否绑定到同一 Root Task | 是（Manifest + Authority 双次核验，`VERIFIED`） | 否（模型外） | 否（单次策略求值） | 否（模型外） | `UNKNOWN` | 否（单 Agent） | 否（单 Agent） | 否（单 Agent 数据流） | 否（模型外） |
-| B4 是否验证多个主体各自的授权证明 | 是（两组三证明，真实 CLI，`VERIFIED`） | 否 | 否 | 否 | 否 | 否 | 否 | 否 | 否 |
-| B5 是否有可信 Root Task Mapping Authority | 是（`issue`/`lookup`/`verify_proof_pi2`，`VERIFIED`） | 否（有签发日志，非任务映射） | 否（策略即事实） | 否 | 否（有证书库） | 否（OP 即信任方） | 否 | 否 | 否 |
-| B6 是否有独立跨证明组合验证 | 是（组合器输出 ACCEPT/REJECT，`VERIFIED`） | 否 | 否 | 否 | 否 | 否 | 否 | 否 | 否（单条聚合证明） |
-| B7 是否有真实执行路径上的拒绝派发机制 | 是，但 fail-closed（`VERIFIED` 为拒绝行为） | 否 | `UNKNOWN` | 否 | 否 | `UNKNOWN` | 是（PoP/策略阻断，非同一机制） | 是（工具调用策略） | `UNKNOWN` |
+| B1 Agent 身份与任务身份是否绑定 | 是（R_auth PI[3]/[4]/[15]，`VERIFIED`） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | 部分（Agent ↔ 人类用户，无任务引用） | 部分（动作 ↔ 用户意图，非任务标识） | `UNKNOWN` | `UNKNOWN` |
+| B2 委托关系是否密码学验证 | 是（电路内四维非扩张，`VERIFIED`） | `UNKNOWN`（无委托概念） | `UNKNOWN` | 是（HMAC 链，非 ZK） | 是（证书签名） | 是（签名令牌） | 是（签名断言） | `UNKNOWN`（进程内能力，非密码学验证） | `UNKNOWN` |
+| B3 多 Child 是否绑定到同一 Root Task | 是（Manifest + Authority 双次核验，`VERIFIED`） | `UNKNOWN` | 否（单请求单决策） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN`（有代理链，无任务标识） | `UNKNOWN`（链式断言，无同一任务条件） | 否（单 Agent 数据流） | 否（单条执行轨迹） |
+| B4 是否验证多个主体各自的授权证明 | 是（两组三证明，真实 CLI，`VERIFIED`） | 部分（同一持有者的多凭证组合，非多主体） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` |
+| B5 是否有可信 Root Task Mapping Authority | 是（`issue`/`lookup`/`verify_proof_pi2`，`VERIFIED`） | 部分（透明度日志作签发事实来源，非任务映射） | `UNKNOWN`（策略与 IdP 为信任方，无映射表） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN`（OP 为信任方，非任务权威） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` |
+| B6 是否有独立跨证明组合验证 | 是（组间跨组检查，输出 ACCEPT/REJECT，`VERIFIED`） | 部分（blind Groth16 私有链接多条证明，非授权关系组合） | 否（单次策略求值一处证明） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | 否（单条端到端聚合证明） |
+| B7 是否有真实执行路径上的拒绝派发机制 | 是，但 fail-closed（`VERIFIED` 为拒绝行为） | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | 是（PoP/策略阻断，非同一机制） | 是（工具调用策略） | `UNKNOWN` |
 
 必须同时写明矩阵不能支撑的推论：
 
 - 该矩阵比较的是**机制维度**，不是安全性强弱。某系统在 B3 为"否"不代表它更差，
-  而是它不解决这个问题。
+  而是它的系统描述里没有该位置（例如 Prezta 的判定单位是一次请求而不是一次协作）。
 - 本系统在 B4–B6 的"是"，是"实现了并测过"，不是"证明了安全"；`VERIFIED` 指代码与测试，
   不指形式化保证。
-- 外部系统的判断均为摘要级。论文正文若要对某个系统作更强断言，必须补读全文，
-  否则保留 `UNKNOWN`。
+- 外部系统的 `UNKNOWN` 一律保留。论文正文若要对某个系统作更强断言，必须补读全文并
+  记录章节，否则不得改写成"不支持"。
 
 ---
 
@@ -125,23 +130,44 @@ Parent 相同、Child 不同。
 1. **单证明层**：Groth16 能约束一份证明内部的字段关系（`[13][14]` 已证明该层可工程化）。
 2. **身份层**：OAuth/VC 类方案能表达"Agent 代表谁"（`[11][12]`），但不要求对该声明
    提供可验证计算。
-3. **关系层**：**没有现成机制**把"两个主体属于同一任务、各自委托未扩张、彼此绑定一致"
-   表达为可独立验证的对象。
+3. **关系层**：把"两个主体属于同一任务、各自委托未扩张、彼此绑定一致"表达为可独立
+   验证的对象。本次检索（15 篇、四方向、摘要与部分全文）**未发现**以该关系为验证对象的
+   工作；同时，相邻能力确实分散存在（多凭证组合 `[1]`、委托链 `[4][5]`、代理身份
+   `[11][12]`）。因此这一层只能表述为"未被现有工作以组合方式覆盖"的观察，
+   标 `NOT_CLAIMED`，不能写成"不存在"。
 
 本工作定位在第 3 层：不发明新原语，而是把第 1、2 层的能力组合成一个可判定的关系验证对象。
+该定位的强度来自"能做什么 + 做了什么 + 测到什么"，而不来自"别人没做过"。
 
 ### 4.2 为什么组合本身不是平凡工作
 
-如果把贡献写成"三份 Groth16 证明加一个 Python Verifier"，会错在三处：
+必须先把两个层次分开，否则会把组内检查误读成跨 Agent 检查。
 
-- 证明之间的**公共输入一致性**必须显式定义（6 项跨证明等式 + 1 项外部锚点），
-  否则三份各自有效的证明可以拼成任何组合。
-- 跨主体的**否定性条件**（Child 不同、Subtask 不同、Assignment 不同）无法由任何单份
-  证明给出，只能由组合层检查。
+**第一层：单个 Child 的三证明组合（组内）**
+
+- 3 次独立 Groth16 验证（O2、R_auth、B318 各一次，各自独立的 prepared VK）；
+- 6 项公共输入等式：O2 的 `request_commit` / `policy_version` / `op_digest` 对应
+  R_auth 的 `PI[7]/[8]/[9]`，R_auth 的 `PI[10]/[7]/[11]` 对应 B318 的 `PI[0]/[1]/[2]`；
+- 1 项外部锚点比较：R_auth `PI[12]` 必须等于受信任 `ResourceEdgeRoot` 承诺。
+
+**第二层：两个 Child 之间的关系组合（组间）**
+
+- Root Task 相同、Parent identity 相同；
+- Child identity、Subtask、Assignment 三者分别不同（否定性条件）；
+- Manifest 的 participant 集合封闭，每个 Child 的 operation id 与请求指纹与自身 bundle 一致；
+- Authority 对两个 Child 各做一次独立核验。
+
+据此，把贡献写成"三份 Groth16 证明加一个 Python Verifier"错在三处：
+
+- 组内的 6 项等式与 1 项锚点必须先由每组的验证器保证，否则三份各自有效的证明可以
+  拼成任何组合；
+- 组间的**否定性条件**（三者互不相同）无法由任何单份证明或任何单组验证给出，只能由
+  组合层检查；
 - 任务归属的**真实性**不能靠签名字段自证，必须由独立权威的持久化状态核验
   （`A-06` 的映射冲突即为该层的真实测试）。
 
-这三件事都不是新密码学，但也不是"调用一下库"。
+这三件事都不属于新密码学，但也不是"调用一下库"。论文表述时必须始终指明某一检查属于
+哪一层，尤其不能把"6 项等式 + 1 项锚点"说成跨 Agent 关系检查。
 
 ### 4.3 论文定位（一句话）
 
@@ -174,10 +200,13 @@ Parent 相同、Child 不同。
    三者构成"引用 → 承诺 → 证明 PI[2]"的独立核验链，重复签发被拒绝。
 2. **双 Child 协作的 Manifest 绑定**：参与者集合、parent identity、每个 Child 的
    operation id 与请求指纹被签名并逐项比对。
-3. **双组 O2 / R_auth / B318 真实 Groth16 组合验证**：两组各三次独立验证 + 6 项跨证明
-   等式 + 1 项外部锚点，输出 `ACCEPT`/`REJECT`。
-4. **多主体任务/身份/授权关系一致性检查**：Parent 相同、Child 不同、Subtask 不同、
-   Assignment 不同、参与者集合封闭。
+3. **双组 O2 / R_auth / B318 真实 Groth16 组合验证**，分两层表述：
+   组内——每组 3 次独立 Groth16 验证 + 6 项公共输入等式 + 1 项 `ResourceEdgeRoot` 锚点；
+   组间——两组结果之间的 Root Task / Parent 一致性、Child / Subtask / Assignment
+   互异与 Manifest 绑定比对，最终输出 `ACCEPT`/`REJECT`。组内等式与锚点**不属于**
+   跨 Agent 关系检查。
+4. **多主体任务/身份/授权关系一致性检查**（组间层）：Parent 相同、Child 不同、
+   Subtask 不同、Assignment 不同、参与者集合封闭。
 5. **组合判定与派发授权的边界分离**：组合层给结论，派发层无条件拒绝，证据维度三态记录。
 
 ### 5.3 本文经过实验验证的安全性质（`VERIFIED`，但仅限指定攻击集合）
@@ -213,7 +242,7 @@ Parent 相同、Child 不同。
 | RQ | 问题 | 主要证据 | 能回答到什么程度 |
 | --- | --- | --- | --- |
 | RQ1 | 多 Agent 协作授权中，如何建立 Root Task、Child Task 与 Agent 身份之间的可验证绑定？ | §5.2 第 1、2、4 项；`root_task_mapping_authority.py`；C1–C13 中的 C1–C6、C9、C12 实现子集；D-03/D-04/D-05 的组件测量 | 给出一个具体可运行的绑定结构；不证明其唯一性或完备性 |
-| RQ2 | 多组独立 ZKP 的组合验证能够检查哪些跨主体一致性条件？ | 6 项跨证明等式 + 1 项外部锚点；`M-09`、`A-02`、`E-01`…`E-03` 的拒绝 | 给出可检查条件的清单与其对应的拒绝证据；不覆盖三组以上 |
+| RQ2 | 多组独立 ZKP 的组合验证能够检查哪些跨主体一致性条件？ | 组内：3 次独立验证 + 6 项公共输入等式 + 1 项 `ResourceEdgeRoot` 锚点；组间：Root Task / Parent 相同、Child / Subtask / Assignment 互异、Manifest 绑定；拒绝证据 `M-09`、`A-02`、`E-01`…`E-03`、`A-01`、`A-04` | 给出"组内"与"组间"两张条件清单及其拒绝证据；不覆盖三组以上，也不把组内等式算作跨主体条件 |
 | RQ3 | 不同攻击场景下，组合验证与派发边界能否可靠拒绝不合法请求？ | 47 行矩阵：39 `REJECT`、7 `ACCEPT`（7 例随后全部被派发门拒绝）、1 `NOT_APPLICABLE` | 对指定攻击集合给出拒绝位置；不覆盖 C8、重放、跨库回滚 |
 | RQ4 | 多证明验证与协作授权机制引入多少额外开销？ | D-02/D-01 = 2.0233 [1.9966, 2.0450]；D-06/D-01 = 2.0818 [2.0576, 2.1009]；组件合计 1 117.800 µs | 给出该环境下的倍率与组件成本；不含 E2E、并发、跨机 |
 
@@ -245,9 +274,10 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 
 ### 7.3 文献层面的限制
 
-- 15 篇文献均为摘要级核查，没有一篇读到全文（证据等级 A 或 S）。
-- 因此第 3 节矩阵中的"否（模型外）"只表示该概念不在其摘要描述的模型中，不排除全文
-  有相关讨论；`UNKNOWN` 一律保留，不擅自写成"不支持"。
+- 15 篇中五篇（`[1][3][10][11][12]`）达到 F⁻：设计与架构已核查，但评估章节未全部到达；
+  其余为 A 或 S。
+- 因此第 3 节矩阵中的 `UNKNOWN` 一律保留，不擅自写成"不支持"；"否（模型外）"只用于
+  其系统描述本身为单主体/单请求结构的情形。
 - 检索以英文顶会与 arXiv 为主，未系统覆盖中文期刊与工业标准文档（除 RFC 外）。
 - 未做系统性文献计量，故"未检索到同类工作"不是"不存在同类工作"。
 
@@ -259,24 +289,27 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 
 | # | 文献 | 核查 | 等级 |
 | --- | --- | --- | --- |
-| [1] | Michael Rosenberg, Jacob White, Christina Garman, Ian Miers. *zk-creds: Flexible Anonymous Credentials from zkSNARKs and Existing Identity Infrastructure.* IEEE Symposium on Security and Privacy (S&P), 2023. | IEEE Xplore 论文 PDF（arnumber 10179430）；年份经 ICISC 2024 引用条目交叉确认（S&P 2023）；DOI 未逐字核对 | A |
-| [2] | Neha Narula, Willy Vasquez, Zachary Virza. *zkLedger: Privacy-Preserving Auditing for Distributed Ledgers.* USENIX NSDI 2018. | USENIX 官方 PDF（nsdi18-narula.pdf）；作者与单位经 MIT Media Lab 项目页与二手文献核对 | A |
-| [3] | Zhongjing Wei, Osaid Muhammad Ameer, Yupeng Zhang, Nikita Borisov. *Prezta: Provable Remote Execution of Zero-Trust Authorization using SNARKs.* USENIX Security Symposium 2026. | USENIX 会议页面（usenixsecurity26/presentation/wei-zhongjing）与 Artifact Appendix 双重确认 | A |
+| [1] | Michael Rosenberg, Jacob White, Christina Garman, Ian Miers. *zk-creds: Flexible Anonymous Credentials from zkSNARKs and Existing Identity Infrastructure.* IEEE Symposium on Security and Privacy (S&P), 2023. DOI 10.1109/SP46215.2023.10179430. | 作者与单位核对自论文首页 PDF；DOI 取自 IEEE Xplore 条目；正文 §1–§2.1 已读 | F⁻ |
+| [2] | Neha Narula, Willy Vasquez, **Madars Virza**. *zkLedger: Privacy-Preserving Auditing for Distributed Ledgers.* USENIX NSDI 2018. | USENIX 官方论文 PDF 首页作者行；第三作者为 Madars Virza（本轮已更正先前误写的 Zachary） | A |
+| [3] | Zhongjing Wei, Osaid Muhammad Ameer, Yupeng Zhang, Nikita Borisov. *Prezta: Provable Remote Execution of Zero-Trust Authorization using SNARKs.* USENIX Security Symposium 2026. | USENIX 论文 PDF 首页：摘要、§1 贡献、§1.1 相关工作、§2.1–2.2 架构术语 | F⁻ |
 | [4] | Arnar Birgisson, Joe Gibbs Politz, Úlfar Erlingsson, Ankur Taly, Michael Vrable, Mark Lentczner. *Macaroons: Cookies with Contextual Caveats for Decentralized Authorization in the Cloud.* NDSS 2014. DOI 10.14722/ndss.2014.23212. | NDSS 2014 programme 与 Chalmers 版本记录（含 DOI） | A |
 | [5] | Carl Ellison, Bill Frantz, Butler Lampson, Ronald Rivest, Brian Thomas, Tatu Ylönen. *SPKI Certificate Theory.* IETF RFC 2693, 1999. | ietf.org RFC 正文；委托位 `(propagate)` 语义取自原文 §3.3/§4 | A |
 | [6] | Scott Griffy, Anna Lysyanskaya, Omid Mir, Octavio Perez Kempner, Daniel Slamanig. *Delegatable Anonymous Credentials from Mercurial Signatures with Stronger Privacy.* ASIACRYPT 2024. | Springer 会议录条目（含作者与摘要）；文中引用 Crites & Lysyanskaya (CT-RSA 2019) 前作 | A |
 | [7] | Michael Jones, Anthony Nadalin, Brian Campbell, John Bradley, Chuck Mortimore. *OAuth 2.0 Token Exchange.* IETF RFC 8693, 2020. | RFC 编号与标题为通行标准引用；本轮未逐字重读 | S |
 | [8] | Mark S. Miller. *Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control.* PhD thesis, Johns Hopkins University, 2006. | 对象能力模型的标准引用；本轮未重新检索原始 PDF | S |
-| [9] | Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr. *AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.* NeurIPS 2024 Datasets & Benchmarks. | NeurIPS proceedings PDF；作者列表以 proceedings 为准，本轮仅核对标题/会议/年份 | A |
-| [10] | Edoardo Debenedetti, Ilia Shumailov, Tianqi Fan, Jamie Hayes, Nicholas Carlini, Daniel Fabian, Christoph Kern, Chongyang Shi, Andreas Terzis, Florian Tramèr. *Defeating Prompt Injections by Design (CaMeL).* arXiv:2503.18813, 2025. | arXiv 摘要页，v1 2025-03-24 / v2 2025-06-24；实验数字取自 v2 摘要 | A |
-| [11] | Tobin South, Samuele Marro, Thomas Hardjono, Robert Mahari, Cedric Deslandes Whitney, Dazza Greenwood, Alan Chan, Alex Pentland. *Authenticated Delegation and Authorized AI Agents.* arXiv:2501.09674, 2025. | arXiv 摘要页（2025-01-16，v1） | A |
-| [12] | Abhishek Goswami. *Agentic JWT: A Secure Delegation Protocol for Autonomous AI Agents.* arXiv:2509.13597, 2025. | arXiv 摘要页（2025-09-16，v1） | A |
+| [9] | Edoardo Debenedetti, Jie Zhang, Mislav Balunović, Luca Beurer-Kellner, Marc Fischer, Florian Tramèr. *AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents.* NeurIPS 2024 Datasets & Benchmarks. | NeurIPS proceedings PDF 首页：作者行、单位（ETH Zurich / Invariant Labs）、97 tasks / 629 cases 与摘要原文已核对 | A |
+| [10] | Edoardo Debenedetti, Ilia Shumailov, Tianqi Fan, Jamie Hayes, Nicholas Carlini, Daniel Fabian, Christoph Kern, Chongyang Shi, Andreas Terzis, Florian Tramèr. *Defeating Prompt Injections by Design (CaMeL).* arXiv:2503.18813, 2025. | arXiv v2 全文开篇：作者行、摘要、§1 贡献列表、§2 设计标题、§3 威胁模型；AgentDojo 77%/84% 取自 v2 摘要 | F⁻ |
+| [11] | Tobin South, Samuele Marro, Thomas Hardjono, Robert Mahari, Cedric Deslandes Whitney, Dazza Greenwood, Alan Chan, Alex Pentland. *Authenticated Delegation and Authorized AI Agents.* arXiv:2501.09674, 2025. | arXiv v1 全文开篇：作者行、摘要、§1 引言；未见多主体证明组合的定义 | F⁻ |
+| [12] | Abhishek Goswami. *Agentic JWT: A Secure Delegation Protocol for Autonomous AI Agents.* arXiv:2509.13597, 2025. | arXiv v1 正文 §2 相关工作与 §3–§4 设计描述；摘要声明功能级阻断与亚毫秒开销，并说明完整性能与安全评估将发表于后续期刊版本 | F⁻ |
 | [13] | Haochen Sun, Jason Li, Hongyang Zhang. *zkLLM: Zero Knowledge Proofs for Large Language Models.* ACM CCS 2024. DOI 10.1145/3658644.3670334. | ACM DL 条目（含 DOI 与作者） | A |
-| [14] | Lizheng Wang, Hancheng Lou, Chongrong Li, Yu Yu, Yuncong Hu. *zkAgent: Verifiable LLM Agent Execution via One-Shot Transcript Proofs.* ACM CCS 2026. DOI 10.1145/3830454.3846564. | ACM DL 条目 + 两位作者主页 + IACR ePrint 2026/199 交叉确认 | A |
+| [14] | Lizheng Wang, Hancheng Lou, Chongrong Li, Yu Yu, Yuncong Hu. *zkAgent: Verifiable LLM Agent Execution via One-Shot Transcript Proofs.* ACM CCS 2026. DOI 10.1145/3830454.3846564. | ACM DL 条目 + 两位作者主页交叉确认；IACR ePrint 2026/199 的 PDF 被站点人机校验拦截，未能取得全文 | A |
 | [15] | Artem Grigor, Christian Schroeder de Witt, Simon Birnbach, Ivan Martinovic. *VET Your Agent: Towards Host-Independent Autonomy via Verifiable Execution Traces.* arXiv:2512.15892, 2025. | arXiv 摘要页（2025-12-17，v1） | A |
 
-补充：`[9]` 的作者列表以 NeurIPS proceedings 页面为准；本轮未逐名核对所有作者，
-若论文引用需精确作者序，应重新打开 proceedings 首页确认。
+等级说明：**F** 全文读完；**F⁻** 已读全文开篇与设计/架构章节，评估章节未到达或被截断；
+**A** 官方摘要与元数据页；**S** 仅检索与二次引用。本阶段无 F。
+
+补充：`[9]` 的作者行已在 proceedings PDF 首页逐名核对，与此前一致。`[2]` 的第三作者
+已按 USENIX 官方 PDF 更正为 Madars Virza。
 
 ---
 
@@ -285,10 +318,10 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 ### 9.1 核查方法
 
 1. 对每篇文献先用检索定位官方页面（USENIX / ACM DL / Springer / arXiv / IETF）。
-2. 对 arXiv 条目直接取摘要页，确认标题、作者、提交日期、摘要原文。
-3. 对会议论文取会议 programme 或 proceedings 页，确认会议名与年份。
+2. 对 arXiv 条目先取摘要页确认标题、作者、提交日期，再取 PDF 正文读取设计与评估部分。
+3. 对会议论文取会议 programme 或 proceedings 页，确认会议名与年份；可取的取论文 PDF 首页。
 4. DOI 只在页面上明确出现时写入；未出现则不编造。
-5. 所有判断标注证据等级（F/A/S），本阶段无 F。
+5. 所有判断标注证据等级（F / F⁻ / A / S），本阶段无 F。
 
 ### 9.2 与已批准 P6 文档的一致性核对
 
@@ -299,13 +332,33 @@ RQ 的写法约束：问题必须是"如何/能否/多少"，不能预设答案�
 | 配对倍率 | 2.0233 / 2.0818 | `P6_D_3_FORMAL_PERFORMANCE_REPORT.md` | 一致 |
 | 组件成本 | 1 117.800 µs（89.000 + 2×500.100 + 28.600） | 同上 §8 | 一致 |
 | 限制清单 | 8 项 | `P6_F_0…` §F | 一致 |
+| 组内/组间分层 | 6 项等式 + 1 项锚点属组内；跨主体条件属组间 | `P6_F_0…` §B、`P6_C_2_3…:239-249` | 一致 |
 
-### 9.3 本阶段未做的事
+### 9.3 全文核查记录（R1 新增）
 
-- 未读任何文献全文，未做文献计量。
+只记录**实际读到的位置**。被截断或未到达的地方如实写出，不以摘要替代。
+
+| 文献 | 已读位置 | 核实到的设计要点 | 核实到的评估要点 | 等级 |
+| --- | --- | --- | --- | --- |
+| zk-creds `[1]` | 论文首页作者行；§1.1 现有方案局限；§1.2 贡献与非目标；§2、§2.1 凭证生命周期 | 凭证写入公告板/透明日志的 Merkle 叶子，发行方无需持签名密钥；`zk-supporting-documentation` 把既有护照数据转为匿名凭证；blind Groth16 用于私有链接多条证明 | §1.2 列出 `ShowCred < 150 ms`（护照年龄验证场景）；**实验章节未到达**（抓取在 §2.1 处截断），故未核对基准表格 | F⁻ |
+| Prezta `[3]` | 论文首页；摘要；§1 贡献与优化；§1.1 相关工作；§2.1 应用网关、§2.2 零信任授权流程 | 策略编译为 Rust 后在 RISC Zero zkVM 内执行并产出授权证明；只用 SNARK 的可靠性与简洁性，不用零知识性；安全性归约到 SNARK knowledge soundness 与签名不可伪造 | XACML 3.0 一致性用例 323/389（83%）；prover 由约 20 分钟降至约 28 秒，配合专门 RSA 验证可至约 7 秒；验证为数十毫秒 | F⁻ |
+| CaMeL `[10]` | 论文首页与摘要；§1 贡献列表；§2 设计段落标题；§3 威胁模型标题 | 从可信查询抽取控制流/数据流；被隔离的 LLM 只处理数据，不决定程序流；在工具调用处用能力执行策略，阻止未经授权的数据外流 | 接入 AgentDojo：可证明安全地完成 77% 任务（无防护为 84%）；**评估章节未到达** | F⁻ |
+| Authenticated Delegation `[11]` | 论文首页作者行；摘要；§1 引言 | 扩展 OAuth 2.0 / OIDC 与 VC，签发 Agent 委托令牌；提出把自然语言权限翻译为可审计访问控制配置 | 未见针对多主体证明组合的机制描述；**未见实验章节**（抓取在 §1 截断） | F⁻ |
+| Agentic JWT `[12]` | 正文 §2（含 RFC 8693 `act`、DPoP、GNAP 的对比）；§3 意图令牌/委托断言设计说明；§4.4 agentic headers | Agent 身份为 prompt/工具/配置的校验和哈希；链式委托断言；每 Agent PoP 密钥；shim 库约束同一进程内不可代签 | 摘要声明功能级阻断（越权、重放、冒充、注入路径）与亚毫秒开销，并明确"完整性能与安全评估将发表于后续期刊版本" | F⁻ |
+| zkAgent `[14]` | ACM DL 摘要页；作者主页；ePrint 编号 | one-shot transcript proof、覆盖完整推理管线与工具观测绑定 | **全文未取得**：IACR ePrint PDF 被站点人机校验拦截，仅摘要级 | A |
+| AgentDojo `[9]` | NeurIPS proceedings PDF 首页 | 可扩展的 Agent 安全评测环境（97 任务 / 629 用例） | 摘要结论：现有攻击可破坏部分安全属性但非全部 | A |
+
+明确未完成的部分：五篇核心文献（`[1][3][10][11][12]`）的设计部分已核查，但只有 Prezta
+的评估数值来自正文；zk-creds 的基准章节、CaMeL 的评估章节、Authenticated Delegation 的
+实验部分均未到达。因此本文件中任何"某系统未做 X"的判断都退回到 `UNKNOWN`，
+不据此声称其能力缺失。
+
+### 9.4 本阶段未做的事
+
+- 未读完任何一篇全文；未做文献计量。
 - 未修改任何源码、协议、实验数据或历史报告。
 - 未运行测试或实验（纯文档阶段）。
-- 未对"是否存在同类工作"作肯定或否定的强断言；§2.5 的观察标为 `NOT_CLAIMED`。
+- 未对"是否存在同类工作"作肯定或否定的强断言；§2.5 与 §4.1 的观察标为 `NOT_CLAIMED`。
 
 ---
 
