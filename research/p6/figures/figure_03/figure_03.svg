@@ -19,10 +19,10 @@
   <!-- 派发层 -->
   <rect x="100" y="140" width="1050" height="120" rx="4" fill="#fbf0f0" stroke="#c98a8a"/>
   <text x="120" y="172" font-size="15" fill="#a33a3a">执行侧派发判定</text>
-  <text x="120" y="200" font-size="13" fill="#333333">对当前全部组合结果保持拒绝：合法协作、控制用例与派发尝试一律不获许可</text>
+  <text x="120" y="200" font-size="13" fill="#333333">当前派发门实现固定拒绝；实验中组合接受的 7 组里有 5 组实际进入派发判定，均被拒绝，其余 2 组为控制用例，未进入该判定</text>
   <rect x="1000" y="156" width="130" height="30" rx="15" fill="#a33a3a"/>
   <text x="1065" y="177" font-size="13" fill="#ffffff" text-anchor="middle">fail-closed</text>
-  <text x="120" y="232" font-size="12" fill="#555555">派发层的保留不是实现缺陷，而是组合判定尚未闭合到授权决策的显式边界</text>
+  <text x="120" y="232" font-size="12" fill="#555555">固定拒绝不是实现缺陷，而是组合判定尚未闭合到授权决策的显式边界</text>
 
   <!-- 分隔线：无因果箭头 -->
   <line x1="100" y1="278" x2="1150" y2="278" stroke="#a33a3a" stroke-width="1.6" stroke-dasharray="8 6"/>
@@ -35,7 +35,7 @@
   <text x="136" y="370" font-size="13" fill="#222222">清单有效性检查</text>
   <text x="136" y="394" font-size="11" fill="#555555">结构合法、固定签发者签名、</text>
   <text x="136" y="414" font-size="11" fill="#555555">处于有效期内</text>
-  <text x="136" y="444" font-size="11" fill="#777777">签到来源与完整性，不等于内容为真</text>
+  <text x="136" y="444" font-size="11" fill="#777777">签发来源与完整性，不等于内容为真</text>
 
   <rect x="440" y="344" width="380" height="160" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
   <text x="456" y="370" font-size="13" fill="#222222">六项协作关系条件</text>
@@ -88,11 +88,11 @@
     <rect x="920" y="660" width="180" height="52" rx="4" fill="#ffffff" stroke="#8aa4c0"/>
     <text x="1010" y="692" text-anchor="middle">分配承诺</text>
   </g>
-  <line x1="430" y1="712" x2="430" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
-  <line x1="900" y1="712" x2="900" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+  <line x1="510" y1="712" x2="510" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
+  <line x1="910" y1="712" x2="910" y2="624" stroke="#333333" stroke-width="1.4" marker-end="url(#a3)"/>
 
   <!-- 证明组层 -->
-  <text x="100" y="750" font-size="13" fill="#1f3a5f">第一层：两个独立证明组（私有输入互不共享）</text>
+  <text x="100" y="750" font-size="13" fill="#1f3a5f">第一层：两个独立证明组</text>
   <rect x="120" y="762" width="470" height="160" rx="4" fill="#ffffff" stroke="#5f8f5f"/>
   <text x="136" y="788" font-size="13" fill="#2f5d2f">证明组 1（子智能体 1）</text>
   <rect x="140" y="800" width="130" height="44" rx="3" fill="#eef6ee" stroke="#5f8f5f"/>

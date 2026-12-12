@@ -53,7 +53,6 @@ def strip_trailing_whitespace(path):
 
 def main():
     rows = load_rows()
-    rows.sort(key=lambda item: item["value"])
 
     colors = {
         "组验证": "#1f3a5f",
@@ -63,14 +62,19 @@ def main():
     }
 
     fig, ax = plt.subplots(figsize=(9.2, 5.9), dpi=300)
-    ys = list(range(len(rows)))
+    # Keep the frozen scene order of the CSV: the first row is drawn at the top.
+    ys = list(range(len(rows)))[::-1]
     ax.set_ylim(-0.9, len(rows) - 0.35)
 
     for y, row in zip(ys, rows):
         color = colors[row["kind"]]
         ax.plot([row["value"]], [y], marker="o", markersize=8, color=color, zorder=3)
         ax.plot([0.02, row["value"]], [y, y], color=color, linewidth=1.2, alpha=0.45, zorder=2)
-        value_text = f'{row["value"] * 1000:.0f} μs' if row["unit"] == "us" else f'{row["value"]:.3f} ms'
+        value_text = (
+            f'{row["value"] * 1000:.1f}'.rstrip("0").rstrip(".") + " μs"
+            if row["unit"] == "us"
+            else f'{row["value"]:.3f} ms'
+        )
         ax.annotate(
             value_text,
             xy=(row["value"], y),
