@@ -110,8 +110,10 @@ Groth16 电路规模（`results/groth16/p2-3-2-2-b-ac1-identity-direct-v1-params
 **必须同时记录的测量局限（本轮新发现，非旧报告结论）**
 
 1. **计时分辨率不对称**：Groth16 driver 用 `as_millis()`（`perf_benchmark.rs:151,156`），
-   Halo2 driver 用 `as_nanos()`。因此 `3.000 ms` 的原始分辨率只有 1 ms，
-   其真实值可能落在 [2, 3) ms 区间，**不足以支撑"Halo2 验证更快"这一方向性判断**。
+   Halo2 driver 用 `as_nanos()`。`Duration::as_millis()` 是**向下取整**而非四舍五入，
+   因此记录值 `3 ms` 对应的真实耗时是 `[3, 4)` ms，记录值 `2 ms` 对应 `[2, 3)` ms。
+   该指标的五个样本落在 `2`–`3`，即真实值分布在 `[2, 4)` ms 内且分辨率仅 1 ms，
+   **不足以支撑"Halo2 验证更快"这一方向性判断**（也无法排除 Groth16 更慢的幅度更大）。
 2. **verify 边界不完全一致**：Groth16 为 `prepare_verifying_key + verify`，不含 proof
    反序列化；Halo2 从 `CircuitTranscript::init_from_bytes(&proof)` 起算，包含 transcript
    初始化。两者都含验证核心，但一侧含一次字节解析。
@@ -182,7 +184,8 @@ Groth16 电路规模（`results/groth16/p2-3-2-2-b-ac1-identity-direct-v1-params
 
 三条理由：
 
-1. 3 ms 的整数分辨率无法分辨 2.151 vs 3.000 的差异（§3.3 局限 1）。
+1. Groth16 的记录值以整毫秒向下取整，中位样本 `3` 实际代表 `[3, 4)` ms；
+   在 1 ms 分辨率下无法分辨它与 Halo2 的 2.151 ms 的差异（§3.3 局限 1）。
 2. Groth16 verify 与 Halo2 verify 的计时边界不完全一致（局限 2）。
 3. 旧数据来自不同 worktree 提交，与当前 HEAD 的对应关系需要重新锚定。
 
