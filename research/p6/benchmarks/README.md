@@ -193,6 +193,48 @@ verifier, Authority and manifest, including a tampered signature, a re-signed bu
 expired manifest, a manifest missing a required field, and a tampered
 `execution_binding`.
 
+## Formal experiment (P6-D-3)
+
+`run_formal.py` schedules the frozen matrix as one formal run and renders the report
+from what the run produced. It owns no measurement: probes come from
+`build_production_wiring`, iterations from `run_block` and `Harness.measure`,
+statistics from `summarize.py`.
+
+```powershell
+# One formal run: two paired blocks plus four independent series
+python research/p6/benchmarks/run_formal.py --mode run `
+  --fixture D:\path\to\fixture --fixture-sha256 <64 hex> `
+  --provision D:\path\to\provisioning `
+  --cli-executable D:\path\to\p2-5-1-proof-verify-cli.exe `
+  --raw-dir D:\Research\p6-d-3-results\raw --run-id p6d3-<date> `
+  --counted 100 --warmup 5 `
+  --background-load "what else was running"
+
+# Render the report from the artefacts (no number is typed by hand)
+python research/p6/benchmarks/run_formal.py --mode report `
+  --results D:\Research\p6-d-3-results `
+  --report research/p6/P6_D_3_FORMAL_PERFORMANCE_REPORT.md
+```
+
+Behaviour that matters for trust:
+
+* Two scope blocks, `D01_D02` and `D06_D01`, each with the full `1 first_call + 5
+  warm-up + counted` schedule. The D-01 in each block is its own baseline: neither is
+  reused, and they live in separate raw files.
+* D-03, D-04, D-05 and D-07 run as independent series into one file, with `pair_id`
+  and `pair_scope` null throughout.
+* Every iteration is written, failures included. A counted `harness_error` marks the
+  series invalid in `run_manifest.json` and makes the run exit non-zero; the data is
+  kept as evidence and a rerun uses `--force` or a new `--raw-dir`, never an append.
+* `--counted` below the protocol minimum (30) is refused. The manifest records whether
+  the run is `target` (100) or `minimum` (30) scale.
+* A smoke shot of all seven probes runs first. If any of them is not `ok`, the run
+  stops before recording anything.
+* The environment record captures CPU, RAM, OS, Python, Rust, SQLite, power mode,
+  background load, the CLI binary SHA-256, the fixture digest and the harness commit.
+* Raw JSONL, the environment record and the summaries stay outside the repository; the
+  report cites their paths and SHA-256.
+
 ## Tests that skip
 
 Two suites run against real components and skip with an explicit `BLOCKED` reason when
